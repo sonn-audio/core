@@ -27,17 +27,15 @@ export class LmsCliServer {
     const jsonPort = normalizePort(config?.audioserver?.slimprotoJsonPort);
 
     if (telnetPort) {
-      this.telnetServer = net.createServer((socket) => this.handleTelnetClient(socket));
-      await new Promise<void>((resolve, reject) => {
-        this.telnetServer
-          ?.once('error', reject)
-          .listen(telnetPort, '0.0.0.0', () => resolve());
-      });
-      this.log.info('LMS CLI (telnet) listening', { port: telnetPort });
+      const server = net.createServer((socket) => this.handleTelnetClient(socket));
+      if (await this.listen(server, telnetPort, 'slimprotoCliPort')) {
+        this.telnetServer = server;
+        this.log.info('LMS CLI (telnet) listening', { port: telnetPort });
+      }
     }
 
     if (jsonPort) {
-      this.jsonServer = http.createServer((req, res) => {
+      const server = http.createServer((req, res) => {
         this.handleJsonRpcRequest(req, res).catch((err) => {
           const message = err instanceof Error ? err.message : String(err);
           this.log.debug('jsonrpc request failed', { message });
@@ -47,13 +45,37 @@ export class LmsCliServer {
           res.end(JSON.stringify({ error: 'jsonrpc-error' }));
         });
       });
-      await new Promise<void>((resolve, reject) => {
-        this.jsonServer
-          ?.once('error', reject)
-          .listen(jsonPort, '0.0.0.0', () => resolve());
-      });
-      this.log.info('LMS JSON-RPC listening', { port: jsonPort });
+      if (await this.listen(server, jsonPort, 'slimprotoJsonPort')) {
+        this.jsonServer = server;
+        this.log.info('LMS JSON-RPC listening', { port: jsonPort });
+      }
     }
+  }
+
+  /**
+   * Listen on `port`, or say why not and go on without it.
+   *
+   * These ports are for LMS controllers; the players themselves talk SlimProto on their own port. Their
+   * defaults, 9090 and 9000, are Prometheus's and Portainer's too, and a port taken by one of those
+   * stopped the whole start before the web server, with nothing on the console (#472).
+   */
+  private listen(server: net.Server, port: number, setting: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const failed = (err: Error) => {
+        this.log.error('LMS port not available; LMS controllers cannot reach this server', {
+          port,
+          message: err.message,
+          setting: `system.audioserver.${setting}`,
+        });
+        server.close();
+        resolve(false);
+      };
+      server.once('error', failed);
+      server.listen(port, '0.0.0.0', () => {
+        server.off('error', failed);
+        resolve(true);
+      });
+    });
   }
 
   public async stop(): Promise<void> {
