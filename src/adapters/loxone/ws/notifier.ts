@@ -1,4 +1,5 @@
 import { createLogger } from '@/shared/logging/logger';
+import { urlForLog } from '@/shared/logging/urlForLog';
 import type { LoxoneCoverProxy } from '@/adapters/loxone/coverProxy';
 import type { StorageConfig } from '@/adapters/content/storage/storageManager';
 import type { ZoneState } from '@/domain/zones/zoneState';
@@ -242,6 +243,7 @@ export class LoxoneWsNotifier {
       title: state.title,
       artist: state.artist,
       sourceName: state.sourceName,
+      cover: urlForLog(state.coverurl),
     });
     this.emit({ audio_event: [this.projectForLoxone(state)] }, 'audio_event', {
       zoneId: state.id,

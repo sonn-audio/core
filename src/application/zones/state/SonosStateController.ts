@@ -19,6 +19,7 @@ import type { ZoneConfig } from '@/domain/config/types';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { AudioType } from '@/domain/zones/enums';
 import { SONOS_OWN_CONTAINER_SERVICE_ID, isOwnStreamUrl } from '@/domain/outputs/sonosIdentity';
+import { urlForLog } from '@/shared/logging/urlForLog';
 import { buildBaseUrl } from '@/shared/streamUrl';
 import { settleWithin } from '@/shared/utils/settleWithin';
 import type { ConfigPort } from '@/ports/ConfigPort';
@@ -85,6 +86,8 @@ export class SonosStateController implements ZoneStateController {
   private lastTrackTitle: string | null = null;
   // True once the speaker has been seen on our own stream, until it is seen playing something else.
   private ownStreamSeen = false;
+  /** Whether the last snapshot was our own stream, and the URL the speaker gave; for the log. */
+  private lastSnapshotSource = '';
   private pendingTakeover: ExternalTakeover | null = null;
   // True while the speaker follows another one; see `noteInheritedStream`.
   private following = false;
@@ -543,6 +546,8 @@ export class SonosStateController implements ZoneStateController {
       String(patch.station ?? ''),
       String(patch.volume ?? ''),
       String(patch.muted ?? ''),
+      String(patch.coverurl ?? ''),
+      this.lastSnapshotSource,
     ].join('|');
 
     if (snapshotSignature !== this.lastLoggedSnapshotSignature) {
@@ -556,6 +561,10 @@ export class SonosStateController implements ZoneStateController {
         artist: patch.artist,
         album: patch.album,
         hasCover: Boolean(patch.coverurl),
+        cover: urlForLog(patch.coverurl),
+        // What the speaker says it plays, and whether that was taken for our own stream: a stream
+        // of ours that is not recognised has its title and cover put on the zone (#478).
+        source: this.lastSnapshotSource,
         volume: patch.volume,
         muted: patch.muted,
         keys: Object.keys(patch),
@@ -579,6 +588,7 @@ export class SonosStateController implements ZoneStateController {
 
     const trackMediaUrl = cleanString(track?.mediaUrl);
     const ownStream = isOwnStream(trackMediaUrl, container, this.ownStreamBaseUrl());
+    this.lastSnapshotSource = `${ownStream ? 'own' : 'other'} ${urlForLog(trackMediaUrl) || '-'}`;
     if (ownStream) {
       // Our own stream lives exactly as long as the session that feeds it, so it is never a
       // reload target: once that session ends the URL leads nowhere, and an older external URL
