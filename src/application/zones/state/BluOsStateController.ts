@@ -60,7 +60,7 @@ import {
  * - **Commands.** A zone command is routed by who has the player (`routeBluOsZoneCommand`), then
  *   each intent is planned against the latest reading (`planBluOsCommand`) and sent one at a time
  *   (`BluOsCommandClient`). The output's `commands` setting decides whether anything is sent at all:
- *   `disabled` by default, `dry-run` to log, `live` to send.
+ *   `live` (the default) to send, `dry-run` to log, `disabled` to follow only.
  * - **Never at start, never replayed.** Nothing is sent when the controller starts, reconnects or
  *   stops; a command is either sent when it is given or not at all, and one that finds the player
  *   gone has those behind it dropped until the player is read again. One exception: a player left

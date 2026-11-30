@@ -33,9 +33,12 @@ a URL) is logged once and the player is not followed. Saving it sets the zone's 
 to `bluos`, and leaving it resets it: the output and the controller work only together. `commands`
 decides whether anything reaches the player:
 
-- `disabled` (default): the zone shows what the player plays and sends it nothing;
+- `live` (default): requests are sent;
 - `dry-run`: every request the zone would send is logged, not sent;
-- `live`: requests are sent.
+- `disabled`: the zone shows what the player plays and sends it nothing.
+
+A value that is none of these sends nothing, as `disabled` does: a typo must not reach the player.
+The admin UI offers the three as a list.
 
 `GET /admin/api/transports/bluos/devices` lists the players found over mDNS, for the output
 picker; with `?host=` (and `port`), it reads that one address with a single `/SyncStatus`. A

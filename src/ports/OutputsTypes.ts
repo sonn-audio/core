@@ -275,7 +275,9 @@ export interface OutputFieldDefinition {
    * every output parses its own config defensively — so a definition can change
    * type without invalidating what is already in config.json.
    */
-  type: 'text' | 'boolean' | 'number';
+  type: 'text' | 'boolean' | 'number' | 'select';
+  /** For `select`: the values to choose from, in order; the first one is the default. */
+  options?: Array<{ value: string; label: string }>;
   placeholder?: string;
   description?: string;
   required?: boolean;

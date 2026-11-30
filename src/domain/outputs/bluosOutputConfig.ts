@@ -16,9 +16,12 @@ export const BLUOS_OUTPUT_ID = 'bluos';
 /**
  * Whether the zone's commands reach the player.
  *
- * - `disabled` (the default): the zone shows what the player does and sends it nothing.
+ * - `live` (the default): requests are sent. Choosing a player as a zone's output is choosing to
+ *   play on it, as with every other output.
  * - `dry-run`: every request the zone would send is logged, and not sent.
- * - `live`: requests are sent.
+ * - `disabled`: the zone shows what the player does and sends it nothing.
+ *
+ * A value that is none of these sends nothing (`disabled`): a typo must not reach the player.
  */
 export type BluOsCommandModeSetting = 'disabled' | 'dry-run' | 'live';
 
@@ -73,14 +76,16 @@ export function readBluOsOutputSettings(zone: ZoneConfig): BluOsOutputSettings |
   }
 
   const rawMode = typeof entry.commands === 'string' ? entry.commands.trim().toLowerCase() : '';
-  let commandMode: BluOsCommandModeSetting = 'disabled';
+  let commandMode: BluOsCommandModeSetting = 'live';
   if (rawMode) {
     if (COMMAND_MODES.has(rawMode)) {
       commandMode = rawMode as BluOsCommandModeSetting;
     } else {
+      commandMode = 'disabled';
       problems.push('commands');
     }
   } else if (entry.commands !== undefined && entry.commands !== null && entry.commands !== '') {
+    commandMode = 'disabled';
     problems.push('commands');
   }
 

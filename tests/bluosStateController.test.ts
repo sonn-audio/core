@@ -534,8 +534,8 @@ test('bluos zone: a player that stops answering is shown unavailable; commands a
 
 // --- Commands ---------------------------------------------------------------------------------
 
-test('bluos zone: commands are disabled unless the output says otherwise', async () => {
-  const h = await startController(CAPTURED_STATUS_AIRPLAY, { output: {} });
+test('bluos zone: with commands disabled, nothing is sent and no control is offered', async () => {
+  const h = await startController(CAPTURED_STATUS_AIRPLAY, { output: { commands: 'disabled' } });
   try {
     // Taken, so that nothing falls through to sonn's own playback, and not sent.
     assert.equal(h.controller.handleCommand('pause'), true);
@@ -1102,7 +1102,7 @@ test("bluos zone (live): a player left on sonn's stream with no sonn session is 
   for (const [xml, output, session] of [
     [CAPTURED_STATUS_HTTP_STREAM, { commands: 'live' }, true],
     [CAPTURED_STATUS_AIRPLAY, { commands: 'live' }, false],
-    [CAPTURED_STATUS_HTTP_STREAM, {}, false],
+    [CAPTURED_STATUS_HTTP_STREAM, { commands: 'disabled' }, false],
   ] as const) {
     hasSession = session;
     const other = await startController(xml, { output, ownStream: true, hasOwnSession: () => hasSession, now });
@@ -1151,7 +1151,8 @@ test('bluos zone: stop() ends the long poll and nothing is sent afterwards', asy
 
 test('bluos output settings: defaults, safe fallbacks, and the lower of the two maximums', () => {
   const plain = readBluOsOutputSettings(zoneConfig({}));
-  assert.deepEqual(plain, { host: '192.0.2.10', maxVolumePercent: null, commandMode: 'disabled', problems: [] });
+  // Live unless said otherwise: a player chosen as the zone's output is played on, as any output is.
+  assert.deepEqual(plain, { host: '192.0.2.10', maxVolumePercent: null, commandMode: 'live', problems: [] });
 
   const full = readBluOsOutputSettings(zoneConfig({ port: '11010', maxVolume: 60, commands: ' Live ' }));
   assert.deepEqual(full, { host: '192.0.2.10', port: 11010, maxVolumePercent: 60, commandMode: 'live', problems: [] });
@@ -1295,6 +1296,9 @@ test("bluos output: hands the player the zone's lossless stream, through the zon
     BLUOS_OUTPUT_DEFINITION.fields.map((field) => field.id),
     ['host', 'commands', 'maxVolume', 'port'],
   );
+  const commands = BLUOS_OUTPUT_DEFINITION.fields.find((field) => field.id === 'commands');
+  assert.equal(commands?.type, 'select', 'offered as a list, not a box to type a word into');
+  assert.deepEqual(commands?.options?.map((option) => option.value), ['live', 'dry-run', 'disabled']);
   const outputs = buildZoneOutputs(zoneConfig({}), { config: SYSTEM_CONFIG, bluOsPlaybacks: PLAYBACKS } as OutputPorts);
   assert.equal(outputs.length, 1);
   const output = outputs[0]!;

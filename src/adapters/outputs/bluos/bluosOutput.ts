@@ -12,7 +12,7 @@ import { createLogger } from '@/shared/logging/logger';
  * The output hands the player the zone's lossless stream — `/Play?url=` with the zone's FLAC URL,
  * as the Music Assistant output does — and nothing else. It sends nothing itself: every request goes
  * through the zone's state controller (`BluOsStateController`), which holds the player's one command
- * queue, the output's `commands` setting (`disabled` by default) and the reading of what the player
+ * queue, the output's `commands` setting (`live` by default) and the reading of what the player
  * plays (`docs/bluos.md`):
  *
  * - `play()` starts sonn's stream on the player, replacing what it plays, and resolves once
@@ -29,7 +29,7 @@ export const BLUOS_OUTPUT_DEFINITION: OutputConfigDefinition = {
   id: BLUOS_OUTPUT_ID,
   label: 'BluOS player',
   description:
-    "A BluOS player (Bluesound, NAD, …) followed through its own API: the zone shows what the player plays and controls it — pause, play, next, volume. With commands 'live', music started for the zone in sonn plays on the player too, as a lossless stream at the source's resolution.",
+    "A BluOS player (Bluesound, NAD, …) followed through its own API: the zone shows what the player plays and controls it — pause, play, next, volume — and music started for the zone in sonn plays on the player, as a lossless stream at the source's resolution.",
   fields: [
     {
       id: 'host',
@@ -42,10 +42,16 @@ export const BLUOS_OUTPUT_DEFINITION: OutputConfigDefinition = {
     {
       id: 'commands',
       label: 'Commands',
-      type: 'text',
-      placeholder: 'disabled',
+      type: 'select',
+      // For an admin UI that predates `select` and shows a text box: the default, as a hint.
+      placeholder: 'live',
+      options: [
+        { value: 'live', label: 'Live' },
+        { value: 'dry-run', label: 'Dry run' },
+        { value: 'disabled', label: 'Follow only' },
+      ],
       description:
-        "'disabled' (default): the zone only shows what the player does and sends it nothing. 'dry-run': the requests the zone would send are logged, not sent. 'live': they are sent.",
+        "Live (default): the zone controls the player and plays on it. Dry run: what the zone would send is logged, not sent. Follow only: the zone shows what the player does and sends it nothing.",
     },
     {
       id: 'maxVolume',
