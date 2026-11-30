@@ -12,13 +12,18 @@ assertSupportedNodeVersion();
 (process.report as NodeJS.ProcessReport & { excludeNetwork: boolean }).excludeNetwork = true;
 
 const runtime = createRuntime();
+// Before the start, not after it: a start that fails has opened sockets that keep the process
+// alive, and the AirPlay receivers listen for SIGTERM, which takes Node's own exit on it away. A
+// failed start went on running, with nothing listening and `docker stop` waiting out its timeout
+// (#472).
+const shutdown = registerShutdownHandlers(runtime);
 
-runtime
-  .start()
-  .then(() => registerShutdownHandlers(runtime))
-  .catch((error) => {
-    const log = createLogger('Server');
-    const message = error instanceof Error ? error.message : String(error);
-    log.error('fatal bootstrap error', { message });
-    process.exitCode = 1;
-  });
+runtime.start().catch((error) => {
+  const log = createLogger('Server');
+  const message = error instanceof Error ? error.message : String(error);
+  log.error('fatal bootstrap error', { message });
+  // Whatever the log level: a fresh install logs nothing to the console, and a start that failed
+  // there said nothing at all (#472).
+  process.stderr.write(`sonn could not start: ${message}\n`);
+  void shutdown(1);
+});

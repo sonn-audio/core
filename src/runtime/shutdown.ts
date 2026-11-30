@@ -1,13 +1,14 @@
 import { createLogger } from '@/shared/logging/logger';
 import type { Runtime } from '@/runtime/bootstrap';
 
+/** Returns the shutdown itself, for a start that failed to end the process with `exitCode`. */
 export function registerShutdownHandlers(
   runtime: Runtime,
   log = createLogger('Server'),
-): void {
+): (exitCode?: number) => Promise<void> {
   let shuttingDown = false;
 
-  const shutdown = async () => {
+  const shutdown = async (exitCode = 0) => {
     if (shuttingDown) {
       return;
     }
@@ -22,11 +23,11 @@ export function registerShutdownHandlers(
     await runtime.stop();
 
     clearTimeout(forceExit);
-    process.exit(0);
+    process.exit(exitCode);
   };
 
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
 
   // Without these handlers Node 22+ aborts the process on the first stray
   // rejection or async throw — which on this audio bridge means a single
@@ -46,4 +47,6 @@ export function registerShutdownHandlers(
     });
     void shutdown();
   });
+
+  return shutdown;
 }
