@@ -273,7 +273,7 @@ function planPreset(command: BluOsCommand & { kind: 'preset' }, context: BluOsPl
 }
 
 function planPlayUrl(command: BluOsCommand & { kind: 'playUrl' }, context: BluOsPlanContext): BluOsCommandPlan {
-  if (!isHttpUrl(command.url)) {
+  if (!isAbsoluteHttpUrl(command.url)) {
     return refuse(command, 'invalid-argument', 'only an absolute http(s) URL can be played');
   }
   return replacing(command, context, api('/Play', { url: command.url }));
@@ -342,7 +342,7 @@ function clampPercent(value: number): number {
 }
 
 /** An absolute http(s) URL: the only kind of stream sonn asks a player to play. */
-export function isHttpUrl(raw: string): boolean {
+export function isAbsoluteHttpUrl(raw: string): boolean {
   try {
     const url = new URL(raw);
     return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname !== '';

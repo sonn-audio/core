@@ -1,4 +1,5 @@
 import { BluOsXmlError, parseBluOsXml, xmlChild, xmlChildText, xmlChildren, type BluOsXmlElement } from '@/shared/bluos/bluosXml';
+import { BLUOS_DEFAULT_PORT } from '@/shared/bluos/bluosHttp';
 
 /**
  * Typed readings of the BluOS status replies (BluOS Custom Integration API 1.7, sections 2, 3, 5
@@ -152,7 +153,7 @@ export type BluOsPresets = { prid: number | null; presets: BluOsPreset[] };
 
 const NUMBER_PATTERN = /^-?\d+(?:\.\d+)?$/;
 
-export function parseNumber(raw: string | null | undefined): number | null {
+function parseNumber(raw: string | null | undefined): number | null {
   if (raw == null) return null;
   const trimmed = raw.trim();
   if (!NUMBER_PATTERN.test(trimmed)) return null;
@@ -160,13 +161,13 @@ export function parseNumber(raw: string | null | undefined): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-export function parseInteger(raw: string | null | undefined): number | null {
+function parseInteger(raw: string | null | undefined): number | null {
   const value = parseNumber(raw);
   return value != null && Number.isInteger(value) ? value : null;
 }
 
 /** `1`/`true` and `0`/`false`; anything else (including absence) is null. */
-export function parseFlag(raw: string | null | undefined): boolean | null {
+function parseFlag(raw: string | null | undefined): boolean | null {
   if (raw == null) return null;
   const normalized = raw.trim().toLowerCase();
   if (normalized === '1' || normalized === 'true') return true;
@@ -180,7 +181,7 @@ function nonEmpty(raw: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
-export function mapPlayback(state: string): BluOsPlayback {
+function mapPlayback(state: string): BluOsPlayback {
   const normalized = state.trim().toLowerCase();
   // The API: "play and stream should be considered to have the same meaning".
   if (normalized === 'play' || normalized === 'stream') return 'playing';
@@ -202,7 +203,7 @@ function mapRepeat(raw: string | null): BluOsRepeat | null {
  * Read a volume from its parts. `-1` is the API's "fixed volume" marker, not a level; anything
  * outside 0..100 is not a level either and reads as none.
  */
-export function readVolume(parts: {
+function readVolume(parts: {
   volume: string | null;
   db: string | null;
   mute: string | null;
@@ -221,6 +222,17 @@ export function readVolume(parts: {
     unmutedPercent: unmuted != null && unmuted >= 0 && unmuted <= 100 ? Math.round(unmuted) : null,
     unmutedDb: parseNumber(parts.muteDb),
   };
+}
+
+/** A volume stated in attributes (`/SyncStatus`, a `/Volume` reply), with the level given apart. */
+function volumeFromAttributes(attributes: Readonly<Record<string, string>>, level: string | undefined): BluOsVolumeReading {
+  return readVolume({
+    volume: level ?? null,
+    db: attributes.db ?? null,
+    mute: attributes.mute ?? null,
+    muteVolume: attributes.muteVolume ?? null,
+    muteDb: attributes.muteDb ?? null,
+  });
 }
 
 // --- Replies ----------------------------------------------------------------------------------
@@ -353,7 +365,7 @@ function nonNegative(value: number | null): number | null {
 
 function parseEndpoint(element: BluOsXmlElement, hostFrom: 'text' | 'id'): BluOsPlayerEndpoint | null {
   const host = nonEmpty(hostFrom === 'text' ? element.text : element.attributes.id);
-  const port = parseInteger(element.attributes.port) ?? 11000;
+  const port = parseInteger(element.attributes.port) ?? BLUOS_DEFAULT_PORT;
   if (!host || port <= 0 || port > 65535) return null;
   return { host, port };
 }
@@ -377,13 +389,7 @@ export function parseSyncStatus(xml: string): BluOsSyncStatus {
     id: attr('id'),
     mac: attr('mac'),
     initialized: parseFlag(root.attributes.initialized),
-    volume: readVolume({
-      volume: root.attributes.volume ?? null,
-      db: root.attributes.db ?? null,
-      mute: root.attributes.mute ?? null,
-      muteVolume: root.attributes.muteVolume ?? null,
-      muteDb: root.attributes.muteDb ?? null,
-    }),
+    volume: volumeFromAttributes(root.attributes, root.attributes.volume),
     group: nonEmpty(root.attributes.group),
     primary: master ? { ...master, reconnecting: parseFlag(masterElement?.attributes.reconnecting) === true } : null,
     secondaries: xmlChildren(root, 'slave')
@@ -402,13 +408,7 @@ export function parseSyncStatus(xml: string): BluOsSyncStatus {
  */
 export function volumeFromCommandReply(root: BluOsXmlElement | null): BluOsVolumeReading | null {
   if (!root || root.name !== 'volume' || root.attributes.mute === undefined) return null;
-  const volume = readVolume({
-    volume: root.text,
-    db: root.attributes.db ?? null,
-    mute: root.attributes.mute,
-    muteVolume: root.attributes.muteVolume ?? null,
-    muteDb: root.attributes.muteDb ?? null,
-  });
+  const volume = volumeFromAttributes(root.attributes, root.text);
   return volume.percent !== null || volume.fixed ? volume : null;
 }
 
@@ -534,7 +534,6 @@ export function diffStatus(previous: BluOsStatus | null, next: BluOsStatus): Blu
   if (
     previous.service !== next.service ||
     previous.serviceName !== next.serviceName ||
-    (previous.streamUrl === null) !== (next.streamUrl === null) ||
     previous.streamUrl !== next.streamUrl
   ) {
     changes.push('source');

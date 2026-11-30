@@ -1,7 +1,7 @@
 import { createLogger, type ComponentLogger } from '@/shared/logging/logger';
 import {
   BLUOS_MAX_ACTION_PARAMS,
-  isHttpUrl,
+  isAbsoluteHttpUrl,
   type BluOsCommandPlan,
   type BluOsCommandRequest,
 } from '@/shared/bluos/bluosCommands';
@@ -78,7 +78,7 @@ const isPresetId: ValueRule = (value) => /^[1-9]\d{0,3}$/.test(value);
  * doorbell and Bluetooth settings are deliberately absent.
  */
 const COMMAND_ENDPOINTS: Readonly<Record<string, ReadonlyArray<Readonly<Record<string, ValueRule>>>>> = {
-  '/Play': [{}, { seek: isSeconds }, { url: isHttpUrl }],
+  '/Play': [{}, { seek: isSeconds }, { url: isAbsoluteHttpUrl }],
   '/Pause': [{}],
   '/Stop': [{}],
   '/Skip': [{}],

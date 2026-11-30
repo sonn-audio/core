@@ -16,7 +16,7 @@ import { buildBaseUrl, resolveStreamUrl } from '@/shared/streamUrl';
 
 /** sonn's HTTP address as players reach it, as the other HTTP outputs build it. */
 export function bluOsStreamBaseUrl(audioserverIp: string | null | undefined): string {
-  return buildBaseUrl({ host: audioserverIp?.trim(), fallbackHost: '127.0.0.1' });
+  return buildBaseUrl({ host: audioserverIp });
 }
 
 /**
