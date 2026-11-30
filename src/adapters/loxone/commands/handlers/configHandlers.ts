@@ -185,6 +185,12 @@ export function createConfigHandlers(config: LoxoneHttpConfig, options: ConfigHa
       const decoded = decodeBase64Segment(decodeURIComponent(encoded));
       const parsed = safeJsonParse<unknown>(decoded);
       if (!parsed) {
+        // Said, and at warn: the answer alone told nobody. A Miniserver sent the same broken config
+        // every 20 seconds for hours, and the server looked as if no config had come at all (#477).
+        log.warn('config from the Miniserver rejected; it is not valid JSON', {
+          length: decoded.length,
+          reason: jsonParseError(decoded),
+        });
         return buildResponse(command, 'setconfig', {
           success: false,
           error: 'invalid-config',
@@ -523,4 +529,14 @@ function extractPlayerNameUpdates(payload: unknown): Array<{ zoneId: number; nam
     deduped.set(update.zoneId, update.name);
   }
   return Array.from(deduped.entries()).map(([zoneId, name]) => ({ zoneId, name }));
+}
+
+/** Why `raw` is not JSON, as the parser says it (with the position), or null when it is. */
+function jsonParseError(raw: string): string | null {
+  try {
+    JSON.parse(raw);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
 }

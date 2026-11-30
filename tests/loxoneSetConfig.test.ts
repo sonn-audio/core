@@ -149,3 +149,20 @@ test('a player the Miniserver stopped listing is dropped and reported, never car
   assert.deepEqual(changes.dropped.map((z) => z.id), [1]);
   assert.deepEqual(changes.carried, []);
 });
+
+test('a config that is not JSON is turned down and nothing is stored (#477)', async () => {
+  let stored = 0;
+  const handlers = createConfigHandlers({} as never, {
+    notifier: {} as never,
+    configService: { setRawAudioConfig: async () => void stored++ } as never,
+    configPort: {} as never,
+    contentManager: {} as never,
+    spotifyInputService: {} as never,
+  });
+  // The start of the Miniserver's payload in #477: a fragment of the server section, then the whole.
+  const broken = '[{"AABBCCDDEEFF":{"master":"FFEEDDCCBBAA","ip":80[{"AABBCCDDEEFF":{"master":"FFEEDDCCBBAA"}}]';
+  const answer = await handlers.setConfig(`audio/cfg/setconfig/${Buffer.from(broken).toString('base64')}`);
+  assert.equal(keyOf(answer), 'setconfig_result');
+  assert.deepEqual((answer as { payload: unknown }).payload, { success: false, error: 'invalid-config' });
+  assert.equal(stored, 0);
+});
