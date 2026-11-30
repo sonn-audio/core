@@ -5,11 +5,11 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
  * the original still gets them through the Miniserver (#449).
  *
  * The Loxone app loads every cover through one repository (`CoverRepository.fetch`). For a url
- * whose path contains `imgcache` it first tries the url itself, and when that fails it tries
- * again on the connection it already has to the server, as
- * `<connection origin>/proxy/<viaproxy>/<path>`. A client that reaches this server through the
+ * whose path contains `imgcache` it asks on the connection it already has to the server, as
+ * `<connection origin>/proxy/<viaproxy>/<path>`; at home, connected to this server itself, that
+ * request lands here with the prefix (#449). A client that reaches this server through the
  * Miniserver (the Web UI served over HTTPS, the app away from home) has that connection on the
- * Miniserver, so the retry comes from the Miniserver's own origin and certificate: no mixed
+ * Miniserver, so the request comes from the Miniserver's own origin and certificate: no mixed
  * content, and no address on the home network that the client cannot reach.
  *
  * Only `http:` covers are wrapped. Those are the ones such a client cannot load: this server's
@@ -30,6 +30,10 @@ export type LoxoneCoverProxyOptions = {
 };
 
 const IMGCACHE_PREFIX = '/imgcache/';
+// `/proxy/<viaproxy>` in front of a cover's path: the form the app asks for, on its connection to the
+// server. Through the Miniserver that prefix is taken off before the request reaches us; at home the
+// app is connected to this server itself and every cover request came in with it (#449).
+const PROXY_PREFIX = /^\/proxy\/[^/]+(?=\/imgcache\/)/;
 const COVER_KEYS = new Set(['coverurl', 'coverUrl', 'thumbnail', 'icon']);
 
 export class LoxoneCoverProxy {
@@ -55,7 +59,7 @@ export class LoxoneCoverProxy {
 
   /** The original cover a request for `path` names, or null when it is not one of ours. */
   public resolve(path: string): string | null {
-    const pathname = path.split('?')[0] ?? '';
+    const pathname = withoutProxyPrefix(path.split('?')[0] ?? '');
     if (!pathname.startsWith(IMGCACHE_PREFIX)) return null;
     const [signature, encoded] = pathname.slice(IMGCACHE_PREFIX.length).split('/');
     if (!signature || !encoded) return null;
@@ -67,7 +71,7 @@ export class LoxoneCoverProxy {
   }
 
   public static isCoverRequest(path: string): boolean {
-    return path.startsWith(IMGCACHE_PREFIX);
+    return withoutProxyPrefix(path).startsWith(IMGCACHE_PREFIX);
   }
 
   private sign(encoded: string): string {
@@ -83,4 +87,9 @@ export class LoxoneCoverProxy {
     }
     return copy;
   }
+}
+
+/** A cover's path as handed out, whether it was asked for as it is or with the proxy prefix. */
+function withoutProxyPrefix(path: string): string {
+  return path.replace(PROXY_PREFIX, '');
 }

@@ -53,3 +53,18 @@ test('every cover field in a payload is rewritten, wherever it sits', () => {
   assert.equal(out.audio_event[0]!.coverurl, 'https://cdn/x.jpg');
   assert.ok(out.audio_event[0]!.thumbnail.includes('/imgcache/'));
 });
+
+test('a cover asked for with the proxy prefix, as the app at home does, is served (#449)', () => {
+  // The app asks on its connection to the server for `/proxy/<viaproxy>/imgcache/...`, and at home
+  // that connection is this server itself, so the request arrives with the prefix.
+  const p = proxy();
+  const path = new URL(p.clientUrl(SPEAKER_ART)).pathname;
+  assert.equal(LoxoneCoverProxy.isCoverRequest(`/proxy/${UUID}${path}`), true);
+  assert.equal(p.resolve(`/proxy/${UUID}${path}`), SPEAKER_ART);
+  const [, , signature] = path.split('/');
+  const forged = Buffer.from('http://10.0.0.1/admin', 'utf8').toString('base64url');
+  assert.equal(p.resolve(`/proxy/${UUID}/imgcache/${signature}/${forged}`), null, 'still signed');
+  assert.equal(p.resolve(`/proxy/${UUID}/extra${path}`), null, 'only the one prefix');
+  assert.equal(p.resolve(`/proxy/${path}`), null, 'not without a uuid');
+  assert.equal(LoxoneCoverProxy.isCoverRequest(`/proxy/${UUID}/audio/1/status`), false);
+});
