@@ -155,6 +155,7 @@ import './sonosOwnStreamState.test';
 import './snapcastStartRace.test';
 import './spotifyAccountProvider.track.test';
 import './soloistTrackRunStart.test';
+import './loxoneConnectZoneSnapshot.test';
 import './queueHeldAfterTakeover.test';
 import './equalizerRestartScheduler.test';
 import './zoneHeartbeatService.test';

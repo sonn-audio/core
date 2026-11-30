@@ -23,6 +23,12 @@ import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { GroupSyncSnapshotPort } from '@/application/groups/groupManager';
 import type { ConfigPort } from '@/ports/ConfigPort';
 
+/**
+ * How long an app connection waits for its `secure/authenticate` before it is sent the zones' state
+ * anyway: a client that never authenticates gets it as it did before.
+ */
+const APP_SNAPSHOT_FALLBACK_MS = 5_000;
+
 interface ServerRuntime {
   definition: LoxoneServerOptions;
   httpServer: http.Server;
@@ -55,6 +61,8 @@ export class LoxoneHttpService {
   private readonly processor: LoxoneCommandProcessor;
   private readonly servers: ServerRuntime[] = [];
   private readonly udpDiscovery = new LoxoneUdpDiscovery();
+  /** App connections whose zone snapshot waits for their authentication, and how to send it. */
+  private readonly awaitingAuthentication = new Map<WebSocketConnection, () => void>();
 
   constructor(
     private readonly config: LoxoneHttpConfig,
@@ -214,15 +222,15 @@ export class LoxoneHttpService {
     // audiopath/title/station guards, so a reconnect during grouped playback
     // showed ungrouped zones, and a raw service-native id could surface in a
     // field the native client renders verbatim.
-    for (const state of this.options.zoneManager.getAllZoneStates()) {
-      try {
-        connection.sendUTF(
-          JSON.stringify({ audio_event: [this.options.notifier.projectForLoxone(state)] }),
-        );
-      } catch {
-        // connection will be cleaned up via the error/close event
-        break;
-      }
+    //
+    // To the app, once it has authenticated. Until then this server is still
+    // "initializing" to it, and the app works out from that first state whether a
+    // zone's tile shows it playing, and again only on a state that differs. A zone
+    // whose state then stayed the same, a radio or a stopped zone, was shown off (#469).
+    if (definition.name === 'msHttp') {
+      this.sendZoneSnapshot(connection);
+    } else {
+      this.sendZoneSnapshotOnceAuthenticated(connection);
     }
 
     // Groups are announced only when they change, so one restored from config at
@@ -247,6 +255,35 @@ export class LoxoneHttpService {
     connection.on('error', () => this.options.connectionRegistry.unregisterConnection(connection));
   }
 
+  private sendZoneSnapshot(connection: WebSocketConnection): void {
+    for (const state of this.options.zoneManager.getAllZoneStates()) {
+      try {
+        connection.sendUTF(
+          JSON.stringify({ audio_event: [this.options.notifier.projectForLoxone(state)] }),
+        );
+      } catch {
+        // connection will be cleaned up via the error/close event
+        break;
+      }
+    }
+  }
+
+  /** After the app's `secure/authenticate` is answered, or after a while without one. */
+  private sendZoneSnapshotOnceAuthenticated(connection: WebSocketConnection): void {
+    const forget = (): void => {
+      clearTimeout(fallback);
+      this.awaitingAuthentication.delete(connection);
+    };
+    const send = (): void => {
+      forget();
+      if (connection.connected) this.sendZoneSnapshot(connection);
+    };
+    const fallback = setTimeout(send, APP_SNAPSHOT_FALLBACK_MS);
+    fallback.unref?.();
+    this.awaitingAuthentication.set(connection, send);
+    connection.on('close', forget);
+  }
+
   private async handleWebSocketMessage(
     message: Message,
     connection: WebSocketConnection,
@@ -265,6 +302,9 @@ export class LoxoneHttpService {
     try {
       const response = await this.processor.execute(command);
       connection.sendUTF(response);
+      if (command.startsWith('secure/authenticate/')) {
+        this.awaitingAuthentication.get(connection)?.();
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       this.log.error('ws handler error', { name: definition.name, msg });
