@@ -209,14 +209,14 @@ test('content manager reads the presets from the player each time the folder is 
 test("a preset plays on its own zone's player only, alone, with commands live", async () => {
   const playback = fakePlayback();
   const playbackFor = (zoneId: number) => (zoneId === 5 ? playback : null);
-  assert.equal(await playBluOsPreset(5, 'tunein:station:b64_x', { followsLeader: false, playbackFor }), null);
-  assert.deepEqual(await playBluOsPreset(5, 'bluos:preset:5:2', { followsLeader: false, playbackFor }), { played: true });
+  const preset = (uri: string) => parseBluOsPresetAudiopath(uri)!;
+  assert.deepEqual(await playBluOsPreset(5, preset('bluos:preset:5:2'), { followsLeader: false, playbackFor }), { played: true });
   assert.deepEqual(playback.played, [2]);
 
   const refused = async (zoneId: number, uri: string, followsLeader: boolean, pattern: RegExp, lookup = playbackFor) => {
-    const result = await playBluOsPreset(zoneId, uri, { followsLeader, playbackFor: lookup });
-    assert.equal(result?.played, false);
-    assert.match(result && !result.played ? result.reason : '', pattern);
+    const result = await playBluOsPreset(zoneId, preset(uri), { followsLeader, playbackFor: lookup });
+    assert.equal(result.played, false);
+    assert.match(!result.played ? result.reason : '', pattern);
   };
   await refused(6, 'bluos:preset:5:2', false, /another room/);
   await refused(5, 'bluos:preset:5:2', true, /group/);

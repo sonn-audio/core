@@ -6,6 +6,7 @@ import {
 } from '@/shared/bluos/bluosOwnStream';
 import type { BluOsPreset } from '@/shared/bluos/bluosStatus';
 import { createLogger } from '@/shared/logging/logger';
+import { isHttpUrl } from '@/shared/coverArt';
 
 const PROVIDER_ID = 'bluos';
 /** The radio menu entry's logo, in `public/assets/icons`: the BluOS mark as bluos.io publishes it, on a tile. */
@@ -112,7 +113,7 @@ export class BluOsPresetsProvider {
     }
     const name = preset.name.trim() || `Preset ${preset.id}`;
     // Only an absolute logo: a path on the player would have the app fetch from the player itself.
-    const cover = preset.image && /^https?:\/\//i.test(preset.image) ? preset.image : '';
+    const cover = preset.image && isHttpUrl(preset.image) ? preset.image : '';
     return {
       id: `bluos_preset_${zoneId}_${preset.id}`,
       name,

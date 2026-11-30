@@ -155,9 +155,13 @@ export class AudioManager {
     });
   }
 
-  /** Whether the zone was asked to play and has not started yet (a recent `markPlayRequest`). */
-  public hasPendingPlayRequest(zoneId: number): boolean {
-    return this.peekPlayRequest(zoneId) !== null;
+  /**
+   * Whether sonn has a session of its own on the zone, playing or paused, or was just asked to start
+   * one (a recent `markPlayRequest`).
+   */
+  public hasOwnSession(zoneId: number): boolean {
+    const session = this.getSession(zoneId);
+    return (session !== null && session.state !== 'stopped') || this.peekPlayRequest(zoneId) !== null;
   }
 
   public clearPlayRequest(zoneId: number): void {

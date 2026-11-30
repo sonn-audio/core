@@ -1,23 +1,16 @@
 import type { OutputProfile } from '@/ports/EngineTypes';
+import type { HttpPreferences } from '@/ports/OutputsTypes';
 import { pickSessionDepth, pickSessionRate } from '@/application/playback/policies/sourceRatePolicy';
 import {
   audioOutputSettings,
   type AudioOutputSettings,
-  type HttpProfile,
   type PcmBitDepth,
 } from '@/ports/types/audioFormat';
 
 export type ZoneInputPreferences = { fileRealTime?: boolean; urlRealTime?: boolean };
 
-export type ZoneHttpPreferences = {
-  httpProfile?: HttpProfile;
-  icyEnabled?: boolean;
-  icyInterval?: number;
-  icyName?: string;
-  icyArtwork?: boolean;
-  icyStationName?: boolean;
-  drainMsAfterEnd?: number;
-};
+/** What an output asks of the HTTP stream it plays: the output's own preferences, as it states them. */
+export type ZoneHttpPreferences = HttpPreferences;
 
 export type ZonePowerStateResolver = (zoneId: number) => boolean;
 /** Returns the band gains to bake into the ffmpeg pipeline, or null when EQ is off/forwarded. */

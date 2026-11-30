@@ -1923,12 +1923,12 @@ test('a zone asked to play counts as starting until its session starts or the re
     notifyOutputState: () => {},
     notifySourceDuration: () => {},
   }, new ZoneAudioPreferences());
-  assert.equal(manager.hasPendingPlayRequest(7), false);
+  assert.equal(manager.hasOwnSession(7), false);
   manager.markPlayRequest(7, { uri: 'spotify:track:x', type: 'serviceplay' });
-  assert.equal(manager.hasPendingPlayRequest(7), true);
-  assert.equal(manager.hasPendingPlayRequest(8), false);
+  assert.equal(manager.hasOwnSession(7), true);
+  assert.equal(manager.hasOwnSession(8), false);
   manager.clearPlayRequest(7);
-  assert.equal(manager.hasPendingPlayRequest(7), false);
+  assert.equal(manager.hasOwnSession(7), false);
 });
 
 test("a BluOS player's preset goes to the player, never to sonn's queue", async () => {

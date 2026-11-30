@@ -271,10 +271,7 @@ export class ZoneManager {
         this.externalStateRouter.onQueueMirror(zoneId, items, currentIndex),
       onExternalTakeover: (zoneId, takeover) => this.externalStateRouter.onExternalTakeover(zoneId, takeover),
       configPort,
-      hasOwnSession: (zoneId) => {
-        const session = this.audioManager.getSession(zoneId);
-        return (session !== null && session.state !== 'stopped') || this.audioManager.hasPendingPlayRequest(zoneId);
-      },
+      hasOwnSession: (zoneId) => this.audioManager.hasOwnSession(zoneId),
       bluOsPlaybacks: bluOsPlaybacks ?? undefined,
     });
     this.zoneAudioPrefs = zoneAudioPrefs;
@@ -671,8 +668,9 @@ export class ZoneManager {
   ): Promise<void> {
     // A BluOS player's preset is played by the player itself; it never reaches sonn's queue. Checked
     // without waiting, so every other play starts exactly as before.
-    if (parseBluOsPresetAudiopath(uri)) {
-      return this.playPresetOnBluOsPlayer(zoneId, uri);
+    const bluOsPreset = parseBluOsPresetAudiopath(uri);
+    if (bluOsPreset) {
+      return this.playPresetOnBluOsPlayer(zoneId, bluOsPreset);
     }
     const started = this.zoneRepo.get(zoneId);
     if (started) started.queueHeld = false;
@@ -693,12 +691,12 @@ export class ZoneManager {
     return this.playbackCoordinator.playContent(zoneId, uri, type, metadata, options);
   }
 
-  private async playPresetOnBluOsPlayer(zoneId: number, uri: string): Promise<void> {
-    const result = await playBluOsPreset(zoneId, uri, {
+  private async playPresetOnBluOsPlayer(zoneId: number, preset: { zoneId: number; presetId: number }): Promise<void> {
+    const result = await playBluOsPreset(zoneId, preset, {
       followsLeader: this.followedLeader(zoneId) !== null,
       playbackFor: (id) => this.bluOsPlaybacks?.get(id) ?? null,
     });
-    if (result && !result.played) {
+    if (!result.played) {
       this.log.warn('bluos preset not played', { zoneId, reason: result.reason });
       this.playbackCoordinator.handlePlaybackError(zoneId, result.reason, 'output');
     }

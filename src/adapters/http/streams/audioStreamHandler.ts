@@ -3,11 +3,11 @@ import { PassThrough } from 'node:stream';
 import { createLogger } from '@/shared/logging/logger';
 import type { AudioManager } from '@/application/playback/audioManager';
 import type { PlaybackSession } from '@/ports/types/playback';
-import type { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPreferences';
+import type { ZoneAudioPreferences, ZoneHttpPreferences } from '@/application/playback/ZoneAudioPreferences';
 import type { EnginePort } from '@/ports/EnginePort';
 import type { OutputProfile } from '@/ports/EngineTypes';
 import { zoneSessionKey } from '@/ports/types/SessionKey';
-import { isHttpUrl, resolveSessionCover } from '@/shared/coverArt';
+import { resolveSessionCover } from '@/shared/coverArt';
 import { resolveAbsoluteUrl } from '@/shared/streamUrl';
 import { looksLikeAudiopath } from '@/domain/zones/audiopath';
 import { deriveRadioStationLabel } from '@/application/zones/internal/zoneAudioHelpers';
@@ -239,7 +239,7 @@ export class AudioStreamHandler {
     }
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
     if (icyEnabled) {
-      this.pipeWithIcyMetadata(req, res, audioStream, session, icyIntervalOverride, icyNameOverride, icyArtworkBase);
+      this.pipeWithIcyMetadata(req, res, audioStream, session, icyIntervalOverride, icyArtworkBase);
     } else if (!isWav && contentLength && contentLength > 0) {
       // Deliver exactly Content-Length bytes. A live transcode's real byte count rarely
       // matches the (bitrate × duration) estimate, so ending short of the advertised length
@@ -468,7 +468,6 @@ export class AudioStreamHandler {
     audioStream: NodeJS.ReadableStream & { destroy?: (error?: Error) => void },
     session: PlaybackSession,
     intervalOverride?: number,
-    _nameOverride?: string,
     artworkBase: string | null = null,
   ): void {
     const interval = Math.max(
@@ -619,9 +618,9 @@ export class AudioStreamHandler {
    * a fragment changes nothing on the wire, the player fetches the URL without it.
    */
   private icyArtworkUrl(session: PlaybackSession, base: string): string | null {
-    const cover = resolveSessionCover(session);
-    const absolute = cover ? (isHttpUrl(cover) ? cover : resolveAbsoluteUrl(base, cover)) : null;
-    if (!absolute || !isHttpUrl(absolute)) return null;
+    // An http(s) cover as it is, one of sonn's own made absolute, anything else none.
+    const absolute = resolveAbsoluteUrl(base, resolveSessionCover(session));
+    if (!absolute) return null;
     const url = absolute.split('#')[0]!.replace(/'/g, '%27');
     return /\.(?:jpg|png)$/i.test(url) ? url : `${url}#.jpg`;
   }
@@ -632,7 +631,7 @@ export class AudioStreamHandler {
    * (its tracks are sonn's to skip): its channel's name stands in. Node writes a header string one
    * byte per character, so the name goes as its UTF-8 bytes: that is how a BluOS player reads it.
    */
-  private icyStationName(session: PlaybackSession, prefs: { icyStationName?: boolean } | undefined): string | null {
+  private icyStationName(session: PlaybackSession, prefs: ZoneHttpPreferences | undefined): string | null {
     if (prefs?.icyStationName !== true) return null;
     const line = this.oneLine(session.metadata?.station);
     const named = line && !line.includes('://') && !looksLikeAudiopath(line) ? line : '';
@@ -648,7 +647,7 @@ export class AudioStreamHandler {
   }
 
   /** Where an ICY cover served by sonn is made absolute, for an output that asks (`icyArtwork`). */
-  private icyArtworkBase(req: IncomingMessage, prefs: { icyArtwork?: boolean } | undefined): string | null {
+  private icyArtworkBase(req: IncomingMessage, prefs: ZoneHttpPreferences | undefined): string | null {
     return prefs?.icyArtwork === true ? this.requestBaseUrl(req) : null;
   }
 
@@ -984,7 +983,6 @@ export class AudioStreamHandler {
         client.passThrough,
         entry.session,
         client.icyInterval,
-        client.icyName,
       );
     } else {
       client.passThrough.pipe(client.res);
