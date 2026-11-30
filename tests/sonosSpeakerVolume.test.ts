@@ -37,7 +37,7 @@ function controllerFor(volumes = { maxVolume: 100, volstep: 1 }) {
     controller.emitSnapshotPatch();
     return patches[patches.length - 1] ?? {};
   };
-  return { report };
+  return { report, controller };
 }
 
 test('a volume set on a Sonos speaker reaches the zone (#447)', () => {
@@ -65,4 +65,16 @@ test('no level, a broken one or a fixed line level leaves the zone volume alone'
     assert.equal('volume' in report({ volumeLevel: level }), false, `${level} is not a level`);
   }
   assert.equal('volume' in report({ volumeLevel: 100, hasFixedVolume: true }), false);
+});
+
+test('a speaker back after losing its power does not hand its own level to the zone (#474)', () => {
+  const { report, controller } = controllerFor();
+  assert.equal(report({ volumeLevel: 6 }).volume, 6, 'the first connect takes the level as it is (#458)');
+  // What connect() does on every connect after the first.
+  controller.connectedBefore = true;
+  controller.reconnectLevel = { seen: null };
+  assert.equal('volume' in report({ volumeLevel: 21 }), false, 'the level it came back with is not the zone level');
+  assert.equal('volume' in report({ volumeLevel: 21 }), false, 'nor when it says it again');
+  assert.equal(report({ volumeLevel: 25 }).volume, 25, 'a change after that is a real one');
+  assert.equal(report({ volumeLevel: 21 }).volume, 21, 'and from then on every level counts');
 });

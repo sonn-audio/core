@@ -91,6 +91,13 @@ export class SonosStateController implements ZoneStateController {
   // beside the new duration made the bar jump: 225 s against a 203 s track, then 29, then 0.
   private positionItem: string | null = null;
   private positionDuration: number | null = null;
+  // Whether this controller has been connected before, and, after a reconnect, the level the speaker
+  // came back with while that level is all it has said (#474). A speaker that lost its power comes
+  // back at a level of its own: one at 6 before came back at 21, nobody had set that, and it became
+  // the zone's level and so the level of every start on "last volume". Its level is taken again once
+  // it changes, whoever changes it. The first connect takes the level as it is (#458).
+  private connectedBefore = false;
+  private reconnectLevel: { seen: string | null } | null = null;
 
   constructor(options: SonosControllerOptions) {
     this.zone = options.zone;
@@ -150,6 +157,7 @@ export class SonosStateController implements ZoneStateController {
 
     await this.destroyClient();
     const generation = ++this.connectionGeneration;
+    this.reconnectLevel = this.connectedBefore ? { seen: null } : null;
 
     // Probe S2 vs S1 firmware before instantiating the backend client. Sonos
     // S2 speakers expose the modern WebSocket API on TLS:1443; S1 speakers do
@@ -200,6 +208,7 @@ export class SonosStateController implements ZoneStateController {
       });
 
       this.reconnectDelay = RECONNECT_INITIAL_DELAY_MS;
+      this.connectedBefore = true;
       // What the speaker plays on connecting is not a change of item: a session picked up
       // mid-track keeps its real position.
       this.positionItem = null;
@@ -653,7 +662,12 @@ export class SonosStateController implements ZoneStateController {
     }
 
     const speakerVolume = readSpeakerVolume(player, group);
-    if (speakerVolume) {
+    if (speakerVolume && this.reconnectLevel) {
+      const level = `${speakerVolume.muted}:${speakerVolume.level}`;
+      this.reconnectLevel.seen ??= level;
+      if (this.reconnectLevel.seen !== level) this.reconnectLevel = null;
+    }
+    if (speakerVolume && !this.reconnectLevel) {
       // The level the speaker reports is the zone's level, whoever set it: the Sonos app and the
       // speaker's own buttons left no trace in the zone, and Loxone kept showing the last level
       // sonn had sent (#447). A muted speaker is a silent zone, muted; the reducer clears the
