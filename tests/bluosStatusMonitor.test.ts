@@ -9,7 +9,8 @@ import {
   type BluOsMonitorUpdate,
   type BluOsStatusSource,
 } from '../src/shared/bluos/bluosStatusMonitor';
-import { BluOsAbortedError, BluOsReadClient, type BluOsLongPoll, type BluOsReply } from '../src/shared/bluos/bluosReadClient';
+import { BluOsReadClient, type BluOsLongPoll, type BluOsReply } from '../src/shared/bluos/bluosReadClient';
+import { BluOsAbortedError } from '../src/shared/bluos/bluosHttp';
 import { parseStatus, parseSyncStatus, type BluOsStatus, type BluOsSyncStatus } from '../src/shared/bluos/bluosStatus';
 import { createLogger } from '../src/shared/logging/logger';
 import { CAPTURED_STATUS_RADIO_STREAM, CAPTURED_SYNCSTATUS_STANDALONE, withElement, withEtag } from './bluosFixtures';

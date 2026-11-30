@@ -2,16 +2,15 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from './testHarness';
+import { BLUOS_LONG_POLL_GRACE_MS, BluOsReadClient, assertReadOnlyRequest } from '../src/shared/bluos/bluosReadClient';
 import {
-  BLUOS_LONG_POLL_GRACE_MS,
+  BLUOS_MAX_REPLY_BYTES,
   BluOsAbortedError,
   BluOsHttpError,
-  BluOsReadClient,
+  BluOsNetworkError,
   BluOsRequestRefusedError,
   BluOsTimeoutError,
-  assertReadOnlyRequest,
-} from '../src/shared/bluos/bluosReadClient';
-import { BLUOS_MAX_REPLY_BYTES, BluOsNetworkError } from '../src/shared/bluos/bluosHttp';
+} from '../src/shared/bluos/bluosHttp';
 import { BluOsParseError } from '../src/shared/bluos/bluosStatus';
 import { CAPTURED_PRESETS, CAPTURED_STATUS_RADIO_STREAM, CAPTURED_SYNCSTATUS_STANDALONE } from './bluosFixtures';
 

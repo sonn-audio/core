@@ -1,5 +1,6 @@
 import { createLogger, type ComponentLogger } from '@/shared/logging/logger';
-import { BluOsAbortedError, type BluOsReadClient } from '@/shared/bluos/bluosReadClient';
+import { BluOsAbortedError } from '@/shared/bluos/bluosHttp';
+import type { BluOsReadClient } from '@/shared/bluos/bluosReadClient';
 import { diffStatus, type BluOsStatus, type BluOsStatusChange, type BluOsSyncStatus } from '@/shared/bluos/bluosStatus';
 
 /**

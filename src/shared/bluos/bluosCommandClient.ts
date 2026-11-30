@@ -6,12 +6,11 @@ import {
   type BluOsCommandRequest,
 } from '@/shared/bluos/bluosCommands';
 import {
-  BLUOS_DEFAULT_PORT,
-  BLUOS_DEFAULT_REQUEST_TIMEOUT_MS,
   BluOsAbortedError,
   BluOsRequestRefusedError,
-  bluOsOrigin,
-  fetchBluOsText,
+  BluOsTransport,
+  bluOsRequestTarget,
+  type BluOsTransportOptions,
 } from '@/shared/bluos/bluosHttp';
 import { parseBluOsXml, type BluOsXmlElement } from '@/shared/bluos/bluosXml';
 
@@ -52,16 +51,12 @@ export type BluOsCommandReply = {
 export type BluOsRequestResult = { outcome: 'sent'; url: string; reply: BluOsCommandReply } | { outcome: 'dry-run'; url: string };
 
 export type BluOsCommandResult =
-  | (BluOsRequestResult & { plan: BluOsCommandPlan })
+  | BluOsRequestResult
   /** The plan was a no-op or a refusal: there was nothing to send. */
-  | { outcome: 'skipped'; plan: BluOsCommandPlan };
+  | { outcome: 'skipped' };
 
-export type BluOsCommandClientOptions = {
-  host: string;
-  port?: number;
+export type BluOsCommandClientOptions = BluOsTransportOptions & {
   mode?: BluOsCommandMode;
-  requestTimeoutMs?: number;
-  fetchImpl?: typeof fetch;
   log?: ComponentLogger;
   /** Added to every log line, e.g. the zone the player is. */
   logContext?: Record<string, unknown>;
@@ -128,37 +123,29 @@ export function assertCommandRequest(request: BluOsCommandRequest): void {
   }
 }
 
-/** Path and query as sent, e.g. `/Volume?level=30`. */
-export function commandRequestTarget(request: BluOsCommandRequest): string {
-  const query = new URLSearchParams(request.params).toString();
-  return query ? `${request.path}?${query}` : request.path;
-}
-
-/** The same, fit for a log line: a URL to play is not written out (it may carry a token). */
+/** The request as sent, fit for a log line: a URL to play is not written out (it may carry a token). */
 export function describeCommandRequest(request: BluOsCommandRequest): string {
   if (request.params.url === undefined) {
-    return commandRequestTarget(request);
+    return bluOsRequestTarget(request.path, request.params);
   }
-  return commandRequestTarget({ ...request, params: { ...request.params, url: '<url>' } }).replace('%3Curl%3E', '<url>');
+  return bluOsRequestTarget(request.path, { ...request.params, url: '<url>' }).replace('%3Curl%3E', '<url>');
 }
 
 export class BluOsCommandClient {
   public readonly origin: string;
   public readonly mode: BluOsCommandMode;
-  private readonly requestTimeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
+  private readonly transport: BluOsTransport;
   private readonly log: ComponentLogger;
   private readonly logContext: Record<string, unknown>;
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(options: BluOsCommandClientOptions) {
-    this.origin = bluOsOrigin(options.host, options.port ?? BLUOS_DEFAULT_PORT);
+    this.transport = new BluOsTransport(options);
+    this.origin = this.transport.origin;
     this.mode = options.mode ?? 'disabled';
     if (this.mode !== 'disabled' && this.mode !== 'dry-run' && this.mode !== 'live') {
       throw new RangeError(`invalid BluOS command mode: ${String(options.mode)}`);
     }
-    this.requestTimeoutMs = options.requestTimeoutMs ?? BLUOS_DEFAULT_REQUEST_TIMEOUT_MS;
-    this.fetchImpl = options.fetchImpl ?? fetch;
     this.log = options.log ?? createLogger('Transport', 'BluOS', 'Commands');
     this.logContext = options.logContext ?? {};
   }
@@ -167,47 +154,44 @@ export class BluOsCommandClient {
    * Carry out a plan from `planBluOsCommand`. Resolves once the player has answered (or at once in
    * dry-run, or for a plan with nothing to send). Commands are sent strictly one after another.
    */
-  public execute(plan: BluOsCommandPlan, options: { signal?: AbortSignal } = {}): Promise<BluOsCommandResult> {
+  public async execute(plan: BluOsCommandPlan, options: { signal?: AbortSignal } = {}): Promise<BluOsCommandResult> {
     if (plan.outcome !== 'send') {
-      return Promise.resolve({ outcome: 'skipped', plan });
+      return { outcome: 'skipped' };
     }
-    return this.request(plan.request, { ...options, label: plan.command.kind }).then((result) => ({ ...result, plan }));
+    return this.request(plan.request, plan.command.kind, options.signal);
   }
 
-  /** One planned request: checked against the allow-list, then sent, shown or refused by mode. */
-  private request(request: BluOsCommandRequest, options: { signal?: AbortSignal; label?: string } = {}): Promise<BluOsRequestResult> {
-    // Checked before queueing, so a refusal never waits behind another command.
-    try {
-      assertCommandRequest(request);
-    } catch (err) {
-      return Promise.reject(err);
-    }
-    const target = commandRequestTarget(request);
-    const label = options.label ?? 'request';
+  /**
+   * One planned request: checked against the allow-list, then sent, shown or refused by mode. The
+   * check comes before the queue, so a refusal never waits behind another command.
+   */
+  private async request(request: BluOsCommandRequest, label: string, signal?: AbortSignal): Promise<BluOsRequestResult> {
+    assertCommandRequest(request);
+    const target = bluOsRequestTarget(request.path, request.params);
+    const described = describeCommandRequest(request);
     if (this.mode === 'disabled') {
-      return Promise.reject(new BluOsCommandsDisabledError(`commands are disabled; not sending ${describeCommandRequest(request)}`));
+      throw new BluOsCommandsDisabledError(`commands are disabled; not sending ${described}`);
     }
     if (this.mode === 'dry-run') {
-      this.log.info('dry run: command not sent', { ...this.logContext, request: describeCommandRequest(request), command: label });
-      return Promise.resolve({ outcome: 'dry-run', url: target });
+      this.log.info('dry run: command not sent', { ...this.logContext, request: described, command: label });
+      return { outcome: 'dry-run', url: target };
     }
-    const run = this.tail.then(() => this.send(request, target, label, options.signal));
+    const run = this.tail.then(() => this.send(target, described, label, signal));
     this.tail = run.catch(() => undefined);
     return run;
   }
 
-  private async send(request: BluOsCommandRequest, target: string, label: string, signal?: AbortSignal): Promise<BluOsRequestResult> {
+  private async send(target: string, described: string, label: string, signal?: AbortSignal): Promise<BluOsRequestResult> {
     if (signal?.aborted) {
       throw new BluOsAbortedError();
     }
-    const url = new URL(target, this.origin);
-    this.log.debug('sending command', { ...this.logContext, request: describeCommandRequest(request), command: label });
-    const xml = await fetchBluOsText(url, { signal, timeoutMs: this.requestTimeoutMs, fetchImpl: this.fetchImpl });
+    this.log.debug('sending command', { ...this.logContext, request: described, command: label });
+    const xml = await this.transport.get(target, { signal });
     let root: BluOsXmlElement | null = null;
     try {
       root = parseBluOsXml(xml);
     } catch {
-      this.log.debug('command reply is not XML', { ...this.logContext, request: describeCommandRequest(request) });
+      this.log.debug('command reply is not XML', { ...this.logContext, request: described });
     }
     return { outcome: 'sent', url: target, reply: { xml, root } };
   }

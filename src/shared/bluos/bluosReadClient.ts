@@ -8,22 +8,11 @@ import {
 } from '@/shared/bluos/bluosStatus';
 
 import {
-  BLUOS_DEFAULT_PORT,
-  BLUOS_DEFAULT_REQUEST_TIMEOUT_MS,
   BluOsRequestRefusedError,
-  bluOsOrigin,
-  fetchBluOsText,
+  BluOsTransport,
+  bluOsRequestTarget,
   type BluOsRequestOptions,
-} from '@/shared/bluos/bluosHttp';
-
-export {
-  BLUOS_DEFAULT_PORT,
-  BLUOS_DEFAULT_REQUEST_TIMEOUT_MS,
-  BluOsAbortedError,
-  BluOsHttpError,
-  BluOsRequestRefusedError,
-  BluOsTimeoutError,
-  type BluOsRequestOptions,
+  type BluOsTransportOptions,
 } from '@/shared/bluos/bluosHttp';
 
 /**
@@ -43,8 +32,10 @@ export {
 export const BLUOS_LONG_POLL_GRACE_MS = 15_000;
 
 /** API 2.1: "never faster than 10 seconds". */
-export const BLUOS_MIN_LONG_POLL_TIMEOUT_SEC = 10;
-export const BLUOS_MAX_LONG_POLL_TIMEOUT_SEC = 300;
+const MIN_LONG_POLL_TIMEOUT_SEC = 10;
+const MAX_LONG_POLL_TIMEOUT_SEC = 300;
+/** What a long poll asks for when its own timeout is not a number. */
+const FALLBACK_LONG_POLL_TIMEOUT_SEC = 100;
 
 /**
  * The documented queries this integration reads, and the parameters each may carry. A parameter
@@ -89,34 +80,32 @@ export function assertReadOnlyRequest(path: string, params: Readonly<Record<stri
   }
 }
 
-export type BluOsReadClientOptions = {
-  host: string;
-  port?: number;
-  requestTimeoutMs?: number;
-  /** Injected for tests; defaults to the global fetch. */
-  fetchImpl?: typeof fetch;
+export type BluOsReadClientOptions = BluOsTransportOptions & {
   now?: () => number;
 };
 
+/** A request that may wait on the player for a change (`/Status`, `/SyncStatus`). */
+export type BluOsLongPollRequest = BluOsRequestOptions & { longPoll?: BluOsLongPoll };
+
 export class BluOsReadClient {
   public readonly origin: string;
-  private readonly requestTimeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
+  private readonly transport: BluOsTransport;
   private readonly now: () => number;
 
   constructor(options: BluOsReadClientOptions) {
-    this.origin = bluOsOrigin(options.host, options.port ?? BLUOS_DEFAULT_PORT);
-    this.requestTimeoutMs = options.requestTimeoutMs ?? BLUOS_DEFAULT_REQUEST_TIMEOUT_MS;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.transport = new BluOsTransport(options);
+    this.origin = this.transport.origin;
     this.now = options.now ?? Date.now;
   }
 
-  public status(options: BluOsRequestOptions & { longPoll?: BluOsLongPoll } = {}): Promise<BluOsReply<BluOsStatus>> {
-    return this.query('/Status', longPollParams(options.longPoll), parseStatus, withLongPollTimeout(options));
+  public status(options: BluOsLongPollRequest = {}): Promise<BluOsReply<BluOsStatus>> {
+    const { params, requestOptions } = longPollRequest(options);
+    return this.query('/Status', params, parseStatus, requestOptions);
   }
 
-  public syncStatus(options: BluOsRequestOptions & { longPoll?: BluOsLongPoll } = {}): Promise<BluOsReply<BluOsSyncStatus>> {
-    return this.query('/SyncStatus', longPollParams(options.longPoll), parseSyncStatus, withLongPollTimeout(options));
+  public syncStatus(options: BluOsLongPollRequest = {}): Promise<BluOsReply<BluOsSyncStatus>> {
+    const { params, requestOptions } = longPollRequest(options);
+    return this.query('/SyncStatus', params, parseSyncStatus, requestOptions);
   }
 
   public presets(options: BluOsRequestOptions = {}): Promise<BluOsReply<BluOsPresets>> {
@@ -130,35 +119,25 @@ export class BluOsReadClient {
     options: BluOsRequestOptions,
   ): Promise<BluOsReply<T>> {
     assertReadOnlyRequest(path, params);
-    const url = new URL(path, this.origin);
-    for (const [key, value] of Object.entries(params)) {
-      url.searchParams.set(key, value);
-    }
-    const xml = await fetchBluOsText(url, {
-      signal: options.signal,
-      timeoutMs: options.timeoutMs ?? this.requestTimeoutMs,
-      fetchImpl: this.fetchImpl,
-    });
+    const xml = await this.transport.get(bluOsRequestTarget(path, params), options);
     return { value: parse(xml), xml, receivedAt: this.now() };
   }
 }
 
-function clampLongPollTimeout(seconds: number): number {
-  if (!Number.isFinite(seconds)) return 100;
-  return Math.min(BLUOS_MAX_LONG_POLL_TIMEOUT_SEC, Math.max(BLUOS_MIN_LONG_POLL_TIMEOUT_SEC, Math.round(seconds)));
-}
-
-function longPollParams(longPoll: BluOsLongPoll | undefined): Record<string, string> {
-  if (!longPoll) return {};
-  return { timeout: String(clampLongPollTimeout(longPoll.timeoutSec)), etag: longPoll.etag };
-}
-
-function withLongPollTimeout(options: BluOsRequestOptions & { longPoll?: BluOsLongPoll }): BluOsRequestOptions {
-  if (!options.longPoll || options.timeoutMs !== undefined) {
-    return { signal: options.signal, timeoutMs: options.timeoutMs };
+/**
+ * The query and the time allowed for a request: a long poll asks the player for its clamped timeout,
+ * and waits that long plus a grace, unless the caller set a time of its own.
+ */
+function longPollRequest(options: BluOsLongPollRequest): { params: Record<string, string>; requestOptions: BluOsRequestOptions } {
+  const { signal, timeoutMs, longPoll } = options;
+  if (!longPoll) {
+    return { params: {}, requestOptions: { signal, timeoutMs } };
   }
+  const timeoutSec = Number.isFinite(longPoll.timeoutSec)
+    ? Math.min(MAX_LONG_POLL_TIMEOUT_SEC, Math.max(MIN_LONG_POLL_TIMEOUT_SEC, Math.round(longPoll.timeoutSec)))
+    : FALLBACK_LONG_POLL_TIMEOUT_SEC;
   return {
-    signal: options.signal,
-    timeoutMs: clampLongPollTimeout(options.longPoll.timeoutSec) * 1000 + BLUOS_LONG_POLL_GRACE_MS,
+    params: { timeout: String(timeoutSec), etag: longPoll.etag },
+    requestOptions: { signal, timeoutMs: timeoutMs ?? timeoutSec * 1000 + BLUOS_LONG_POLL_GRACE_MS },
   };
 }

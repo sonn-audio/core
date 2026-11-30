@@ -6,8 +6,8 @@ import {
   type BluOsOutputSettings,
 } from '@/domain/outputs/bluosOutputConfig';
 import { createLogger } from '@/shared/logging/logger';
-import { BluOsAbortedError, BluOsReadClient } from '@/shared/bluos/bluosReadClient';
-import { BluOsNetworkError, BluOsTimeoutError } from '@/shared/bluos/bluosHttp';
+import { BluOsReadClient } from '@/shared/bluos/bluosReadClient';
+import { BluOsAbortedError, BluOsNetworkError, BluOsTimeoutError } from '@/shared/bluos/bluosHttp';
 import {
   BluOsStatusMonitor,
   type BluOsMonitorUpdate,

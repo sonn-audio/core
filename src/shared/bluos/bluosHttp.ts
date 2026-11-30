@@ -89,6 +89,45 @@ export function bluOsOrigin(rawHost: string, rawPort: number | undefined): strin
   return origin;
 }
 
+/** `path` with `params` as its query, as sent: `/Volume?level=30`. */
+export function bluOsRequestTarget(path: string, params: Readonly<Record<string, string>>): string {
+  const query = new URLSearchParams(params).toString();
+  return query ? `${path}?${query}` : path;
+}
+
+export type BluOsTransportOptions = {
+  host: string;
+  port?: number;
+  requestTimeoutMs?: number;
+  /** Injected for tests; defaults to the global fetch. */
+  fetchImpl?: typeof fetch;
+};
+
+/**
+ * One player's address and how a request reaches it, for the read and the command client alike.
+ * What may be sent is theirs to decide; this only sends it.
+ */
+export class BluOsTransport {
+  public readonly origin: string;
+  private readonly requestTimeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: BluOsTransportOptions) {
+    this.origin = bluOsOrigin(options.host, options.port);
+    this.requestTimeoutMs = options.requestTimeoutMs ?? BLUOS_DEFAULT_REQUEST_TIMEOUT_MS;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  /** GET `target` (path and query) on the player; the body of its 200 reply. */
+  public get(target: string, options: BluOsRequestOptions = {}): Promise<string> {
+    return fetchBluOsText(new URL(target, this.origin), {
+      signal: options.signal,
+      timeoutMs: options.timeoutMs ?? this.requestTimeoutMs,
+      fetchImpl: this.fetchImpl,
+    });
+  }
+}
+
 /** One GET; resolves with the body of a 200 reply, rejects with one of the errors above otherwise. */
 export async function fetchBluOsText(url: URL, options: BluOsHttpOptions): Promise<string> {
   if (options.signal?.aborted) {
