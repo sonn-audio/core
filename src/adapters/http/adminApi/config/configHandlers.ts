@@ -159,6 +159,18 @@ async function handleZonesUpdate(
         .filter((id) => Number.isFinite(id) && id > 0),
     ),
   );
+  // With the Miniserver deciding which zones exist, a zone it does not list is not made here either,
+  // as create refuses it. A page open since before pairing still listed the zone pairing dropped, and
+  // saving it brought it back beside the Miniserver's, with no name (#473).
+  const config = deps.configPort.getConfig();
+  if (config.system?.audioserver?.loxoneEnabled === true) {
+    const known = new Set((config.zones ?? []).map((zone) => zone.id));
+    const unknown = body.zones.filter((zone) => zone && !known.has(Number(zone.id))).map((zone) => zone?.id ?? null);
+    if (unknown.length > 0) {
+      deps.sendJson(res, 409, { error: 'loxone-managed', zones: unknown });
+      return;
+    }
+  }
 
   await deps.configPort.updateConfig((cfg) => {
     if (!cfg.zones) cfg.zones = [];
