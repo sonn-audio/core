@@ -299,7 +299,7 @@ export function createRuntime(): Runtime {
   const dlnaInputService = new DlnaInputService(configPort, ssdpAdvertiser, dlnaHttpPort);
   const mdnsServices: MdnsLifecycleService[] = [];
   const streamEvents = new StreamEvents();
-  const serverHeartbeat = new ServerHeartbeat(connectionRegistry);
+  const serverHeartbeat = new ServerHeartbeat();
   const sendspinHookRegistry = new SendspinHookRegistry();
   const sendspinLineInService = new SendspinLineInService(lineInRegistry, sendspinHookRegistry, configPort);
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);

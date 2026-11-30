@@ -14,7 +14,7 @@ function service() {
     host: 'localhost',
     processor: { execute: async () => '{"ok":true}' } as any,
     connectionRegistry: { registerConnection: () => {}, unregisterConnection: () => {} } as any,
-    serverHeartbeat: { emit: () => {} } as any,
+    serverHeartbeat: { emit: () => {}, addMiniserver: () => {} } as any,
     notifier: { projectForLoxone: (state: ZoneState) => ({ playerid: state.id, mode: state.mode }) } as any,
     zoneManager: { getAllZoneStates: () => zones } as unknown as ZoneManagerFacade,
     groups: { getGroupSyncPayload: () => [] } as any,

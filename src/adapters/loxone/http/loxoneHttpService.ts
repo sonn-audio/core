@@ -212,7 +212,7 @@ export class LoxoneHttpService {
     connection.sendUTF(definition.identification);
     this.options.connectionRegistry.registerConnection(connection);
     if (definition.name === 'msHttp') {
-      this.options.serverHeartbeat.emit(this.options.configPort);
+      this.options.serverHeartbeat.addMiniserver(connection, this.options.configPort);
     }
 
     // A client sees nothing until something changes, and an idle zone never

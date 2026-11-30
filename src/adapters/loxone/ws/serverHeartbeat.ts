@@ -1,6 +1,7 @@
 import { createLogger } from '@/shared/logging/logger';
 import type { AudioserverExtensionConfig } from '@/domain/config/types';
-import type { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
+import type { connection as WebSocketConnection } from 'websocket';
+import { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
 import type { ConfigPort } from '@/ports/ConfigPort';
 
 const channelsPerExtension = 2;
@@ -83,7 +84,20 @@ export class ServerHeartbeat {
 
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly registry: ConnectionRegistry) {}
+  /**
+   * The Miniserver's own connections, the only ones the hw_event goes to. The Miniserver reads the
+   * `client_id` as `<mac>#<channel>`; the app and the Web UI validate it as a number and threw the
+   * whole message out, with an error in the browser console every minute (#460).
+   */
+  constructor(private readonly registry: ConnectionRegistry = new ConnectionRegistry()) {}
+
+  /** A Miniserver connected: it hears the heartbeat now and from then on, until it goes. */
+  public addMiniserver(connection: WebSocketConnection, configPort: ConfigPort): void {
+    this.registry.registerConnection(connection);
+    connection.on('close', () => this.registry.unregisterConnection(connection));
+    connection.on('error', () => this.registry.unregisterConnection(connection));
+    this.emit(configPort);
+  }
 
   /**
    * Repeat the hw_event while the Loxone subsystem runs. It used to go out once, when the

@@ -48,3 +48,16 @@ test('starting again replaces the running heartbeat', async () => {
   await wait(40);
   assert.deepEqual(sent, [], 'one stop ends it: no timer was left behind');
 });
+
+test('the hw_event goes to the Miniserver only, not to the app or the Web UI (#460)', async () => {
+  const { EventEmitter } = await import('node:events');
+  const miniserver = Object.assign(new EventEmitter(), { connected: true, sent: [] as string[] });
+  (miniserver as any).sendUTF = (payload: string) => void miniserver.sent.push(payload);
+  const heartbeat = new ServerHeartbeat();
+  assert.equal((heartbeat as any).registry.size, 0, 'nobody hears it before a Miniserver connects');
+  heartbeat.addMiniserver(miniserver as any, configPort());
+  assert.equal(miniserver.sent.length, 1, 'a Miniserver hears it the moment it connects');
+  assert.equal(JSON.parse(miniserver.sent[0]!).hw_event[0].client_id, '9009D03B43E6#1', 'in the form it reads');
+  miniserver.emit('close');
+  assert.equal((heartbeat as any).registry.size, 0, 'and stops hearing it when it goes');
+});
