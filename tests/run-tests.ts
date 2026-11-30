@@ -169,6 +169,7 @@ import './soloistTrackRunStart.test';
 import './loxoneConnectZoneSnapshot.test';
 import './soloistRefusedTrack.test';
 import './soloistOverlappingStarts.test';
+import './radioParadiseBlockTicker.test';
 import './localLibraryCoverReadOnly.test';
 import './queueHeldAfterTakeover.test';
 import './equalizerRestartScheduler.test';

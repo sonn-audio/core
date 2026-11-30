@@ -391,7 +391,10 @@ export class RadioParadiseBlockService {
       this.stop(zoneId);
       return;
     }
-    const audiopath = ctx.state.audiopath || '';
+    // The queue says what the zone plays, as it does for the next block. The zone's state can lose
+    // the path for a moment: a speaker that let go of a short promo before its time was up reported
+    // a source of its own, and the block after the promo was never started (#479).
+    const audiopath = ctx.queueController.current()?.audiopath ?? ctx.state.audiopath ?? '';
     if (!this.isRadioParadiseAudiopath(audiopath)) {
       this.stop(zoneId);
       return;
