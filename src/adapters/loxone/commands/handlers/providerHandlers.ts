@@ -87,7 +87,7 @@ export function createProviderHandlers(
       return buildResponse(command, 'getmediafolder', folder ? [forLoxoneFolder(folder)] : []);
     },
     audioCfgGetRadios: async (command: string) => {
-      const radios = await contentManager.getRadios();
+      const radios = await contentManager.getLoxoneRadios();
       return buildResponse(command, 'getradios', radios);
     },
     // audio/cfg/radios/add — add a custom stream. Two encodings:

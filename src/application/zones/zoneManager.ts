@@ -41,6 +41,8 @@ import { ZoneStateStore } from '@/application/zones/ZoneStateStore';
 import { ZoneRepository } from '@/application/zones/ZoneRepository';
 import { StateControllerManager } from '@/application/zones/state/StateControllerManager';
 import { ExternalStateRouter } from '@/application/zones/state/ExternalStateRouter';
+import { playBluOsPreset } from '@/application/zones/state/bluos/bluosPresetPlay';
+import { parseBluOsPresetAudiopath } from '@/shared/bluos/bluosOwnStream';
 import {
   resolveZoneStateControllerId,
   shouldUseStateControllerForCommand,
@@ -662,6 +664,11 @@ export class ZoneManager {
     metadata?: PlaybackMetadata,
     options?: { startAtSec?: number },
   ): Promise<void> {
+    // A BluOS player's preset is played by the player itself; it never reaches sonn's queue. Checked
+    // without waiting, so every other play starts exactly as before.
+    if (parseBluOsPresetAudiopath(uri)) {
+      return this.playPresetOnBluOsPlayer(zoneId, uri);
+    }
     const started = this.zoneRepo.get(zoneId);
     if (started) started.queueHeld = false;
     try {
@@ -679,6 +686,14 @@ export class ZoneManager {
       return this.playbackCoordinator.playContent(leader, uri, type, metadata, options);
     }
     return this.playbackCoordinator.playContent(zoneId, uri, type, metadata, options);
+  }
+
+  private async playPresetOnBluOsPlayer(zoneId: number, uri: string): Promise<void> {
+    const result = await playBluOsPreset(zoneId, uri, { followsLeader: this.followedLeader(zoneId) !== null });
+    if (result && !result.played) {
+      this.log.warn('bluos preset not played', { zoneId, reason: result.reason });
+      this.playbackCoordinator.handlePlaybackError(zoneId, result.reason, 'output');
+    }
   }
 
   /**
