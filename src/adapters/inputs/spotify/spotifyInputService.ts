@@ -38,6 +38,11 @@ export class SpotifyInputService {
     void this.soloist.stopZone(zoneId, reason ?? 'stop');
   }
 
+  /** Move the track the room's own run is playing; false when there is no run that would take it. */
+  public seekTrack(zoneId: number, positionMs: number): boolean {
+    return this.soloist.seek(zoneId, positionMs);
+  }
+
   /**
    * A transport command for a zone whose queue belongs to the Spotify app.
    *

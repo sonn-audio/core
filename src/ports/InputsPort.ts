@@ -181,6 +181,12 @@ export interface InputsPort {
    */
   resumeAirplaySession(zoneId: number): boolean;
   stopSpotifySession(zoneId: number, reason?: string): void;
+  /**
+   * Move the Spotify track the zone is playing from its own queue, in the run that plays it. False
+   * when there is no such run, or it would not take the seek now: the track is then started again
+   * at the position instead.
+   */
+  seekSpotifyTrack(zoneId: number, positionMs: number): boolean;
   switchAway(zoneId: number): Promise<void>;
   remoteControl(zoneId: number, command: AirplayRemoteCommand): void;
   remoteVolume(zoneId: number, volumePercent: number): void;

@@ -218,6 +218,14 @@ class FakeInputsPort implements InputsPort {
     this.stopSpotifyCalls.push({ zoneId, reason });
   }
 
+  public seekSpotifyCalls: Array<{ zoneId: number; positionMs: number }> = [];
+  public seekSpotifyAccepts = false;
+
+  public seekSpotifyTrack(zoneId: number, positionMs: number): boolean {
+    this.seekSpotifyCalls.push({ zoneId, positionMs });
+    return this.seekSpotifyAccepts;
+  }
+
   public async switchAway(zoneId: number): Promise<void> {
     this.switchAwayCalls.push(zoneId);
   }
@@ -1233,6 +1241,48 @@ test('position command seeks current queue item for local playback', async () =>
   assert.equal(seekCalls[0]?.startAtSec, 180);
   assert.equal(seekCalls[0]?.skipExternalStop, true);
   assert.equal(inputsPort.playerCommandCalls.length, 0);
+});
+
+function spotifySeekHarness(accepts: boolean) {
+  const harness = createHarness();
+  const { ctx, playbackQueue, inputsPort, coordinator } = harness;
+  ctx.inputMode = 'spotify';
+  playbackQueue.setItems(
+    [makeQueueItem({ title: 'Song', audiopath: 'spotify:track:abc', duration: 240, unique_id: 'id-1' })],
+    0,
+  );
+  inputsPort.seekSpotifyAccepts = accepts;
+  const timing: Array<[number, number]> = [];
+  (ctx.player as any).getSession = () => ({ state: 'playing' });
+  (ctx.player as any).updateTiming = (elapsed: number, duration: number) => timing.push([elapsed, duration]);
+  const restarts: Array<number | undefined> = [];
+  (coordinator as any).startQueuePlayback = async (
+    _ctx: ZoneContext,
+    _audiopath: string,
+    _metadata: PlaybackMetadata,
+    options?: { startAtSec?: number },
+  ) => {
+    restarts.push(options?.startAtSec);
+    return {} as PlaybackSession;
+  };
+  return { ...harness, timing, restarts };
+}
+
+test('a seek in a spotify track moves the running engine instead of starting it again (#479)', async () => {
+  const { coordinator, ctx, inputsPort, timing, restarts } = spotifySeekHarness(true);
+  coordinator.handleCommand(ctx.id, 'position', '163');
+  await flushAsync();
+  assert.deepEqual(inputsPort.seekSpotifyCalls, [{ zoneId: ctx.id, positionMs: 163_000 }]);
+  assert.deepEqual(timing, [[163, 240]], 'the zone clock jumps with it');
+  assert.deepEqual(restarts, [], 'no new run');
+});
+
+test('a spotify seek the engine will not take starts the track again at the position', async () => {
+  const { coordinator, ctx, timing, restarts } = spotifySeekHarness(false);
+  coordinator.handleCommand(ctx.id, 'position', '163');
+  await flushAsync();
+  assert.deepEqual(timing, []);
+  assert.deepEqual(restarts, [163]);
 });
 
 test('position command ignores radio seek requests', async () => {

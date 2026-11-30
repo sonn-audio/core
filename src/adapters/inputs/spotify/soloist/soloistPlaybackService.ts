@@ -1507,8 +1507,7 @@ export class SoloistPlaybackService {
     if (!run) {
       return false;
     }
-    run.seek(positionMs);
-    return true;
+    return run.seek(positionMs);
   }
 
   public isPlaying(zoneId: number): boolean {

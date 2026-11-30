@@ -138,6 +138,10 @@ export class InputsAdapter implements InputsPort {
     this.deps.spotify.stopActiveSession(...args);
   }
 
+  public seekSpotifyTrack(...args: Parameters<InputsPort['seekSpotifyTrack']>): boolean {
+    return this.deps.spotify.seekTrack(...args);
+  }
+
   public switchAway(...args: Parameters<InputsPort['switchAway']>): ReturnType<InputsPort['switchAway']> {
     return this.deps.musicAssistant.switchAway(...args);
   }

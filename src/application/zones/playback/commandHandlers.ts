@@ -46,6 +46,8 @@ type CommandCoordinator = {
   requestLineInStop: (inputId: string) => void;
   /** Announce that a zone has stopped playing Spotify, whether it was an input or just a source. */
   stopSpotifySession: (zoneId: number, reason: string) => void;
+  /** Move the Spotify track the zone plays in its running engine; false when that cannot be done. */
+  seekSpotifyTrack: (zoneId: number, positionMs: number) => boolean;
 };
 
 export function handleZoneCommand(args: {
@@ -290,6 +292,21 @@ function handlePosition(
   }
   const duration = current?.duration ?? ctx.player.getSession()?.duration ?? ctx.state.duration ?? 0;
   const clamped = Math.max(0, duration > 0 ? Math.min(posSeconds, duration) : posSeconds);
+  if (
+    mode === 'spotify' &&
+    ctx.player.getSession()?.state === 'playing' &&
+    coordinator.seekSpotifyTrack(zoneId, clamped * 1000)
+  ) {
+    // The engine that plays the track moves within it, and the stream to the speaker goes on. A new
+    // run for every seek was ten to fifteen seconds of silence (#479).
+    ctx.player.updateTiming(clamped, duration);
+    coordinator.log.debug('position seek done in the running spotify track', {
+      zoneId,
+      requestedSeconds: posSeconds,
+      clampedSeconds: clamped,
+    });
+    return;
+  }
   const metadata: PlaybackMetadata = {
     title: current?.title || ctx.state.title || ctx.name,
     artist: current?.artist || ctx.state.artist || '',

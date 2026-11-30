@@ -202,8 +202,15 @@ export class SoloistTrackRun {
     this.ws.resume();
   }
 
-  public seek(positionMs: number): void {
-    this.ws.seek(positionMs);
+  /**
+   * Move the playing track. False when the engine would not take it now: it has gone, or Spotify
+   * does not allow seeking this track yet (see `coldSeek`).
+   */
+  public seek(positionMs: number): boolean {
+    if (this.ended || !this.seekAllowed) {
+      return false;
+    }
+    return this.ws.seek(positionMs);
   }
 
   /** Where the engine last reported itself, for a caller that has to answer for the room. */
