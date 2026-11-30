@@ -1,19 +1,19 @@
 import type { ZoneConfig } from '@/domain/config/types';
-import { BLUOS_STATE_CONTROLLER_ID, bluOsOutputEntry } from '@/domain/outputs/bluosOutputConfig';
+import { bluOsOutputEntry } from '@/domain/outputs/bluosOutputConfig';
 
 export type ZoneStateControllerId = 'internal' | string;
 
 export function resolveZoneStateControllerId(zone: ZoneConfig): ZoneStateControllerId {
   // A BluOS output is only ever driven through its own controller, whatever the zone's state
   // setting says: without it the zone would neither follow the player nor keep sonn off it.
-  if (bluOsOutputEntry(zone)) return BLUOS_STATE_CONTROLLER_ID;
+  if (bluOsOutputEntry(zone)) return 'bluos';
   const raw = typeof zone.state?.controller === 'string' ? zone.state.controller.trim().toLowerCase() : '';
   if (!raw) return 'internal';
   const normalized = raw.replace(/[\s_-]+/g, '');
   if (normalized === 'beolink') return 'beolink';
   if (normalized === 'sonos') return 'sonos';
   if (normalized === 'musicassistant' || normalized === 'ma') return 'musicassistant';
-  if (normalized === 'bluos') return BLUOS_STATE_CONTROLLER_ID;
+  if (normalized === 'bluos') return 'bluos';
   if (normalized === 'internal') return 'internal';
   return raw;
 }

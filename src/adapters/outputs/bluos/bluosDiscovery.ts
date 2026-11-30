@@ -30,7 +30,7 @@ export type BluOsMdnsBrowserFactory = () => {
   destroy(): void;
 };
 
-export const BLUOS_MDNS_SERVICE_TYPE = 'musc';
+const BLUOS_MDNS_SERVICE_TYPE = 'musc';
 
 /** How long a browse listens, unless told otherwise. */
 const BROWSE_TIMEOUT_MS = 8_000;

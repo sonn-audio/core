@@ -6,15 +6,15 @@ import {
   type BluOsOutputSettings,
 } from '@/domain/outputs/bluosOutputConfig';
 import { createLogger } from '@/shared/logging/logger';
+import { settleWithin } from '@/shared/utils/settleWithin';
 import { BluOsReadClient } from '@/shared/bluos/bluosReadClient';
 import { BluOsAbortedError, BluOsNetworkError, BluOsTimeoutError } from '@/shared/bluos/bluosHttp';
 import {
   BluOsStatusMonitor,
   type BluOsMonitorUpdate,
   type BluOsStatusMonitorOptions,
-  type BluOsStatusSource,
 } from '@/shared/bluos/bluosStatusMonitor';
-import { BluOsCommandClient, BluOsCommandsDisabledError } from '@/shared/bluos/bluosCommandClient';
+import { BluOsCommandClient, BluOsCommandsDisabledError, type BluOsCommandReply } from '@/shared/bluos/bluosCommandClient';
 import { planBluOsCommand, type BluOsCommand } from '@/shared/bluos/bluosCommands';
 import {
   countsNoPosition,
@@ -97,8 +97,6 @@ type BluOsControllerOptions = {
   ownStreamTimings?: Partial<BluOsOwnStreamTimings>;
   /** For tests: the transport both clients use. */
   fetchImpl?: typeof fetch;
-  /** For tests: what the player is read from, instead of a read client on the configured host. */
-  statusSource?: BluOsStatusSource;
   /** For tests: monitor timings. */
   monitor?: Pick<BluOsStatusMonitorOptions, 'longPollTimeoutSec' | 'minRequestIntervalMs' | 'backoff' | 'offlineAfterFailures'>;
   /** For tests. */
@@ -246,12 +244,10 @@ export class BluOsStateController implements ZoneStateController {
       });
     }
 
-    let readClient: BluOsReadClient | null;
+    let readClient: BluOsReadClient;
     let commands: BluOsCommandClient;
     try {
-      readClient = this.options.statusSource
-        ? null
-        : new BluOsReadClient({ host: settings.host, port: settings.port, fetchImpl: this.options.fetchImpl });
+      readClient = new BluOsReadClient({ host: settings.host, port: settings.port, fetchImpl: this.options.fetchImpl });
       commands = new BluOsCommandClient({
         host: settings.host,
         port: settings.port,
@@ -276,7 +272,7 @@ export class BluOsStateController implements ZoneStateController {
       this.resolveFirstReading = resolve;
     });
     this.monitor = new BluOsStatusMonitor({
-      source: this.options.statusSource ?? (readClient as BluOsReadClient),
+      source: readClient,
       ...(this.options.monitor ?? {}),
       onStatus: (update) => this.onStatus(update),
       onSyncStatus: (sync) => this.onSyncStatus(sync),
@@ -294,15 +290,7 @@ export class BluOsStateController implements ZoneStateController {
       maxVolume: this.maxVolumePercent,
     });
 
-    let timer: NodeJS.Timeout | null = null;
-    await Promise.race([
-      firstReading,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, this.options.firstReadingTimeoutMs ?? FIRST_READING_TIMEOUT_MS);
-        timer.unref?.();
-      }),
-    ]);
-    if (timer) clearTimeout(timer);
+    await settleWithin(firstReading, this.options.firstReadingTimeoutMs ?? FIRST_READING_TIMEOUT_MS);
   }
 
   public async stop(): Promise<void> {
@@ -354,7 +342,7 @@ export class BluOsStateController implements ZoneStateController {
   /** Who has the player now, and what that makes of `command`; see `routeBluOsZoneCommand`. */
   private route(command: string, payload: string | undefined): BluOsZoneCommandDecision {
     const status = this.readingForCommands();
-    const owner = status ? (this.isSonnAtRest(status) ? 'sonn' : deriveBluOsOwner(status, this.ownership)) : 'offline';
+    const owner = status && this.isSonnAtRest(status) ? 'sonn' : this.ownerOf(status);
     return routeBluOsZoneCommand({ command, payload, owner, status, volumeStepPercent: this.zone.volumes?.volstep });
   }
 
@@ -473,7 +461,7 @@ export class BluOsStateController implements ZoneStateController {
       (status) =>
         isNewerReading(status, before) &&
         (status.playback === 'playing' || status.playback === 'connecting') &&
-        deriveBluOsOwner(status, this.ownership) === 'external',
+        this.ownerOf(status) === 'external',
       this.ownTimings.playConfirmMs,
     );
     if (!started) {
@@ -484,45 +472,62 @@ export class BluOsStateController implements ZoneStateController {
 
   /** One request of sonn's own playback, planned against the reading when its turn comes. */
   private async sendOwn(intent: BluOsCommand, label: string, replacesSession = false): Promise<OwnCommandOutcome> {
+    return (await this.runIntent(intent, `sonn ${label}`, replacesSession)).outcome;
+  }
+
+  /**
+   * Plan one intent against the reading as it is now and send it; `command` names it in the log.
+   * `disabled` and `failed` end whatever was to follow: a failed command's outcome is unknown, and
+   * it is not retried — the monitor's next reading says what the player did with it.
+   */
+  private async runIntent(
+    intent: BluOsCommand,
+    command: string,
+    allowSessionReplacement = false,
+  ): Promise<{ outcome: OwnCommandOutcome; reply: BluOsCommandReply | null }> {
     const client = this.commands;
     const signal = this.commandAbort?.signal;
-    if (!client) return 'failed';
+    if (!client) return { outcome: 'failed', reply: null };
     const plan = planBluOsCommand(intent, {
       status: this.readingForCommands(),
       maxVolumePercent: this.maxVolumePercent,
-      allowSessionReplacement: replacesSession,
+      allowSessionReplacement,
     });
-    if (plan.outcome === 'noop') return 'noop';
+    if (plan.outcome === 'noop') {
+      this.log.debug('bluos command not needed', { zoneId: this.zone.id, command, intent: intent.kind, reason: plan.reason });
+      return { outcome: 'noop', reply: null };
+    }
     if (plan.outcome === 'refused') {
       this.log.info('bluos command refused', {
         zoneId: this.zone.id,
-        command: `sonn ${label}`,
+        command,
+        intent: intent.kind,
         refusal: plan.refusal,
         detail: plan.detail,
       });
-      return 'refused';
+      return { outcome: 'refused', reply: null };
     }
     try {
       const result = await client.execute(plan, { signal });
-      if (result.outcome === 'dry-run') return 'dry-run';
-      if (result.outcome !== 'sent') return 'noop';
-      this.log.info('bluos command sent', { zoneId: this.zone.id, command: `sonn ${label}`, intent: intent.kind });
-      return 'sent';
+      if (result.outcome === 'dry-run') return { outcome: 'dry-run', reply: null };
+      if (result.outcome !== 'sent') return { outcome: 'noop', reply: null };
+      this.log.info('bluos command sent', { zoneId: this.zone.id, command, intent: intent.kind });
+      return { outcome: 'sent', reply: result.reply };
     } catch (err) {
       if (err instanceof BluOsCommandsDisabledError) {
-        this.noteCommandsDisabled(`sonn ${label}`, intent.kind);
-        return 'disabled';
+        this.noteCommandsDisabled(command, intent.kind);
+        return { outcome: 'disabled', reply: null };
       }
       if (!(err instanceof BluOsAbortedError) && !signal?.aborted) {
         this.log.warn('bluos command failed', {
           zoneId: this.zone.id,
-          command: `sonn ${label}`,
+          command,
           intent: intent.kind,
           message: err instanceof Error ? err.message : String(err),
         });
         this.noteFailedCommand(err);
       }
-      return 'failed';
+      return { outcome: 'failed', reply: null };
     }
   }
 
@@ -542,7 +547,7 @@ export class BluOsStateController implements ZoneStateController {
       return 'sonn';
     }
     const status = this.readingForCommands();
-    return status ? deriveBluOsOwner(status, this.ownership) : 'offline';
+    return this.ownerOf(status);
   }
 
   /** Resolves true at the first reading (the current one included) that passes `check`, false on timeout or stop. */
@@ -579,7 +584,7 @@ export class BluOsStateController implements ZoneStateController {
     // With commands disabled the stop could not go out: nothing is said about one.
     if (!hasOwnSession || this.settings?.commandMode === 'disabled') return;
     const status = this.readingForCommands();
-    const onOwnStream = status !== null && deriveBluOsOwner(status, this.ownership) === 'sonn';
+    const onOwnStream = this.ownerOf(status) === 'sonn';
     if (!onOwnStream || this.ownPlay !== null || hasOwnSession()) {
       this.orphanSince = null;
       this.orphanStopSent = false;
@@ -619,7 +624,7 @@ export class BluOsStateController implements ZoneStateController {
     }
     if (this.settings.commandMode === 'disabled') {
       // Following only: no control will act, so none is offered.
-      return { skip: false, seek: false, shuffle: false, repeat: false };
+      return bluOsTransportCapabilities(null);
     }
     const status = this.readingForCommands();
     // At rest after sonn's own stop the zone is sonn's: its own queue decides the controls.
@@ -633,6 +638,11 @@ export class BluOsStateController implements ZoneStateController {
   }
 
   /** The reading commands are judged against: none while the player cannot be read. */
+  /** Who has the player, by this reading; `offline` without one. */
+  private ownerOf(status: BluOsStatus | null): BluOsOwner {
+    return deriveBluOsOwner(status, this.ownership);
+  }
+
   private readingForCommands(): BluOsStatus | null {
     if (this.available === false || this.readingDoubted) {
       return null;
@@ -667,51 +677,11 @@ export class BluOsStateController implements ZoneStateController {
     for (const intent of decision.intents) {
       if (signal?.aborted) return;
       // Planned one at a time, each against the reading as it is when its turn comes.
-      const plan = planBluOsCommand(intent, {
-        status: this.readingForCommands(),
-        maxVolumePercent: this.maxVolumePercent,
-      });
-      if (plan.outcome === 'noop') {
-        this.log.debug('bluos command not needed', { zoneId: this.zone.id, command, intent: intent.kind, reason: plan.reason });
-        continue;
-      }
-      if (plan.outcome === 'refused') {
-        this.log.info('bluos command refused', {
-          zoneId: this.zone.id,
-          command,
-          intent: intent.kind,
-          refusal: plan.refusal,
-          detail: plan.detail,
-        });
-        continue;
-      }
-      try {
-        const result = await client.execute(plan, { signal });
-        if (result.outcome === 'sent') {
-          this.log.info('bluos command sent', { zoneId: this.zone.id, command, intent: intent.kind });
-          if (intent.kind === 'volume' || intent.kind === 'volumeStep' || intent.kind === 'mute') {
-            const volume = volumeFromCommandReply(result.reply.root);
-            this.volumeAnswer = volume ? { volume, at: this.now() } : null;
-          }
-        }
-      } catch (err) {
-        if (err instanceof BluOsCommandsDisabledError) {
-          this.noteCommandsDisabled(command, intent.kind);
-          return;
-        }
-        if (err instanceof BluOsAbortedError || signal?.aborted) {
-          return;
-        }
-        // Not retried: the outcome of a command that failed on the way is unknown, and the
-        // monitor's next reading says what the player did with it. What was to follow is dropped.
-        this.log.warn('bluos command failed', {
-          zoneId: this.zone.id,
-          command,
-          intent: intent.kind,
-          message: err instanceof Error ? err.message : String(err),
-        });
-        this.noteFailedCommand(err);
-        return;
+      const { outcome, reply } = await this.runIntent(intent, command);
+      if (outcome === 'disabled' || outcome === 'failed') return;
+      if (reply && (intent.kind === 'volume' || intent.kind === 'volumeStep' || intent.kind === 'mute')) {
+        const volume = volumeFromCommandReply(reply.root);
+        this.volumeAnswer = volume ? { volume, at: this.now() } : null;
       }
     }
   }
@@ -741,7 +711,7 @@ export class BluOsStateController implements ZoneStateController {
     if (this.ownPlay && (status.streamUrl === this.ownPlay.url || now - this.ownPlay.sentAt >= this.ownTimings.ownCommandGraceMs)) {
       this.ownPlay = null;
     }
-    const owner = deriveBluOsOwner(status, this.ownership);
+    const owner = this.ownerOf(status);
     const takeover = detectBluOsTakeover(this.lastActiveOwner, owner, status);
     if (owner === 'sonn' || owner === 'external') this.lastActiveOwner = owner;
     if (this.restingAfterOwnStop && status.playback !== 'stopped' && owner !== 'sonn') {
@@ -815,7 +785,7 @@ export class BluOsStateController implements ZoneStateController {
     if (!this.shown) {
       return;
     }
-    const onOwnStream = deriveBluOsOwner(this.shown.status, this.ownership) === 'sonn';
+    const onOwnStream = this.ownerOf(this.shown.status) === 'sonn';
     const handingOver = this.handingOver(now, onOwnStream);
     if (onOwnStream || handingOver || this.followsOwnPlay(now) || this.isSonnAtRest(this.shown.status)) {
       // sonn's own stream: sonn's playback says what plays; the room's level is the player's.

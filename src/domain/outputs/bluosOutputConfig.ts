@@ -11,7 +11,6 @@ import type { ZoneConfig } from '@/domain/config/types';
  */
 
 export const BLUOS_OUTPUT_ID = 'bluos';
-export const BLUOS_STATE_CONTROLLER_ID = 'bluos';
 
 /**
  * Whether the zone's commands reach the player.

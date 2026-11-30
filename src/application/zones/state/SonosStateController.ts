@@ -20,6 +20,7 @@ import type { ZoneState } from '@/domain/zones/zoneState';
 import { AudioType } from '@/domain/zones/enums';
 import { SONOS_OWN_CONTAINER_SERVICE_ID, isOwnStreamUrl } from '@/domain/outputs/sonosIdentity';
 import { buildBaseUrl } from '@/shared/streamUrl';
+import { settleWithin } from '@/shared/utils/settleWithin';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { createLogger } from '@/shared/logging/logger';
 import { clampVolumeForZone } from '@/application/zones/helpers/stateHelpers';
@@ -987,19 +988,6 @@ async function closeTransport(client: AnySonosClient): Promise<void> {
 }
 
 /** Waits for a promise to settle, but never longer than `ms`; its outcome is not needed. */
-async function settleWithin(promise: Promise<unknown>, ms: number): Promise<void> {
-  let timer: NodeJS.Timeout | null = null;
-  const timeout = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms);
-    timer.unref?.();
-  });
-  try {
-    await Promise.race([promise.then(() => undefined, () => undefined), timeout]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 /** What an S2 speaker says it can do with its current item; null on S1, which cannot say. */
 function speakerActions(group: AnySonosGroup): PlaybackActions | null {
   if (!('playbackActionsWrapper' in group)) return null;
