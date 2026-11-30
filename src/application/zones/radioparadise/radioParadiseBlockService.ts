@@ -138,7 +138,7 @@ export class RadioParadiseBlockService {
           trackMode: useGapless,
           currentTrackIndex: pickedIndex !== null ? pickedIndex : undefined,
         };
-        this.sessions.set(zoneId, session);
+        this.replaceSession(zoneId, session);
         this.prefetchNext(zoneId, session).catch(() => undefined);
         this.ensureTicker(zoneId);
 
@@ -170,7 +170,7 @@ export class RadioParadiseBlockService {
       mode: 'nowPlaying',
       nowPlayingUrl: fallback.nowPlayingUrl,
     };
-    this.sessions.set(zoneId, session);
+    this.replaceSession(zoneId, session);
     this.ensureTicker(zoneId);
     if (track) {
       // Best-effort: now_playing doesn't provide duration, but api/play often does.
@@ -377,6 +377,15 @@ export class RadioParadiseBlockService {
     this.sessions.delete(zoneId);
   }
 
+  /**
+   * A station picked over another one replaces its session, and the old session's ticker goes with
+   * it: left running, it ticked on the new session next to the new ticker.
+   */
+  private replaceSession(zoneId: number, session: RadioParadiseSession): void {
+    this.stop(zoneId);
+    this.sessions.set(zoneId, session);
+  }
+
   private ensureTicker(zoneId: number): void {
     const session = this.sessions.get(zoneId);
     if (!session || session.timer) return;
@@ -434,7 +443,8 @@ export class RadioParadiseBlockService {
     session.lastNowPlayingAt = now;
     try {
       const track = await this.fetchNowPlayingTrack(session.stationId);
-      if (!track) return;
+      // An answer for a station the zone has since left says nothing about what it plays now (#478).
+      if (!track || this.sessions.get(zoneId) !== session) return;
       const signature = `${track.artist}|||${track.title}|||${track.coverurl ?? ''}`;
       if (signature === session.lastSignature) return;
       session.lastSignature = signature;
@@ -473,7 +483,7 @@ export class RadioParadiseBlockService {
           ? track.elapsedSec
           : undefined;
       const block = await this.fetchBlock(session.stationId, undefined, elapsedSec);
-      if (!block?.tracks?.length) return;
+      if (!block?.tracks?.length || this.sessions.get(zoneId) !== session) return;
       // Prefer cue-based selection; exact metadata matching is unreliable (punctuation/featuring/encoding).
       const cueSec =
         typeof block.cueSec === 'number' && Number.isFinite(block.cueSec) && block.cueSec >= 0

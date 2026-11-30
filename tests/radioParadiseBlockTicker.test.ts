@@ -35,3 +35,26 @@ test('the radio paradise ticker drops the session once the queue has moved on', 
   service.tick(2);
   assert.equal(service.canSkip(2), false);
 });
+
+test('a station picked over another one leaves one ticker running, not two (#478)', async () => {
+  const ctx = zone('radioparadise:0', 'radioparadise:0');
+  const service = serviceFor(ctx);
+  const cleared: unknown[] = [];
+  const realClear = globalThis.clearInterval;
+  globalThis.clearInterval = ((id: unknown) => {
+    cleared.push(id);
+    realClear(id as NodeJS.Timeout);
+  }) as typeof clearInterval;
+  try {
+    service.ensureTicker(2);
+    const first = service.sessions.get(2).timer;
+    service.fetchBlock = async () => null;
+    service.resolveStream = () => ({ streamUrl: 'https://stream.example/rp', nowPlayingUrl: 'https://np.example' });
+    service.fetchNowPlayingTrack = async () => null;
+    await service.resolveStart(2, '1');
+    assert.ok(cleared.includes(first), 'the old ticker is stopped');
+    service.stop(2);
+  } finally {
+    globalThis.clearInterval = realClear;
+  }
+});
