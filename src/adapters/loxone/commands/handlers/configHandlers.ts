@@ -136,6 +136,23 @@ export function createConfigHandlers(config: LoxoneHttpConfig, options: ConfigHa
     ),
     // Named outright: the last segment is the Miniserver's timestamp, not the command (#440).
     miniserverTime: handler((command) => buildResponse(command, 'miniservertime', Date.now())),
+    /**
+     * `audio/cfg/playercfg/<player>/<airplay|spotify>/<enable|disable>`: the Miniserver switching a
+     * player's AirPlay or Spotify Connect receiver, after a client asked it to.
+     */
+    playerCfg: handler(async (command) => {
+      const match = /^audio\/cfg\/playercfg\/(\d+)\/(airplay|spotify)\/(enable|disable)\/?$/.exec(command);
+      if (!match) {
+        return buildResponse(command, 'playercfg', { success: false, error: 'unsupported-playercfg' });
+      }
+      const [, zoneId, receiver, action] = match;
+      const ok = await configService.applyPlayerReceiver(
+        Number(zoneId),
+        receiver as 'airplay' | 'spotify',
+        action === 'enable',
+      );
+      return buildResponse(command, 'playercfg', ok ? { success: true, result: '' } : { success: false, error: 'unknown-player' });
+    }),
     restart: handler(async (command) => {
       loxoneNotifier?.notifyRestart();
       if (!options.onRestart) {

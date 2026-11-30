@@ -184,6 +184,34 @@ export class LoxoneConfigService {
     return applied;
   }
 
+  /**
+   * Switch a player's AirPlay or Spotify Connect receiver, as the Miniserver asks with
+   * `audio/cfg/playercfg/<player>/<airplay|spotify>/<enable|disable>`. It sends that when a client
+   * sends `enableairplay/<0|1>` or `enablespotifyconnect/<0|1>` to the player. The same switch as
+   * the receiver's in the admin UI, and taken into use the same way. Returns false for an unknown zone.
+   */
+  public async applyPlayerReceiver(zoneId: number, receiver: 'airplay' | 'spotify', enabled: boolean): Promise<boolean> {
+    const current = this.config.getConfig().zones?.find((zone) => zone.id === zoneId);
+    if (!current) {
+      this.log.debug('player receiver update ignored; unknown zone', { zoneId, receiver });
+      return false;
+    }
+    if ((current.inputs?.[receiver]?.enabled === true) === enabled) {
+      return true;
+    }
+    await this.updateZone(zoneId, (zone) => {
+      zone.inputs ??= {};
+      zone.inputs[receiver] = { ...(zone.inputs[receiver] ?? {}), enabled };
+    });
+    const cfg = this.config.getConfig();
+    const updated = cfg.zones?.find((zone) => zone.id === zoneId);
+    if (updated) {
+      await this.zones.replaceZones([updated], cfg.inputs ?? null, cfg.groups ?? null);
+    }
+    this.log.info('player receiver switched by the Miniserver', { zoneId, receiver, enabled });
+    return true;
+  }
+
   public async applyPlayerNames(
     updates: Array<{ zoneId: number; name: string }>,
   ): Promise<void> {

@@ -267,6 +267,7 @@ import './loxoneConnectGroupSnapshot.test';
 import './loxoneFixedGroups.test';
 import './loxoneSetConfig.test';
 import './adminZonesUpdateLoxone.test';
+import './loxonePlayerCfg.test';
 import './adminZoneStates.test';
 import './adminInfo.test';
 import './bundleCompat.test';

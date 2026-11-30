@@ -157,6 +157,7 @@ export function registerRoutes(
   router.registerRegex('audio', /^audio\/cfg\/equalizer\/\d+(?:\/[^/]+)?\/?$/, zoneHandlers.audioCfgEqualizer);
   router.registerRegex('audio', /^audio\/cfg\/seteq\/\d+\/.+$/, zoneHandlers.audioCfgSetEq);
   router.registerPrefix('audio', 'audio/cfg/restart', configHandlers.restart);
+  router.registerRegex('audio', /^audio\/cfg\/playercfg\/\d+\/(?:airplay|spotify)\/(?:enable|disable)\/?$/, configHandlers.playerCfg);
   router.registerPrefix('audio', 'audio/cfg/speakertype', setting('speakertype'));
   router.registerPrefix('audio', 'audio/cfg/groupopts', setting('groupopts'));
   router.registerPrefix('audio', 'audio/cfg/presencemode', setting('presencemode'));
