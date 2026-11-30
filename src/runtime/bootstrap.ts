@@ -447,7 +447,6 @@ export function createRuntime(): Runtime {
   loxoneNotifier.setCoverProxy(
     new LoxoneCoverProxy({
       host: () => resolveCoverHost(configPort.getSystemConfig().audioserver.ip),
-      port: loadEnvironment().loxoneAppPort,
       uuid: () => configPort.getSystemConfig().audioserver.uuid ?? null,
     }),
   );

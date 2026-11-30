@@ -26,8 +26,6 @@ import type { ComponentLogger } from '@/shared/logging/logger';
 export type LoxoneCoverProxyOptions = {
   /** This server's address as the clients reach it. */
   host: () => string | null;
-  /** The port of the app server, the one the Miniserver's proxy leads to. */
-  port: number;
   /** This server's uuid in the Miniserver's structure, the `viaproxy` of the retry. */
   uuid: () => string | null;
 };
@@ -52,7 +50,11 @@ export class LoxoneCoverProxy {
     if (!host || !uuid) return cover;
     const encoded = Buffer.from(cover, 'utf8').toString('base64url');
     const path = `${IMGCACHE_PREFIX}${this.sign(encoded)}/${encoded}`;
-    return `http://${host}:${this.options.port}${path}?viaproxy=${encodeURIComponent(uuid)}`;
+    // No port, on purpose. The client asks on its connection's host, scheme and port, but takes the
+    // port from the cover url when the connection's is empty, which it is on a default port: the Web UI
+    // over HTTPS on 443 asked the Miniserver on 7091, where nothing listens, and showed no cover
+    // (#449). With none here either, every client asks on the port of its own connection.
+    return `http://${host}${path}?viaproxy=${encodeURIComponent(uuid)}`;
   }
 
   /** Every cover field in a payload for the Loxone clients, wrapped. Returns a copy. */

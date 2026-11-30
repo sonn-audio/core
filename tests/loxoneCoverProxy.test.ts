@@ -10,17 +10,41 @@ import { LoxoneCoverProxy, serveLoxoneCover } from '../src/adapters/loxone/cover
 
 const UUID = '21a199db-01b3-ba0c-ffff4decce15e82a';
 const proxy = (uuid: string | null = UUID) =>
-  new LoxoneCoverProxy({ host: () => '192.168.1.10', port: 7091, uuid: () => uuid });
+  new LoxoneCoverProxy({ host: () => '192.168.1.10', uuid: () => uuid });
 
 const SPEAKER_ART = 'http://192.168.20.34:1400/getaa?s=1&u=x-sonos-spotify%3Aspotify%3Atrack%3A1';
 
 test('an http cover goes out by way of this server, retryable through the Miniserver (#449)', () => {
   const p = proxy();
   const url = new URL(p.clientUrl(SPEAKER_ART));
-  assert.equal(url.origin, 'http://192.168.1.10:7091');
+  assert.equal(url.origin, 'http://192.168.1.10');
   assert.ok(url.pathname.startsWith('/imgcache/'), 'the path the app retries through the proxy');
   assert.equal(url.searchParams.get('viaproxy'), UUID);
   assert.equal(p.resolve(url.pathname + url.search), SPEAKER_ART, 'and it leads back to the original');
+});
+
+// What the Loxone client does with a cover whose path holds `imgcache` (CoverRepository.fetch): the
+// host, port and scheme of its own connection, the port only when that connection has one.
+function askedVia(cover: string, connection: string): string {
+  const url = new URL(cover);
+  const target = new URL(connection);
+  url.hostname = target.hostname || url.hostname;
+  url.port = target.port || url.port;
+  url.protocol = target.protocol || url.protocol;
+  const search = new URLSearchParams(url.search);
+  const via = search.get('viaproxy');
+  search.delete('viaproxy');
+  url.search = search.toString();
+  url.pathname = `/proxy/${via}${url.pathname}`;
+  return url.origin;
+}
+
+test('every client asks for a cover on the port of its own connection (#449)', () => {
+  const cover = proxy().clientUrl(SPEAKER_ART);
+  assert.equal(askedVia(cover, 'https://miniserver.home'), 'https://miniserver.home', 'the Web UI over HTTPS, on 443');
+  assert.equal(askedVia(cover, 'http://192.168.1.2'), 'http://192.168.1.2', 'the Web UI over plain http');
+  assert.equal(askedVia(cover, 'http://192.168.1.10:7091'), 'http://192.168.1.10:7091', 'the app connected to sonn');
+  assert.equal(askedVia(cover, 'https://dns.loxonecloud.com:4431'), 'https://dns.loxonecloud.com:4431', 'away from home');
 });
 
 test('https, inline and empty covers go out as they are, and nothing is wrapped twice', () => {
