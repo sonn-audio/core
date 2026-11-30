@@ -42,7 +42,7 @@ import { ZoneRepository } from '@/application/zones/ZoneRepository';
 import { StateControllerManager } from '@/application/zones/state/StateControllerManager';
 import { ExternalStateRouter } from '@/application/zones/state/ExternalStateRouter';
 import { playBluOsPreset } from '@/application/zones/state/bluos/bluosPresetPlay';
-import { parseBluOsPresetAudiopath } from '@/shared/bluos/bluosOwnStream';
+import { parseBluOsPresetAudiopath, type BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 import {
   resolveZoneStateControllerId,
   shouldUseStateControllerForCommand,
@@ -195,6 +195,8 @@ export class ZoneManager {
   private readonly inputConfigurator: InputSourceConfigurator;
   private initialized = false;
   private notifier: NotifierPort;
+  /** The BluOS controllers that follow a player; a player's preset is played through them. */
+  private readonly bluOsPlaybacks: BluOsZonePlaybacks | null;
   private readonly queuePersistence: QueuePersistence;
   // Last full input config seen via replaceAll. Partial re-syncs (replaceZones,
   // e.g. when a dynamic browser/sendspin zone registers) don't carry the global
@@ -229,7 +231,9 @@ export class ZoneManager {
     zoneAudioPrefs: ZoneAudioPreferences,
     mixedGroup: MixedGroupCoordinator | null = null,
     queueFiles: QueueFiles | null = null,
+    bluOsPlaybacks: BluOsZonePlaybacks | null = null,
   ) {
+    this.bluOsPlaybacks = bluOsPlaybacks;
     this.notifier = notifier;
     this.queuePersistence = new QueuePersistence(
       queueFiles ?? NO_QUEUE_FILES,
@@ -271,6 +275,7 @@ export class ZoneManager {
         const session = this.audioManager.getSession(zoneId);
         return (session !== null && session.state !== 'stopped') || this.audioManager.hasPendingPlayRequest(zoneId);
       },
+      bluOsPlaybacks: bluOsPlaybacks ?? undefined,
     });
     this.zoneAudioPrefs = zoneAudioPrefs;
     // Share one executor so crelay/HID access is serialized across both the per-zone and
@@ -689,7 +694,10 @@ export class ZoneManager {
   }
 
   private async playPresetOnBluOsPlayer(zoneId: number, uri: string): Promise<void> {
-    const result = await playBluOsPreset(zoneId, uri, { followsLeader: this.followedLeader(zoneId) !== null });
+    const result = await playBluOsPreset(zoneId, uri, {
+      followsLeader: this.followedLeader(zoneId) !== null,
+      playbackFor: (id) => this.bluOsPlaybacks?.get(id) ?? null,
+    });
     if (result && !result.played) {
       this.log.warn('bluos preset not played', { zoneId, reason: result.reason });
       this.playbackCoordinator.handlePlaybackError(zoneId, result.reason, 'output');

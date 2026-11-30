@@ -1,3 +1,4 @@
+import { BluOsZonePlaybacks } from '../../src/shared/bluos/bluosOwnStream';
 import { audioOutputSettings } from '../../src/ports/types/audioFormat';
 import { AudioAnalysisService } from '../../src/application/audio/audioAnalysisService';
 import type { AirplayGroupCoordinator } from '../../src/application/outputs/airplayGroupController';
@@ -283,12 +284,14 @@ export function makeOutputPortsFake(
   deps: {
     spotifyManagerProvider?: SpotifyServiceManagerProvider;
     spotifyDeviceRegistry?: SpotifyDeviceRegistry;
+    bluOsPlaybacks?: BluOsZonePlaybacks;
   } = {},
 ): OutputPorts {
   const spotifyManagerProvider = deps.spotifyManagerProvider ?? new SpotifyServiceManagerProvider(configPort);
   const spotifyDeviceRegistry = deps.spotifyDeviceRegistry ?? new SpotifyDeviceRegistry();
   const squeezeliteCore = new SqueezeliteCore(configPort);
   return {
+    bluOsPlaybacks: deps.bluOsPlaybacks ?? new BluOsZonePlaybacks(),
     engine: noopEnginePort,
     audioAnalysis: noopAudioAnalysis,
     groupTracker: noopGroupTracker,

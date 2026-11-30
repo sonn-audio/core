@@ -8,7 +8,7 @@ import { playBluOsPreset } from '../src/application/zones/state/bluos/bluosPrese
 import {
   bluOsPresetAudiopath,
   parseBluOsPresetAudiopath,
-  registerBluOsZonePlayback,
+  BluOsZonePlaybacks,
   type BluOsZonePlayback,
 } from '../src/shared/bluos/bluosOwnStream';
 import type { BluOsPreset } from '../src/shared/bluos/bluosStatus';
@@ -111,9 +111,10 @@ test('bluos presets provider gives several players a folder each', async () => {
 
 test("content manager lists a followed player's presets in the Loxone app's radio menu and as its service folder", async () => {
   const configPort = { getConfig: () => ({ content: {} }) } as unknown as ConfigPort;
-  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any);
+  const playbacks = new BluOsZonePlaybacks();
+  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any, playbacks);
   assert.equal((await manager.getLoxoneRadios()).some((entry) => entry.cmd === 'bluos'), false);
-  const unregister = registerBluOsZonePlayback(5, fakePlayback());
+  const unregister = playbacks.register(5, fakePlayback());
   try {
     const entry = (await manager.getLoxoneRadios()).find((radio) => radio.cmd === 'bluos');
     assert.equal(entry?.name, 'NAD M10');
@@ -130,8 +131,9 @@ test("content manager lists a followed player's presets in the Loxone app's radi
 
 test('content manager keeps the presets out of the radio list remotes and media clients share', async () => {
   const configPort = { getConfig: () => ({ content: {} }) } as unknown as ConfigPort;
-  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any);
-  const unregister = registerBluOsZonePlayback(5, fakePlayback());
+  const playbacks = new BluOsZonePlaybacks();
+  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any, playbacks);
+  const unregister = playbacks.register(5, fakePlayback());
   try {
     // BeoRemote's radio menu is built from `getRadios`, shared by every zone on the remote.
     assert.equal((await manager.getRadios()).some((entry) => entry.cmd === 'bluos'), false);
@@ -149,8 +151,9 @@ test('content manager gives the radio menu entry the bluos logo, at the address 
   const configPort = {
     getConfig: () => ({ content: {}, system: { audioserver: { ip: '192.0.2.10' } } }),
   } as unknown as ConfigPort;
-  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any);
-  const unregister = registerBluOsZonePlayback(5, fakePlayback());
+  const playbacks = new BluOsZonePlaybacks();
+  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any, playbacks);
+  const unregister = playbacks.register(5, fakePlayback());
   try {
     const entry = (await manager.getLoxoneRadios()).find((radio) => radio.cmd === 'bluos');
     assert.equal(entry?.icon, 'http://192.0.2.10:7090/assets/icons/bluos-logo.png');
@@ -163,9 +166,10 @@ test('content manager gives the radio menu entry the bluos logo, at the address 
 
 test("content manager opens each player's folder through the Loxone app's service path", async () => {
   const configPort = { getConfig: () => ({ content: {} }) } as unknown as ConfigPort;
-  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any);
-  const unregisterOffice = registerBluOsZonePlayback(5, fakePlayback({ name: 'Office' }));
-  const unregisterKitchen = registerBluOsZonePlayback(9, fakePlayback({ name: 'Kitchen', presets: [PRESETS[1]!] }));
+  const playbacks = new BluOsZonePlaybacks();
+  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any, playbacks);
+  const unregisterOffice = playbacks.register(5, fakePlayback({ name: 'Office' }));
+  const unregisterKitchen = playbacks.register(9, fakePlayback({ name: 'Kitchen', presets: [PRESETS[1]!] }));
   try {
     const start = await manager.getServiceFolder('bluos', 'bluos', 'start', 0, 50);
     assert.deepEqual(start?.items.map((item) => [item.id, item.name]), [
@@ -186,9 +190,10 @@ test("content manager opens each player's folder through the Loxone app's servic
 
 test('content manager reads the presets from the player each time the folder is opened, never from its cache', async () => {
   const configPort = { getConfig: () => ({ content: {} }) } as unknown as ConfigPort;
-  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any);
+  const playbacks = new BluOsZonePlaybacks();
+  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any, playbacks);
   const presets = [...PRESETS];
-  const unregister = registerBluOsZonePlayback(5, fakePlayback({ presets }));
+  const unregister = playbacks.register(5, fakePlayback({ presets }));
   try {
     const names = async () => (await manager.getServiceFolder('bluos', 'bluos', 'start', 0, 50))?.items.map((item) => item.name);
     assert.deepEqual(await names(), ['FIP', 'The Main Mix', 'Preset 3']);

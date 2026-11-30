@@ -274,7 +274,7 @@ function createBluOsOutput(zone: ZoneConfig, ports: OutputPorts): ZoneOutput | n
   }
   // The address stays out of the log at this level; the state controller follows the player.
   log.info('BluOS output registered', { zoneId: zone.id, commands: settings.commandMode });
-  return new BluOsOutput(zone.id, ports.config);
+  return new BluOsOutput(zone.id, ports.config, ports.bluOsPlaybacks);
 }
 
 function createAirplayOutput(

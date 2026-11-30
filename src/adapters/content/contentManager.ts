@@ -32,6 +32,7 @@ import { TuneInProvider, type TuneInProviderOptions } from '@/adapters/content/p
 import { RadioParadiseProvider } from '@/adapters/content/providers/radioparadise/radioParadiseProvider';
 import { SomaFmProvider } from '@/adapters/content/providers/somafm/somaFmProvider';
 import { BluOsPresetsProvider } from '@/adapters/content/providers/bluos/bluosPresetsProvider';
+import type { BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 import {
   SpotifyServiceManager,
   SpotifyServiceManagerProvider,
@@ -123,7 +124,7 @@ export class ContentManager {
   private radioParadise: RadioParadiseProvider;
   private somaFm: SomaFmProvider;
   /** The presets of the BluOS players sonn follows; listed only while one can be asked to play. */
-  private readonly bluOsPresets = new BluOsPresetsProvider({ iconBaseUrl: () => this.readLocalIconBaseUrl() });
+  private readonly bluOsPresets: BluOsPresetsProvider;
   private readonly cache = new ContentCacheManager();
   private readonly globalSearchCache = new Map<
     string,
@@ -163,7 +164,12 @@ export class ContentManager {
     configPort: ConfigPort,
     spotifyManagerProvider: SpotifyServiceManagerProvider,
     customRadioStore: CustomRadioStore,
+    bluOsPlaybacks: BluOsZonePlaybacks | null = null,
   ) {
+    this.bluOsPresets = new BluOsPresetsProvider({
+      followed: () => bluOsPlaybacks?.list() ?? [],
+      iconBaseUrl: () => this.readLocalIconBaseUrl(),
+    });
     this.library = new LocalLibraryProvider(notifier, configPort);
     this.configPort = configPort;
     this.spotifyManagerProvider = spotifyManagerProvider;
@@ -1219,6 +1225,8 @@ type ContentManagerDeps = {
   configPort: ConfigPort;
   spotifyManagerProvider: SpotifyServiceManagerProvider;
   customRadioStore: CustomRadioStore;
+  /** The BluOS players sonn follows, whose presets the Loxone radio menu lists. */
+  bluOsPlaybacks?: BluOsZonePlaybacks;
 };
 
 export function createContentManager(deps: ContentManagerDeps): ContentManager {
@@ -1227,5 +1235,6 @@ export function createContentManager(deps: ContentManagerDeps): ContentManager {
     deps.configPort,
     deps.spotifyManagerProvider,
     deps.customRadioStore,
+    deps.bluOsPlaybacks ?? null,
   );
 }

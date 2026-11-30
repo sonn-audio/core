@@ -1,12 +1,12 @@
-import { bluOsZonePlayback, parseBluOsPresetAudiopath, type BluOsZonePlayback } from '@/shared/bluos/bluosOwnStream';
+import { parseBluOsPresetAudiopath, type BluOsZonePlayback } from '@/shared/bluos/bluosOwnStream';
 
 export type BluOsPresetPlayResult = { played: true } | { played: false; reason: string };
 
 export type BluOsPresetPlayContext = {
   /** The zone follows a group leader's stream: grouping with a BluOS player is not handled yet. */
   followsLeader: boolean;
-  /** Injected for tests; defaults to the controllers' registry. */
-  playbackFor?: (zoneId: number) => BluOsZonePlayback | null;
+  /** The zone's BluOS controller, as it registered itself (`BluOsZonePlaybacks.get`). */
+  playbackFor: (zoneId: number) => BluOsZonePlayback | null;
 };
 
 /**
@@ -28,7 +28,7 @@ export async function playBluOsPreset(zoneId: number, uri: string, context: BluO
   if (context.followsLeader) {
     return { played: false, reason: 'BluOS presets do not play in a group yet' };
   }
-  const playback = (context.playbackFor ?? bluOsZonePlayback)(zoneId);
+  const playback = context.playbackFor(zoneId);
   if (!playback || !playback.acceptsPlayback()) {
     return { played: false, reason: 'BluOS player unavailable' };
   }

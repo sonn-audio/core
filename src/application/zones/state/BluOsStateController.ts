@@ -41,7 +41,7 @@ import {
   bluOsZonePatch,
   isTrackChangeGap,
 } from '@/application/zones/state/bluos/bluosZoneState';
-import { BLUOS_NOT_FOLLOWED, registerBluOsZonePlayback, type BluOsZonePlayback } from '@/shared/bluos/bluosOwnStream';
+import { BLUOS_NOT_FOLLOWED, type BluOsZonePlayback, type BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 
 /**
  * A BluOS player (Bluesound, NAD, …) as a sonn zone: what the player plays is shown on the zone,
@@ -88,6 +88,11 @@ type BluOsControllerOptions = {
    * and the zone is not held for sonn's hand-over.
    */
   hasOwnSession?: () => boolean;
+  /**
+   * Where the controller makes itself known while it follows the player, so the output and the
+   * player's presets can ask it to play. Without it, nothing of sonn's plays on the player.
+   */
+  playbacks?: BluOsZonePlaybacks;
   /** For tests: sonn's own-stream timings. */
   ownStreamTimings?: Partial<BluOsOwnStreamTimings>;
   /** For tests: the transport both clients use. */
@@ -282,7 +287,7 @@ export class BluOsStateController implements ZoneStateController {
     });
     this.monitor.start();
     this.startTicker();
-    this.unregisterPlayback = registerBluOsZonePlayback(this.zone.id, this.playback);
+    this.unregisterPlayback = this.options.playbacks?.register(this.zone.id, this.playback) ?? null;
     this.log.info('bluos state controller following the player', {
       zoneId: this.zone.id,
       commands: settings.commandMode,

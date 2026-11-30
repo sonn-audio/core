@@ -72,23 +72,30 @@ export interface BluOsZonePlayback {
   stopStream(): Promise<void>;
 }
 
-const playbacks = new Map<number, BluOsZonePlayback>();
+/**
+ * The zones whose controller follows a BluOS player now, and what each can be asked to play. The
+ * controller registers itself; the output and the presets ask. One instance, made where the server is
+ * put together and handed to each of them.
+ */
+export class BluOsZonePlaybacks {
+  private readonly playbacks = new Map<number, BluOsZonePlayback>();
 
-/** Called by the zone's controller while it follows the player. Returns the unregistration. */
-export function registerBluOsZonePlayback(zoneId: number, playback: BluOsZonePlayback): () => void {
-  playbacks.set(zoneId, playback);
-  return () => {
-    if (playbacks.get(zoneId) === playback) playbacks.delete(zoneId);
-  };
-}
+  /** Called by the zone's controller while it follows the player. Returns the unregistration. */
+  public register(zoneId: number, playback: BluOsZonePlayback): () => void {
+    this.playbacks.set(zoneId, playback);
+    return () => {
+      if (this.playbacks.get(zoneId) === playback) this.playbacks.delete(zoneId);
+    };
+  }
 
-export function bluOsZonePlayback(zoneId: number): BluOsZonePlayback | null {
-  return playbacks.get(zoneId) ?? null;
-}
+  public get(zoneId: number): BluOsZonePlayback | null {
+    return this.playbacks.get(zoneId) ?? null;
+  }
 
-/** Every zone whose controller follows a BluOS player now, by zone id. */
-export function bluOsZonePlaybacks(): Array<{ zoneId: number; playback: BluOsZonePlayback }> {
-  return [...playbacks.entries()].sort(([a], [b]) => a - b).map(([zoneId, playback]) => ({ zoneId, playback }));
+  /** Every zone whose controller follows a BluOS player now, by zone id. */
+  public list(): Array<{ zoneId: number; playback: BluOsZonePlayback }> {
+    return [...this.playbacks.entries()].sort(([a], [b]) => a - b).map(([zoneId, playback]) => ({ zoneId, playback }));
+  }
 }
 
 const PRESET_AUDIOPATH = /^bluos:preset:(\d{1,6}):(\d{1,4})$/;

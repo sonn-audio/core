@@ -102,6 +102,7 @@ import { readBuildVersion } from '@/shared/serverVersion';
 import { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
 import { LoxoneWsNotifier } from '@/adapters/loxone/ws/notifier';
 import { ServerHeartbeat } from '@/adapters/loxone/ws/serverHeartbeat';
+import { BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 import { LoxoneCoverProxy } from '@/adapters/loxone/coverProxy';
 import { LoxoneConfigService } from '@/adapters/loxone/services/loxoneConfigService';
 import { stopWithTimeout } from '@/runtime/stopWithTimeout';
@@ -349,7 +350,11 @@ export function createRuntime(): Runtime {
   const snapcastCore = new SnapcastCore(audioManager);
   const squeezeliteCore = new SqueezeliteCore(configPort);
   const squeezeliteCli = new LmsCliServer(squeezeliteCore, configPort);
+  // One for the server: a BluOS zone's controller registers itself here, and the `bluos` output and
+  // the players' presets in the radio menu find it here.
+  const bluOsPlaybacks = new BluOsZonePlaybacks();
   const contentManager = createContentManager({
+    bluOsPlaybacks,
     notifier: ports.notifier,
     configPort,
     spotifyManagerProvider,
@@ -425,6 +430,7 @@ export function createRuntime(): Runtime {
     config: configPort,
     spotifyManagerProvider,
     spotifyDeviceRegistry,
+    bluOsPlaybacks,
   };
   const outputsAdapter = createOutputsAdapter(outputPorts);
   const zoneManager = createZoneManager({
@@ -438,6 +444,7 @@ export function createRuntime(): Runtime {
     zoneAudioPrefs,
     mixedGroup: mixedGroupController,
     queueFiles: createQueueFiles(),
+    bluOsPlaybacks,
   });
   zoneManagerRef = zoneManager;
   loxoneNotifier.setZoneStateLookup((zoneId) => zoneManager.getState(zoneId));

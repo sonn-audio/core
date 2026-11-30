@@ -13,9 +13,8 @@ import {
   BLUOS_NOT_FOLLOWED,
   bluOsStreamBaseUrl,
   bluOsStreamUrl,
-  bluOsZonePlayback,
+  BluOsZonePlaybacks,
   isSonnStreamUrl,
-  registerBluOsZonePlayback,
   type BluOsZonePlayback,
 } from '../src/shared/bluos/bluosOwnStream';
 import { attachPlayerListeners } from '../src/application/zones/playback/playerListeners';
@@ -45,6 +44,9 @@ import {
   withElement,
   withEtag,
 } from './bluosFixtures';
+
+/** The register the controllers here make themselves known in, as bootstrap's one does. */
+const PLAYBACKS = new BluOsZonePlaybacks();
 
 // ---------------------------------------------------------------------------------------------
 // A stand-in BluOS player behind the clients' fetch: it long-polls like the real one (a /Status
@@ -237,6 +239,7 @@ async function startController(initialXml: string, options: HarnessOptions = {})
   const takeovers: ExternalTakeover[] = [];
   const order: string[] = [];
   const controller = new BluOsStateController({
+    playbacks: PLAYBACKS,
     zone: zoneConfig(options.output ?? { commands: 'live' }, options.volumes),
     onStatePatch: (_zoneId, patch) => {
       order.push('patch');
@@ -769,7 +772,7 @@ const OWN_URL_2 = 'http://192.0.2.20:7090/streams/7/current.flac?prime=s2';
 const playUrl = (url: string): string => `/Play?${new URLSearchParams({ url })}`;
 
 function zonePlayback(): BluOsZonePlayback {
-  const playback = bluOsZonePlayback(7);
+  const playback = PLAYBACKS.get(7);
   assert.ok(playback, "the controller registers the zone's playback");
   return playback;
 }
@@ -833,7 +836,7 @@ test("bluos zone (live): sonn's stream is played with /Play?url=; the zone keeps
   } finally {
     await h.controller.stop();
   }
-  assert.equal(bluOsZonePlayback(7), null, 'unregistered on stop');
+  assert.equal(PLAYBACKS.get(7), null, 'unregistered on stop');
 });
 
 test("bluos zone (live): the player's presets are read and played by the player itself", async () => {
@@ -1174,6 +1177,7 @@ test('bluos output settings: defaults, safe fallbacks, and the lower of the two 
 test('bluos zone: an address typed with its port is not followed, and nothing is sent anywhere', async () => {
   const player = fakePlayer(CAPTURED_STATUS_AIRPLAY);
   const controller = new BluOsStateController({
+    playbacks: PLAYBACKS,
     zone: zoneConfig({ host: '192.0.2.10:11000', commands: 'live' }),
     onStatePatch: () => undefined,
     fetchImpl: player.fetchImpl,
@@ -1182,7 +1186,7 @@ test('bluos zone: an address typed with its port is not followed, and nothing is
   await controller.start();
   try {
     assert.equal(controller.handleCommand('pause'), false, "sonn's playback answers, as for a zone with no working output");
-    assert.equal(bluOsZonePlayback(7), null);
+    assert.equal(PLAYBACKS.get(7), null);
     await settle();
     assert.deepEqual(player.requests, []);
   } finally {
@@ -1291,12 +1295,12 @@ test("bluos output: hands the player the zone's lossless stream, through the zon
     BLUOS_OUTPUT_DEFINITION.fields.map((field) => field.id),
     ['host', 'commands', 'maxVolume', 'port'],
   );
-  const outputs = buildZoneOutputs(zoneConfig({}), { config: SYSTEM_CONFIG } as OutputPorts);
+  const outputs = buildZoneOutputs(zoneConfig({}), { config: SYSTEM_CONFIG, bluOsPlaybacks: PLAYBACKS } as OutputPorts);
   assert.equal(outputs.length, 1);
   const output = outputs[0]!;
   assert.ok(output instanceof BluOsOutput);
   assert.equal(output.type, 'bluos');
-  assert.equal(buildZoneOutputs(zoneConfig({ host: '' }), { config: SYSTEM_CONFIG } as OutputPorts).length, 0);
+  assert.equal(buildZoneOutputs(zoneConfig({ host: '' }), { config: SYSTEM_CONFIG, bluOsPlaybacks: PLAYBACKS } as OutputPorts).length, 0);
 
   // No controller following the player: nothing can reach it.
   await assert.rejects(output.play(session('s1')), new RegExp(BLUOS_NOT_FOLLOWED));
@@ -1312,7 +1316,7 @@ test("bluos output: hands the player the zone's lossless stream, through the zon
     resumeStream: async (url) => void calls.push(`resume ${url}`),
     stopStream: async () => void calls.push('stop'),
   };
-  const unregister = registerBluOsZonePlayback(7, playback);
+  const unregister = PLAYBACKS.register(7, playback);
   try {
     await output.play(session('s1'));
     await output.pause(session('s1'));
@@ -1332,7 +1336,7 @@ test("bluos output: hands the player the zone's lossless stream, through the zon
   } finally {
     unregister();
   }
-  assert.equal(bluOsZonePlayback(7), null);
+  assert.equal(PLAYBACKS.get(7), null);
 
   // FLAC at the source's rate and depth, up to what the player was seen to play; ICY for its display.
   assert.deepEqual(output.getPreferredOutput?.(), {

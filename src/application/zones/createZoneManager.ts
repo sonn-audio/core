@@ -9,6 +9,7 @@ import type { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPrefe
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
 import type { MixedGroupCoordinator } from '@/application/groups/mixedGroupController';
 import type { QueueFiles } from '@/application/zones/queue/queuePersistence';
+import type { BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 
 export type ZoneManagerFacade = Pick<
   ZoneManager,
@@ -72,6 +73,8 @@ export type ZoneManagerDeps = {
   mixedGroup?: MixedGroupCoordinator;
   /** Where zone queues are kept between runs. Leave out and they are not kept. */
   queueFiles?: QueueFiles;
+  /** The BluOS controllers that follow a player, shared with the `bluos` output and the presets. */
+  bluOsPlaybacks?: BluOsZonePlaybacks;
 };
 
 export function createZoneManager(deps: ZoneManagerDeps): ZoneManagerFacade {
@@ -86,5 +89,6 @@ export function createZoneManager(deps: ZoneManagerDeps): ZoneManagerFacade {
     deps.zoneAudioPrefs,
     deps.mixedGroup ?? null,
     deps.queueFiles ?? null,
+    deps.bluOsPlaybacks ?? null,
   );
 }

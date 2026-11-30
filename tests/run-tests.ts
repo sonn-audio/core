@@ -303,7 +303,10 @@ import type { ZoneManagerFacade } from '../src/application/zones/createZoneManag
 import { createRecentsManager } from '../src/application/zones/recents/recentsManager';
 import type { GroupManager } from '../src/application/groups/groupManager';
 import { buildBridgeRegistry } from '../src/domain/zones/bridgeIdentity';
-import { registerBluOsZonePlayback, type BluOsZonePlayback } from '../src/shared/bluos/bluosOwnStream';
+import { BluOsZonePlaybacks, type BluOsZonePlayback } from '../src/shared/bluos/bluosOwnStream';
+
+/** The zone harness's BluOS register, as bootstrap's. */
+const HARNESS_BLUOS_PLAYBACKS = new BluOsZonePlaybacks();
 
 type ZoneHarness = {
   tempDir: string;
@@ -504,6 +507,7 @@ async function createZoneHarness(): Promise<ZoneHarness> {
       recents: recentsManager,
       audioManager,
       zoneAudioPrefs,
+      bluOsPlaybacks: HARNESS_BLUOS_PLAYBACKS,
     });
     lineInMetadataService.initOnce({ zoneManager, configPort });
     const groupManager = groupManagerModule.createGroupManager({
@@ -1943,7 +1947,7 @@ test("a BluOS player's preset goes to the player, never to sonn's queue", async 
     stopStream: async () => undefined,
   };
   zoneManager.setContentStartHook((zoneId) => void hooked.push(zoneId));
-  const unregister = registerBluOsZonePlayback(32, playback);
+  const unregister = HARNESS_BLUOS_PLAYBACKS.register(32, playback);
   try {
     await zoneManager.playContent(32, 'bluos:preset:32:2', 'serviceplay');
     assert.deepEqual(presets, [2]);

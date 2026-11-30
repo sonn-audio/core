@@ -11,7 +11,7 @@ import { BluOsStateController } from '@/application/zones/state/BluOsStateContro
 import { resolveZoneStateControllerId } from '@/application/zones/state/authorityPolicies';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { QueueItem } from '@/ports/types/queueTypes';
-import { bluOsStreamBaseUrl, isSonnStreamUrl } from '@/shared/bluos/bluosOwnStream';
+import { bluOsStreamBaseUrl, isSonnStreamUrl, type BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 
 type StateControllerManagerOptions = {
   onStatePatch: (zoneId: number, patch: Partial<ZoneState>) => void;
@@ -20,6 +20,8 @@ type StateControllerManagerOptions = {
   configPort: ConfigPort;
   /** Whether sonn has a session of its own on the zone, playing or paused, or is starting one (BluOS). */
   hasOwnSession?: (zoneId: number) => boolean;
+  /** Where a BluOS controller makes itself known to the output and the presets. */
+  bluOsPlaybacks?: BluOsZonePlaybacks;
 };
 
 export class StateControllerManager {
@@ -30,9 +32,11 @@ export class StateControllerManager {
   private readonly onExternalTakeover?: (zoneId: number, takeover: ExternalTakeover) => void;
   private readonly configPort: ConfigPort;
   private readonly hasOwnSession?: (zoneId: number) => boolean;
+  private readonly bluOsPlaybacks?: BluOsZonePlaybacks;
 
   constructor(options: StateControllerManagerOptions) {
     this.hasOwnSession = options.hasOwnSession;
+    this.bluOsPlaybacks = options.bluOsPlaybacks;
     this.onStatePatch = options.onStatePatch;
     this.onQueueMirror = options.onQueueMirror;
     this.onExternalTakeover = options.onExternalTakeover;
@@ -177,6 +181,7 @@ export class StateControllerManager {
         ownStreamUrl: (url) =>
           isSonnStreamUrl(url, { baseUrl: bluOsStreamBaseUrl(this.configPort.getSystemConfig().audioserver?.ip), zoneId }),
         hasOwnSession: hasOwnSession ? () => hasOwnSession(zoneId) : undefined,
+        playbacks: this.bluOsPlaybacks,
       });
     }
     // Unknown controllers fall back to internal behavior until implemented.

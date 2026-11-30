@@ -1,7 +1,6 @@
 import type { ContentFolder, ContentFolderItem, RadioMenuEntry } from '@/ports/ContentTypes';
 import {
   bluOsPresetAudiopath,
-  bluOsZonePlaybacks,
   parseBluOsPresetAudiopath,
   type BluOsZonePlayback,
 } from '@/shared/bluos/bluosOwnStream';
@@ -34,13 +33,13 @@ export class BluOsPresetsProvider {
 
   constructor(
     options: {
-      /** The players sonn follows; by default the controllers' registry. */
+      /** The players sonn follows (`BluOsZonePlaybacks.list`); none without it. */
       followed?: () => FollowedPlayer[];
       /** Where sonn serves `public/assets/icons`, as an address the Loxone app can reach. */
       iconBaseUrl?: () => string;
     } = {},
   ) {
-    this.followed = options.followed ?? bluOsZonePlaybacks;
+    this.followed = options.followed ?? (() => []);
     this.iconBaseUrl = options.iconBaseUrl ?? (() => '/assets/icons');
   }
 

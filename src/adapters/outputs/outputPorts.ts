@@ -20,6 +20,7 @@ import type { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPrefe
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { GroupManager } from '@/application/groups/groupManager';
 import type { AudioAnalysisService } from '@/application/audio/audioAnalysisService';
+import type { BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 
 type OutputState = {
   status?: 'playing' | 'paused' | 'stopped';
@@ -73,4 +74,6 @@ export type OutputPorts = {
   config: ConfigPort;
   spotifyManagerProvider: SpotifyServiceManagerProvider;
   spotifyDeviceRegistry: SpotifyDeviceRegistry;
+  /** The BluOS controllers that follow a player, which the `bluos` output plays through. */
+  bluOsPlaybacks: BluOsZonePlaybacks;
 };

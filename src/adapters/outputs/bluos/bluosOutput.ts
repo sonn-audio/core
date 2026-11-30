@@ -3,7 +3,7 @@ import type { PlaybackSession } from '@/ports/types/playback';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { BLUOS_OUTPUT_ID } from '@/domain/outputs/bluosOutputConfig';
 import { playableRatesUpTo } from '@/adapters/outputs/playableRates';
-import { BLUOS_NOT_FOLLOWED, bluOsStreamBaseUrl, bluOsStreamUrl, bluOsZonePlayback } from '@/shared/bluos/bluosOwnStream';
+import { BLUOS_NOT_FOLLOWED, bluOsStreamBaseUrl, bluOsStreamUrl, type BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 import { createLogger } from '@/shared/logging/logger';
 
 /**
@@ -76,10 +76,12 @@ export class BluOsOutput implements ZoneOutput {
   private readonly log = createLogger('Output', 'BluOS');
   private readonly zoneId: number;
   private readonly configPort: ConfigPort;
+  private readonly playbacks: BluOsZonePlaybacks;
 
-  constructor(zoneId: number, configPort: ConfigPort) {
+  constructor(zoneId: number, configPort: ConfigPort, playbacks: BluOsZonePlaybacks) {
     this.zoneId = zoneId;
     this.configPort = configPort;
+    this.playbacks = playbacks;
   }
 
   public async play(session: PlaybackSession): Promise<void> {
@@ -87,7 +89,7 @@ export class BluOsOutput implements ZoneOutput {
       // An alert would replace the player's session, and BluOS cannot resume it afterwards.
       throw new Error(BLUOS_ALERT_UNSUPPORTED);
     }
-    const playback = bluOsZonePlayback(this.zoneId);
+    const playback = this.playbacks.get(this.zoneId);
     if (!playback) {
       throw new Error(BLUOS_NOT_FOLLOWED);
     }
@@ -97,16 +99,16 @@ export class BluOsOutput implements ZoneOutput {
   }
 
   public pause(_session: PlaybackSession | null): Promise<void> {
-    return bluOsZonePlayback(this.zoneId)?.pauseStream() ?? Promise.resolve();
+    return this.playbacks.get(this.zoneId)?.pauseStream() ?? Promise.resolve();
   }
 
   public resume(session: PlaybackSession | null): Promise<void> {
     const url = session?.stream?.id ? this.streamUrl(session) : null;
-    return bluOsZonePlayback(this.zoneId)?.resumeStream(url) ?? Promise.resolve();
+    return this.playbacks.get(this.zoneId)?.resumeStream(url) ?? Promise.resolve();
   }
 
   public stop(_session: PlaybackSession | null): Promise<void> {
-    return bluOsZonePlayback(this.zoneId)?.stopStream() ?? Promise.resolve();
+    return this.playbacks.get(this.zoneId)?.stopStream() ?? Promise.resolve();
   }
 
   /** Lossless, at the source's rate and depth where the player takes it. */
