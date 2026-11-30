@@ -46,6 +46,8 @@ client — connection, authentication, every command and event, and what it requ
 It sits next to the tests that enforce it.
 **[docs/loxone-miniserver-map.md](docs/loxone-miniserver-map.md)** does the same for the
 Miniserver: how it finds, pairs with and configures an Audioserver, and every command it sends.
+**[docs/bluos.md](docs/bluos.md)** is the same kind of map for BluOS players: what sonn sends to a
+player, when, and what the player was seen to do.
 
 ## Contributing
 
