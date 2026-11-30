@@ -56,6 +56,8 @@ const ARTIST_ART_SIZE = 500;
 const ARTIST_ART_MIN_SCORE = 90;
 /** Ceiling per scan, so a huge library can't hold the rate limiter forever. */
 const ARTIST_ART_MAX_PER_SCAN = 50;
+/** Where album pictures go that cannot be stored beside their tracks, relative to the library root. */
+const LIBRARY_COVER_DIR = 'covers';
 const MUSICBRAINZ_USER_AGENT = 'sonn-core/1.0 (library-cover-fallback)';
 const COVER_ART_ARCHIVE_RELEASE = 'https://coverartarchive.org/release';
 const ALERTS_PUBLIC_DIR = path.resolve(process.cwd(), 'public', 'alerts');
@@ -1262,7 +1264,9 @@ export class LocalLibraryProvider {
       return '';
     }
     const host = this.resolveCoverHost();
-    const baseUrl = `http://${host}:7090/music/${encodePath(path.join(dirRelPath, coverFile))}`;
+    // A leading `/` is a picture in the library's own cover folder (see storeAlbumCover).
+    const relative = coverFile.startsWith('/') ? coverFile.slice(1) : path.join(dirRelPath, coverFile);
+    const baseUrl = `http://${host}:7090/music/${encodePath(relative)}`;
     if (typeof cacheBust === 'number' && Number.isFinite(cacheBust) && cacheBust > 0) {
       return `${baseUrl}?cb=${cacheBust}`;
     }
@@ -1615,11 +1619,8 @@ export class LocalLibraryProvider {
     }
 
     const extension = resolveCoverExtension(picture.format);
-    const fileName = `cover${extension}`;
-    const outPath = path.join(dir, fileName);
-
-    await ensureDir(dir);
     const rawBuffer = Buffer.from(picture.data);
+    let buffer: Buffer = rawBuffer;
     try {
       const image = await Jimp.read(rawBuffer);
       // One stored file serves both now-playing and browse; keep it at the larger
@@ -1632,18 +1633,45 @@ export class LocalLibraryProvider {
       if (scale < 1) {
         image.scale(scale);
       }
-      const buffer =
+      buffer = Buffer.from(
         extension === '.png'
           ? await image.getBuffer(JimpMime.png)
-          : await image.getBuffer(JimpMime.jpeg, { quality: COVER_ART_JPEG_QUALITY });
-      await fsp.writeFile(outPath, Buffer.from(buffer));
+          : await image.getBuffer(JimpMime.jpeg, { quality: COVER_ART_JPEG_QUALITY }),
+      );
     } catch (error) {
       // Some embedded cover formats are not decoded by Jimp; store raw bytes as fallback.
       const message = error instanceof Error ? error.message : String(error);
       this.log.debug('cover resize failed; using raw embedded art', { relPath, message });
-      await fsp.writeFile(outPath, rawBuffer);
     }
-    return fileName;
+    return this.storeAlbumCover(dir, extension, buffer);
+  }
+
+  /**
+   * Store an album's picture beside its tracks, as `cover.<ext>`, or, where that folder cannot be
+   * written to, in the library's own cover folder.
+   *
+   * A network share is often mounted read-only (sonn falls back to that when the share refuses
+   * writes), and writing the picture beside the tracks then failed: tracks with their artwork only
+   * embedded showed no cover from a share, and the same files copied to the local library did
+   * (#471). The library's cover folder sits beside the storages, so no scan lists it. The name
+   * returned is then from the library root, marked by its leading `/`.
+   */
+  private async storeAlbumCover(dir: string, extension: string, buffer: Buffer): Promise<string> {
+    const fileName = `cover${extension}`;
+    try {
+      await ensureDir(dir);
+      await fsp.writeFile(path.join(dir, fileName), buffer);
+      return fileName;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== 'EROFS' && code !== 'EACCES' && code !== 'EPERM') {
+        throw error;
+      }
+    }
+    const cached = `${createHash('sha1').update(path.relative(this.baseDir, dir)).digest('hex')}${extension}`;
+    await ensureDir(path.join(this.baseDir, LIBRARY_COVER_DIR));
+    await fsp.writeFile(path.join(this.baseDir, LIBRARY_COVER_DIR, cached), buffer);
+    return `/${LIBRARY_COVER_DIR}/${cached}`;
   }
 
   private async fetchAndStoreRemoteCoverArt(
@@ -1705,10 +1733,7 @@ export class LocalLibraryProvider {
         return undefined;
       }
       const outDir = path.join(this.baseDir, path.dirname(relPath));
-      const fileName = `cover${ext}`;
-      const outPath = path.join(outDir, fileName);
-      await ensureDir(outDir);
-      await fsp.writeFile(outPath, Buffer.from(arrayBuffer));
+      const fileName = await this.storeAlbumCover(outDir, ext, Buffer.from(arrayBuffer));
       this.log.info('remote cover stored', {
         relPath,
         artist,
