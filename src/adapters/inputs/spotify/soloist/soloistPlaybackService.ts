@@ -65,6 +65,14 @@ const STORE_WAIT_MS = 1500;
  */
 const STREAM_WAIT_MS = 20_000;
 
+/**
+ * How soon a run has to fail, before a sound, for the failure to count as a refusal: counted from
+ * when its engine said it was playing, or from the start for an engine that never said so. Not
+ * from the start in the first case: the first run after a restart can take 15 s to bring its engine
+ * up, and its refusal went uncounted (#468).
+ */
+const REFUSED_AT_ONCE_MS = 5000;
+
 /** Everything that has to be true before an account can play, named so the UI can say which is not. */
 export type SoloistReadiness =
   | { ready: true }
@@ -271,6 +279,15 @@ export class SoloistPlaybackService {
   private readonly draining = new Map<string, Promise<void>>();
   /** Why the last track would not start, so the screen can say something better than "no". */
   private lastFailure: TrackRunFailure | null = null;
+  /**
+   * Accounts whose last run was refused at once, before a sound, so their next one gets a second go.
+   *
+   * Measured on a playlist whose first track was not available to the account: the engine refused
+   * it ("player error (22)"), the run started straight after for the next track failed too ("player
+   * error (24)") on a track that played when picked on its own, and the run after that played. A
+   * queue lost the refused track and the good one behind it (#468).
+   */
+  private readonly refusedAtOnce = new Set<string>();
   private readonly starting = new Map<number, Promise<ZoneRunner | null>>();
   /** Track lengths as Soloist reported them, so a position update can carry one. */
   private readonly durations = new Map<number, number>();
@@ -1042,6 +1059,35 @@ export class SoloistPlaybackService {
     accountId?: string,
   ): Promise<PlaybackSource | null> {
     const account = accountId ?? (await this.defaultAccount());
+    const followsRefusal = this.refusedAtOnce.has(account);
+    let played = await this.playTrack(zoneId, uri, seekPositionMs, account, followsRefusal);
+    if (played === 'refused_at_once' && followsRefusal) {
+      // Once more is enough: what was measured is one run failing after a refusal, not two.
+      this.log.info('spotify refused this track right after another refusal; trying it again', { zoneId, uri });
+      played = await this.playTrack(zoneId, uri, seekPositionMs, account, false);
+    }
+    if (played === 'refused_at_once') {
+      this.refusedAtOnce.add(account);
+      return null;
+    }
+    if (played) {
+      this.refusedAtOnce.delete(account);
+    }
+    return played;
+  }
+
+  /**
+   * One go at a track, telling a run that failed at once, before a sound, apart from other failures.
+   * `willRetry` marks a go that is tried again if it fails that way: its failure stops nothing, since
+   * the same track is about to start again.
+   */
+  private async playTrack(
+    zoneId: number,
+    uri: string,
+    seekPositionMs: number,
+    account: string,
+    willRetry: boolean,
+  ): Promise<PlaybackSource | null | 'refused_at_once'> {
     const ready = await this.readiness(account);
     if (!ready.ready) {
       this.log.warn('soloist cannot play this track yet', { zoneId, reason: ready.reason, account });
@@ -1077,8 +1123,15 @@ export class SoloistPlaybackService {
     // even connected.
     this.audio.forgetSpec(zoneId);
 
-    const start = async (): Promise<Awaited<ReturnType<typeof SoloistTrackRun.start>>> =>
-      SoloistTrackRun.start({
+    // When the run started and when its engine said it was playing, and whether it failed before
+    // its stream was taken: what makes a failure a refusal (see `refusedAtOnce`).
+    let startedAt = 0;
+    let playingAt = 0;
+    let handedOver = false;
+    let refused = false;
+    const start = async (): Promise<Awaited<ReturnType<typeof SoloistTrackRun.start>>> => {
+      startedAt = Date.now();
+      return SoloistTrackRun.start({
         zoneId,
         uri,
         accountId: account,
@@ -1091,8 +1144,15 @@ export class SoloistPlaybackService {
         normalize: this.settings.normalize !== false,
         seekPositionMs,
         env: await this.audio.childEnv(zoneId),
-        onEnd: (end) => this.onTrackEnded(zoneId, uri, end),
+        onEnd: (end) => {
+          // Not set yet when the engine went in the same moment as it said it was playing.
+          const sincePlaying = playingAt ? Date.now() - playingAt : 0;
+          const refusal = end.reason === 'failed' && !handedOver && sincePlaying < REFUSED_AT_ONCE_MS;
+          refused ||= refusal;
+          this.onTrackEnded(zoneId, uri, end, refusal && willRetry);
+        },
       });
+    };
     let started = await start();
     if (!started.ok && started.failure === 'store_busy') {
       // Every run this server knows of has been put down and waited for by now, so a store still
@@ -1116,9 +1176,12 @@ export class SoloistPlaybackService {
         // tomorrow — and there is no point retrying this one: the room has already waited.
         void this.updateBuild('expired');
       }
-      return null;
+      return started.failure === 'no_start' && Date.now() - startedAt < REFUSED_AT_ONCE_MS
+        ? 'refused_at_once'
+        : null;
     }
     this.lastFailure = null;
+    playingAt = Date.now();
     if (runner) {
       runner.track = started.run;
     } else {
@@ -1135,14 +1198,16 @@ export class SoloistPlaybackService {
     ]);
     if (this.trackRunFor(zoneId) !== started.run) {
       // Another track was asked for while this one was still loading. Its stream is not ours to
-      // take, and this run has already been put down by whoever replaced it.
-      return null;
+      // take, and this run has already been put down by whoever replaced it. Or the run failed
+      // before a sound.
+      return refused ? 'refused_at_once' : null;
     }
     const opened = this.openAudio(zoneId);
     if (!opened) {
       started.run.stop();
       return null;
     }
+    handedOver = true;
     if (runner) {
       runner.stream = opened.stream;
     }
@@ -1158,7 +1223,7 @@ export class SoloistPlaybackService {
    * it. The other endings are not endings at all: the room would sit in silence for the rest of a
    * track that has stopped arriving, so it is told.
    */
-  private onTrackEnded(zoneId: number, uri: string, end: TrackRunEnd): void {
+  private onTrackEnded(zoneId: number, uri: string, end: TrackRunEnd, willRetry = false): void {
     const runner = this.runners.get(zoneId);
     const current = runner?.track ?? this.orphanRuns.get(zoneId) ?? null;
     if (current && current.uri !== uri) {
@@ -1181,6 +1246,16 @@ export class SoloistPlaybackService {
         runner.owner = 'idle';
       }
       this.controller?.transport(zoneId, 'stop');
+      return;
+    }
+    if (willRetry) {
+      // Nothing has sounded and the same track is about to start again: stopping the zone here
+      // would stop it under that start (#468).
+      this.log.debug('spotify refused this track before a sound; it is tried again', {
+        zoneId,
+        uri,
+        detail: end.detail,
+      });
       return;
     }
     this.log.warn('spotify playback stopped for this room', { zoneId, uri, detail: end.detail });
