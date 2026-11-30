@@ -15,6 +15,7 @@ export function makeOutputDiscoveryFake(
     googleCast: async () => [],
     dlna: async () => [],
     sonos: async () => [],
+    bluos: async () => [],
     ...overrides,
   };
 }

@@ -65,15 +65,42 @@ export interface SonosDiscoveredDevice {
   passiveSatellite?: boolean;
 }
 
+/** Browse mDNS for BluOS players, or, with `host`, read one address directly. */
+export type BluOsDiscoveryOptions = {
+  host?: string;
+  /** With `host` only: the port to read it on (default 11000). */
+  port?: number;
+  timeoutMs?: number;
+};
+
+export interface BluOsDiscoveredDevice {
+  /**
+   * Stable across address changes when the player gives its MAC, which it is made from (as a
+   * Sonos player's UDN is); else its address and port.
+   */
+  id: string;
+  name: string;
+  /** What to put in the output's `host`. */
+  host: string;
+  port: number;
+  brand?: string;
+  /** e.g. "M10v3". */
+  model?: string;
+  /** BluOS firmware, e.g. "4.18.26". */
+  firmware?: string;
+  /** Read directly: the player is a secondary in a group, and its playback is the group's. */
+  groupSecondary?: boolean;
+}
+
 /**
  * Finding playback devices on the network, and saying which kinds exist.
  *
- * Four methods rather than one, because the protocols do not answer alike: mDNS browses for a
- * service type and SSDP asks the subnet a question with a wait window. Flattening them onto a
- * single signature would mean inventing options that three of the four ignore.
+ * A method per protocol rather than one, because the protocols do not answer alike: mDNS browses
+ * for a service type and SSDP asks the subnet a question with a wait window. Flattening them onto
+ * a single signature would mean inventing options that most of them ignore.
  *
- * A port because the admin routes are its only caller and they used to reach the four output
- * families directly — which made a route that lists AirPlay speakers impossible to exercise
+ * A port because the admin routes are its only caller and they used to reach the output families
+ * directly — which made a route that lists AirPlay speakers impossible to exercise
  * without real hardware answering on the wire.
  */
 export interface OutputDiscoveryPort {
@@ -83,4 +110,5 @@ export interface OutputDiscoveryPort {
   googleCast(timeoutMs?: number, explicitHosts?: string[]): Promise<GoogleCastDeviceDescriptor[]>;
   dlna(options?: DeviceDiscoveryOptions): Promise<DlnaDiscoveredDevice[]>;
   sonos(options?: SonosDiscoveryOptions): Promise<SonosDiscoveredDevice[]>;
+  bluos(options?: BluOsDiscoveryOptions): Promise<BluOsDiscoveredDevice[]>;
 }
