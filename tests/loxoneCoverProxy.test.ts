@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
-import { LoxoneCoverProxy } from '../src/adapters/loxone/coverProxy';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { LoxoneCoverProxy, serveLoxoneCover } from '../src/adapters/loxone/coverProxy';
 
 // Covers a Loxone client could not load from where it is: a Sonos speaker's art in the app, any
 // http image in the Web UI served over HTTPS (#449). They now go out by way of this server, in the
@@ -67,4 +69,31 @@ test('a cover asked for with the proxy prefix, as the app at home does, is serve
   assert.equal(p.resolve(`/proxy/${UUID}/extra${path}`), null, 'only the one prefix');
   assert.equal(p.resolve(`/proxy/${path}`), null, 'not without a uuid');
   assert.equal(LoxoneCoverProxy.isCoverRequest(`/proxy/${UUID}/audio/1/status`), false);
+});
+
+test('a cover is served with the header the app needs to read it (#449)', async () => {
+  // The app reads covers with `fetch`, from an origin of its own at home: without
+  // Access-Control-Allow-Origin it refused every answer and showed nothing.
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const origin = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'image/png' });
+    res.end(png);
+  });
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  const source = `http://127.0.0.1:${(origin.address() as AddressInfo).port}/logo.png`;
+  const p = proxy();
+  const path = new URL(p.clientUrl(source)).pathname;
+  const log = { warn: () => undefined, debug: () => undefined } as any;
+  const server = http.createServer((req, res) => void serveLoxoneCover(res, req.url ?? '', p, log));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const answer = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/proxy/${UUID}${path}`);
+    assert.equal(answer.status, 200);
+    assert.equal(answer.headers.get('access-control-allow-origin'), '*');
+    assert.equal(answer.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), png);
+  } finally {
+    server.close();
+    origin.close();
+  }
 });

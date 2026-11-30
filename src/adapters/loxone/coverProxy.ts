@@ -1,4 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { ServerResponse } from 'node:http';
+import { serveCover } from '@/adapters/http/streams/serveCover';
+import type { ComponentLogger } from '@/shared/logging/logger';
 
 /**
  * Covers handed to the Loxone clients by way of this server, so that a client which cannot load
@@ -92,4 +95,22 @@ export class LoxoneCoverProxy {
 /** A cover's path as handed out, whether it was asked for as it is or with the proxy prefix. */
 function withoutProxyPrefix(path: string): string {
   return path.replace(PROXY_PREFIX, '');
+}
+
+/**
+ * Answer a request for one of the covers handed out.
+ *
+ * With `Access-Control-Allow-Origin`: the app reads covers with `fetch`, and at home, connected to
+ * this server, it does so from an origin of its own. Without the header it refused every answer,
+ * dropped the request and asked again, and showed no cover (#449). The hosts it loads covers from
+ * directly, the station logo CDN and Spotify, answer the same way.
+ */
+export async function serveLoxoneCover(
+  res: ServerResponse,
+  path: string,
+  proxy: LoxoneCoverProxy | null,
+  log: ComponentLogger,
+): Promise<void> {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  await serveCover(res, proxy?.resolve(path) ?? null, log, { cacheControl: 'public, max-age=86400' });
 }
