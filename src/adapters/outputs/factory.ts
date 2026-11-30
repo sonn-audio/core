@@ -54,6 +54,7 @@ import {
 import { BluOsOutput, BLUOS_OUTPUT_DEFINITION } from '@/adapters/outputs/bluos/bluosOutput';
 import { readBluOsOutputSettings } from '@/domain/outputs/bluosOutputConfig';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 type OutputDefinitions =
   | typeof DLNA_OUTPUT_DEFINITION
@@ -88,7 +89,7 @@ export function buildZoneOutputs(
   ports: OutputPorts,
 ): ZoneOutput[] {
   const outputs: ZoneOutput[] = [];
-  const primaryOutput = getPrimaryOutputConfig(zone);
+  const primaryOutput = primaryZoneOutput(zone);
   const entries = primaryOutput ? [primaryOutput] : [];
 
   for (const entry of entries) {
@@ -331,16 +332,6 @@ function createAirplayOutput(
     ports,
     initialVolume,
   );
-}
-
-function getPrimaryOutputConfig(zone: ZoneConfig): ZoneTransportConfig | null {
-  if (zone.output && typeof zone.output === 'object') {
-    return zone.output as ZoneTransportConfig;
-  }
-  if (Array.isArray(zone.transports) && zone.transports.length > 0) {
-    return zone.transports[0] ?? null;
-  }
-  return null;
 }
 
 function createSonosOutput(

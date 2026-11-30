@@ -1,4 +1,3 @@
-import type { ZoneConfig } from '@/domain/config/types';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { AudioType } from '@/domain/zones/enums';
 import { resizeCoverUrl, COVER_ART_NOW_PLAYING_SIZE } from '@/shared/coverArt';
@@ -13,19 +12,6 @@ export type MaCommandAction =
   | 'previous'
   | 'volume'
   | 'position';
-
-export function resolvePrimaryOutput(zone: ZoneConfig): Record<string, unknown> | null {
-  if (zone.output && typeof zone.output === 'object') {
-    return zone.output as unknown as Record<string, unknown>;
-  }
-  if (Array.isArray(zone.transports) && zone.transports.length > 0) {
-    const first = zone.transports[0];
-    if (first && typeof first === 'object') {
-      return first as unknown as Record<string, unknown>;
-    }
-  }
-  return null;
-}
 
 export function normalizeCommand(command: string): MaCommandAction | null {
   const n = command.trim().toLowerCase();

@@ -22,8 +22,8 @@
  * mapping.
  */
 import type { ConfigPort } from '@/ports/ConfigPort';
-import { getZoneOutputConfig } from '@/adapters/http/adminApi/config/configHandlers';
 import { parseSendspinSatellites } from '@/adapters/outputs/factory';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 /**
  * Bounds for the value. Wider than Sendspin's own 0–5000 accepts, because this clamp guards the
@@ -66,7 +66,7 @@ export async function setOutputDelayMs(
   await deps.configPort.updateConfig((cfg) => {
     const zone = cfg.zones?.find((z) => z.id === zoneId);
     if (!zone) return;
-    const primary = getZoneOutputConfig(zone) as Record<string, unknown> | null;
+    const primary = primaryZoneOutput(zone) as Record<string, unknown> | null;
     if (!primary) return;
     const mirrors: Record<string, unknown>[] = [primary];
     const transports = (zone as { transports?: Record<string, unknown>[] }).transports;

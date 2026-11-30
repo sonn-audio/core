@@ -14,7 +14,7 @@ import { resolveZoneOutputProtocol } from '@/application/zones/outputProtocol';
 import { serviceLabelForAudiopath } from '@/domain/media/serviceIdentity';
 import { parseServiceNativeAudiopath } from '@/domain/zones/audiopath';
 import { buildSqueezeliteAdminPlayerSnapshot } from '@/adapters/http/adminApi/adminApiHandler';
-import { getZoneOutputConfig } from '@/adapters/http/adminApi/config/configHandlers';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 /**
  * The parts of a zone the public API reports that `ZoneState` does not hold.
@@ -63,7 +63,7 @@ export function createApiZoneResolvers(deps: ApiZoneResolverDeps): ApiZoneResolv
         return undefined;
       }
       const snapshot = buildSqueezeliteAdminPlayerSnapshot(
-        getZoneOutputConfig(zone),
+        primaryZoneOutput(zone),
         deps.squeezeliteCore().players,
       );
       return snapshot

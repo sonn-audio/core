@@ -13,11 +13,11 @@ import {
   pickNumber,
   pickRecord,
   pickString,
-  resolvePrimaryOutput,
 } from './musicassistant/maHelpers';
 import { mapMaItemsToQueue } from './musicassistant/maQueueMirror';
 import { buildSnapshotPatch } from './musicassistant/maSnapshotBuilder';
 import { MaCommandDispatcher } from './musicassistant/maCommandDispatcher';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 type MusicAssistantStateControllerOptions = {
   zone: ZoneConfig;
@@ -515,7 +515,7 @@ export class MusicAssistantStateController implements ZoneStateController {
   // ----- resolver -----
 
   private resolvePlayer(): { api: MusicAssistantApi; playerId: string } | null {
-    const output = resolvePrimaryOutput(this.zone);
+    const output = primaryZoneOutput(this.zone);
     if (!output || (output.id ?? '').toString().toLowerCase() !== 'musicassistant') {
       return null;
     }

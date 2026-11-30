@@ -26,6 +26,7 @@ import { createLogger } from '@/shared/logging/logger';
 import { clampVolumeForZone } from '@/application/zones/helpers/stateHelpers';
 import type { ExternalTakeover, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneTransportCapabilities } from '@/application/zones/playback/transportCapabilities';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 type SonosControllerOptions = {
   zone: ZoneConfig;
@@ -1011,7 +1012,7 @@ function normalizeCommand(
 }
 
 function resolveSonosHost(zone: ZoneConfig): string | null {
-  const output = resolvePrimaryOutput(zone);
+  const output = primaryZoneOutput(zone);
   const controlUrl = output ? pickString(output.controlUrl) : null;
   const candidate =
     (output ? pickString(output.host) : null) ??
@@ -1019,19 +1020,6 @@ function resolveSonosHost(zone: ZoneConfig): string | null {
     (output ? pickString(output.address) : null) ??
     extractHostname(controlUrl);
   return candidate || null;
-}
-
-function resolvePrimaryOutput(zone: ZoneConfig): Record<string, unknown> | null {
-  if (zone.output && typeof zone.output === 'object') {
-    return zone.output as Record<string, unknown>;
-  }
-  if (Array.isArray(zone.transports) && zone.transports.length > 0) {
-    const first = zone.transports[0];
-    if (first && typeof first === 'object') {
-      return first as Record<string, unknown>;
-    }
-  }
-  return null;
 }
 
 function pickString(value: unknown): string | null {

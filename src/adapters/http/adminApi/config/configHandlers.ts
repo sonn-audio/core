@@ -17,6 +17,7 @@ import type {
 import { defaultMacId, normalizeMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 export type ConfigHandlerDeps = {
   log: ComponentLogger;
@@ -35,19 +36,6 @@ export type ConfigHandlerDeps = {
 
 /** Resolve the primary output for a zone, prefering the explicit `output`
  *  field with a fallback to the legacy `transports[]` shape. */
-export function getZoneOutputConfig(zone: {
-  output?: ZoneTransportConfig | null;
-  transports?: ZoneTransportConfig[];
-}): ZoneTransportConfig | null {
-  if (zone.output && typeof zone.output === 'object') {
-    return zone.output;
-  }
-  if (Array.isArray(zone.transports) && zone.transports.length > 0) {
-    return zone.transports[0] ?? null;
-  }
-  return null;
-}
-
 /** Default config used to seed missing sections during partial updates and
  *  on first run. Used by config/inputs/system/content handlers, and by
  *  spotify/misc handlers when reseeding their respective sections. */
@@ -756,7 +744,7 @@ async function reloadZones(deps: ConfigHandlerDeps, zoneIds?: number[]): Promise
 
 function buildAdminConfigSnapshot(config: AudioServerConfig): AudioServerConfig {
   const zones = (config.zones ?? []).map((zone) => {
-    const primaryOutput = getZoneOutputConfig(zone);
+    const primaryOutput = primaryZoneOutput(zone);
     const transports = primaryOutput ? [primaryOutput] : [];
     const state = normalizeZoneStatePayload((zone as { state?: unknown }).state);
     const { output: _output, transports: _transports, ...rest } = zone as ZoneConfig & Record<string, unknown>;

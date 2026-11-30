@@ -10,9 +10,9 @@ import type { RecentsManager } from '@/application/zones/recents/recentsManager'
 import { audioResampler } from '@/ports/types/audioFormat';
 import { sendspinCore } from '@sonn-audio/node-sendspin';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
-import { getZoneOutputConfig } from '@/adapters/http/adminApi/config/configHandlers';
 import { parseOutputDelayMs, setOutputDelayMs } from '@/adapters/http/outputDelay';
 import { toPlaybackState } from '@/adapters/http/api/zoneProjection';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 export const STATE_CONTROLLER_DEFINITIONS = [
   { id: 'internal', label: 'Internal', description: 'Use internal playback state only.' },
@@ -165,7 +165,7 @@ async function handleZoneStates(res: ServerResponse, deps: ZonesHandlerDeps): Pr
       const playbackSource = session?.playbackSource;
       const effectiveOutput = deps.zoneAudioPrefs.getEffectiveOutputSettings(zone.id);
       const techSnapshot = deps.zoneManager.getTechnicalSnapshot(zone.id);
-      const primaryOutput = getZoneOutputConfig(zone);
+      const primaryOutput = primaryZoneOutput(zone);
       const sendspinOutput =
         primaryOutput?.id === 'sendspin'
           ? (primaryOutput as { id: string; clientId?: string } & Record<string, unknown>)

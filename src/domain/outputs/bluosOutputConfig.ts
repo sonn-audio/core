@@ -1,4 +1,5 @@
 import type { ZoneConfig } from '@/domain/config/types';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 /**
  * The `bluos` output's settings, read once for both halves of a BluOS zone: the output (which
@@ -36,15 +37,9 @@ const COMMAND_MODES: ReadonlySet<string> = new Set(['disabled', 'dry-run', 'live
 
 /** The zone's primary output, when it is a `bluos` one; null otherwise. */
 export function bluOsOutputEntry(zone: ZoneConfig): Record<string, unknown> | null {
-  const entry =
-    zone.output && typeof zone.output === 'object'
-      ? zone.output
-      : Array.isArray(zone.transports) && zone.transports[0] && typeof zone.transports[0] === 'object'
-        ? zone.transports[0]
-        : null;
-  if (!entry) return null;
-  const id = typeof entry.id === 'string' ? entry.id.trim().toLowerCase() : '';
-  return id === BLUOS_OUTPUT_ID ? (entry as Record<string, unknown>) : null;
+  const entry = primaryZoneOutput(zone);
+  const id = typeof entry?.id === 'string' ? entry.id.trim().toLowerCase() : '';
+  return id === BLUOS_OUTPUT_ID ? entry : null;
 }
 
 /** The zone's BluOS settings; null when its output is not `bluos` or names no host. */
