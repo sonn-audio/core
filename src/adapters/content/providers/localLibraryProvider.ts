@@ -58,6 +58,12 @@ const ARTIST_ART_MIN_SCORE = 90;
 const ARTIST_ART_MAX_PER_SCAN = 50;
 /** Where album pictures go that cannot be stored beside their tracks, relative to the library root. */
 const LIBRARY_COVER_DIR = 'covers';
+/**
+ * How long a scan waits on MusicBrainz, the Cover Art Archive or Wikidata for one answer. These
+ * lookups had no limit, so a service that took its time held the scan, and every track behind it,
+ * for as long as it liked.
+ */
+const ONLINE_LOOKUP_TIMEOUT_MS = 10_000;
 const MUSICBRAINZ_USER_AGENT = 'sonn-core/1.0 (library-cover-fallback)';
 const COVER_ART_ARCHIVE_RELEASE = 'https://coverartarchive.org/release';
 const ALERTS_PUBLIC_DIR = path.resolve(process.cwd(), 'public', 'alerts');
@@ -1712,7 +1718,7 @@ export class LocalLibraryProvider {
     }
 
     try {
-      const response = await fetch(coverUrl);
+      const response = await fetch(coverUrl, { signal: AbortSignal.timeout(ONLINE_LOOKUP_TIMEOUT_MS) });
       if (!response.ok) {
         if (response.status === 404) {
           this.coverLookupCache.set(cacheKey, null);
@@ -1859,7 +1865,10 @@ export class LocalLibraryProvider {
     }
 
     const url = buildCommonsThumbUrl(commonsFile, ARTIST_ART_SIZE);
-    const response = await fetch(url, { headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT } });
+    const response = await fetch(url, {
+      headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT },
+      signal: AbortSignal.timeout(ONLINE_LOOKUP_TIMEOUT_MS),
+    });
     if (!response.ok) {
       this.log.debug('artist art download failed', { artist, status: response.status });
       return null;
@@ -1882,7 +1891,10 @@ export class LocalLibraryProvider {
     await this.waitForMusicBrainzRateLimit();
     const query = `artist:"${escapeMusicBrainzQuery(artist)}"`;
     const url = `${MUSICBRAINZ_ARTIST_ENDPOINT}?query=${encodeURIComponent(query)}&fmt=json&limit=1`;
-    const response = await fetch(url, { headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT } });
+    const response = await fetch(url, {
+      headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT },
+      signal: AbortSignal.timeout(ONLINE_LOOKUP_TIMEOUT_MS),
+    });
     if (!response.ok) {
       return null;
     }
@@ -1901,7 +1913,10 @@ export class LocalLibraryProvider {
   private async lookupWikidataIdForArtist(mbid: string): Promise<string | null> {
     await this.waitForMusicBrainzRateLimit();
     const url = `${MUSICBRAINZ_ARTIST_ENDPOINT.replace(/\/$/, '')}/${encodeURIComponent(mbid)}?inc=url-rels&fmt=json`;
-    const response = await fetch(url, { headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT } });
+    const response = await fetch(url, {
+      headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT },
+      signal: AbortSignal.timeout(ONLINE_LOOKUP_TIMEOUT_MS),
+    });
     if (!response.ok) {
       return null;
     }
@@ -1920,7 +1935,10 @@ export class LocalLibraryProvider {
   /** The P18 ("image") claim on a Wikidata entity, as a Commons filename. */
   private async lookupWikidataImage(wikidataId: string): Promise<string | null> {
     const url = `${WIKIDATA_CLAIMS_ENDPOINT}?action=wbgetclaims&entity=${encodeURIComponent(wikidataId)}&property=P18&format=json`;
-    const response = await fetch(url, { headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT } });
+    const response = await fetch(url, {
+      headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT },
+      signal: AbortSignal.timeout(ONLINE_LOOKUP_TIMEOUT_MS),
+    });
     if (!response.ok) {
       return null;
     }
@@ -1943,6 +1961,7 @@ export class LocalLibraryProvider {
           'User-Agent': MUSICBRAINZ_USER_AGENT,
           Accept: 'application/json',
         },
+        signal: AbortSignal.timeout(ONLINE_LOOKUP_TIMEOUT_MS),
       });
       if (!response.ok) {
         return null;
