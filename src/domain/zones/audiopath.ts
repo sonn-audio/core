@@ -399,6 +399,19 @@ export function parseServiceNativeAudiopath(
 }
 
 /**
+ * True for a raw source id in any of the forms that can reach a zone's display fields (title,
+ * station): never a text to show.
+ */
+export function looksLikeAudiopath(value: string): boolean {
+  const lower = value.toLowerCase();
+  return (
+    lower.startsWith('spotify:') ||
+    lower.startsWith('spotify@') ||
+    Boolean(parseServiceNativeAudiopath(value))
+  );
+}
+
+/**
  * Small heuristic to infer the source category from a URI, as an `AudioType`
  * (File, Radio, LineIn, Spotify).
  */

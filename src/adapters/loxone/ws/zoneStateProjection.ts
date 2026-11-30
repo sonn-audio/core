@@ -9,7 +9,7 @@
  * here rather than carried in `ZoneState`; `mastervolume` already is.
  */
 import type { AudioEventType, AudioType, FileType, LineInIconType } from '@/domain/zones/enums';
-import { parseServiceNativeAudiopath } from '@/domain/zones/audiopath';
+import { looksLikeAudiopath } from '@/domain/zones/audiopath';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { formatEqualizerSettings } from '@/domain/zones/equalizer';
 
@@ -116,16 +116,6 @@ function clamp01to100(value: unknown): number {
     return 0;
   }
   return Math.min(100, Math.max(0, Math.round(n)));
-}
-
-/** True for a raw source id in any of the forms that can reach these fields. */
-function looksLikeAudiopath(value: string): boolean {
-  const lower = value.toLowerCase();
-  return (
-    lower.startsWith('spotify:') ||
-    lower.startsWith('spotify@') ||
-    Boolean(parseServiceNativeAudiopath(value))
-  );
 }
 
 /**
