@@ -81,6 +81,14 @@ export async function handleEndOfTrack(args: {
   ctx: ZoneContext;
 }): Promise<void> {
   const { coordinator, ctx } = args;
+  // Starting the next track can take a while (a Spotify start waits on its engine), and the zone
+  // does not wait with it: whatever starts playing meanwhile, a seek or a track picked in the app,
+  // is newer than this advance (#467).
+  const advanceStartedAt = Date.now();
+  const newerPlayback = (): boolean => {
+    const current = ctx.player.getSession();
+    return Boolean(current && current.state !== 'stopped' && (current.playbackStartedAt ?? 0) >= advanceStartedAt);
+  };
 
   // Stop at a real end-of-track (nothing more to play), keeping the just-ended
   // track's duration in the stopped state. buildStoppedPatch zeroes duration,
@@ -149,6 +157,11 @@ export async function handleEndOfTrack(args: {
         time: 0,
       });
       void coordinator.recentsRecord(ctx.id, next);
+      return;
+    }
+    if (newerPlayback()) {
+      // Stopping now would stop that newer playback, not the track that ended: the zone heard a
+      // track it had just picked cut off by "Couldn't play next track", a minute later (#467).
       return;
     }
     nextIndex = ctx.queueController.nextIndex();

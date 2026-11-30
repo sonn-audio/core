@@ -1572,6 +1572,50 @@ test('handleEndOfTrack stops when next track fails to start', async () => {
   assert.equal(outputRouter.outputCalls[0]?.action, 'stop');
 });
 
+test('handleEndOfTrack leaves a playback started while the next track was failing (#467)', async () => {
+  // A seek or a track picked in the app started while the advance's Spotify start was still
+  // failing; the late failure stopped that newer playback with "Couldn't play next track".
+  const { coordinator, ctx, outputRouter } = createHarness();
+  ctx.queueController.setItems(
+    [
+      makeQueueItem({ audiopath: 'library://one', unique_id: 'id-1' }),
+      makeQueueItem({ audiopath: 'library://two', unique_id: 'id-2' }),
+    ],
+    0,
+  );
+  ctx.queue.authority = 'local';
+  const player = ctx.player as unknown as FakePlayer;
+  (coordinator as any).startQueuePlayback = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    player.session = { state: 'playing', playbackStartedAt: Date.now() } as any;
+    return null;
+  };
+
+  await (coordinator as any).queueStepDispatcher.handleEndOfTrack(ctx);
+
+  assert.equal(player.stopReasons.includes('queue_next_failed'), false);
+  assert.equal(outputRouter.outputCalls.length, 0);
+});
+
+test('handleEndOfTrack still stops when only the ended track is there (#467)', async () => {
+  const { coordinator, ctx } = createHarness();
+  ctx.queueController.setItems(
+    [
+      makeQueueItem({ audiopath: 'library://one', unique_id: 'id-1' }),
+      makeQueueItem({ audiopath: 'library://two', unique_id: 'id-2' }),
+    ],
+    0,
+  );
+  ctx.queue.authority = 'local';
+  const player = ctx.player as unknown as FakePlayer;
+  player.session = { state: 'playing', playbackStartedAt: Date.now() - 60_000 } as any;
+  (coordinator as any).startQueuePlayback = async () => null;
+
+  await (coordinator as any).queueStepDispatcher.handleEndOfTrack(ctx);
+
+  assert.equal(player.stopReasons.includes('queue_next_failed'), true);
+});
+
 test('startQueuePlayback transitions input and stops external sessions once', async () => {
   const { coordinator, ctx, inputsPort, stopCalls } = createHarness();
   ctx.inputMode = 'spotify';
