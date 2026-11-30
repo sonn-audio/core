@@ -9,6 +9,8 @@ import type { BluOsPreset } from '@/shared/bluos/bluosStatus';
 import { createLogger } from '@/shared/logging/logger';
 
 const PROVIDER_ID = 'bluos';
+/** The radio menu entry's logo, in `public/assets/icons`: the BluOS mark as bluos.io publishes it, on a tile. */
+export const BLUOS_ICON_FILE = 'bluos-logo.png';
 const PLAYER_FOLDER = /^bluos_zone_(\d{1,6})$/;
 
 type FollowedPlayer = { zoneId: number; playback: BluOsZonePlayback };
@@ -28,14 +30,18 @@ const log = createLogger('Content', 'BluOS');
  */
 export class BluOsPresetsProvider {
   private readonly followed: () => FollowedPlayer[];
+  private readonly iconBaseUrl: () => string;
 
   constructor(
     options: {
       /** The players sonn follows; by default the controllers' registry. */
       followed?: () => FollowedPlayer[];
+      /** Where sonn serves `public/assets/icons`, as an address the Loxone app can reach. */
+      iconBaseUrl?: () => string;
     } = {},
   ) {
     this.followed = options.followed ?? bluOsZonePlaybacks;
+    this.iconBaseUrl = options.iconBaseUrl ?? (() => '/assets/icons');
   }
 
   public getMenuEntry(): RadioMenuEntry | null {
@@ -46,7 +52,7 @@ export class BluOsPresetsProvider {
     return {
       cmd: PROVIDER_ID,
       name: players.length === 1 ? this.playerLabel(players[0]!) : 'BluOS',
-      icon: '',
+      icon: `${this.iconBaseUrl()}/${BLUOS_ICON_FILE}`,
       root: 'start',
       description: "The player's own presets, played by the player itself.",
     };
