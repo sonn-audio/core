@@ -276,7 +276,10 @@ export class SpotifyAccountProvider implements ContentProvider {
    * Resolve a single track by id.
    */
   public async getTrack(trackId: string): Promise<ContentFolderItem | null> {
-    const id = (trackId || '').trim();
+    // Asked as `track:<id>` (the metadata lookup hands every provider that form), or with the
+    // service and account in front of it. A Spotify id never holds a colon, so the last segment is
+    // the id. The whole ref went into the URL, and Spotify answered 400 "Invalid base62 id" (#470).
+    const id = (trackId || '').trim().split(':').pop()?.trim() ?? '';
     if (!id) {
       return null;
     }
