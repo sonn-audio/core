@@ -14,6 +14,7 @@ import {
 import { sendspinCore } from '@sonn-audio/node-sendspin';
 import type { SendspinPairingRequiredReason } from '@sonn-audio/node-sendspin';
 import { bluetoothClientId } from '@/domain/inputs/bluetoothIdentity';
+import { bluOsOrigin } from '@/shared/bluos/bluosHttp';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
 
 /** Browser tabs are ephemeral local destinations, not physical output devices. */
@@ -64,6 +65,11 @@ export function buildTransportsRoutes(deps: TransportsHandlerDeps): Route[] {
       method: 'GET',
       pattern: /^\/transports\/sonos\/devices$/,
       handler: async (req, res) => handleSonosDiscovery(req, res, deps),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/transports\/bluos\/devices$/,
+      handler: async (req, res) => handleBluOsDiscovery(req, res, deps),
     },
     {
       method: 'GET',
@@ -212,6 +218,42 @@ async function handleSonosDiscovery(
   } catch (err) {
     deps.log.warn('sonos discovery failed', { err });
     deps.sendJson(res, 500, { error: 'sonos-discovery-failed' });
+  }
+}
+
+/**
+ * BluOS players on the network (mDNS), or, with `host` (and optionally `port`), the one player at
+ * that address, read directly — a check that a typed address answers. Reads only. A `host` that
+ * is no host name or address (one typed with its port, a URL) and a `port` without a `host` are
+ * refused, so that the answer is never a false "no player there".
+ */
+async function handleBluOsDiscovery(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: TransportsHandlerDeps,
+): Promise<void> {
+  try {
+    const url = new URL(req.url ?? '', 'http://localhost');
+    const host = url.searchParams.get('host')?.trim() || undefined;
+    const rawPort = url.searchParams.get('port')?.trim();
+    const port = rawPort && /^\d{1,5}$/.test(rawPort) && Number(rawPort) >= 1 && Number(rawPort) <= 65535 ? Number(rawPort) : undefined;
+    if (rawPort && (port === undefined || !host)) {
+      deps.sendJson(res, 400, { error: 'invalid-port' });
+      return;
+    }
+    if (host) {
+      try {
+        bluOsOrigin(host, port);
+      } catch {
+        deps.sendJson(res, 400, { error: 'invalid-host' });
+        return;
+      }
+    }
+    const devices = await deps.discovery.bluos({ host, port });
+    deps.sendJson(res, 200, { devices });
+  } catch (err) {
+    deps.log.warn('bluos discovery failed', { err });
+    deps.sendJson(res, 500, { error: 'bluos-discovery-failed' });
   }
 }
 
