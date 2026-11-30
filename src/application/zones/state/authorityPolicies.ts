@@ -40,6 +40,13 @@ type StateControllerAuthorityPolicy = {
    * an earlier session of its own is not put on it (see `ExternalStateRouter`).
    */
   namesItsOwnSources?: boolean;
+  /**
+   * The controller tells the zone itself when the player goes to another source, and the zone's
+   * session ends there. So while sonn's session plays, what the player says it is playing is sonn's
+   * stream or the item it played before, and its title and cover are not put on the zone (see
+   * `ExternalStateRouter`).
+   */
+  reportsItsTakeovers?: boolean;
 };
 
 const isVolumeCommand = (command: string): boolean => {
@@ -69,6 +76,7 @@ const CONTROLLER_AUTHORITY_POLICIES: Record<string, StateControllerAuthorityPoli
     // configuration reload has no level to push: pushing the default there put every Sonos
     // speaker in the house at another volume, at 0 while -1 still read as a level (#458).
     ownsVolumeState: true,
+    reportsItsTakeovers: true,
   },
   // The player's volume is the player's: sonn never pushes a default level to it at start, on a
   // configuration change or when it starts its own stream there, and volume and mute go
@@ -83,6 +91,10 @@ const CONTROLLER_AUTHORITY_POLICIES: Record<string, StateControllerAuthorityPoli
 
 export function stateControllerNamesItsOwnSources(controllerId: string): boolean {
   return CONTROLLER_AUTHORITY_POLICIES[controllerId]?.namesItsOwnSources === true;
+}
+
+export function stateControllerReportsItsTakeovers(controllerId: string): boolean {
+  return CONTROLLER_AUTHORITY_POLICIES[controllerId]?.reportsItsTakeovers === true;
 }
 
 export function shouldUseStateControllerForCommand(

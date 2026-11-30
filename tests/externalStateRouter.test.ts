@@ -110,11 +110,28 @@ test('ExternalStateRouter onStatePatch keeps our audiopath when the controller r
   const { router, fakes } = buildRouter({ controller: 'sonos' });
   fakes.activeLocal.add(1);
   router.onStatePatch(1, { audiopath: '', title: 'Taro', mode: 'play' });
-  assert.deepEqual(fakes.applied[0]?.patch, { title: 'Taro', mode: 'play' });
+  assert.deepEqual(fakes.applied[0]?.patch, { mode: 'play' });
 
   fakes.applied.length = 0;
   router.onStatePatch(1, { audiopath: 'linein:5' });
   assert.deepEqual(fakes.applied[0]?.patch, { audiopath: 'linein:5' });
+});
+
+test("ExternalStateRouter keeps a sonos speaker's previous item off the zone while sonn's session plays (#478)", () => {
+  // A station had just started when the speaker reported the song it played before, cover and all.
+  // A speaker that goes to another source ends the session first, so this was never news.
+  const { router, fakes } = buildRouter({ controller: 'sonos' });
+  fakes.activeLocal.add(1);
+  router.onStatePatch(1, {
+    title: 'Human (Magic Garden Sessions)',
+    artist: '',
+    coverurl: 'https://img.radioparadise.com/covers/l/11253.jpg?cb=2',
+    sourceName: 'Zone A',
+    audiotype: 1,
+    mode: 'stop',
+    volume: 50,
+  });
+  assert.deepEqual(fakes.applied[0]?.patch, { mode: 'stop', volume: 50 });
 });
 
 test('ExternalStateRouter onStatePatch clears stale session before external authority takes over', () => {

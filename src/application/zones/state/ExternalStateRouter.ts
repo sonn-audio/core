@@ -4,7 +4,11 @@ import type { AudioManager } from '@/application/playback/audioManager';
 import type { PlaybackSession } from '@/ports/types/playback';
 import type { ZoneRepository } from '@/application/zones/ZoneRepository';
 import type { QueueItem } from '@/application/zones/internal/zoneTypes';
-import { resolveZoneStateControllerId, stateControllerNamesItsOwnSources } from '@/application/zones/state/authorityPolicies';
+import {
+  resolveZoneStateControllerId,
+  stateControllerNamesItsOwnSources,
+  stateControllerReportsItsTakeovers,
+} from '@/application/zones/state/authorityPolicies';
 import type { ExternalTakeover } from '@/application/zones/state/StateController';
 
 export type ExternalStateRouterDeps = {
@@ -38,6 +42,9 @@ export type ExternalStateRouterDeps = {
  * volume) propagates so external takeovers and source changes surface in Loxone
  * the moment the controller observes them.
  */
+/** What a player says about the item it plays, as opposed to how it plays it. */
+const DESCRIPTIVE_KEYS = ['title', 'artist', 'album', 'coverurl', 'station', 'sourceName', 'audiotype'] as const;
+
 export class ExternalStateRouter {
   private readonly deps: ExternalStateRouterDeps;
 
@@ -66,6 +73,14 @@ export class ExternalStateRouter {
       // A speaker that really went elsewhere ends the session first (onExternalTakeover).
       if (propagated.audiopath === '') {
         delete propagated.audiopath;
+      }
+      if (stateControllerReportsItsTakeovers(controllerId)) {
+        // A speaker that went elsewhere has ended the session by now, so this is our stream, or
+        // the item the speaker played before it took ours. Its title and cover put the previous
+        // song's cover back on a station that had just started (#478).
+        for (const key of DESCRIPTIVE_KEYS) {
+          delete propagated[key];
+        }
       }
       if (Object.keys(propagated).length === 0) return;
       this.deps.applyPatch(zoneId, propagated);
