@@ -31,6 +31,7 @@ import type { NotifierPort } from '@/ports/NotifierPort';
 import { TuneInProvider, type TuneInProviderOptions } from '@/adapters/content/providers/tunein/tuneinProvider';
 import { RadioParadiseProvider } from '@/adapters/content/providers/radioparadise/radioParadiseProvider';
 import { SomaFmProvider } from '@/adapters/content/providers/somafm/somaFmProvider';
+import { BluOsPresetsProvider } from '@/adapters/content/providers/bluos/bluosPresetsProvider';
 import {
   SpotifyServiceManager,
   SpotifyServiceManagerProvider,
@@ -121,6 +122,8 @@ export class ContentManager {
   private tunein: TuneInProvider;
   private radioParadise: RadioParadiseProvider;
   private somaFm: SomaFmProvider;
+  /** The presets of the BluOS players sonn follows; listed only while one can be asked to play. */
+  private readonly bluOsPresets = new BluOsPresetsProvider();
   private readonly cache = new ContentCacheManager();
   private readonly globalSearchCache = new Map<
     string,
@@ -316,6 +319,18 @@ export class ContentManager {
     return this.isSomaFmEnabled() ? [...entries, this.somaFm.getMenuEntry()] : entries;
   }
 
+  /**
+   * The radio menu as the Loxone app lists it: {@link getRadios}, and the presets of the BluOS
+   * players sonn follows while one can be asked to play. Only the app lists them: a preset plays on
+   * its own player alone, so a menu every zone shares on a remote (BeoRemote) or a client with no
+   * zone to play on (DLNA, Subsonic, `/api/v1`), which all read {@link getRadios}, could not play it.
+   */
+  public async getLoxoneRadios(): Promise<RadioMenuEntry[]> {
+    const radios = await this.getRadios();
+    const bluOs = this.bluOsPresets.getMenuEntry();
+    return bluOs ? [...radios, bluOs] : radios;
+  }
+
   /** Public browse tree for the built-in Radio service. */
   public async getRadioFolder(
     folderId: string,
@@ -491,6 +506,11 @@ export class ContentManager {
       this.log.debug('content cache bypass', { service, user, folderId, offset, limit });
       return this.fetchServiceFolder(service, user, folderId, offset, limit);
     }
+    // A BluOS player's presets are read from the player itself, on the local network: always live,
+    // so a preset changed on the player shows the next time the folder is opened.
+    if (service.toLowerCase() === 'bluos') {
+      return this.fetchServiceFolder(service, user, folderId, offset, limit);
+    }
 
     // cache only browse-like folders; tunein is cheap enough to skip
     // For yt-dlp-backed providers, normalize the limit for offset=0 so the Loxone app
@@ -545,6 +565,10 @@ export class ContentManager {
       folder = this.isSomaFmEnabled()
         ? await this.somaFm.getFolder(folderId === 'root' ? 'start' : folderId, offset, limit)
         : emptyFolder(folderId, 'SomaFM', offset, 'somafm');
+    } else if (service.toLowerCase() === 'bluos') {
+      folder =
+        (await this.bluOsPresets.getFolder(folderId === 'root' ? 'start' : folderId, offset, limit)) ??
+        emptyFolder(folderId, 'BluOS', offset, 'bluos');
     } else if (service.toLowerCase() === 'loxoneradio') {
       // The V17 client ships a built-in Loxone Radio tile and browses it via
       // getservicefolder/loxoneradio. Loxone's own streams are gated behind an mTLS

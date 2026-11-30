@@ -150,6 +150,7 @@ import './bluosCommandClient.test';
 import './bluosDiscovery.test';
 import './bluosOwnership.test';
 import './bluosStateController.test';
+import './bluosPresets.test';
 import './bluosAdmin.test';
 import './sonosEndpointResolution.test';
 import './sonosDiscovery.test';
@@ -302,6 +303,7 @@ import type { ZoneManagerFacade } from '../src/application/zones/createZoneManag
 import { createRecentsManager } from '../src/application/zones/recents/recentsManager';
 import type { GroupManager } from '../src/application/groups/groupManager';
 import { buildBridgeRegistry } from '../src/domain/zones/bridgeIdentity';
+import { registerBluOsZonePlayback, type BluOsZonePlayback } from '../src/shared/bluos/bluosOwnStream';
 
 type ZoneHarness = {
   tempDir: string;
@@ -1923,6 +1925,40 @@ test('a zone asked to play counts as starting until its session starts or the re
   assert.equal(manager.hasPendingPlayRequest(8), false);
   manager.clearPlayRequest(7);
   assert.equal(manager.hasPendingPlayRequest(7), false);
+});
+
+test("a BluOS player's preset goes to the player, never to sonn's queue", async () => {
+  const { zoneManager } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(32, 'Office')], { spotify: {} });
+  const hooked: number[] = [];
+  const presets: number[] = [];
+  const playback: BluOsZonePlayback = {
+    playerName: () => 'NAD M10',
+    acceptsPlayback: () => true,
+    presets: async () => [],
+    playPreset: async (id) => void presets.push(id),
+    playStream: async () => undefined,
+    pauseStream: async () => undefined,
+    resumeStream: async () => undefined,
+    stopStream: async () => undefined,
+  };
+  zoneManager.setContentStartHook((zoneId) => void hooked.push(zoneId));
+  const unregister = registerBluOsZonePlayback(32, playback);
+  try {
+    await zoneManager.playContent(32, 'bluos:preset:32:2', 'serviceplay');
+    assert.deepEqual(presets, [2]);
+    assert.deepEqual(hooked, [], 'not started as content of sonn');
+    assert.equal(zoneManager.getQueue(32, 0, 50).items.length, 0);
+
+    // Another room's preset is refused, and nothing is played anywhere.
+    await zoneManager.playContent(32, 'bluos:preset:5:2', 'serviceplay');
+    assert.deepEqual(presets, [2]);
+    assert.deepEqual(hooked, []);
+    assert.equal(zoneManager.getState(32)?.mode, 'stop');
+  } finally {
+    unregister();
+    zoneManager.setContentStartHook(null);
+  }
 });
 
 test('group join/leave emits audio sync payloads', async () => {
