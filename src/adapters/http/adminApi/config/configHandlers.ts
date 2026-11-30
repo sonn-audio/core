@@ -18,6 +18,7 @@ import { defaultMacId, normalizeMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
 import { primaryZoneOutput } from '@/domain/config/zoneOutput';
+import { OUTPUT_STATE_CONTROLLERS, knownStateControllerId } from '@/application/zones/state/authorityPolicies';
 
 export type ConfigHandlerDeps = {
   log: ComponentLogger;
@@ -840,20 +841,14 @@ function enforceStateControllerForOutput(
         ? ((output as { id: string }).id || '').toLowerCase()
         : ''
       : '';
-  if (outputId === 'musicassistant') {
-    return { ...(state ?? {}), controller: 'musicassistant' };
+  const forced = Object.hasOwn(OUTPUT_STATE_CONTROLLERS, outputId) ? OUTPUT_STATE_CONTROLLERS[outputId] : undefined;
+  if (forced) {
+    return { ...(state ?? {}), controller: forced };
   }
-  // Same for a BluOS player: the output holds its address, the controller follows it, and
-  // neither works without the other.
-  if (outputId === 'bluos') {
-    return { ...(state ?? {}), controller: 'bluos' };
-  }
-  // If the user moves away from an MA or BluOS output, drop the stale controller
-  // so it doesn't fail silently against another target.
-  if (state?.controller === 'musicassistant' || state?.controller === 'bluos') {
-    const next = { ...state };
-    next.controller = 'internal';
-    return next;
+  // A zone moved away from such an output drops its controller, so it doesn't fail silently
+  // against another target.
+  if (state?.controller && Object.values(OUTPUT_STATE_CONTROLLERS).includes(state.controller)) {
+    return { ...state, controller: 'internal' };
   }
   return state;
 }
@@ -861,21 +856,9 @@ function enforceStateControllerForOutput(
 function normalizeZoneStatePayload(payload: unknown): ZoneStateConfig {
   if (payload && typeof payload === 'object') {
     const record = payload as Record<string, unknown>;
-    const controllerRaw = typeof record.controller === 'string' ? record.controller.trim().toLowerCase() : '';
-    const normalized = controllerRaw.replace(/[\s_-]+/g, '');
-    const controller =
-      normalized === 'beolink'
-        ? 'beolink'
-        : normalized === 'sonos'
-          ? 'sonos'
-          : normalized === 'musicassistant' || normalized === 'ma'
-            ? 'musicassistant'
-            : normalized === 'bluos'
-              ? 'bluos'
-              : 'internal';
     return {
       ...record,
-      controller,
+      controller: knownStateControllerId(record.controller) ?? 'internal',
     };
   }
   return { controller: 'internal' };

@@ -3,19 +3,31 @@ import { bluOsOutputEntry } from '@/domain/outputs/bluosOutputConfig';
 
 export type ZoneStateControllerId = 'internal' | string;
 
+const STATE_CONTROLLER_IDS = new Set(['internal', 'beolink', 'sonos', 'musicassistant', 'bluos']);
+
+/**
+ * Outputs that only work with a controller of their own: the output holds the target's address, the
+ * controller follows it, and neither works without the other.
+ */
+export const OUTPUT_STATE_CONTROLLERS: Readonly<Record<string, string>> = {
+  musicassistant: 'musicassistant',
+  bluos: 'bluos',
+};
+
+/** The controller a configured name stands for, in any case or spacing (`ma` too); null for none. */
+export function knownStateControllerId(raw: unknown): string | null {
+  const normalized = typeof raw === 'string' ? raw.trim().toLowerCase().replace(/[\s_-]+/g, '') : '';
+  if (normalized === 'ma') return 'musicassistant';
+  return STATE_CONTROLLER_IDS.has(normalized) ? normalized : null;
+}
+
 export function resolveZoneStateControllerId(zone: ZoneConfig): ZoneStateControllerId {
   // A BluOS output is only ever driven through its own controller, whatever the zone's state
   // setting says: without it the zone would neither follow the player nor keep sonn off it.
   if (bluOsOutputEntry(zone)) return 'bluos';
   const raw = typeof zone.state?.controller === 'string' ? zone.state.controller.trim().toLowerCase() : '';
   if (!raw) return 'internal';
-  const normalized = raw.replace(/[\s_-]+/g, '');
-  if (normalized === 'beolink') return 'beolink';
-  if (normalized === 'sonos') return 'sonos';
-  if (normalized === 'musicassistant' || normalized === 'ma') return 'musicassistant';
-  if (normalized === 'bluos') return 'bluos';
-  if (normalized === 'internal') return 'internal';
-  return raw;
+  return knownStateControllerId(raw) ?? raw;
 }
 
 type StateControllerAuthorityPolicy = {
