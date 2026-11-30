@@ -267,6 +267,12 @@ export class SoloistPlaybackService {
    */
   private readonly orphanRuns = new Map<number, SoloistTrackRun>();
   /**
+   * How often each room's track was put down. A start reads it once it has put the room's last
+   * track down itself, and a different number by the time its run is up means the room was stopped
+   * or moved on while the run was starting (#479).
+   */
+  private readonly finishes = new Map<number, number>();
+  /**
    * Runs that have been told to stop but may not have gone yet, per account.
    *
    * A data directory holds a lock, so the next track cannot start from the same account until the
@@ -1027,6 +1033,7 @@ export class SoloistPlaybackService {
    * held by a room that has stopped listening is an account the next room cannot have.
    */
   private finishTrack(zoneId: number): void {
+    this.finishes.set(zoneId, (this.finishes.get(zoneId) ?? 0) + 1);
     const runner = this.runners.get(zoneId);
     // A room playing without a Connect daemon of its own still has a run to put down, so this is
     // read before the runner is: there is nothing to look the run up on otherwise.
@@ -1150,6 +1157,7 @@ export class SoloistPlaybackService {
     // pickable in the app, and from here on nothing it says is about this room's music.
     const runner = this.runners.get(zoneId);
     this.finishTrack(zoneId);
+    const finishes = this.finishes.get(zoneId);
     // The store this run needs is the account's, and its lock outlives the kill by a moment —
     // whether the room letting go is this one or another. Waiting here is what makes a skip work,
     // and what makes an account follow a listener from one room to the next.
@@ -1230,6 +1238,14 @@ export class SoloistPlaybackService {
         : null;
     }
     this.lastFailure = null;
+    if (this.finishes.get(zoneId) !== finishes) {
+      // The room was stopped, or went to another source, while this run was starting. Nothing put
+      // it down because it was not the room's yet, so it would play into a card nobody reads and,
+      // once it failed minutes later, stop whatever the room had gone on to play (#479).
+      this.log.info('spotify track start dropped; the room stopped while it was starting', { zoneId, uri });
+      this.draining.set(account, started.run.stop());
+      return null;
+    }
     playingAt = Date.now();
     if (runner) {
       runner.track = started.run;

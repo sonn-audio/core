@@ -30,6 +30,7 @@ function harness() {
   let starting = 0;
   let mostAtOnce = 0;
   const startedAt: number[] = [];
+  const stopped: string[] = [];
   const original = SoloistTrackRun.start;
   (SoloistTrackRun as any).start = async (params: any) => {
     startedAt.push(Date.now());
@@ -37,11 +38,20 @@ function harness() {
     mostAtOnce = Math.max(mostAtOnce, starting);
     await sleep(20);
     starting -= 1;
-    return { ok: true, run: { uri: params.uri, gone: new Promise(() => undefined), stop: () => undefined } };
+    return {
+      ok: true,
+      run: {
+        uri: params.uri,
+        gone: new Promise(() => undefined),
+        stop: async () => {
+          stopped.push(params.uri);
+        },
+      },
+    };
   };
   const restore = () => ((SoloistTrackRun as any).start = original);
   const play = (uri: string) => service.getPlaybackSource(16, uri, 0, 'anna');
-  return { play, mostAtOnce: () => mostAtOnce, startedAt, restore };
+  return { service, play, mostAtOnce: () => mostAtOnce, startedAt, stopped, restore };
 }
 
 test('two starts on one account take turns, and the later one is what plays (#466)', async () => {
@@ -67,6 +77,21 @@ test('a start after one that has finished starting does not wait for its stream'
     assert.ok(await h.play('spotify:track:two'));
     assert.ok(h.startedAt[1]! - asked < 15, 'the second engine started without sitting out the first stream wait');
     assert.equal(await firstTrack, null);
+  } finally {
+    h.restore();
+  }
+});
+
+test('a room stopped while its track is starting does not get that run afterwards (#479)', async () => {
+  const h = harness();
+  try {
+    const starting = h.play('spotify:track:one');
+    await sleep(5);
+    // The room goes to a radio station: the Spotify session is stopped while the engine starts.
+    await h.service.stopZone(16, 'switch_to_queue');
+    assert.equal(await starting, null, 'the start gives up');
+    assert.deepEqual(h.stopped, ['spotify:track:one'], 'and its run is put down');
+    assert.equal(h.service.trackRunFor(16), null, 'nothing is left registered on the room');
   } finally {
     h.restore();
   }

@@ -247,6 +247,11 @@ export class InputSourceConfigurator {
       // Pressed on the phone, meant for this room: the same instruction the zone's own buttons
       // give, so it takes the same route and obeys the same queue.
       transport: (zoneId, command) => {
+        // A stop that comes out of Spotify is about Spotify. A room that has gone on to the radio
+        // since is not stopped by a run it left behind (#479).
+        if (command === 'stop' && zoneRepo.get(zoneId)?.activeInput !== 'spotify') {
+          return;
+        }
         playback.handleCommand(zoneId, command);
       },
       updateQueue: (zoneId, tracks, currentIndex) => {
