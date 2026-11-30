@@ -135,7 +135,9 @@ stations in Loxone's radio menu.
   radio menu, read from the player each time it is opened: one player's presets straight away,
   several players one folder each. Only the Loxone app lists them: a preset plays on its own
   player only, so the radio list that BeoRemote shares between zones, and DLNA, Subsonic and
-  `/api/v1` (no zone to play on), do not get them.
+  `/api/v1` (no zone to play on), do not get them. The entry carries the BluOS logo
+  (`public/assets/icons/bluos-logo.png`: the mark as bluos.io publishes it, on a white tile so
+  that it shows on a dark list).
 - A row's audiopath is `bluos:preset:<zone>:<n>`; playing it sends `/Preset?id=<n>` to that zone's
   player, through its controller. It never enters sonn's queue or audio engine: to sonn, the zone
   then plays a source of the player's own, as if it had been chosen in the BluOS app. A preset of

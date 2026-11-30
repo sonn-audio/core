@@ -123,7 +123,7 @@ export class ContentManager {
   private radioParadise: RadioParadiseProvider;
   private somaFm: SomaFmProvider;
   /** The presets of the BluOS players sonn follows; listed only while one can be asked to play. */
-  private readonly bluOsPresets = new BluOsPresetsProvider();
+  private readonly bluOsPresets = new BluOsPresetsProvider({ iconBaseUrl: () => this.readLocalIconBaseUrl() });
   private readonly cache = new ContentCacheManager();
   private readonly globalSearchCache = new Map<
     string,

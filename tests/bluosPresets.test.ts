@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { test } from './testHarness';
 import { ContentManager } from '../src/adapters/content/contentManager';
-import { BluOsPresetsProvider } from '../src/adapters/content/providers/bluos/bluosPresetsProvider';
+import { BLUOS_ICON_FILE, BluOsPresetsProvider } from '../src/adapters/content/providers/bluos/bluosPresetsProvider';
 import { playBluOsPreset } from '../src/application/zones/state/bluos/bluosPresetPlay';
 import {
   bluOsPresetAudiopath,
@@ -54,7 +56,7 @@ test("bluos presets provider lists one player's presets, never a preset's own UR
   assert.deepEqual(provider.getMenuEntry(), {
     cmd: 'bluos',
     name: 'NAD M10',
-    icon: '',
+    icon: '/assets/icons/bluos-logo.png',
     root: 'start',
     description: "The player's own presets, played by the player itself.",
   });
@@ -141,6 +143,22 @@ test('content manager keeps the presets out of the radio list remotes and media 
   } finally {
     unregister();
   }
+});
+
+test('content manager gives the radio menu entry the bluos logo, at the address the loxone app reaches', async () => {
+  const configPort = {
+    getConfig: () => ({ content: {}, system: { audioserver: { ip: '192.0.2.10' } } }),
+  } as unknown as ConfigPort;
+  const manager = new ContentManager({} as any, configPort, { get: () => ({}) } as any, {} as any);
+  const unregister = registerBluOsZonePlayback(5, fakePlayback());
+  try {
+    const entry = (await manager.getLoxoneRadios()).find((radio) => radio.cmd === 'bluos');
+    assert.equal(entry?.icon, 'http://192.0.2.10:7090/assets/icons/bluos-logo.png');
+  } finally {
+    unregister();
+  }
+  // Served as Radio Paradise's logos are: from `public/assets/icons`.
+  assert.ok(existsSync(path.join(process.cwd(), 'public', 'assets', 'icons', BLUOS_ICON_FILE)));
 });
 
 test("content manager opens each player's folder through the Loxone app's service path", async () => {
