@@ -17,7 +17,7 @@ import {
   buildStoppedPatch,
   buildVolumePatch,
 } from '@/application/zones/playback/patchBuilder';
-import { resolveZoneStateControllerId } from '@/application/zones/state/authorityPolicies';
+import { keepsPlayerVolumeAtStart, resolveZoneStateControllerId } from '@/application/zones/state/authorityPolicies';
 import { createLogger } from '@/shared/logging/logger';
 
 const log = createLogger('Zones', 'PlayerListeners');
@@ -168,9 +168,14 @@ function onPlayerStarted(
       !ctx.alert &&
       !startAtCurrentVolume &&
       ((ctx.state.mode === 'stop' && !wasPlayerActive) || hadPendingReset);
-    const volume = isFreshStart
-      ? getZoneStartVolume(ctx.config, ctx.state.volume)
-      : clampVolumeForZone(ctx.config, ctx.state.volume);
+    // A player that keeps its own level (BluOS): the zone already shows that level, read from the
+    // player, and nothing is pushed to it — not the start volume, not a clamp.
+    const keepsPlayerVolume = keepsPlayerVolumeAtStart(resolveZoneStateControllerId(ctx.config));
+    const volume = keepsPlayerVolume
+      ? ctx.state.volume
+      : isFreshStart
+        ? getZoneStartVolume(ctx.config, ctx.state.volume)
+        : clampVolumeForZone(ctx.config, ctx.state.volume);
     /*
      * No `player.setVolume` here.
      *
@@ -192,10 +197,13 @@ function onPlayerStarted(
       mode: ctx.state.mode,
       stateVolume: ctx.state.volume,
       defaultVolume: getZoneDefaultVolume(ctx.config),
-      dispatchedVolume: volume,
+      dispatchedVolume: keepsPlayerVolume ? null : volume,
+      keepsPlayerVolume,
       outputs: outputs.map((o) => o.type),
     });
-    coordinator.dispatchVolume(ctx, outputs, volume);
+    if (!keepsPlayerVolume) {
+      coordinator.dispatchVolume(ctx, outputs, volume);
+    }
     // And to the Spotify app, when Spotify is what started. A Connect device carries a level of its
     // own, remembered from whenever it last played; saying what the room is at replaces it, so the
     // slider stands where the zone does instead of where some other room left it.

@@ -51,6 +51,8 @@ import {
   MUSIC_ASSISTANT_OUTPUT_DEFINITION,
   type MusicAssistantOutputConfig,
 } from '@/adapters/outputs/musicassistant/musicAssistantOutput';
+import { BluOsOutput, BLUOS_OUTPUT_DEFINITION } from '@/adapters/outputs/bluos/bluosOutput';
+import { readBluOsOutputSettings } from '@/domain/outputs/bluosOutputConfig';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 
 type OutputDefinitions =
@@ -63,7 +65,8 @@ type OutputDefinitions =
   | typeof SNAPCAST_CAST_OUTPUT_DEFINITION
   | typeof SONOS_OUTPUT_DEFINITION
   | typeof SQUEEZELITE_OUTPUT_DEFINITION
-  | typeof MUSIC_ASSISTANT_OUTPUT_DEFINITION;
+  | typeof MUSIC_ASSISTANT_OUTPUT_DEFINITION
+  | typeof BLUOS_OUTPUT_DEFINITION;
 
 export const OUTPUT_DEFINITIONS: OutputDefinitions[] = [
   DLNA_OUTPUT_DEFINITION,
@@ -76,6 +79,7 @@ export const OUTPUT_DEFINITIONS: OutputDefinitions[] = [
   SONOS_OUTPUT_DEFINITION,
   SQUEEZELITE_OUTPUT_DEFINITION,
   MUSIC_ASSISTANT_OUTPUT_DEFINITION,
+  BLUOS_OUTPUT_DEFINITION,
 ];
 const log = createLogger('Output', 'Factory');
 
@@ -145,6 +149,12 @@ export function buildZoneOutputs(
     }
     if (id === 'musicassistant') {
       const output = createMusicAssistantOutput(entry, zone, ports);
+      if (output) {
+        outputs.push(output);
+      }
+    }
+    if (id === 'bluos') {
+      const output = createBluOsOutput(zone, ports);
       if (output) {
         outputs.push(output);
       }
@@ -254,6 +264,17 @@ function createMusicAssistantOutput(
   const cfg: MusicAssistantOutputConfig = { bridgeId, playerId, streamFormat: readStreamFormat(config) };
   log.info('Music Assistant output registered', { zoneId: zone.id, bridgeId: bridgeId || '(auto)', playerId });
   return new MusicAssistantOutput(zone.id, zone.name, cfg, ports.config);
+}
+
+function createBluOsOutput(zone: ZoneConfig, ports: OutputPorts): ZoneOutput | null {
+  const settings = readBluOsOutputSettings(zone);
+  if (!settings) {
+    log.warn('BluOS output skipped; missing host', { zoneId: zone.id });
+    return null;
+  }
+  // The address stays out of the log at this level; the state controller follows the player.
+  log.info('BluOS output registered', { zoneId: zone.id, commands: settings.commandMode });
+  return new BluOsOutput(zone.id, ports.config);
 }
 
 function createAirplayOutput(

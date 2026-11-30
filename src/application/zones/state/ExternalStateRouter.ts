@@ -4,7 +4,7 @@ import type { AudioManager } from '@/application/playback/audioManager';
 import type { PlaybackSession } from '@/ports/types/playback';
 import type { ZoneRepository } from '@/application/zones/ZoneRepository';
 import type { QueueItem } from '@/application/zones/internal/zoneTypes';
-import { resolveZoneStateControllerId } from '@/application/zones/state/authorityPolicies';
+import { resolveZoneStateControllerId, stateControllerNamesItsOwnSources } from '@/application/zones/state/authorityPolicies';
 import type { ExternalTakeover } from '@/application/zones/state/StateController';
 
 export type ExternalStateRouterDeps = {
@@ -17,6 +17,11 @@ export type ExternalStateRouterDeps = {
    * alone: it is playing something else now. False when the zone had nothing of its own going.
    */
   yieldToExternalSource: (zoneId: number) => boolean;
+  /**
+   * Drop the radio name sonn kept from a session of its own; true when the zone's station line was
+   * cleared. See `ZoneStateStore.forgetRadioStation`.
+   */
+  forgetRadioStation?: (zoneId: number) => boolean;
   log: ComponentLogger;
 };
 
@@ -89,6 +94,14 @@ export class ExternalStateRouter {
         zoneId,
         controller: controllerId,
       });
+    }
+    // A controller whose player names its own sources (BluOS) says what plays with an explicit
+    // station line, empty for none. sonn's own radio name, kept for its own radio, would otherwise
+    // be put on the player's radio (seen live: a station of the player shown as the last radio sonn
+    // played).
+    if ('station' in patch && stateControllerNamesItsOwnSources(controllerId) && this.deps.forgetRadioStation?.(zoneId)) {
+      this.deps.applyPatch(zoneId, patch, true);
+      return;
     }
     this.deps.applyPatch(zoneId, patch);
   }

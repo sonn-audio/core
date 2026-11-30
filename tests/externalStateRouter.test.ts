@@ -17,7 +17,7 @@ type RouterFakes = {
   setItems: Array<{ zoneId: number; items: unknown[]; index: number }>;
 };
 
-function buildRouter(opts: { controller?: string } = {}): { router: ExternalStateRouter; fakes: RouterFakes } {
+function buildRouter(opts: { controller?: string; forgetRadioStation?: (zoneId: number) => boolean } = {}): { router: ExternalStateRouter; fakes: RouterFakes } {
   const zones = new ZoneRepository();
   const fakes: RouterFakes = {
     zones,
@@ -56,6 +56,7 @@ function buildRouter(opts: { controller?: string } = {}): { router: ExternalStat
       fakes.notifiedQueue.push({ zoneId, queueSize });
     },
     yieldToExternalSource: () => false,
+    forgetRadioStation: opts.forgetRadioStation,
     log: createLogger('Test', 'ExternalStateRouter'),
   });
   return { router, fakes };
@@ -236,4 +237,37 @@ test('ExternalStateRouter onQueueMirror notifies size 0 without applying state-p
   router.onQueueMirror(1, [], 0);
   assert.equal(fakes.applied.length, 0);
   assert.deepEqual(fakes.notifiedQueue, [{ zoneId: 1, queueSize: 0 }]);
+});
+
+test("ExternalStateRouter drops sonn's radio name when a BluOS player says what it plays itself", () => {
+  const forgotten: number[] = [];
+  let cleared = true;
+  const { router, fakes } = buildRouter({
+    controller: 'bluos',
+    forgetRadioStation: (zoneId) => {
+      forgotten.push(zoneId);
+      return cleared;
+    },
+  });
+  router.onStatePatch(1, { title: 'FIP', artist: 'Toutes les musiques, une seule radio', station: '' });
+  assert.deepEqual(forgotten, [1]);
+  // The station line was cleared: announced even if nothing else changes.
+  assert.equal(fakes.applied.at(-1)?.force, true);
+  cleared = false;
+  router.onStatePatch(1, { title: 'FIP', station: '' });
+  assert.equal(fakes.applied.at(-1)?.force, undefined);
+  // The room's level alone, while sonn hands its stream over: sonn's radio name is kept.
+  router.onStatePatch(1, { volume: 27 });
+  assert.deepEqual(forgotten, [1, 1]);
+  // sonn's own session on the player: its radio name is its own.
+  fakes.activeLocal.add(1);
+  router.onStatePatch(1, { title: 'x', station: '' });
+  assert.deepEqual(forgotten, [1, 1]);
+});
+
+test("ExternalStateRouter keeps sonn's radio name for controllers that do not name their own sources", () => {
+  const forgotten: number[] = [];
+  const { router } = buildRouter({ controller: 'sonos', forgetRadioStation: (zoneId) => (forgotten.push(zoneId), true) });
+  router.onStatePatch(1, { title: 'TV', station: '' });
+  assert.deepEqual(forgotten, []);
 });

@@ -839,7 +839,8 @@ function normalizeEqualizerPayload(
  * Force the state controller to `musicassistant` whenever the zone's primary
  * output is a Music Assistant player — that pairing is the only configuration
  * where state mirroring + command proxying via MA RPC actually works, so we
- * lock it in to avoid silent misconfiguration.
+ * lock it in to avoid silent misconfiguration. A `bluos` output is paired with
+ * the `bluos` controller the same way.
  */
 function enforceStateControllerForOutput(
   state: ZoneStateConfig | undefined,
@@ -854,9 +855,14 @@ function enforceStateControllerForOutput(
   if (outputId === 'musicassistant') {
     return { ...(state ?? {}), controller: 'musicassistant' };
   }
-  // If the user moves away from an MA output, drop a stale `musicassistant`
-  // controller so it doesn't fail silently against a non-MA target.
-  if (state?.controller === 'musicassistant') {
+  // Same for a BluOS player: the output holds its address, the controller follows it, and
+  // neither works without the other.
+  if (outputId === 'bluos') {
+    return { ...(state ?? {}), controller: 'bluos' };
+  }
+  // If the user moves away from an MA or BluOS output, drop the stale controller
+  // so it doesn't fail silently against another target.
+  if (state?.controller === 'musicassistant' || state?.controller === 'bluos') {
     const next = { ...state };
     next.controller = 'internal';
     return next;
@@ -876,7 +882,9 @@ function normalizeZoneStatePayload(payload: unknown): ZoneStateConfig {
           ? 'sonos'
           : normalized === 'musicassistant' || normalized === 'ma'
             ? 'musicassistant'
-            : 'internal';
+            : normalized === 'bluos'
+              ? 'bluos'
+              : 'internal';
     return {
       ...record,
       controller,
