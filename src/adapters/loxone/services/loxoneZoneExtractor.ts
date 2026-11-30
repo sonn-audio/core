@@ -127,6 +127,14 @@ export function extractZonesFromLoxoneConfig(
   });
 }
 
+/** What a push did to the zones beyond refreshing the ones it kept. */
+export type ZonePushChanges = {
+  /** The zones the Miniserver no longer lists. */
+  dropped: ZoneConfig[];
+  /** A zone made here whose setup went over to the player that came in its place. */
+  carried: Array<{ from: number; to: number }>;
+};
+
 /**
  * Projects the pushed Loxone player list onto our zone config.
  *
@@ -139,10 +147,25 @@ export function extractZonesFromLoxoneConfig(
 export function buildZoneConfigs(
   descriptors: ZoneDescriptor[],
   existing: readonly ZoneConfig[] = [],
+  /** Filled with what the push did to zones beyond refreshing them, for the caller to report. */
+  changes: ZonePushChanges = { dropped: [], carried: [] },
 ): ZoneConfig[] {
   const byId = new Map(existing.map((zone) => [zone.id, zone]));
+  const listed = new Set(descriptors.map((descriptor) => descriptor.id));
+  changes.dropped.push(...existing.filter((zone) => !listed.has(zone.id)));
+  // A zone set up here before pairing has an id of our own, and the Miniserver's player for that room
+  // rarely has the same one: the zone was dropped and the player's came in with no output, without a
+  // word (#473). When a push brings exactly one player in place of exactly one zone made here (one
+  // the Miniserver never named, so with no serial), it is taken to be that room and keeps its setup.
+  const arrived = descriptors.filter((descriptor) => !byId.has(descriptor.id));
+  const madeHere = changes.dropped.filter((zone) => !zone.sourceSerial);
+  const inherited = arrived.length === 1 && madeHere.length === 1 ? madeHere[0]! : null;
   return descriptors.map((descriptor) => {
-    const current = byId.get(descriptor.id);
+    let current = byId.get(descriptor.id);
+    if (!current && inherited && descriptor.id === arrived[0]!.id) {
+      changes.carried.push({ from: inherited.id, to: descriptor.id });
+      current = { ...inherited, id: descriptor.id };
+    }
     if (current) {
       return {
         ...current,

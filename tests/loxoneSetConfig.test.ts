@@ -119,3 +119,33 @@ test('the same config pushed again leaves the zones alone (#441)', async () => {
   assert.equal(rebuilds, 2, 'a changed config still applies');
   assert.equal(cfg.zones.length, 2);
 });
+
+test('pairing gives the zone set up before it to the player that came in its place (#473)', () => {
+  const existing = [
+    { id: 1, name: 'Living', output: { id: 'sonos', type: 'sonos' }, inputs: { airplay: true }, volumes: {} },
+  ] as unknown as ZoneConfig[];
+  const descriptors = extractZonesFromLoxoneConfig(music([{ playerid: 5, name: 'Living room' }]), OUR_MAC);
+  const changes = { dropped: [] as ZoneConfig[], carried: [] as Array<{ from: number; to: number }> };
+  const zones = buildZoneConfigs(descriptors, existing, changes);
+
+  assert.deepEqual(zones.map((z) => [z.id, z.name]), [[5, 'Living room']]);
+  assert.deepEqual(zones[0]?.output, { id: 'sonos', type: 'sonos' }, 'the output went along');
+  assert.deepEqual(zones[0]?.inputs, { airplay: true });
+  assert.ok(zones[0]?.sourceSerial, 'the zone now has the Miniserver identity');
+  assert.deepEqual(changes.carried, [{ from: 1, to: 5 }]);
+  assert.deepEqual(changes.dropped.map((z) => z.id), [1]);
+});
+
+test('a player the Miniserver stopped listing is dropped and reported, never carried over', () => {
+  const existing = [
+    { id: 1, name: 'Kitchen', sourceSerial: OUR_MAC, output: { id: 'sonos' }, inputs: {}, volumes: {} },
+    { id: 2, name: 'Office', sourceSerial: OUR_MAC, output: null, inputs: {}, volumes: {} },
+  ] as unknown as ZoneConfig[];
+  const descriptors = extractZonesFromLoxoneConfig(music([{ playerid: 2, name: 'Office' }, { playerid: 3, name: 'Hall' }]), OUR_MAC);
+  const changes = { dropped: [] as ZoneConfig[], carried: [] as Array<{ from: number; to: number }> };
+  const zones = buildZoneConfigs(descriptors, existing, changes);
+
+  assert.equal(zones.find((z) => z.id === 3)?.output, null, 'a new player starts without an output');
+  assert.deepEqual(changes.dropped.map((z) => z.id), [1]);
+  assert.deepEqual(changes.carried, []);
+});

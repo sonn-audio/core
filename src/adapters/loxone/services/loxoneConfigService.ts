@@ -3,7 +3,7 @@ import { connect as tlsConnect } from 'node:tls';
 import { asyncCrc32 } from '@/shared/utils/crc32';
 import { createLogger } from '@/shared/logging/logger';
 import type { AudioServerConfig } from '@/domain/config/types';
-import { extractZonesFromLoxoneConfig, buildZoneConfigs } from '@/adapters/loxone/services/loxoneZoneExtractor';
+import { extractZonesFromLoxoneConfig, buildZoneConfigs, type ZonePushChanges } from '@/adapters/loxone/services/loxoneZoneExtractor';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { ContentManager } from '@/adapters/content/contentManager';
@@ -249,7 +249,26 @@ export class LoxoneConfigService {
       return;
     }
 
-    cfg.zones = buildZoneConfigs(descriptors, cfg.zones ?? []);
+    const changes: ZonePushChanges = { dropped: [], carried: [] };
+    cfg.zones = buildZoneConfigs(descriptors, cfg.zones ?? [], changes);
+    // Said, since nothing else does: a zone gone with its output was a room that stopped playing (#473).
+    for (const zone of changes.dropped) {
+      const carried = changes.carried.find((entry) => entry.from === zone.id);
+      if (carried) {
+        this.log.warn('zone replaced by the Miniserver player in its place; its setup goes along', {
+          zoneId: zone.id,
+          playerId: carried.to,
+          name: zone.name,
+          output: zone.output?.id ?? null,
+        });
+      } else {
+        this.log.warn('zone dropped; the Miniserver does not list it', {
+          zoneId: zone.id,
+          name: zone.name,
+          output: zone.output?.id ?? null,
+        });
+      }
+    }
   }
 
   private async computeCrc(rawString: string): Promise<string> {
