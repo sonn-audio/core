@@ -122,6 +122,19 @@ export type HttpPreferences = {
   icyInterval?: number;
   icyName?: string;
   /**
+   * Also name the current cover in each ICY metadata block, as `StreamUrl='<absolute URL>'`, made to
+   * end like an image file. A BluOS player shows it as the artwork and follows it from block to
+   * block (seen on a NAD M10 V3). Off unless an output asks: other readers may take `StreamUrl` for a
+   * web link.
+   */
+  icyArtwork?: boolean;
+  /**
+   * Name the stream after the zone's station line (a radio's name, a playlist's), as `icy-name` in
+   * UTF-8, when the session has one; `icyName` otherwise. A BluOS player shows it as the first line,
+   * above the ICY title (seen on a NAD M10 V3). Off unless an output asks.
+   */
+  icyStationName?: boolean;
+  /**
    * Keep the HTTP response open this many ms after the source ends before closing it.
    * A buffering network renderer (Google Cast holds ~the engine's read-ahead) plays out
    * its buffer after we stop sending; closing immediately makes it glitch/clip the tail.

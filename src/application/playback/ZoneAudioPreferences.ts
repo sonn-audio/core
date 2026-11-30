@@ -14,6 +14,8 @@ export type ZoneHttpPreferences = {
   icyEnabled?: boolean;
   icyInterval?: number;
   icyName?: string;
+  icyArtwork?: boolean;
+  icyStationName?: boolean;
   drainMsAfterEnd?: number;
 };
 

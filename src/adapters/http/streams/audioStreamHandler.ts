@@ -7,7 +7,10 @@ import type { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPrefe
 import type { EnginePort } from '@/ports/EnginePort';
 import type { OutputProfile } from '@/ports/EngineTypes';
 import { zoneSessionKey } from '@/ports/types/SessionKey';
-import { resolveSessionCover } from '@/shared/coverArt';
+import { isHttpUrl, resolveSessionCover } from '@/shared/coverArt';
+import { resolveAbsoluteUrl } from '@/shared/streamUrl';
+import { looksLikeAudiopath } from '@/domain/zones/audiopath';
+import { deriveRadioStationLabel } from '@/application/zones/internal/zoneAudioHelpers';
 import { serveCover } from '@/adapters/http/streams/serveCover';
 import {
   audioOutputSettings,
@@ -18,6 +21,9 @@ import {
 } from '@/ports/types/audioFormat';
 import type { StreamEvents } from '@/adapters/http/streams/streamEvents';
 import { resolveSessionPreDelayMs } from '@/application/playback/playbackPreDelay';
+
+/** Long enough for any station name; a reader's display cuts it well before. */
+const ICY_STATION_NAME_MAX_CHARS = 120;
 
 /**
  * Serves `/streams/:zone/:id` endpoints backed by the audio manager sessions.
@@ -141,7 +147,10 @@ export class AudioStreamHandler {
     const drainMsAfterEnd = httpPrefs?.drainMsAfterEnd ?? 0;
     const icyEnabledOverride = httpPrefs?.icyEnabled ?? audioOutputSettings.httpIcyEnabled;
     const icyIntervalOverride = httpPrefs?.icyInterval ?? audioOutputSettings.httpIcyInterval;
-    const icyNameOverride = httpPrefs?.icyName ?? audioOutputSettings.httpIcyName;
+    const icyNameOverride = this.icyStationName(session, httpPrefs) ?? httpPrefs?.icyName ?? audioOutputSettings.httpIcyName;
+    // Only a stream of its own carries the cover: a sync stream (`?sync=`, one encode shared by a
+    // group) does not, and no output that asks for the cover (BluOS) joins one.
+    const icyArtworkBase = this.icyArtworkBase(req, httpPrefs);
 
     const outputProfile = isWav || isPcm ? 'pcm' : isAac ? 'aac' : isFlac ? 'flac' : 'mp3';
     const syncParams = this.parseSyncParams(req.url ?? '');
@@ -230,7 +239,7 @@ export class AudioStreamHandler {
     }
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
     if (icyEnabled) {
-      this.pipeWithIcyMetadata(req, res, audioStream, session, icyIntervalOverride, icyNameOverride);
+      this.pipeWithIcyMetadata(req, res, audioStream, session, icyIntervalOverride, icyNameOverride, icyArtworkBase);
     } else if (!isWav && contentLength && contentLength > 0) {
       // Deliver exactly Content-Length bytes. A live transcode's real byte count rarely
       // matches the (bitrate × duration) estimate, so ending short of the advertised length
@@ -460,6 +469,7 @@ export class AudioStreamHandler {
     session: PlaybackSession,
     intervalOverride?: number,
     _nameOverride?: string,
+    artworkBase: string | null = null,
   ): void {
     const interval = Math.max(
       1024,
@@ -468,7 +478,7 @@ export class AudioStreamHandler {
     let bytesUntilMeta = interval;
 
     const writeMetadata = () => {
-      const meta = this.buildIcyBlock(session);
+      const meta = this.buildIcyBlock(session, artworkBase);
       if (meta) {
         res.write(meta);
       }
@@ -575,7 +585,11 @@ export class AudioStreamHandler {
     audioStream.on('close', finish);
   }
 
-  private buildIcyBlock(session: PlaybackSession): Buffer | null {
+  /**
+   * @param artworkBase With `icyArtwork`: the address the reader used to reach sonn, against which
+   *   a cover served by sonn itself is made absolute. Null: no `StreamUrl`.
+   */
+  private buildIcyBlock(session: PlaybackSession, artworkBase: string | null = null): Buffer | null {
     const title = session.metadata?.title;
     const artist = session.metadata?.artist;
     const text = title && artist ? `${artist} - ${title}` : title || session.source || 'Audio';
@@ -583,15 +597,65 @@ export class AudioStreamHandler {
     // Readers end the value at `';`, so an apostrophe inside the title travels fine and
     // only that exact pair has to go — dropping every quote turned "Don't Go" into
     // "Dont Go" on the renderer (issue #348).
-    const payload = `StreamTitle='${safe.replace(/';/g, "'")}';`;
-    const raw = Buffer.from(payload, 'utf8');
+    const titlePart = `StreamTitle='${safe.replace(/';/g, "'")}';`;
     const maxLen = 255 * 16;
+    const artwork = artworkBase ? this.icyArtworkUrl(session, artworkBase) : null;
+    const withArtwork = artwork ? `${titlePart}StreamUrl='${artwork}';` : null;
+    // A cover that does not fit is left out rather than cut: half a URL is worse than none.
+    const payload = withArtwork && Buffer.byteLength(withArtwork, 'utf8') <= maxLen ? withArtwork : titlePart;
+    const raw = Buffer.from(payload, 'utf8');
     const trimmed = raw.length > maxLen ? raw.subarray(0, maxLen) : raw;
     const paddedLength = Math.ceil(trimmed.length / 16) * 16;
     const padded = Buffer.alloc(1 + paddedLength, 0);
     padded.writeUInt8(paddedLength / 16, 0);
     trimmed.copy(padded, 1);
     return padded;
+  }
+
+  /**
+   * The session's cover as an absolute http(s) URL, with no `'` to end the ICY value early. A BluOS
+   * player takes a `StreamUrl` as the artwork only when the URL ends like an image file (`.jpg`,
+   * `.png`) — a CDN cover such as Spotify's has no extension — so any other URL gets `#.jpg`:
+   * a fragment changes nothing on the wire, the player fetches the URL without it.
+   */
+  private icyArtworkUrl(session: PlaybackSession, base: string): string | null {
+    const cover = resolveSessionCover(session);
+    const absolute = cover ? (isHttpUrl(cover) ? cover : resolveAbsoluteUrl(base, cover)) : null;
+    if (!absolute || !isHttpUrl(absolute)) return null;
+    const url = absolute.split('#')[0]!.replace(/'/g, '%27');
+    return /\.(?:jpg|png)$/i.test(url) ? url : `${url}#.jpg`;
+  }
+
+  /**
+   * The zone's station line (a radio's name, a playlist's) as the stream's `icy-name`, for an output
+   * that asks (`icyStationName`); null without one. Radio Paradise played by sonn has no station line
+   * (its tracks are sonn's to skip): its channel's name stands in. Node writes a header string one
+   * byte per character, so the name goes as its UTF-8 bytes: that is how a BluOS player reads it.
+   */
+  private icyStationName(session: PlaybackSession, prefs: { icyStationName?: boolean } | undefined): string | null {
+    if (prefs?.icyStationName !== true) return null;
+    const line = this.oneLine(session.metadata?.station);
+    const named = line && !line.includes('://') && !looksLikeAudiopath(line) ? line : '';
+    const station = named || this.oneLine(deriveRadioStationLabel(session.metadata?.audiopath));
+    if (!station) return null;
+    return Buffer.from(Array.from(station).slice(0, ICY_STATION_NAME_MAX_CHARS).join(''), 'utf8').toString('latin1');
+  }
+
+  /** `value` on one line: control characters as spaces, runs of space as one, trimmed. */
+  private oneLine(value: unknown): string {
+    const chars = Array.from(typeof value === 'string' ? value : '').map((ch) => (ch < ' ' || ch === '\u007f' ? ' ' : ch));
+    return chars.join('').replace(/\s+/g, ' ').trim();
+  }
+
+  /** Where an ICY cover served by sonn is made absolute, for an output that asks (`icyArtwork`). */
+  private icyArtworkBase(req: IncomingMessage, prefs: { icyArtwork?: boolean } | undefined): string | null {
+    return prefs?.icyArtwork === true ? this.requestBaseUrl(req) : null;
+  }
+
+  /** `http://<Host>` as the client sent it, when that is a plain host and port. */
+  private requestBaseUrl(req: IncomingMessage): string | null {
+    const host = req.headers?.host?.trim();
+    return host && /^[A-Za-z0-9.-]+(?::\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](?::\d{1,5})?$/.test(host) ? `http://${host}` : null;
   }
 
   private estimateContentLength(
