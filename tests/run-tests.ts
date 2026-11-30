@@ -278,6 +278,7 @@ import './loxoneFixedGroups.test';
 import './loxoneSetConfig.test';
 import './adminZonesUpdateLoxone.test';
 import './loxonePlayerCfg.test';
+import './bluosOwnStreamState.test';
 import './adminZoneStates.test';
 import './adminInfo.test';
 import './bundleCompat.test';

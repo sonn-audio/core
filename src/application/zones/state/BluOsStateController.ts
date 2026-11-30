@@ -42,6 +42,11 @@ import {
   isTrackChangeGap,
 } from '@/application/zones/state/bluos/bluosZoneState';
 import { BLUOS_NOT_FOLLOWED, type BluOsZonePlayback, type BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
+import {
+  BLUOS_OWN_STREAM_TIMINGS,
+  BluOsOwnStreamState,
+  type BluOsOwnStreamTimings,
+} from '@/application/zones/state/bluos/bluosOwnStreamState';
 
 /**
  * A BluOS player (Bluesound, NAD, …) as a sonn zone: what the player plays is shown on the zone,
@@ -108,31 +113,6 @@ type BluOsControllerOptions = {
 /** The zone's position moves on once a second while the player plays, as sonn's own zones do. */
 const TICK_INTERVAL_MS = 1_000;
 
-type BluOsOwnStreamTimings = {
-  /** How long `/Play?url=` has to show up in a reading before the play is given up. */
-  playConfirmMs: number;
-  /**
-   * After sonn's own `/Play?url=` or `/Stop`, readings that are not sonn's stream follow from that
-   * command (the previous source still reported, the play queue shown after a stop): not a takeover.
-   */
-  ownCommandGraceMs: number;
-  /** How long the player may stay on sonn's stream with no sonn session before it is stopped. */
-  orphanGraceMs: number;
-  /**
-   * sonn was asked to play while the player plays something of its own: for this long at most, until
-   * sonn's stream reaches the player, the zone shows what sonn starts rather than the player's
-   * previous source (seen live: the previous radio came back for a second over a Spotify track).
-   */
-  handOverHoldMs: number;
-};
-
-const OWN_STREAM_TIMINGS: BluOsOwnStreamTimings = {
-  playConfirmMs: 10_000,
-  ownCommandGraceMs: 8_000,
-  orphanGraceMs: 5_000,
-  handOverHoldMs: 10_000,
-};
-
 type OwnCommandOutcome = 'sent' | 'noop' | 'refused' | 'dry-run' | 'disabled' | 'failed';
 /**
  * How long start() waits for the first reading, so that the zone's first broadcast shows the
@@ -151,6 +131,8 @@ export class BluOsStateController implements ZoneStateController {
   private readonly options: BluOsControllerOptions;
   private readonly now: () => number;
   private readonly ownTimings: BluOsOwnStreamTimings;
+  /** sonn's own stream on the player: its play and stop, the rest after it, orphans, hand-overs. */
+  private readonly own: BluOsOwnStreamState;
 
   private monitor: BluOsStatusMonitor | null = null;
   private commands: BluOsCommandClient | null = null;
@@ -194,21 +176,6 @@ export class BluOsStateController implements ZoneStateController {
   private disabledNoticeLogged = false;
   private secondaryNoticeLogged = false;
   private resolveFirstReading: (() => void) | null = null;
-  /** sonn's last `/Play?url=`, until a reading shows it or the grace runs out. */
-  private ownPlay: { url: string; sentAt: number } | null = null;
-  private ownStopAt: number | null = null;
-  /**
-   * sonn stopped its own stream and the player has played nothing since. A stopped player then shows
-   * its play queue, which is not what the zone is: the zone stays sonn's, at rest, until the
-   * player plays something of its own.
-   */
-  private restingAfterOwnStop = false;
-  private orphanSince: number | null = null;
-  private orphanStopSent = false;
-  /** Whether sonn's own session (or a play request) was there at the last emit. */
-  private ownSessionSeen = false;
-  /** When sonn's play began while the player showed a source of its own; null when not handing over. */
-  private handOverSince: number | null = null;
   private readonly readingWaiters = new Set<(status: BluOsStatus | null) => void>();
   private unregisterPlayback: (() => void) | null = null;
 
@@ -221,7 +188,8 @@ export class BluOsStateController implements ZoneStateController {
     this.ownership =
       options.ownership ?? (ownStreamUrl ? { isOwnStream: (status) => status.streamUrl !== null && ownStreamUrl(status.streamUrl) } : {});
     this.now = options.now ?? Date.now;
-    this.ownTimings = { ...OWN_STREAM_TIMINGS, ...(options.ownStreamTimings ?? {}) };
+    this.ownTimings = { ...BLUOS_OWN_STREAM_TIMINGS, ...(options.ownStreamTimings ?? {}) };
+    this.own = new BluOsOwnStreamState(this.ownTimings);
     this.settings = readBluOsOutputSettings(this.zone);
     this.maxVolumePercent = this.settings ? bluOsMaxVolumePercent(this.zone, this.settings) : 0;
   }
@@ -380,7 +348,7 @@ export class BluOsStateController implements ZoneStateController {
     },
     stopStream: () =>
       this.enqueue(async () => {
-        if (this.restingAfterOwnStop && this.ownPlay === null) {
+        if (this.own.isStopped()) {
           // sonn's playback can stop twice in a row (the session, then the player): one /Stop is enough.
           this.log.debug('bluos stop of sonn stream: already stopped; nothing sent', { zoneId: this.zone.id });
           return;
@@ -411,24 +379,20 @@ export class BluOsStateController implements ZoneStateController {
     const outcome = await this.enqueue(async (): Promise<OwnCommandOutcome | 'already'> => {
       const reading = this.readingForCommands();
       const playingIt = reading?.streamUrl === url && reading.playback !== 'paused' && reading.playback !== 'stopped';
-      if (this.ownPlay?.url === url || playingIt) {
+      if (this.own.isPlaying(url) || playingIt) {
         this.log.debug('bluos play of sonn stream: the player already has it; nothing sent', { zoneId: this.zone.id });
         return 'already';
       }
-      // Marked before it goes out: the reading that shows it can come back before the reply does.
-      const pending = { url, sentAt: this.now() };
-      this.ownPlay = pending;
-      this.ownStopAt = null;
-      this.restingAfterOwnStop = false;
+      const play = this.own.markPlay(url, this.now());
       const result = await this.sendOwn({ kind: 'playUrl', url }, 'play', true);
-      if (result !== 'sent' && this.ownPlay === pending) this.ownPlay = null;
+      if (result !== 'sent') this.own.playNotSent(play);
       return result;
     });
     if (outcome !== 'sent' && outcome !== 'already') {
       throw notSent(outcome, "sonn's stream");
     }
     const shown = await this.waitForReading((status) => status.streamUrl === url, this.ownTimings.playConfirmMs);
-    if (this.ownPlay?.url === url) this.ownPlay = null;
+    this.own.playSettled(url);
     if (!shown) {
       throw new Error("the BluOS player did not start sonn's stream");
     }
@@ -449,9 +413,7 @@ export class BluOsStateController implements ZoneStateController {
     let before: BluOsStatus | null = null;
     const outcome = await this.enqueue(async (): Promise<OwnCommandOutcome> => {
       before = this.monitor?.lastStatus?.status ?? null;
-      this.ownPlay = null;
-      this.ownStopAt = null;
-      this.restingAfterOwnStop = false;
+      this.own.clear();
       return this.sendOwn({ kind: 'preset', id }, 'preset', true);
     });
     if (outcome !== 'sent') {
@@ -543,7 +505,7 @@ export class BluOsStateController implements ZoneStateController {
 
   /** Who has the player for sonn's own commands: sonn as soon as it has sent its stream. */
   private ownerNow(): BluOsOwner {
-    if (this.followsOwnPlay(this.now())) {
+    if (this.own.followsOwnPlay(this.now())) {
       return 'sonn';
     }
     const status = this.readingForCommands();
@@ -570,11 +532,6 @@ export class BluOsStateController implements ZoneStateController {
     });
   }
 
-  /** Readings that are not sonn's stream follow from sonn's own play or stop for a short while. */
-  private followsOwnCommand(now: number): boolean {
-    return this.followsOwnPlay(now) || (this.ownStopAt !== null && now - this.ownStopAt < this.ownTimings.ownCommandGraceMs);
-  }
-
   /**
    * An orphaned stream: the player is on sonn's stream and sonn has no session behind it (sonn restarted, or the
    * session ended without a stop reaching the player). It would keep reconnecting: one `/Stop`.
@@ -584,15 +541,7 @@ export class BluOsStateController implements ZoneStateController {
     // With commands disabled the stop could not go out: nothing is said about one.
     if (!hasOwnSession || this.settings?.commandMode === 'disabled') return;
     const status = this.readingForCommands();
-    const onOwnStream = this.ownerOf(status) === 'sonn';
-    if (!onOwnStream || this.ownPlay !== null || hasOwnSession()) {
-      this.orphanSince = null;
-      this.orphanStopSent = false;
-      return;
-    }
-    this.orphanSince ??= now;
-    if (this.orphanStopSent || now - this.orphanSince < this.ownTimings.orphanGraceMs) return;
-    this.orphanStopSent = true;
+    if (!this.own.orphanStopDue(this.ownerOf(status) === 'sonn', hasOwnSession(), now)) return;
     this.log.info('bluos player left on a stream sonn no longer plays; stopping it', { zoneId: this.zone.id });
     void this.enqueue(async () => {
       // Its turn can come after the player moved on, behind a command that took seconds: only a
@@ -607,15 +556,9 @@ export class BluOsStateController implements ZoneStateController {
    * reply does) and unmarked when it did not go out.
    */
   private async sendOwnStop(label: string): Promise<void> {
-    const stopAt = this.now();
-    this.ownPlay = null;
-    this.ownStopAt = stopAt;
-    this.restingAfterOwnStop = true;
+    const stopAt = this.own.markStop(this.now());
     const outcome = await this.sendOwn({ kind: 'stop' }, label);
-    if (outcome !== 'sent' && this.ownStopAt === stopAt) {
-      this.ownStopAt = null;
-      this.restingAfterOwnStop = false;
-    }
+    if (outcome !== 'sent') this.own.stopNotSent(stopAt);
   }
 
   public getTransportCapabilities(): ZoneTransportCapabilities | null {
@@ -634,7 +577,7 @@ export class BluOsStateController implements ZoneStateController {
 
   /** The player stopped after sonn's own stop, and nothing of its own has played since. */
   private isSonnAtRest(status: BluOsStatus): boolean {
-    return this.restingAfterOwnStop && status.playback === 'stopped';
+    return this.own.isAtRest(status);
   }
 
   /** The reading commands are judged against: none while the player cannot be read. */
@@ -708,17 +651,11 @@ export class BluOsStateController implements ZoneStateController {
     const status = update.status;
     this.readingDoubted = false;
 
-    if (this.ownPlay && (status.streamUrl === this.ownPlay.url || now - this.ownPlay.sentAt >= this.ownTimings.ownCommandGraceMs)) {
-      this.ownPlay = null;
-    }
     const owner = this.ownerOf(status);
+    this.own.onReading(status, owner, now);
     const takeover = detectBluOsTakeover(this.lastActiveOwner, owner, status);
     if (owner === 'sonn' || owner === 'external') this.lastActiveOwner = owner;
-    if (this.restingAfterOwnStop && status.playback !== 'stopped' && owner !== 'sonn') {
-      // The player plays something of its own: the zone follows it again.
-      this.restingAfterOwnStop = false;
-    }
-    if (takeover && this.followsOwnCommand(now)) {
+    if (takeover && this.own.followsOwnCommand(now)) {
       this.log.debug("bluos player left sonn's stream after sonn's own command; not a takeover", { zoneId: this.zone.id });
     } else if (takeover && this.onExternalTakeover) {
       // Ahead of the patch, as for Sonos: the zone lets go of its own session first.
@@ -787,7 +724,7 @@ export class BluOsStateController implements ZoneStateController {
     }
     const onOwnStream = this.ownerOf(this.shown.status) === 'sonn';
     const handingOver = this.handingOver(now, onOwnStream);
-    if (onOwnStream || handingOver || this.followsOwnPlay(now) || this.isSonnAtRest(this.shown.status)) {
+    if (onOwnStream || handingOver || this.own.followsOwnPlay(now) || this.isSonnAtRest(this.shown.status)) {
       // sonn's own stream: sonn's playback says what plays; the room's level is the player's.
       this.listening = null;
       const patch = bluOsOwnStreamPatch(this.shown.status);
@@ -831,34 +768,11 @@ export class BluOsStateController implements ZoneStateController {
     this.checkOrphanedStream(now);
   }
 
-  /**
-   * sonn was asked to play while the player played a source of its own, and its stream has not
-   * reached the player yet: sonn's start is what the zone shows (`handOverHoldMs` at most). Only from
-   * the moment sonn's session or play request appears; a player that leaves sonn's stream later is
-   * a takeover, not a hand-over.
-   */
+  /** See `BluOsOwnStreamState.handingOver`. */
   private handingOver(now: number, onOwnStream: boolean): boolean {
-    const own = this.options.hasOwnSession?.() ?? false;
-    if (!own) {
-      this.ownSessionSeen = false;
-      this.handOverSince = null;
-      return false;
-    }
-    if (!this.ownSessionSeen) {
-      this.ownSessionSeen = true;
-      this.handOverSince = now;
-    }
-    // Ends once the player is on sonn's stream (at once, when it already was), or after the hold.
-    if (this.handOverSince !== null && (onOwnStream || now - this.handOverSince >= this.ownTimings.handOverHoldMs)) {
-      this.handOverSince = null;
-    }
-    return this.handOverSince !== null;
+    return this.own.handingOver(this.options.hasOwnSession?.() ?? false, onOwnStream, now);
   }
 
-  /** Just after sonn's own `/Play?url=`, before the player reports it. */
-  private followsOwnPlay(now: number): boolean {
-    return this.ownPlay !== null && now - this.ownPlay.sentAt < this.ownTimings.ownCommandGraceMs;
-  }
 
   private startTicker(): void {
     this.stopTicker();
