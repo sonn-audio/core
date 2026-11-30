@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { test } from './testHarness';
+import { SoloistPlaybackService } from '../src/adapters/inputs/spotify/soloist/soloistPlaybackService';
+import { SoloistTrackRun } from '../src/adapters/inputs/spotify/soloist/soloistTrackRun';
+import type { ConfigPort } from '../src/ports/ConfigPort';
+
+// A presence start sends a play and a room favorite 2 ms apart. The play resumed the zone's queue
+// and the favorite started its own, both on the account's store at once: the second engine was
+// refused the store, and the room showed "could not be played" over music that played (#466).
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function harness() {
+  const config = { content: { spotify: { soloist: { apiKey: 'spak_test' } } }, zones: [{ id: 16, name: 'WC' }] };
+  const service = new SoloistPlaybackService({
+    getConfig: () => config,
+    updateConfig: async (mutate: (cfg: unknown) => void) => mutate(config),
+  } as unknown as ConfigPort) as any;
+  service.readiness = async () => ({ ready: true });
+  service.releaseAccount = async () => undefined;
+  service.controller = { transport: () => undefined };
+  service.audio = {
+    ensure: async () => true,
+    forgetSpec: () => undefined,
+    discardPending: () => undefined,
+    childEnv: async () => ({}),
+    waitForSpec: () => sleep(40),
+  };
+  service.openAudio = () => ({ stream: {}, source: { kind: 'pipe' } });
+  let starting = 0;
+  let mostAtOnce = 0;
+  const startedAt: number[] = [];
+  const original = SoloistTrackRun.start;
+  (SoloistTrackRun as any).start = async (params: any) => {
+    startedAt.push(Date.now());
+    starting += 1;
+    mostAtOnce = Math.max(mostAtOnce, starting);
+    await sleep(20);
+    starting -= 1;
+    return { ok: true, run: { uri: params.uri, gone: new Promise(() => undefined), stop: () => undefined } };
+  };
+  const restore = () => ((SoloistTrackRun as any).start = original);
+  const play = (uri: string) => service.getPlaybackSource(16, uri, 0, 'anna');
+  return { play, mostAtOnce: () => mostAtOnce, startedAt, restore };
+}
+
+test('two starts on one account take turns, and the later one is what plays (#466)', async () => {
+  const h = harness();
+  try {
+    const resumed = h.play('spotify:track:one');
+    const favorite = h.play('spotify:track:one');
+    const [first, second] = await Promise.all([resumed, favorite]);
+    assert.equal(h.mostAtOnce(), 1, 'one engine starts on the store at a time');
+    assert.equal(first, null, 'the earlier start was put down by the later one');
+    assert.ok(second, 'the later start plays');
+  } finally {
+    h.restore();
+  }
+});
+
+test('a start after one that has finished starting does not wait for its stream', async () => {
+  const h = harness();
+  try {
+    const firstTrack = h.play('spotify:track:one');
+    await sleep(25);
+    const asked = Date.now();
+    assert.ok(await h.play('spotify:track:two'));
+    assert.ok(h.startedAt[1]! - asked < 15, 'the second engine started without sitting out the first stream wait');
+    assert.equal(await firstTrack, null);
+  } finally {
+    h.restore();
+  }
+});

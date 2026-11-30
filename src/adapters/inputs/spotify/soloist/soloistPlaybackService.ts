@@ -288,6 +288,18 @@ export class SoloistPlaybackService {
    * queue lost the refused track and the good one behind it (#468).
    */
   private readonly refusedAtOnce = new Set<string>();
+
+  /**
+   * The start in progress per account, which the next one waits for.
+   *
+   * Two starts that overlap both put down what was playing, both find the store free and both start
+   * an engine on it; the second engine is refused the store, and the caller it belonged to is told
+   * the track would not play while the first one sounds. A presence start sends a play and a room
+   * favorite 2 ms apart: the play resumes the zone's queue, the favorite starts its own, and the
+   * room showed "could not be played" over music that was playing (#466). Taking turns, the later
+   * start puts down the earlier one the way a skip does.
+   */
+  private readonly startTurns = new Map<string, Promise<void>>();
   private readonly starting = new Map<number, Promise<ZoneRunner | null>>();
   /** Track lengths as Soloist reported them, so a position update can carry one. */
   private readonly durations = new Map<number, number>();
@@ -1097,6 +1109,42 @@ export class SoloistPlaybackService {
       return null;
     }
 
+    const endTurn = await this.takeStartTurn(account);
+    try {
+      return await this.startTrack(zoneId, uri, seekPositionMs, account, willRetry, endTurn);
+    } finally {
+      endTurn();
+    }
+  }
+
+  /** Wait for the start in progress on `account`; the function returned ends this one's turn. */
+  private async takeStartTurn(account: string): Promise<() => void> {
+    const previous = this.startTurns.get(account) ?? Promise.resolve();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const turn = previous.then(() => released);
+    this.startTurns.set(account, turn);
+    await previous;
+    return () => {
+      release();
+      if (this.startTurns.get(account) === turn) this.startTurns.delete(account);
+    };
+  }
+
+  /**
+   * Start the run, in this start's turn on the account. The turn ends once the engine plays the
+   * track or has failed to, so a start asked for while this one waits for its stream replaces it.
+   */
+  private async startTrack(
+    zoneId: number,
+    uri: string,
+    seekPositionMs: number,
+    account: string,
+    willRetry: boolean,
+    endTurn: () => void,
+  ): Promise<PlaybackSource | null | 'refused_at_once'> {
     // Whatever was sounding is over, and this server is deciding again — even if the app had taken
     // the zone over a moment ago. The Connect daemon is left running: it is what keeps the room
     // pickable in the app, and from here on nothing it says is about this room's music.
@@ -1162,6 +1210,7 @@ export class SoloistPlaybackService {
       await new Promise((resolve) => setTimeout(resolve, STORE_WAIT_MS));
       started = await start();
     }
+    endTurn();
     if (!started.ok) {
       this.log.warn('soloist would not play this track', {
         zoneId,
