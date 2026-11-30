@@ -58,3 +58,18 @@ test('a station picked over another one leaves one ticker running, not two (#478
     globalThis.clearInterval = realClear;
   }
 });
+
+test('a next block that cannot be played is passed over for the one after it (#479)', async () => {
+  const service = serviceFor(zone('radioparadise:0', 'radioparadise:0'));
+  service.sessions.get(2).current = { url: 'u', lengthSec: 5, tracks: [], endEvent: 'e1' };
+  const blocks: Record<string, unknown> = {
+    e1: { url: 'https://apps.radioparadise.com/dj/talk.flac', lengthSec: 30, tracks: [], endEvent: 'e2' },
+    e2: { url: 'https://audio.radioparadise.com/blocks/2.flac', lengthSec: 300, tracks: [], endEvent: 'e3' },
+  };
+  service.fetchBlock = async (_station: string, event: string) => blocks[event] ?? null;
+  service.probeUrl = async () => false;
+  service.prefetchNext = async () => undefined;
+  service.ensureTicker = () => undefined;
+  const next = await service.resolveNextBlock(2);
+  assert.equal(next?.url, 'https://audio.radioparadise.com/blocks/2.flac');
+});

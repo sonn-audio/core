@@ -301,6 +301,19 @@ export class RadioParadiseBlockService {
   public async resolveNextBlock(zoneId: number): Promise<ResolveResult | null> {
     const session = this.sessions.get(zoneId);
     if (!session || session.mode !== 'block') return null;
+    const next = await this.nextPlayableBlock(zoneId, session);
+    if (next) return next;
+    // A block that cannot be played ends the station otherwise. The one after it is tried once,
+    // as a station's first block is (#479).
+    if (this.sessions.get(zoneId) !== session || !session.current.endEvent) return null;
+    this.log.info('radio paradise block after this one cannot be played; trying the one after it', {
+      zoneId,
+      station: session.stationId,
+    });
+    return this.nextPlayableBlock(zoneId, session);
+  }
+
+  private async nextPlayableBlock(zoneId: number, session: RadioParadiseSession): Promise<ResolveResult | null> {
 
     if (session.trackMode && typeof session.currentTrackIndex === 'number') {
       const block = session.current;
@@ -323,7 +336,10 @@ export class RadioParadiseBlockService {
 
     const nextBlock =
       this.takeFreshPrefetchedNext(session) ?? (await this.fetchBlock(session.stationId, session.current.endEvent));
-    if (!nextBlock) return null;
+    if (!nextBlock) {
+      this.log.info('radio paradise gave no next block', { zoneId, station: session.stationId });
+      return null;
+    }
 
     session.previous = session.current;
     session.current = nextBlock;
@@ -347,6 +363,7 @@ export class RadioParadiseBlockService {
       session.currentTrackIndex = pickedIndex;
     }
     if (!pickedTrack && this.isRiskyAudioUrl(nextBlock.url) && !(await this.probeUrl(nextBlock.url))) {
+      this.log.info('radio paradise next block did not answer', { zoneId, station: session.stationId });
       return null;
     }
     const track = (useGapless ? pickedTrack : this.trackAtTime(nextBlock, startAtSec)) ?? undefined;
