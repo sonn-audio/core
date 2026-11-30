@@ -136,11 +136,15 @@ export class SoloistWsClient extends EventEmitter {
     const deadline = Date.now() + timeoutMs;
     // The process takes a moment to bind, so a refusal means "not yet" rather than "not there".
     // Giving up on the first one killed the process that was starting.
-    while (Date.now() < deadline) {
+    // Until closed, too: a run given up on, its engine gone, has nobody left to answer (#467).
+    while (Date.now() < deadline && !this.closed) {
       if (await this.tryConnect(this.port)) {
         return true;
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    if (this.closed) {
+      return false;
     }
     this.log.warn('soloist never answered on its control port', {
       zoneId: this.zoneId,

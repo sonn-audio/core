@@ -152,7 +152,6 @@ export class SoloistTrackRun {
     const fail = async (failure: TrackRunFailure): Promise<TrackRunStart> => {
       handle.stop();
       ws.close();
-      const fault = handle.fault();
       await Promise.race([
         handle.done,
         new Promise((resolve) => {
@@ -160,16 +159,22 @@ export class SoloistTrackRun {
           timer.unref?.();
         }),
       ]);
+      // Read once the engine is gone, so what it said on its way out is in (#467).
+      const fault = handle.fault();
       return {
         ok: false,
         failure: fault === 'unpaired' ? 'no_session' : (fault ?? failure),
       };
     };
 
-    if (!(await ws.connect(START_TIMEOUT_MS))) {
+    // An engine that has exited will never answer. One refused a store another run holds exits within
+    // milliseconds, and waiting out the start timeout for it held the zone, and the queue advance
+    // behind it, for half a minute per try (#467).
+    const engineExited = handle.done.then(() => false);
+    if (!(await Promise.race([ws.connect(START_TIMEOUT_MS), engineExited]))) {
       return fail('no_start');
     }
-    if (!(await ws.waitUntilReady(START_TIMEOUT_MS))) {
+    if (!(await Promise.race([ws.waitUntilReady(START_TIMEOUT_MS), engineExited]))) {
       return fail('no_start');
     }
 
