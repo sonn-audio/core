@@ -256,6 +256,7 @@ export class ZoneManager {
         this.stopFollowersAfterTakeover(zoneId);
         return true;
       },
+      forgetRadioStation: (zoneId) => this.stateStore.forgetRadioStation(zoneId),
       log: this.log,
     });
     this.stateControllers = new StateControllerManager({
@@ -264,6 +265,10 @@ export class ZoneManager {
         this.externalStateRouter.onQueueMirror(zoneId, items, currentIndex),
       onExternalTakeover: (zoneId, takeover) => this.externalStateRouter.onExternalTakeover(zoneId, takeover),
       configPort,
+      hasOwnSession: (zoneId) => {
+        const session = this.audioManager.getSession(zoneId);
+        return (session !== null && session.state !== 'stopped') || this.audioManager.hasPendingPlayRequest(zoneId);
+      },
     });
     this.zoneAudioPrefs = zoneAudioPrefs;
     // Share one executor so crelay/HID access is serialized across both the per-zone and

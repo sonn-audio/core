@@ -7,15 +7,19 @@ import { InternalStateController } from '@/application/zones/state/InternalState
 import { BeoLinkStateController } from '@/application/zones/state/BeoLinkStateController';
 import { SonosStateController } from '@/application/zones/state/SonosStateController';
 import { MusicAssistantStateController } from '@/application/zones/state/MusicAssistantStateController';
+import { BluOsStateController } from '@/application/zones/state/BluOsStateController';
 import { resolveZoneStateControllerId } from '@/application/zones/state/authorityPolicies';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { QueueItem } from '@/ports/types/queueTypes';
+import { bluOsStreamBaseUrl, isSonnStreamUrl } from '@/shared/bluos/bluosOwnStream';
 
 type StateControllerManagerOptions = {
   onStatePatch: (zoneId: number, patch: Partial<ZoneState>) => void;
   onQueueMirror?: (zoneId: number, items: QueueItem[], currentIndex: number) => void;
   onExternalTakeover?: (zoneId: number, takeover: ExternalTakeover) => void;
   configPort: ConfigPort;
+  /** Whether sonn has a session of its own on the zone, playing or paused, or is starting one (BluOS). */
+  hasOwnSession?: (zoneId: number) => boolean;
 };
 
 export class StateControllerManager {
@@ -25,8 +29,10 @@ export class StateControllerManager {
   private readonly onQueueMirror?: (zoneId: number, items: QueueItem[], currentIndex: number) => void;
   private readonly onExternalTakeover?: (zoneId: number, takeover: ExternalTakeover) => void;
   private readonly configPort: ConfigPort;
+  private readonly hasOwnSession?: (zoneId: number) => boolean;
 
   constructor(options: StateControllerManagerOptions) {
+    this.hasOwnSession = options.hasOwnSession;
     this.onStatePatch = options.onStatePatch;
     this.onQueueMirror = options.onQueueMirror;
     this.onExternalTakeover = options.onExternalTakeover;
@@ -158,6 +164,19 @@ export class StateControllerManager {
         configPort: this.configPort,
         onStatePatch: this.onStatePatch,
         onQueueMirror: this.onQueueMirror,
+      });
+    }
+    if (controllerId === 'bluos') {
+      const zoneId = zone.id;
+      const hasOwnSession = this.hasOwnSession;
+      return new BluOsStateController({
+        zone,
+        onStatePatch: this.onStatePatch,
+        onExternalTakeover: this.onExternalTakeover,
+        // sonn's address is read when it is needed, so a change of it applies without a restart.
+        ownStreamUrl: (url) =>
+          isSonnStreamUrl(url, { baseUrl: bluOsStreamBaseUrl(this.configPort.getSystemConfig().audioserver?.ip), zoneId }),
+        hasOwnSession: hasOwnSession ? () => hasOwnSession(zoneId) : undefined,
       });
     }
     // Unknown controllers fall back to internal behavior until implemented.

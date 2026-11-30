@@ -212,6 +212,26 @@ test('ZoneStateStore.patch uses radioStationFallback when station empty on radio
   assert.equal(fakes.ctx.state.station, 'Fallback FM');
 });
 
+test("ZoneStateStore.forgetRadioStation drops sonn's radio name, so a player's own radio is not shown under it", () => {
+  const { store, fakes } = buildStore({
+    isRadioAudiopath: (_path, audiotype) => audiotype === 1,
+    metadata: { radioStationFallback: 'Radio Paradise - Main Mix' },
+    initialState: { audiopath: '', audiotype: 1, station: 'Radio Paradise - Main Mix', artist: 'x' },
+  });
+  // Unchanged rule: a radio without a station line keeps the one it had.
+  store.patch(1, { title: 'FIP', artist: 'Toutes les musiques, une seule radio', station: '' });
+  assert.equal(fakes.ctx.state.station, 'Radio Paradise - Main Mix');
+
+  assert.equal(store.forgetRadioStation(1), true);
+  assert.equal(fakes.ctx.state.station, '');
+  assert.equal(fakes.ctx.metadata.radioStationFallback, undefined);
+  store.patch(1, { title: 'FIP', artist: 'Le meilleur de la musique', station: '' });
+  assert.equal(fakes.ctx.state.station, '');
+  // Nothing left to forget; a missing zone has none either.
+  assert.equal(store.forgetRadioStation(1), false);
+  assert.equal(store.forgetRadioStation(99), false);
+});
+
 test('ZoneStateStore.patch clears stale station when merged state is non-radio', () => {
   // Regression for #205: a `station` label left over from a radio session
   // would pin itself on the next source (local track, AirPlay takeover, …)

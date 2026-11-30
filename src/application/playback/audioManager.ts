@@ -155,6 +155,11 @@ export class AudioManager {
     });
   }
 
+  /** Whether the zone was asked to play and has not started yet (a recent `markPlayRequest`). */
+  public hasPendingPlayRequest(zoneId: number): boolean {
+    return this.peekPlayRequest(zoneId) !== null;
+  }
+
   public clearPlayRequest(zoneId: number): void {
     this.playRequestTimes.delete(zoneId);
   }

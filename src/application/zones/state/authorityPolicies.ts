@@ -1,27 +1,41 @@
 import type { ZoneConfig } from '@/domain/config/types';
+import { BLUOS_STATE_CONTROLLER_ID, bluOsOutputEntry } from '@/domain/outputs/bluosOutputConfig';
 
 export type ZoneStateControllerId = 'internal' | string;
 
 export function resolveZoneStateControllerId(zone: ZoneConfig): ZoneStateControllerId {
+  // A BluOS output is only ever driven through its own controller, whatever the zone's state
+  // setting says: without it the zone would neither follow the player nor keep sonn off it.
+  if (bluOsOutputEntry(zone)) return BLUOS_STATE_CONTROLLER_ID;
   const raw = typeof zone.state?.controller === 'string' ? zone.state.controller.trim().toLowerCase() : '';
   if (!raw) return 'internal';
   const normalized = raw.replace(/[\s_-]+/g, '');
   if (normalized === 'beolink') return 'beolink';
   if (normalized === 'sonos') return 'sonos';
   if (normalized === 'musicassistant' || normalized === 'ma') return 'musicassistant';
+  if (normalized === 'bluos') return BLUOS_STATE_CONTROLLER_ID;
   if (normalized === 'internal') return 'internal';
   return raw;
 }
 
 type StateControllerAuthorityPolicy = {
   ownsVolumeState?: boolean;
+  /** The player keeps its own level when sonn starts playing on it: no start volume is applied. */
+  keepsPlayerVolumeAtStart?: boolean;
   commandAuthorityWhenLocalSessionActive?: (command: string) => boolean;
+  /**
+   * What the player plays of its own carries its own station line, or none: sonn's radio name from
+   * an earlier session of its own is not put on it (see `ExternalStateRouter`).
+   */
+  namesItsOwnSources?: boolean;
 };
 
 const isVolumeCommand = (command: string): boolean => {
   const normalized = command.trim().toLowerCase();
   return normalized === 'volume' || normalized === 'volume_set';
 };
+
+const isVolumeOrMuteCommand = (command: string): boolean => isVolumeCommand(command) || command.trim().toLowerCase() === 'mute';
 
 // Per-controller authority hints. The state controller itself is the source of
 // truth for what the speaker is doing; these flags only govern command routing
@@ -44,7 +58,20 @@ const CONTROLLER_AUTHORITY_POLICIES: Record<string, StateControllerAuthorityPoli
     // speaker in the house at another volume, at 0 while -1 still read as a level (#458).
     ownsVolumeState: true,
   },
+  // The player's volume is the player's: sonn never pushes a default level to it at start, on a
+  // configuration change or when it starts its own stream there, and volume and mute go
+  // to the player whoever is playing — sonn's stream itself stays at full scale.
+  bluos: {
+    ownsVolumeState: true,
+    keepsPlayerVolumeAtStart: true,
+    commandAuthorityWhenLocalSessionActive: isVolumeOrMuteCommand,
+    namesItsOwnSources: true,
+  },
 };
+
+export function stateControllerNamesItsOwnSources(controllerId: string): boolean {
+  return CONTROLLER_AUTHORITY_POLICIES[controllerId]?.namesItsOwnSources === true;
+}
 
 export function shouldUseStateControllerForCommand(
   controllerId: string,
@@ -55,6 +82,12 @@ export function shouldUseStateControllerForCommand(
   if (!hasActiveLocalSession) return true;
   const policy = CONTROLLER_AUTHORITY_POLICIES[controllerId];
   return policy?.commandAuthorityWhenLocalSessionActive?.(command) === true;
+}
+
+/** True when a fresh start of sonn's playback must leave the player's level as it is. */
+export function keepsPlayerVolumeAtStart(controllerId: string): boolean {
+  if (controllerId === 'internal') return false;
+  return CONTROLLER_AUTHORITY_POLICIES[controllerId]?.keepsPlayerVolumeAtStart === true;
 }
 
 export function isVolumeOwnedByStateController(controllerId: string): boolean {

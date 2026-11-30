@@ -78,6 +78,25 @@ export class ZoneStateStore {
     };
   }
 
+  /**
+   * The speaker plays a source of its own, which names itself or nothing: the station sonn kept for
+   * its own radio (the zone's station line, and the fallback a radio without one falls back to) does
+   * not name it. True when the zone's station line was cleared, so that the next patch is announced
+   * even when it changes nothing else.
+   */
+  public forgetRadioStation(zoneId: number): boolean {
+    const ctx = this.zoneRepo.get(zoneId);
+    if (!ctx) {
+      return false;
+    }
+    delete ctx.metadata.radioStationFallback;
+    if (!ctx.state.station) {
+      return false;
+    }
+    ctx.state = applyZonePatch(ctx.state, { station: '' });
+    return true;
+  }
+
   public applyPatch(zoneId: number, patch: Partial<ZoneState>, force = false): void {
     this.patch(zoneId, patch, force);
   }

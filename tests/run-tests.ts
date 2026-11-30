@@ -147,6 +147,9 @@ import './bluosReadClient.test';
 import './bluosStatusMonitor.test';
 import './bluosCommands.test';
 import './bluosCommandClient.test';
+import './bluosOwnership.test';
+import './bluosStateController.test';
+import './bluosAdmin.test';
 import './sonosEndpointResolution.test';
 import './sonosDiscovery.test';
 import './sonosTransportResilience.test';
@@ -1902,6 +1905,22 @@ test('content started on a zone is announced first, so a fixed group can follow 
   } finally {
     zoneManager.setContentStartHook(null);
   }
+});
+
+test('a zone asked to play counts as starting until its session starts or the request is cleared', () => {
+  const { AudioManager } = require('../src/application/playback/audioManager') as typeof import('../src/application/playback/audioManager');
+  const { ZoneAudioPreferences } = require('../src/application/playback/ZoneAudioPreferences') as typeof import('../src/application/playback/ZoneAudioPreferences');
+  const manager = new AudioManager(makePlaybackServiceFake(), {
+    notifyOutputError: () => {},
+    notifyOutputState: () => {},
+    notifySourceDuration: () => {},
+  }, new ZoneAudioPreferences());
+  assert.equal(manager.hasPendingPlayRequest(7), false);
+  manager.markPlayRequest(7, { uri: 'spotify:track:x', type: 'serviceplay' });
+  assert.equal(manager.hasPendingPlayRequest(7), true);
+  assert.equal(manager.hasPendingPlayRequest(8), false);
+  manager.clearPlayRequest(7);
+  assert.equal(manager.hasPendingPlayRequest(7), false);
 });
 
 test('group join/leave emits audio sync payloads', async () => {

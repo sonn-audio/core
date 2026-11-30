@@ -23,6 +23,11 @@ export const STATE_CONTROLLER_DEFINITIONS = [
     label: 'Music Assistant',
     description: 'Mirror playback state from a Music Assistant player and proxy commands via RPC.',
   },
+  {
+    id: 'bluos',
+    label: 'BluOS',
+    description: 'Follow a BluOS player (Bluesound, NAD) and control what it plays. Set by the BluOS output.',
+  },
 ] as const;
 
 export type ZoneOutputLike = { id: string } & Record<string, unknown>;
