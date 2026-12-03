@@ -771,6 +771,24 @@ export class AudioManager {
     this.outputNotifier.notifySourceDuration(zoneId, durationSec);
   }
 
+  /**
+   * The session's track was moved within itself (a seek in the engine that plays it), so where it
+   * is now is not the time since it started. A pause works the position out from the start time,
+   * and after such a seek it came out at the old place (#479).
+   */
+  public moveSessionClock(zoneId: number, elapsedSec: number): void {
+    const session = this.sessions.get(zoneId);
+    if (!session) {
+      return;
+    }
+    const now = Date.now();
+    session.elapsed = Math.max(0, elapsedSec);
+    if (session.state === 'playing') {
+      session.startedAt = now - session.elapsed * 1000;
+    }
+    session.updatedAt = now;
+  }
+
   public updateSessionTiming(zoneId: number, elapsed: number, duration: number): void {
     const session = this.sessions.get(zoneId);
     if (!session) {

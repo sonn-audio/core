@@ -157,6 +157,12 @@ export class ZonePlayer {
     this.maybeEmitEnded();
   }
 
+  /** The playing track was moved to `elapsed` in place: the clock and the session follow it. */
+  public seekInPlace(elapsed: number, duration: number): void {
+    this.audioManager.moveSessionClock(this.zoneId, elapsed);
+    this.updateTiming(elapsed, duration);
+  }
+
   public setEndGuardMs(ms: number): void {
     const safe = Number.isFinite(ms) ? Math.max(0, ms) : 0;
     this.endGuardSec = safe / 1000;

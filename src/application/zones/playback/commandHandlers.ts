@@ -299,7 +299,7 @@ function handlePosition(
   ) {
     // The engine that plays the track moves within it, and the stream to the speaker goes on. A new
     // run for every seek was ten to fifteen seconds of silence (#479).
-    ctx.player.updateTiming(clamped, duration);
+    ctx.player.seekInPlace(clamped, duration);
     coordinator.log.debug('position seek done in the running spotify track', {
       zoneId,
       requestedSeconds: posSeconds,

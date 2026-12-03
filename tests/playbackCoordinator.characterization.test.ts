@@ -1254,7 +1254,7 @@ function spotifySeekHarness(accepts: boolean) {
   inputsPort.seekSpotifyAccepts = accepts;
   const timing: Array<[number, number]> = [];
   (ctx.player as any).getSession = () => ({ state: 'playing' });
-  (ctx.player as any).updateTiming = (elapsed: number, duration: number) => timing.push([elapsed, duration]);
+  (ctx.player as any).seekInPlace = (elapsed: number, duration: number) => timing.push([elapsed, duration]);
   const restarts: Array<number | undefined> = [];
   (coordinator as any).startQueuePlayback = async (
     _ctx: ZoneContext,
