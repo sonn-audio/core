@@ -58,6 +58,11 @@ test('a Sonos level is held to the zone maximum', () => {
   assert.equal(report({ volumeLevel: 80 }).volume, 60);
 });
 
+test('a Sonos level is shown as the speaker has it, not put on the zone volume step (#474)', () => {
+  const { report } = controllerFor({ maxVolume: 100, volstep: 3 });
+  assert.equal(report({ volumeLevel: 20 }).volume, 20);
+});
+
 test('no level, a broken one or a fixed line level leaves the zone volume alone', () => {
   const { report } = controllerFor();
   assert.equal('volume' in report({}), false, 'not reported yet is not silence');

@@ -24,6 +24,17 @@ export function clampVolumeForZone(zone: ZoneConfig, value: number): number {
 }
 
 /**
+ * A level a speaker reports, held to the zone's maximum but not put on its volume step: the step is
+ * how far a button moves the level, and a speaker set to 20 showed as 21 with a step of 3 (#474).
+ */
+export function reportedVolumeForZone(zone: ZoneConfig, value: number): number {
+  const raw = Number.isFinite(value) ? Number(value) : 0;
+  const maxVol =
+    typeof zone.volumes?.maxVolume === 'number' && zone.volumes.maxVolume > 0 ? zone.volumes.maxVolume : 100;
+  return clamp(Math.round(raw), 0, maxVol);
+}
+
+/**
  * The zone's configured default volume, falling back to a sensible level when none is set.
  * The fallback must not be 0: this value seeds the zone state, the fresh-start dispatch and
  * the unmute restore, and 0 in all of those means a zone that starts muted (issue #358, an

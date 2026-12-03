@@ -24,7 +24,7 @@ import { buildBaseUrl } from '@/shared/streamUrl';
 import { settleWithin } from '@/shared/utils/settleWithin';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { createLogger } from '@/shared/logging/logger';
-import { clampVolumeForZone } from '@/application/zones/helpers/stateHelpers';
+import { reportedVolumeForZone } from '@/application/zones/helpers/stateHelpers';
 import type { ExternalTakeover, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneTransportCapabilities } from '@/application/zones/playback/transportCapabilities';
 import { primaryZoneOutput } from '@/domain/config/zoneOutput';
@@ -688,7 +688,7 @@ export class SonosStateController implements ZoneStateController {
         patch.volume = 0;
         patch.muted = true;
       } else {
-        patch.volume = clampVolumeForZone(this.zone, speakerVolume.level);
+        patch.volume = reportedVolumeForZone(this.zone, speakerVolume.level);
       }
     }
 
