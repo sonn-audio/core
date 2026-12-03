@@ -174,6 +174,9 @@ export function buildStartedPatch(args: {
     delete activePatch.artist;
     delete activePatch.album;
     delete activePatch.coverurl;
+    // The queue item is the station, with no length. The first song after picking a station had
+    // its length put back to 0 by it, and no progress bar (#479).
+    delete activePatch.duration;
   }
   // The session metadata is authoritative for the track that is actually starting now.
   // Queue-item metadata can be stale due to a background-fill race or a cache entry
@@ -201,6 +204,7 @@ export function buildResumedPatch(args: {
     delete activePatch.artist;
     delete activePatch.album;
     delete activePatch.coverurl;
+    delete activePatch.duration;
   }
   return {
     mode: 'play',

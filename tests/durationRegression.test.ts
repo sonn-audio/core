@@ -393,6 +393,28 @@ test('ZoneStateStore clears stale session metadata on audiopath boundary change'
   });
 });
 
+test("buildStartedPatch keeps a radio paradise song's length over the station item's (#479)", () => {
+  // The queue holds the station, with no length; the first song after picking it showed none.
+  const station = { title: 'Global', audiopath: 'radioparadise:0', audiotype: 1, duration: 0, unique_id: 'rp' };
+  const ctx: any = {
+    id: 1,
+    name: 'Zone',
+    sourceMac: '00:00:00:00:00:00',
+    config: {},
+    state: { title: '', artist: '', album: '', coverurl: '', audiopath: '', duration: 0, queueAuthority: 'local' },
+    queue: { authority: 'local' },
+    queueController: { current: () => station, currentIndex: () => 0 },
+    metadata: { radioControllable: true },
+  };
+  const session: any = { metadata: { title: 'Jam', artist: 'X', album: '', audiopath: 'radioparadise:0', duration: 214 } };
+  const audioHelpers: any = {
+    getStateAudiotype: () => null,
+    getStateFileType: () => 3,
+  };
+  const patch = buildStartedPatch({ ctx, session, audioHelpers });
+  assert.equal(patch.duration, 214);
+});
+
 test('RadioParadise parseTracks treats short promo durations as milliseconds (issue #270)', () => {
   const service = new RadioParadiseBlockService({
     getZone: () => undefined,
