@@ -249,6 +249,11 @@ export class SendspinOutput implements ZoneOutput {
   private lastChunkWallUs: number | null = null;
   private lastRestartMs = 0;
   private streamStarting = false;
+  /**
+   * A start asked for while another one was still starting. It runs once that one is done: dropped,
+   * a resume after a long pause left the zone playing with nothing sent after the first frame (#457).
+   */
+  private pendingStart: { preserveAnchor?: boolean; formatOverride?: Partial<SendspinFormat> } | null = null;
   private negotiatedFormat: SendspinFormat = {
     codec: AudioCodec.PCM,
     sampleRate: audioOutputSettings.sampleRate,
@@ -1431,7 +1436,8 @@ export class SendspinOutput implements ZoneOutput {
       return;
     }
     if (this.streamStarting) {
-      this.log.debug('Sendspin stream start skipped; already starting', { zoneId: this.zoneId });
+      this.pendingStart = options;
+      this.log.info('Sendspin stream start waits; another one is starting', { zoneId: this.zoneId });
       return;
     }
     let token = this.streamToken;
@@ -2133,6 +2139,11 @@ export class SendspinOutput implements ZoneOutput {
       this.currentStream = pcmStream;
     } finally {
       this.streamStarting = false;
+      const pending = this.pendingStart;
+      this.pendingStart = null;
+      if (pending) {
+        void this.startStream(pending);
+      }
     }
   }
 
@@ -2140,6 +2151,8 @@ export class SendspinOutput implements ZoneOutput {
     const preserveAnchor = options.preserveAnchor === true;
     if (options.invalidateToken !== false) {
       this.streamToken += 1;
+      // A stop or a new session: a start that was waiting is for what has just ended.
+      this.pendingStart = null;
     }
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);

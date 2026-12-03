@@ -171,6 +171,7 @@ import './soloistRefusedTrack.test';
 import './soloistOverlappingStarts.test';
 import './radioParadiseBlockTicker.test';
 import './urlForLog.test';
+import './sendspinStartWhileStarting.test';
 import './localLibraryCoverReadOnly.test';
 import './queueHeldAfterTakeover.test';
 import './equalizerRestartScheduler.test';
