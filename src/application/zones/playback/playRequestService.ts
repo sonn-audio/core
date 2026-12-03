@@ -567,6 +567,17 @@ export class PlayRequestService {
         return;
       }
 
+      if (ctx.queueController.current() !== current) {
+        // Something else was picked while this item was starting, and the queue is that one's now.
+        // Its failure is not the zone's: reporting it showed "could not be played" and stopped the
+        // speaker under the station that had just started (#479).
+        this.deps.log.debug('start given up; the zone went on to something else', {
+          zoneId: ctx.id,
+          audiopath: current.audiopath,
+        });
+        return;
+      }
+
       this.deps.audioManager.clearPlayRequest(ctx.id);
 
       const nextIndex = canAutoAdvance ? ctx.queueController.nextIndex() : -1;

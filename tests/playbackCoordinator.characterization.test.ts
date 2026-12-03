@@ -1404,6 +1404,22 @@ test('playContent unplayable path stops outputs and applies stop patch', async (
   assert.equal(outputRouter.outputCalls[0]?.action, 'stop');
 });
 
+test('a start that fails after the zone went on to something else reports nothing (#479)', async () => {
+  // Radio Paradise was picked while a Spotify track was still starting. The dropped start showed
+  // "could not be played" and stopped the speaker under the station.
+  const { coordinator, ctx, patches, outputRouter, playbackQueue } = createHarness();
+  ctx.state.mode = 'stop';
+  (coordinator as any).startQueuePlayback = async () => {
+    playbackQueue.setItems([makeQueueItem({ title: 'Station', audiopath: 'radioparadise:2', unique_id: 'rp' })], 0);
+    return null;
+  };
+
+  await coordinator.playContent(ctx.id, 'spotify:track:one', 'track', { title: 'One', artist: '', album: '' });
+
+  assert.equal(outputRouter.outputCalls.filter((call: any) => call.action === 'stop').length, 0);
+  assert.ok(!patches.some((entry: any) => entry.patch?.mode === 'stop'));
+});
+
 test('playContent ignores MA serviceplay when already playing target', async () => {
   const { coordinator, ctx, inputsPort, outputRouter } = createHarness();
   const items = [
