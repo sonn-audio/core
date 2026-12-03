@@ -281,6 +281,7 @@ export class ZoneManager {
         return true;
       },
       forgetRadioStation: (zoneId) => this.stateStore.forgetRadioStation(zoneId),
+      playsInLeadersDeviceGroup: (zoneId) => this.playsInLeadersDeviceGroup(zoneId),
       log: this.log,
     });
     this.stateControllers = new StateControllerManager({
@@ -896,6 +897,9 @@ export class ZoneManager {
       if (this.forwardToFollowedLeader(ctx, command, payload, context?.groupedTargets)) {
         return;
       }
+      if (this.routeDeviceGroupMemberPlay(ctx, command, context?.groupedTargets)) {
+        return;
+      }
       const controllerId = resolveZoneStateControllerId(ctx.config);
       // For routing, a paused session whose engine is still alive must stay with
       // the playback coordinator so resume/next/etc. reuse the engine rather than
@@ -917,6 +921,51 @@ export class ZoneManager {
       }
     }
     this.playbackCoordinator.handleCommand(zoneId, command, payload);
+  }
+
+  /**
+   * Whether the zone's speaker is in its leader's group on the devices themselves: both zones play
+   * through the same protocol, one that groups its speakers by itself (Sonos), and the member is
+   * not one of the squeezelite kind that follows the leader's stream (`followsLeaderStream`). Such
+   * a speaker plays what the leader's speaker plays, and nothing of its own.
+   */
+  private playsInLeadersDeviceGroup(zoneId: number): boolean {
+    const ctx = this.zoneRepo.get(zoneId);
+    const group = getGroupByZone(zoneId);
+    if (!ctx || !group || group.leader === zoneId || group.members.length <= 1) return false;
+    const leader = this.zoneRepo.get(group.leader);
+    if (!leader || followsLeaderStream(ctx.outputs)) return false;
+    if (!this.supportsNativeGrouping(zoneId) || !this.supportsNativeGrouping(group.leader)) return false;
+    return activeOutputType(ctx) === activeOutputType(leader);
+  }
+
+  /**
+   * Play on a member whose speaker is in its leader's group on the devices is the group's play.
+   *
+   * Its own speaker controller has nothing to resume, it said so and the zone went on to its own
+   * queue, which was empty (#481). So it is settled as for a member that follows the leader's
+   * stream and is not held (`routeGroupMemberTransport`): a grouped play reaches the leader by
+   * itself, a playing leader has the member playing already, and otherwise the leader is played.
+   * Only for a zone with a speaker controller of its own: without one, the zone's own play is
+   * what starts the group's stream. Pause, stop and next stay with the member.
+   */
+  private routeDeviceGroupMemberPlay(
+    ctx: ZoneContext,
+    command: string,
+    groupedTargets?: readonly number[],
+  ): boolean {
+    if (command !== 'play' && command !== 'resume') return false;
+    if (resolveZoneStateControllerId(ctx.config) === 'internal') return false;
+    if (!this.playsInLeadersDeviceGroup(ctx.id)) return false;
+    const leader = getGroupByZone(ctx.id)!.leader;
+    if (groupedTargets?.includes(leader)) return true;
+    if (this.getState(leader)?.mode === 'play') {
+      this.applyPatch(ctx.id, { mode: 'play', clientState: 'on', power: 'on' });
+      return true;
+    }
+    this.log.debug('play on a group member goes to its leader', { zoneId: ctx.id, leader, command });
+    this.handleCommand(leader, command);
+    return true;
   }
 
   /**
@@ -1774,4 +1823,9 @@ function applyLoudnessFlag(
     return { ...rest, loudness: true };
   }
   return Object.keys(rest).length > 0 ? rest : null;
+}
+
+/** The output a zone plays through: its active one, or its first. */
+function activeOutputType(ctx: ZoneContext): string | undefined {
+  return (ctx.outputs.find((output) => output.type === ctx.activeOutput) ?? ctx.outputs[0])?.type;
 }

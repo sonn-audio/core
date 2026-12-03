@@ -1675,6 +1675,49 @@ test('play on a squeezelite member that is not held is the group play (#409)', a
   }
 });
 
+test("a sonos group member keeps the group's state, and play on it is the group's play (#481)", async () => {
+  // The member's own connection reports an idle player: every volume step on it put the zone at
+  // stop under the group's name while the room played, and play on it went to its own empty queue.
+  const LEADER = 61;
+  const MEMBER = 62;
+  const harness = await getZoneHarness();
+  const { zoneManager, groupTracker } = harness;
+  await zoneManager.replaceAll([createZoneConfig(LEADER, 'Kitchen'), createZoneConfig(MEMBER, 'Dining')], { spotify: {} });
+  const manager = zoneManager as any;
+  for (const id of [LEADER, MEMBER]) {
+    const ctx = manager.zoneRepo.get(id);
+    ctx.outputs = [{ type: 'sonos', supportsNativeGrouping: () => true }];
+    ctx.config = { ...ctx.config, state: { controller: 'sonos' } };
+  }
+  groupTracker.upsertGroup({ leader: LEADER, members: [MEMBER], backend: 'internal', externalId: 'group-481', source: 'manual' });
+  const spy = spyZonePlayback(zoneManager);
+  try {
+    zoneManager.applyPatch(LEADER, { mode: 'play', title: 'Song' });
+    manager.externalStateRouter.onStatePatch(MEMBER, {
+      mode: 'stop',
+      title: 'Kitchen + 1',
+      audiopath: '',
+      audiotype: 0,
+      volume: 30,
+    });
+    assert.equal(zoneManager.getState(MEMBER)?.mode, 'play', 'the member plays with its group');
+    assert.equal(zoneManager.getState(MEMBER)?.title, 'Song');
+    assert.equal(zoneManager.getState(MEMBER)?.volume, 30, 'its level is its own');
+
+    zoneManager.applyPatch(LEADER, { mode: 'pause' });
+    zoneManager.handleCommand(MEMBER, 'play');
+    assert.deepEqual(spy.calls, [`${LEADER}:play`], 'a paused group is played through its leader');
+
+    spy.calls.length = 0;
+    zoneManager.applyPatch(LEADER, { mode: 'play' });
+    zoneManager.handleCommand(MEMBER, 'play');
+    assert.deepEqual(spy.calls, [], 'a playing group has the member playing already');
+  } finally {
+    spy.restore();
+    groupTracker.removeGroupByLeader(LEADER);
+  }
+});
+
 test('a zone joining a squeezelite group ends its own session but not its player (#409)', async () => {
   // A room that had another Spotify account on, paused on its own Connect device, kept
   // that session after it joined. Minutes later Soloist picked it up again and played it

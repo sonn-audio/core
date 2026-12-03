@@ -26,6 +26,11 @@ export type ExternalStateRouterDeps = {
    * cleared. See `ZoneStateStore.forgetRadioStation`.
    */
   forgetRadioStation?: (zoneId: number) => boolean;
+  /**
+   * Whether the zone's speaker is in its group leader's group on the devices themselves: the
+   * leader's speaker plays and this one follows it. See `ZoneManager.playsInLeadersDeviceGroup`.
+   */
+  playsInLeadersDeviceGroup?: (zoneId: number) => boolean;
   log: ComponentLogger;
 };
 
@@ -60,6 +65,17 @@ export class ExternalStateRouter {
     const controllerId = resolveZoneStateControllerId(ctx.config);
     if (controllerId === 'internal') {
       this.deps.applyPatch(zoneId, patch);
+      return;
+    }
+    if (this.deps.playsInLeadersDeviceGroup?.(zoneId)) {
+      // The member's own connection knows nothing of what its group plays: a Sonos member reports
+      // an idle player, and each volume step on it put the zone at stop under the group's name
+      // while the room played on (#481). What it plays is the group's, mirrored from the leader;
+      // only its level is its own.
+      const own: Partial<ZoneState> = {};
+      if (patch.volume !== undefined) own.volume = patch.volume;
+      if (patch.muted !== undefined) own.muted = patch.muted;
+      if (Object.keys(own).length > 0) this.deps.applyPatch(zoneId, own);
       return;
     }
     const hasActiveLocalSession = this.deps.audioManager.hasActiveLocalSession(zoneId);
