@@ -1068,6 +1068,44 @@ test('zone queue transitions update state and notify', async () => {
   setNotifier(noopNotifier);
 });
 
+test('a zone that plays on through a config change keeps its queue, state and clock (#480)', async () => {
+  const harness = await getZoneHarness();
+  const { zoneManager, updateQueueFromOutput } = harness;
+  const manager = zoneManager as any;
+  await zoneManager.replaceAll([createZoneConfig(7, 'Living')], { spotify: {} });
+  updateQueueFromOutput(
+    7,
+    [
+      makeQueueItem({ audiopath: 'library:track:one', title: 'One', artist: 'A', duration: 180, qindex: 0 }),
+      makeQueueItem({ audiopath: 'library:track:two', title: 'Two', artist: 'A', duration: 200, qindex: 1 }),
+    ],
+    1,
+  );
+  manager.applyPatch(7, { mode: 'play', title: 'Two', time: 42 });
+  const oldPlayer = manager.zoneRepo.get(7).player;
+  oldPlayer.state = { mode: 'playing', time: 42, duration: 200, playbackSource: null };
+  const audio = manager.audioManager;
+  const realGetSession = audio.getSession.bind(audio);
+  audio.getSession = (id: number) => (id === 7 ? { state: 'playing' } : realGetSession(id));
+  try {
+    // Loxone Config added a zone: the Miniserver pushes a changed config and every zone is rebuilt.
+    await zoneManager.replaceAll([createZoneConfig(7, 'Living'), createZoneConfig(8, 'Kitchen')], { spotify: {} });
+    const state = zoneManager.getState(7);
+    assert.equal(state?.mode, 'play');
+    assert.equal(state?.title, 'Two');
+    assert.equal(state?.time, 42);
+    assert.equal(zoneManager.getQueue(7, 0, 10).totalitems, 2, 'the next track is still there');
+    const newPlayer = manager.zoneRepo.get(7).player;
+    assert.notEqual(newPlayer, oldPlayer);
+    assert.equal(newPlayer.getState().mode, 'playing', 'the clock goes on');
+    assert.equal(newPlayer.getState().time, 42);
+    newPlayer.stopTicker();
+    assert.equal(zoneManager.getState(8)?.mode, 'stop', 'a zone that was not playing starts as it always did');
+  } finally {
+    audio.getSession = realGetSession;
+  }
+});
+
 test('queue update with foreign audiopath is rejected while another source plays', async () => {
   const harness = await getZoneHarness();
   const { zoneManager, updateQueueFromOutput, setNotifier, noopNotifier } = harness;

@@ -199,6 +199,22 @@ export class ZonePlayer {
     this.emit('started', session);
   }
 
+  /**
+   * Carry on where the player this one replaces was, without telling anyone: the zone was rebuilt
+   * around a session that kept playing, so the outputs and the clients already know what plays.
+   * The old player goes quiet, or its clock would go on ticking into the new zone (#480).
+   */
+  public takeOver(previous: ZonePlayer): void {
+    previous.stopTicker();
+    previous.listeners.clear();
+    this.state = { ...previous.state };
+    this.endGuardSec = previous.endGuardSec;
+    this.endedEmitted = previous.endedEmitted;
+    if (this.state.mode === 'playing' && !this.endedEmitted) {
+      this.startTicker();
+    }
+  }
+
   public setVolume(level: number): void {
     this.emit('volume', level);
   }

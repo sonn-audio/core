@@ -81,6 +81,7 @@ import {
 import { getMusicAssistantUserId } from '@/application/zones/internal/musicAssistantProvider';
 import { QueuePersistence, type QueueFiles } from '@/application/zones/queue/queuePersistence';
 import { buildQueueItemPlaybackPatch } from '@/application/zones/playback/patchBuilder';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 export type {
   AlertSnapshot,
@@ -91,6 +92,23 @@ export type {
 } from '@/application/zones/internal/zoneTypes';
 
 type QueueUpdateHandler = (zoneId: number, items: QueueItem[], currentIndex: number) => void;
+
+/** What a zone that is playing takes with it when every zone is rebuilt; see `ZoneManager.replaceAll`. */
+type CarriedPlayback = {
+  player: ZonePlayer;
+  queue: QueueState;
+  metadata: Record<string, unknown>;
+  inputMode: ZoneContext['inputMode'];
+  activeInput: string | null;
+  state: Partial<ZoneState>;
+};
+
+/** The parts of a zone's state that say what it plays and how far it is, as opposed to its config. */
+const CARRIED_STATE_KEYS = [
+  'mode', 'title', 'artist', 'album', 'coverurl', 'animatedCoverUrl', 'artworkColors', 'audiopath',
+  'audiotype', 'duration', 'time', 'qindex', 'qid', 'queueAuthority', 'plshuffle', 'plrepeat',
+  'sourceName', 'station', 'icontype', 'type', 'volume', 'muted', 'power',
+] as const satisfies ReadonlyArray<keyof ZoneState>;
 
 type OutputState = {
   status?: 'playing' | 'paused' | 'stopped';
@@ -457,12 +475,14 @@ export class ZoneManager {
   ): Promise<void> {
     this.lastInputs = inputs ?? null;
     this.lastGroups = groups ?? null;
+    const carried = this.playbackToCarry(zoneConfigs);
     this.powerManager.clearAll();
     this.sharedPowerGroupManager.clearAll();
     this.disposeAllOutputs();
     this.clearZoneContexts();
     clearPlayers();
     zoneConfigs.forEach((cfg) => this.registerZone(cfg));
+    this.carryPlaybackOver(carried);
     this.sharedPowerGroupManager.configure(groups?.powerGroups, zoneConfigs);
     this.applyWakeUpDelays();
     this.inputConfigurator.configure();
@@ -480,7 +500,8 @@ export class ZoneManager {
     // Broadcast initial states so clients get defaults (including volume).
     for (const ctx of contexts) {
       const controllerId = resolveZoneStateControllerId(ctx.config);
-      const externalOwnsVolume = isVolumeOwnedByStateController(controllerId);
+      // A zone that played on through the rebuild stays at the level it was playing at.
+      const externalOwnsVolume = isVolumeOwnedByStateController(controllerId) || carried.has(ctx.id);
       const patch = externalOwnsVolume
         ? { ...ctx.state }
         : { ...ctx.state, volume: getZoneDefaultVolume(ctx.config) };
@@ -548,6 +569,56 @@ export class ZoneManager {
       if (!externalOwnsVolume) {
         this.outputRouter.dispatchVolume(ctx, ctx.outputs, patch.volume ?? getZoneDefaultVolume(ctx.config));
       }
+    }
+  }
+
+  /**
+   * The zones that are playing and stay what they are, with what they need to go on playing.
+   *
+   * A changed Miniserver config rebuilds every zone, and the audio session and the speaker go on
+   * with sonn's stream through it. The rebuilt zone used to start at stop with an empty queue: the
+   * room played on while Loxone showed it stopped, and the next track never came (#480). A zone
+   * whose output changed is left out: what its new output plays is not what the session fed.
+   */
+  private playbackToCarry(zoneConfigs: ZoneConfig[]): Map<number, CarriedPlayback> {
+    const next = new Map(zoneConfigs.map((cfg) => [cfg.id, cfg]));
+    const carried = new Map<number, CarriedPlayback>();
+    for (const ctx of this.zoneRepo.list()) {
+      const cfg = next.get(ctx.id);
+      const session = this.audioManager.getSession(ctx.id);
+      if (!cfg || !session || session.state === 'stopped') continue;
+      if (JSON.stringify(primaryZoneOutput(ctx.config)) !== JSON.stringify(primaryZoneOutput(cfg))) continue;
+      const state: Partial<ZoneState> = {};
+      for (const key of CARRIED_STATE_KEYS) {
+        (state as Record<string, unknown>)[key] = ctx.state[key];
+      }
+      carried.set(ctx.id, {
+        player: ctx.player,
+        queue: { ...ctx.queue, items: [...ctx.queue.items] },
+        metadata: { ...ctx.metadata },
+        inputMode: ctx.inputMode,
+        activeInput: ctx.activeInput,
+        state,
+      });
+    }
+    return carried;
+  }
+
+  private carryPlaybackOver(carried: Map<number, CarriedPlayback>): void {
+    for (const [zoneId, playback] of carried) {
+      const ctx = this.zoneRepo.get(zoneId);
+      if (!ctx) continue;
+      Object.assign(ctx.queue, playback.queue);
+      Object.assign(ctx.metadata, playback.metadata);
+      ctx.inputMode = playback.inputMode;
+      ctx.activeInput = playback.activeInput;
+      ctx.player.takeOver(playback.player);
+      this.applyPatch(zoneId, playback.state);
+      this.log.info('zone kept playing through the config change', {
+        zoneId,
+        mode: playback.state.mode,
+        items: playback.queue.items.length,
+      });
     }
   }
 
