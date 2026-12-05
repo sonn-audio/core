@@ -64,6 +64,34 @@ function connectRoom(owner: 'connect' | 'queue' = 'connect') {
   return { service, runner, sent, calls, modes, fire };
 }
 
+test('a room the app drives pauses soloist too, and the pause coming back is not passed on', () => {
+  // Paused only at this end, soloist played on into the card and spotify moved to the next track.
+  const { service, sent, calls, fire } = connectRoom();
+  assert.equal(service.setPaused(1, true), true);
+  fire({ type: 'playback_changed', status: 'paused' });
+  fire({ type: 'playback_state', status: 'paused', item: { uri: 'spotify:track:same' } });
+  assert.equal(service.setPaused(1, false), true);
+  fire({ type: 'playback_state', status: 'playing', item: { uri: 'spotify:track:same' } });
+  assert.deepEqual(sent, [['pause'], ['play']]);
+  assert.deepEqual(calls, [], 'the zone is not told what it just did itself');
+});
+
+test('a pause from the app is passed to the zone once, and the zone following it sends nothing', () => {
+  const { service, sent, calls, fire } = connectRoom();
+  fire({ type: 'playback_state', status: 'paused', item: { uri: 'spotify:track:same' } });
+  fire({ type: 'playback_state', status: 'paused', item: { uri: 'spotify:track:same' } });
+  // The zone pausing in turn comes back through the same route as a pause pressed in the room.
+  assert.equal(service.setPaused(1, true), true);
+  assert.deepEqual(calls, ['pause']);
+  assert.deepEqual(sent, []);
+});
+
+test('a room playing its own queue is not paused through the app', () => {
+  const { service, sent } = connectRoom('queue');
+  assert.equal(service.setPaused(1, true), false);
+  assert.deepEqual(sent, []);
+});
+
 test('shuffle and repeat from the app reach the zone once per change', () => {
   const { modes, fire } = connectRoom();
   const options = (shuffle: boolean, repeat: string) => ({

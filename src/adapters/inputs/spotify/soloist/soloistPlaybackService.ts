@@ -1059,6 +1059,11 @@ export class SoloistPlaybackService {
       return;
     }
     if (event.status === 'paused') {
+      // Already held: this is the pause the room itself just asked for, coming back. Passing it on
+      // again would pause a zone that is paused.
+      if (runner.paused) {
+        return;
+      }
       runner.paused = true;
       this.controller?.pausePlayback(zoneId);
       return;
@@ -1814,7 +1819,7 @@ export class SoloistPlaybackService {
   public setPaused(zoneId: number, paused: boolean): boolean {
     const run = this.trackRunFor(zoneId);
     if (!run) {
-      return false;
+      return this.holdConnectPlayer(zoneId, paused);
     }
     this.log.debug('holding the player with its zone', { zoneId, paused });
     // Nothing to mark as ours any more: a `--single-track` run is in no Spotify app, so a pause it
@@ -1825,6 +1830,28 @@ export class SoloistPlaybackService {
       run.resume();
     }
     return true;
+  }
+
+  /**
+   * Hold or release Soloist for a room the Spotify app is driving.
+   *
+   * The same reason as a run of our own: paused only at this end, Soloist played on into the room's
+   * card, reached the end of the track and Spotify moved on to the next one. Marked before it is
+   * sent, so the `paused` or `playing` that comes back is recognised as this one and not passed back
+   * to the zone as the app asking for something.
+   */
+  private holdConnectPlayer(zoneId: number, paused: boolean): boolean {
+    const runner = this.runners.get(zoneId);
+    if (!runner || runner.owner !== 'connect' || !runner.ws.isActive) {
+      return false;
+    }
+    if (runner.paused === paused) {
+      // The zone following the app, which already did this.
+      return true;
+    }
+    this.log.debug('holding the spotify app with its zone', { zoneId, paused });
+    runner.paused = paused;
+    return paused ? runner.ws.pause() : runner.ws.resume();
   }
 
   /** Move within the track that is playing, for a room this server is driving. */
