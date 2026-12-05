@@ -400,6 +400,18 @@ function ampToU16(amp: number): number {
   return dbToU16(20 * Math.log10(amp));
 }
 
+/**
+ * The A-weighting of IEC 61672-1 at `freq`, as a gain on power (so the squared magnitude response),
+ * including the standard's +2.00 dB that puts 1 kHz at 0 dB.
+ */
+function aWeightingPowerGain(freq: number): number {
+  const f2 = freq * freq;
+  const ra =
+    (12194 ** 2 * f2 * f2) /
+    ((f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2));
+  return ra * ra * 10 ** (2.0 / 10);
+}
+
 /** Map a mean square (1 = a full-scale square wave) to a u16 over a [-60,0] dB window. */
 function powerToU16(power: number): number {
   if (power <= 0) return 0;
@@ -520,6 +532,8 @@ export class AudioMeter {
   private readonly planStart: Int32Array | null;
   private readonly planK: Int32Array | null;
   private readonly planWeight: Float64Array | null;
+  /** A-weighting per FFT bin, as a power gain, for f_peak. */
+  private readonly aWeight: Float64Array | null;
   // Onset-detector state.
   private emaEnergy = 0;
   private lastPeakTs: number | null = null;
@@ -656,6 +670,14 @@ export class AudioMeter {
       this.planStart = null;
       this.planK = null;
       this.planWeight = null;
+    }
+
+    if (options.emitFpeak && options.onFpeak) {
+      const hzPerBin = options.sampleRate / window;
+      this.aWeight = new Float64Array(window / 2 + 1);
+      for (let k = 0; k <= window / 2; k += 1) this.aWeight[k] = aWeightingPowerGain(k * hzPerBin);
+    } else {
+      this.aWeight = null;
     }
 
     this.pitchMinLag = Math.max(1, Math.floor(options.sampleRate / PITCH_F_MAX));
@@ -881,18 +903,17 @@ export class AudioMeter {
     // Spectrum and f_peak read the channels' average power spectrum, computed once for both.
     const power = (wantSpectrum || wantFpeak) && this.ringCh ? this.channelPowerSpectrum() : null;
     if (wantSpectrum && power) this.emitSpectrum(power, timestampUs);
+    if (wantFpeak && power) this.emitFpeak(power, timestampUs);
 
-    if (!wantFpeak && !wantPitch) {
+    if (!wantPitch) {
       return;
     }
-    // The mid mix's windowed FFT, for f_peak and pitch.
+    // Pitch follows the mid mix's waveform: its windowed FFT.
     const re = new Float64Array(window);
     const im = new Float64Array(window);
     for (let i = 0; i < window; i += 1) re[i] = win[i]! * this.hann[i]!;
     fft(re, im);
-
-    if (wantFpeak) this.emitFpeak(re, im, timestampUs);
-    if (wantPitch) this.emitPitch(re, im, rms, timestampUs);
+    this.emitPitch(re, im, rms, timestampUs);
   }
 
   /**
@@ -1081,26 +1102,37 @@ export class AudioMeter {
     this.opts.onSpectrum!(out, timestampUs);
   }
 
-  /** Dominant FFT bin with parabolic sub-bin interpolation. */
-  private emitFpeak(re: Float64Array, im: Float64Array, timestampUs: number): void {
+  /**
+   * The dominant FFT bin after A-weighting (roles/visualizer/v1.md), with parabolic sub-bin
+   * interpolation of its frequency. Its amplitude is the A-weighted power of that bin and its two
+   * neighbours, which is where a Hann window puts a tone. Nothing above the -60 dB floor is no peak:
+   * frequency and amplitude both 0.
+   */
+  private emitFpeak(power: Float64Array, timestampUs: number): void {
+    const weight = this.aWeight!;
     const half = this.windowSize / 2;
-    let bestK = 1;
-    let bestMag = -1;
+    const weighted = (k: number): number => (k >= 0 && k <= half ? power[k]! * weight[k]! : 0);
+    let bestK = 0;
+    let best = 0;
     for (let k = 1; k < half; k += 1) {
-      const mag = re[k]! * re[k]! + im[k]! * im[k]!;
-      if (mag > bestMag) {
-        bestMag = mag;
+      const value = weighted(k);
+      if (value > best) {
+        best = value;
         bestK = k;
       }
     }
-    const a = Math.hypot(re[bestK - 1]!, im[bestK - 1]!);
-    const b = Math.hypot(re[bestK]!, im[bestK]!);
-    const c = Math.hypot(re[bestK + 1] ?? 0, im[bestK + 1] ?? 0);
+    const amp = bestK > 0 ? powerToU16(weighted(bestK - 1) + best + weighted(bestK + 1)) : 0;
+    if (amp === 0) {
+      this.opts.onFpeak!(0, 0, timestampUs);
+      return;
+    }
+    const a = Math.sqrt(weighted(bestK - 1));
+    const b = Math.sqrt(best);
+    const c = Math.sqrt(weighted(bestK + 1));
     const denom = a - 2 * b + c;
     const delta = denom !== 0 ? (0.5 * (a - c)) / denom : 0;
     const freq = ((bestK + delta) * this.opts.sampleRate) / this.windowSize;
-    const amp = ampToU16(b / (this.windowSize / 4));
-    this.opts.onFpeak!(Math.round(freq), amp, timestampUs);
+    this.opts.onFpeak!(Math.max(1, Math.min(U16_MAX, Math.round(freq))), amp, timestampUs);
   }
 
   /** Energy-onset detector against a running mean. */

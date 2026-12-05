@@ -131,6 +131,33 @@ test('visualizer: f_peak locates the dominant tone', () => {
   }
 });
 
+test('visualizer rc2: f_peak is A-weighted, so loud bass gives way to the mid-range', () => {
+  // 100 Hz at twice the amplitude of 2 kHz: 6 dB more energy, but A-weighting takes ~19 dB off it.
+  const buf = Buffer.alloc(WINDOW * 2);
+  for (let i = 0; i < WINDOW; i += 1) {
+    const t = i / SAMPLE_RATE;
+    const v = 0.5 * Math.sin(2 * Math.PI * 100 * t) + 0.25 * Math.sin(2 * Math.PI * 2000 * t);
+    buf.writeInt16LE(Math.round(v * 32767), i * 2);
+  }
+  let peak: [number, number] = [-1, -1];
+  const dsp = new AudioMeter(baseOpts({ emitFpeak: true, onFpeak: (hz, amp) => { peak = [hz, amp]; } }));
+  dsp.push(buf, 0);
+  assert.ok(Math.abs(peak[0] - 2000) < 25, `f_peak ${peak[0]} Hz (expect 2000)`);
+
+  // A-weighting is 0 dB at 1 kHz, so a full-scale sine there reads -3 dB.
+  const full = new AudioMeter(baseOpts({ emitFpeak: true, onFpeak: (hz, amp) => { peak = [hz, amp]; } }));
+  full.push(sineMono16(1000, 1, WINDOW), 0);
+  const level = -60 + (peak[1] / 65535) * 60;
+  assert.ok(Math.abs(level - -3.01) < 0.5, `a full-scale 1 kHz sine's f_peak reads ${level.toFixed(2)} dB`);
+});
+
+test('visualizer rc2: f_peak on silence is no peak, frequency and amplitude 0', () => {
+  let peak: [number, number] = [-1, -1];
+  const dsp = new AudioMeter(baseOpts({ emitFpeak: true, onFpeak: (hz, amp) => { peak = [hz, amp]; } }));
+  dsp.push(Buffer.alloc(WINDOW * 2), 0);
+  assert.deepEqual(peak, [0, 0]);
+});
+
 // --- spectrum ---------------------------------------------------------------
 
 test('visualizer: spectrum concentrates energy in the tone band', () => {
