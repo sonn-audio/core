@@ -16,7 +16,12 @@
  * and MQTT cannot drift from the HTTP verbs it shares.
  */
 
-/** A resolved command, in the vocabulary `ZoneManager.handleCommand` already speaks. */
+/**
+ * A resolved command, in the vocabulary `ZoneManager.handleCommand` already speaks — except
+ * `power`, whose payload is `on` or `off`: that is not a playback verb but the zone's power
+ * switch, and goes where HTTP's `PUT /power` goes. Sent through `handleCommand`, `on` meant
+ * nothing and `off` was a plain stop that left the amplifier to its off-delay.
+ */
 export interface ZoneCommand {
   zoneId: number;
   command: string;
@@ -132,10 +137,7 @@ function fieldCommand(
     }
     case 'power': {
       const on = parseBool(text);
-      if (on !== null) return [{ zoneId, command: on ? 'on' : 'off' }];
-      return text === 'on' || text === 'off'
-        ? [{ zoneId, command: text }]
-        : 'invalid-power';
+      return on === null ? 'invalid-power' : [{ zoneId, command: 'power', payload: on ? 'on' : 'off' }];
     }
     case 'position': {
       const position = clampInt(text, 0, Number.MAX_SAFE_INTEGER);

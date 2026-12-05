@@ -80,6 +80,8 @@ export class MqttPublisher {
      */
     private readonly control?: {
       handleCommand: (zoneId: number, command: string, payload?: string) => void;
+      /** The zone's power switch, as `PUT /power` drives it: `false` stops and powers off now. */
+      setPower: (zoneId: number, on: boolean) => void;
       playContent: (zoneId: number, uri: string) => Promise<void>;
       hasZone: (zoneId: number) => boolean;
     },
@@ -284,7 +286,11 @@ export class MqttPublisher {
       return;
     }
     for (const command of result.commands) {
-      control.handleCommand(command.zoneId, command.command, command.payload);
+      if (command.command === 'power') {
+        control.setPower(command.zoneId, command.payload === 'on');
+      } else {
+        control.handleCommand(command.zoneId, command.command, command.payload);
+      }
     }
     if (result.play) {
       // Fire-and-forget: resolving a uri can take a moment and there is nobody to answer.

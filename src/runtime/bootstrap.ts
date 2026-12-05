@@ -743,6 +743,14 @@ export function createRuntime(): Runtime {
         // has one implementation regardless of which protocol asked for it.
         handleCommand: (zoneId, command, payload) =>
           zoneManager.handleCommand(zoneId, command, payload),
+        // What `PUT /power` does: on forces the power signal, off stops and switches off now.
+        setPower: (zoneId, on) => {
+          if (on) {
+            zoneManager.setPower(zoneId, 1);
+          } else {
+            zoneManager.powerOffImmediately(zoneId);
+          }
+        },
         // 'mqtt' as the origin, so anything keying on how playback started can tell this
         // apart from a Loxone tap, a favourite or an API call.
         playContent: (zoneId, uri) => zoneManager.playContent(zoneId, uri, 'mqtt'),

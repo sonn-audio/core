@@ -111,7 +111,25 @@ test('one JSON message can carry several fields, applied in a sane order', () =>
   const result = cmd({ volume: 40, power: 'on' });
   assert.equal(result.kind, 'commands');
   const commands = result.kind === 'commands' ? result.commands.map((c) => c.command) : [];
-  assert.deepEqual(commands, ['on', 'volume']);
+  assert.deepEqual(commands, ['power', 'volume']);
+});
+
+test('power is the power switch, not a playback verb', () => {
+  // `on` used to reach the command engine, which has no such verb, and `off` was a plain stop.
+  // Both now carry the switch position for the power path HTTP's PUT /power takes.
+  for (const [text, expected] of [
+    ['on', 'on'],
+    ['1', 'on'],
+    ['off', 'off'],
+    ['false', 'off'],
+  ] as const) {
+    assert.deepEqual(set('power', text), {
+      kind: 'commands',
+      zoneId: 3,
+      commands: [{ zoneId: 3, command: 'power', payload: expected }],
+    });
+  }
+  assert.equal(set('power', 'maybe').kind, 'error');
 });
 
 test('state is applied after play, so one message does not fight itself', () => {

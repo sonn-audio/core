@@ -1311,6 +1311,8 @@ Writable fields: `volume`, `muted`, `state`, `power`, `position`, `repeat`, `shu
 `next`, `previous`, `play`. The values are the ones the state topics publish — write `paused`, not
 some separate command word, though `play`, `pause` and `stop` are understood too; `muted` also
 takes `toggle` — and booleans accept `1`/`true`/`on`/`yes` and their opposites.
+`power` is the zone's power switch, exactly as `PUT /power`: `on` switches it on, `off`
+stops playback and switches it off at once rather than after the off-delay.
 A message carrying several fields is applied in a sensible order regardless of key order:
 power before volume, so `{"power":"on","volume":40}` does what it looks like, and mute
 after volume, so `{"volume":40,"muted":true}` sets the level it will come back to.
