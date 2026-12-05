@@ -121,6 +121,7 @@ function build(): Harness {
         getClientId: () => clientId,
         getRoles: () => roles,
         getLastGoodbyeReason: () => null,
+        getPlayerSupportedCommands: () => ['volume', 'mute', 'set_output_delay'],
         sendServerCommand: (command: unknown) => commands.push([clientId, command]),
       } as unknown as SendspinSession;
       sessions.set(clientId, session);
@@ -255,9 +256,12 @@ test('a satellite that declared player@v1 still gets the stream, volume and its 
     (output.setVolume as (level: number) => void)(40);
 
     assert.ok(core.calls.some(([name, id]) => name === 'sendStreamStart' && id === 'sauna-licht'));
-    const sent = commands.filter(([id]) => id === 'sauna-licht').map(([, command]) => command);
-    assert.ok(sent.includes(PlayerCommand.SET_STATIC_DELAY));
-    assert.ok(sent.includes(PlayerCommand.VOLUME));
+    const sent = () => commands.filter(([id]) => id === 'sauna-licht').map(([, command]) => command);
+    assert.ok(sent().includes(PlayerCommand.VOLUME));
+    // rc2 (#375): a connect keeps the delay the device reports; only the operator's change goes out.
+    assert.ok(!sent().includes(PlayerCommand.SET_STATIC_DELAY));
+    (output.setSatelliteLatencyMs as (clientId: string, ms: number) => boolean)('sauna-licht', 120);
+    assert.ok(sent().includes(PlayerCommand.SET_STATIC_DELAY));
     output.teardown();
   } finally {
     core.restore();

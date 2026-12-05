@@ -52,6 +52,16 @@ export interface FrameDeliveryContext {
  * zone-level orchestration stay in `SendspinOutput`; this owns only what is genuinely
  * per-client.
  */
+/**
+ * The delay last configured for each client in this process.
+ *
+ * An output is rebuilt whenever its zone's config is saved, so a sender cannot tell from its own
+ * fields whether the operator just changed the delay or nothing happened. Remembering the last
+ * value per client can: a rebuild with a different number is the operator's change, the first
+ * build after a start is not.
+ */
+const configuredDelayByClient = new Map<string, number>();
+
 export class SendspinClientSender {
   private readonly log = createLogger('Output', 'Sendspin');
 
@@ -62,6 +72,8 @@ export class SendspinClientSender {
   public connected = false;
   /** Configured client-side static playback delay (ms), pushed via `set_static_delay`. */
   public configuredLatencyMs: number;
+  /** The operator changed the delay and the client has not been sent it yet. */
+  private delayPending: boolean;
 
   /** Per-client volume + inbound client-state echo bookkeeping. */
   public lastKnownVolume = 50;
@@ -92,6 +104,9 @@ export class SendspinClientSender {
     this.clientId = clientId;
     this.resolvedClientId = clientId;
     this.configuredLatencyMs = configuredLatencyMs;
+    const previous = configuredDelayByClient.get(clientId);
+    configuredDelayByClient.set(clientId, configuredLatencyMs);
+    this.delayPending = previous !== undefined && previous !== configuredLatencyMs;
   }
 
   /** Resolved client id once the handshake reports its real identity, else the configured id. */
@@ -137,7 +152,7 @@ export class SendspinClientSender {
         this.connected = true;
         const player = this.isPlayer();
         if (player) {
-          this.sendStaticDelay();
+          this.sendPendingDelay();
           this.pushVolume(handlers.currentVolume());
         }
         if (handlers.isPlaying()) {
@@ -211,22 +226,42 @@ export class SendspinClientSender {
     this.session?.sendServerCommand(PlayerCommand.VOLUME, { volume: level });
   }
 
-  /** Hot-update this client's static delay (no stream restart) and push it to the live session. */
+  /**
+   * The operator changed this client's delay: push it to the live session now (no stream
+   * restart), or to the next one if the client is away.
+   */
   public setLatencyMs(ms: number): void {
     if (ms === this.configuredLatencyMs) {
       return;
     }
     this.configuredLatencyMs = ms;
+    configuredDelayByClient.set(this.clientId, ms);
+    this.delayPending = true;
     this.sendStaticDelay();
+  }
+
+  /**
+   * Send the delay if the operator changed it since the client last got it.
+   *
+   * Never just because a client connected. The player persists its own output delay and reports
+   * it, often one an installer set on the device for the amplifier it drives, and rc2 (#375) has
+   * the server keep that value unless its operator changes it. Pushing the configured number on
+   * every connect reset such a device to 0 on each reconnect.
+   */
+  public sendPendingDelay(): void {
+    if (this.delayPending) {
+      this.sendStaticDelay();
+    }
   }
 
   /**
    * Push the configured client-side static delay to the connected client. Not gated by
    * ownership — the static delay is benign per-client config that should reflect the latest
    * configured value regardless of which zone currently "owns" the client. It is gated by role:
-   * a client without player@v1 has no playback to delay.
+   * a client without player@v1 has no playback to delay. Only for an operator's change; see
+   * {@link sendPendingDelay}.
    */
-  public sendStaticDelay(): void {
+  private sendStaticDelay(): void {
     const session =
       this.session ?? sendspinCore.getSessionByClientId?.(this.activeClientId()) ?? null;
     if (!session) {
@@ -243,9 +278,19 @@ export class SendspinClientSender {
       });
       return;
     }
+    const offered = session.getPlayerSupportedCommands();
+    if (!offered.includes(PlayerCommand.SET_OUTPUT_DELAY) && !offered.includes(PlayerCommand.SET_STATIC_DELAY)) {
+      // A paired client does not offer it on an unpaired session (rc2, #368); it stays pending.
+      this.log.debug('Sendspin output delay not offered by the client; kept for a later session', {
+        zoneId: this.zoneId,
+        clientId: this.activeClientId(),
+      });
+      return;
+    }
     session.sendServerCommand(PlayerCommand.SET_STATIC_DELAY, {
       static_delay_ms: this.configuredLatencyMs,
     });
+    this.delayPending = false;
     this.log.info('Sendspin set_static_delay sent', {
       zoneId: this.zoneId,
       clientId: this.activeClientId(),

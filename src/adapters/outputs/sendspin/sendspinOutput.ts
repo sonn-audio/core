@@ -463,7 +463,7 @@ export class SendspinOutput implements ZoneOutput {
             ? zoneState.volume
             : this.lastKnownVolume;
         this.setVolume(initialZoneVolume);
-        this.sendStaticDelay();
+        this.primary.sendPendingDelay();
         this.sendControllerState();
         this.sendCurrentSnapshot();
         if (this.playbackState === 'playing') {
@@ -590,10 +590,9 @@ export class SendspinOutput implements ZoneOutput {
         hooks.onIdentified(existing);
       });
     }
-    // Push the static-delay to any already-connected session right away. onIdentified
-    // only fires on a fresh handshake, so without this the value would only land after
-    // the client reconnects.
-    this.sendStaticDelay();
+    // A delay the operator changed (this output was rebuilt with it) goes to an
+    // already-connected session right away: onIdentified only fires on a fresh handshake.
+    this.primary.sendPendingDelay();
     this.unwatchResolvedClient = this.ports.sendspinConnector.onClientResolved(this.clientId, (resolvedClientId) => {
       this.resolvedClientId = resolvedClientId;
       if (resolvedClientId === this.clientId || this.resolvedHooksStop) {
@@ -858,8 +857,7 @@ export class SendspinOutput implements ZoneOutput {
     if (next === this.configuredLatencyMs) {
       return;
     }
-    this.configuredLatencyMs = next;
-    this.sendStaticDelay();
+    this.primary.setLatencyMs(next);
   }
 
   /**
@@ -874,15 +872,6 @@ export class SendspinOutput implements ZoneOutput {
     }
     satellite.setLatencyMs(normalizeSendspinLatencyMs(ms));
     return true;
-  }
-
-  /**
-   * Push the configured client-side static delay to the connected client. Not gated by
-   * ownership — the static delay is benign per-client config that should reflect the
-   * latest configured value regardless of which zone currently "owns" the client.
-   */
-  private sendStaticDelay(): void {
-    this.primary.sendStaticDelay();
   }
 
   /** Push a volume change down to the client (used by zone manager). */

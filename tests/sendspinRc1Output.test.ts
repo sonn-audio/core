@@ -304,3 +304,41 @@ test('sendspin rc1: new artwork channels get the cover encoded again for them', 
     core.restore();
   }
 });
+
+test('sendspin rc2: a client keeps the delay it reports until the operator changes ours', () => {
+  const sent: unknown[] = [];
+  const player = {
+    getClientId: () => 'den',
+    getRoles: () => [Roles.PLAYER],
+    getLastGoodbyeReason: () => null,
+    getStreamFormat: () => ({ codec: 'pcm', sampleRate: 48000, channels: 2, bitDepth: 16 }),
+    getPlayerPreferredFormat: () => null,
+    getPlayerSupportedCommands: () => ['volume', 'mute', 'set_output_delay'],
+    getPlayerTiming: () => ({ staticDelayMs: 140 }),
+    sendServerCommand: (command: unknown) => sent.push(command),
+  } as unknown as SendspinSession;
+  const core = stubCore({ getSessionByClientId: () => player });
+  try {
+    const delays = () => sent.filter((c) => c === 'set_static_delay').length;
+    const first = build({ clientId: 'den', latencyMs: 0 });
+    first.hooks.get('den')?.onIdentified?.(player, null);
+    assert.equal(delays(), 0, 'connecting does not reset the 140 ms the device keeps');
+    first.output.teardown();
+
+    // The zone saved with a new delay: the rebuilt output sends it, once.
+    const second = build({ clientId: 'den', latencyMs: 60 });
+    assert.equal(delays(), 1);
+    second.hooks.get('den')?.onIdentified?.(player, null);
+    assert.equal(delays(), 1, 'a reconnect after that sends nothing more');
+    second.output.teardown();
+
+    // Rebuilt with the same value, as after any other change to the zone: nothing.
+    const third = build({ clientId: 'den', latencyMs: 60 });
+    assert.equal(delays(), 1);
+    (third.output.setLatencyMs as (ms: number) => void)(90);
+    assert.equal(delays(), 2, 'the operator setting it live sends it');
+    third.output.teardown();
+  } finally {
+    core.restore();
+  }
+});
