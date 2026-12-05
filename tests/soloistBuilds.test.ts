@@ -237,3 +237,17 @@ test('an expired version gives way to the newest kept one, and updates go back o
     );
   });
 });
+
+// An install from before versions were kept has its program on disk and nothing in the config.
+test('the version in use is listed before anything was recorded about it', async () => {
+  await inScratchDir(async () => {
+    await placeBuild(fakeSoloist('2.0.0.5'), { activate: true, builds: [], now: NOW });
+    const { service } = serviceWith({ build: { installedAt: NOW - 5 * DAY } });
+    const history = await service.buildHistory();
+    assert.equal(history.activeVersion, '2.0.0.5');
+    assert.deepEqual(
+      history.builds.map((b) => [b.version, b.installedAt, typeof b.expiresAt]),
+      [['2.0.0.5', NOW - 5 * DAY, 'number']],
+    );
+  });
+});

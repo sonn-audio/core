@@ -632,11 +632,22 @@ export class SoloistPlaybackService {
     builds: SoloistKeptBuild[];
   }> {
     const probe = await probeBinary();
-    return {
-      autoUpdate: this.settings.autoUpdate !== false,
-      activeVersion: probe.present ? (probe.version ?? null) : null,
-      builds: this.settings.builds ?? [],
-    };
+    const activeVersion = probe.present ? (probe.version ?? null) : null;
+    const builds = this.settings.builds ?? [];
+    // The version in use is listed even before anything was recorded about it: an install from
+    // before versions were kept has it only on disk until it is renewed or plays a track.
+    const listed =
+      activeVersion && !builds.some((build) => build.version === activeVersion)
+        ? [
+          ...builds,
+          {
+            version: activeVersion,
+            expiresAt: probe.expiresAt,
+            installedAt: this.settings.build?.installedAt ?? Date.now(),
+          },
+        ]
+        : builds;
+    return { autoUpdate: this.settings.autoUpdate !== false, activeVersion, builds: listed };
   }
 
   /**
