@@ -1,13 +1,26 @@
 import assert from 'node:assert/strict';
 import { WebSocketServer } from 'ws';
 import { test } from './testHarness';
-import { SoloistWsClient } from '../src/adapters/inputs/spotify/soloist/soloistWsClient';
+import { readTrack, SoloistWsClient } from '../src/adapters/inputs/spotify/soloist/soloistWsClient';
 
 /**
  * The buttons of a room the Spotify app is driving: they belong to the app's queue, so they are
  * passed to Soloist, and what Soloist reports back is shown rather than acted on a second time.
  * Shapes as measured on Soloist 2.0.0.5.
  */
+
+test('an advertisement is shown as one, not as the next song', () => {
+  const track = readTrack({
+    uri: 'spotify:ad:abc',
+    entity_type: 'ad',
+    decorations: { identity: { name: 'Buy things' }, playback: { duration_ms: 30_000 } },
+  });
+  assert.equal(track.isAd, true);
+  assert.equal(track.title, 'Advertisement');
+  assert.equal(track.artist, 'Spotify');
+  assert.equal(track.durationSec, 30);
+  assert.equal(readTrack({ uri: 'spotify:track:x', entity_type: 'track' }).isAd, undefined);
+});
 
 test('a command learns its answer: confirmed by name, refused in the order sent', async () => {
   // Measured on 2.0.0.5: every control command gets exactly one answer, a `command_result` naming

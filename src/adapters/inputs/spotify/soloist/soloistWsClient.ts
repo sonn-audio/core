@@ -8,6 +8,8 @@ export type SoloistStatus = 'playing' | 'paused' | 'buffering' | 'idle' | 'stopp
 /** The slice of Soloist's `item` we read. Its shape mirrors the WebSocket's entity decorations. */
 export type SoloistItem = {
   uri?: string;
+  /** `track`, `episode`, `ad` and the rest; `ad` is what a Free account's room plays between tracks. */
+  entity_type?: string;
   decorations?: {
     identity?: { name?: string };
     visual_identity?: { cover?: Array<{ url?: string; size?: string }> };
@@ -96,6 +98,8 @@ export function readTrack(item: SoloistItem | undefined): {
   album?: string;
   durationSec?: number;
   coverUrl?: string;
+  /** An advertisement rather than music: a room signed in by a Free account plays them. */
+  isAd?: boolean;
 } {
   const d = item?.decorations;
   const covers = d?.visual_identity?.cover ?? [];
@@ -109,13 +113,17 @@ export function readTrack(item: SoloistItem | undefined): {
     .map((c) => c.entity?.decorations?.identity?.name)
     .filter((name): name is string => Boolean(name));
   const durationMs = d?.playback?.duration_ms;
+  const isAd = item?.entity_type === 'ad';
   return {
     uri: item?.uri,
-    title: d?.identity?.name,
-    artist: artists.join(', ') || undefined,
-    album: d?.parent?.entity?.decorations?.identity?.name,
+    // An advertisement may carry a name of its own or none at all. Either way a room is told it
+    // is one, rather than shown somebody's product as if it were the next song.
+    title: isAd ? 'Advertisement' : d?.identity?.name,
+    artist: isAd ? 'Spotify' : artists.join(', ') || undefined,
+    album: isAd ? undefined : d?.parent?.entity?.decorations?.identity?.name,
     durationSec: typeof durationMs === 'number' ? Math.round(durationMs / 1000) : undefined,
     coverUrl: cover?.url,
+    ...(isAd ? { isAd } : {}),
   };
 }
 
