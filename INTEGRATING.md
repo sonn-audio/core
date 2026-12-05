@@ -778,8 +778,7 @@ one time too many.
 
 `GET /destinations` is where a tab finds itself, and it is private: send the `clientId` you were
 given at registration, as an `X-Sonn-Client-Id` header or `?clientId=`, and your own destination
-is listed alongside the configured zones. From a browser on another origin, use `?clientId=`:
-the header is not in the CORS allow-list, so the preflight refuses it. Send nothing and you get the zones only.
+is listed alongside the configured zones. Send nothing and you get the zones only.
 
 Every zone route still *works* on a local destination — `/zones/{id}/queue`, favourites,
 grouping — because it is a zone underneath. It is only absent from the listings. Drive it through

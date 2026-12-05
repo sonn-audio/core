@@ -495,7 +495,9 @@ export class HttpService {
       'Access-Control-Allow-Methods',
       'GET,POST,PUT,PATCH,DELETE,OPTIONS',
     );
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    // X-Sonn-Client-Id is how a browser tab names its own local destination on `GET /destinations`;
+    // left out of this list, a tab on another origin failed the preflight and could not find itself.
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Sonn-Client-Id');
     res.setHeader('Cache-Control', 'no-cache');
   }
 
