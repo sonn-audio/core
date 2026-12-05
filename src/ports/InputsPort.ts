@@ -102,6 +102,13 @@ export type SpotifyConnectController = InputPlaybackController & {
    */
   updateQueue(zoneId: number, tracks: SpotifyQueueTrack[], currentIndex: number): void;
   /**
+   * Shuffle and repeat as the Spotify app has them, for a zone the app is driving.
+   *
+   * State to show, not a request to reorder anything: the queue is a mirror, and Spotify's own
+   * order arrives through {@link updateQueue}.
+   */
+  updateModes?(zoneId: number, modes: { shuffle: boolean; repeat: 'off' | 'all' | 'one' }): void;
+  /**
    * The slider in the Spotify app, for a backend that leaves the audio alone.
    *
    * Separate from {@link InputPlaybackController.updateVolume} because the two mean different

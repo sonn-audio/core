@@ -36,6 +36,7 @@ import {
   SoloistWsClient,
   type SoloistQueueEntry,
   type SoloistStateEvent,
+  type SoloistRepeat,
 } from '@/adapters/inputs/spotify/soloist/soloistWsClient';
 import type { SpotifyConnectController, SpotifyQueueTrack } from '@/ports/InputsPort';
 
@@ -160,6 +161,14 @@ type ZoneRunner = {
   volumeLatch: VolumeLatch | null;
   /** The room's level, held while the device is idle and sent once it takes the account (#445). */
   heldVolume: number | null;
+  /**
+   * Shuffle and repeat as Soloist last reported them, and whether the zone has been told.
+   *
+   * Remembered rather than passed straight on because they ride on every `playback_state` as well
+   * as on `options_changed`, and a takeover reports them before the zone is the app's to tell.
+   */
+  modes: { shuffle: boolean; repeat: SoloistRepeat } | null;
+  modesPublished: boolean;
 };
 
 /**
@@ -897,6 +906,8 @@ export class SoloistPlaybackService {
       volume: null,
       volumeLatch: null,
       heldVolume: null,
+      modes: null,
+      modesPublished: false,
     };
     ws.on('event', (event: SoloistStateEvent) => this.onEvent(zoneId, event));
     // If the process dies the control channel goes with it; drop the runner so the next play
@@ -983,6 +994,10 @@ export class SoloistPlaybackService {
     if (event.type === 'device_changed' && !runner.stream) {
       void this.adoptConnectPlayback(zoneId, event);
       return;
+    }
+
+    if (event.options) {
+      this.onModesReported(zoneId, runner, event.options);
     }
 
     // The slider in the Spotify app. Only `volume_changed` — the level rides along on every
@@ -1224,6 +1239,11 @@ export class SoloistPlaybackService {
       const source = opened.source;
       this.log.info('the spotify app took this zone over', { zoneId, uri: track.uri });
       this.controller?.startPlayback(zoneId, 'spotify-connect', source, this.metadataFor(track));
+      // Reported with the takeover, before the zone was the app's; only now can it be told.
+      if (event.options) {
+        this.onModesReported(zoneId, runner, event.options);
+      }
+      this.publishModes(zoneId, runner, true);
       return;
     }
     this.publishTrack(zoneId, track);
@@ -1242,6 +1262,68 @@ export class SoloistPlaybackService {
       currentIndex,
     });
     this.controller?.updateQueue(zoneId, tracks, currentIndex);
+  }
+
+  /**
+   * Shuffle and repeat, as the Spotify app has them.
+   *
+   * Only for a room the app is driving. A room playing this server's own queue has shuffle and
+   * repeat of its own, and the `--single-track` run under it accepts both and changes nothing.
+   */
+  private onModesReported(
+    zoneId: number,
+    runner: ZoneRunner,
+    options: { shuffle?: boolean; repeat?: SoloistRepeat },
+  ): void {
+    const next = {
+      shuffle: options.shuffle ?? runner.modes?.shuffle ?? false,
+      repeat: options.repeat ?? runner.modes?.repeat ?? 'off',
+    };
+    const changed =
+      !runner.modes || runner.modes.shuffle !== next.shuffle || runner.modes.repeat !== next.repeat;
+    runner.modes = next;
+    if (changed) {
+      runner.modesPublished = false;
+    }
+    this.publishModes(zoneId, runner);
+  }
+
+  private publishModes(zoneId: number, runner: ZoneRunner, force = false): void {
+    if (!runner.modes || runner.owner !== 'connect' || (runner.modesPublished && !force)) {
+      return;
+    }
+    runner.modesPublished = true;
+    const { shuffle, repeat } = runner.modes;
+    this.controller?.updateModes?.(zoneId, {
+      shuffle,
+      repeat: repeat === 'context' ? 'all' : repeat === 'track' ? 'one' : 'off',
+    });
+  }
+
+  /**
+   * Shuffle the Spotify app's queue, for a zone the app is driving.
+   *
+   * The queue on screen is a mirror, so shuffling it here would reorder a copy and change nothing
+   * that plays. Spotify shuffles its own, and the new order comes back as a `queue_changed`.
+   * False when the app is not driving this room.
+   */
+  public setShuffle(zoneId: number, enabled: boolean): boolean {
+    const runner = this.runners.get(zoneId);
+    if (!runner || runner.owner !== 'connect' || !runner.ws.isActive) {
+      return false;
+    }
+    this.log.info('passing shuffle to the spotify app', { zoneId, enabled });
+    return runner.ws.setShuffle(enabled);
+  }
+
+  /** Repeat for a zone the app is driving; the same reasoning as {@link setShuffle}. */
+  public setRepeat(zoneId: number, mode: 'off' | 'all' | 'one'): boolean {
+    const runner = this.runners.get(zoneId);
+    if (!runner || runner.owner !== 'connect' || !runner.ws.isActive) {
+      return false;
+    }
+    this.log.info('passing repeat to the spotify app', { zoneId, mode });
+    return runner.ws.setRepeat(mode === 'all' ? 'context' : mode === 'one' ? 'track' : 'off');
   }
 
   private publishTrack(zoneId: number, track: ReturnType<typeof readTrack>): void {

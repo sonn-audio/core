@@ -261,6 +261,18 @@ export class InputSourceConfigurator {
         }
         updateQueue(zoneId, mapSpotifyTracksToQueue(tracks, ctx.config?.name ?? ''), currentIndex);
       },
+      // Shown, not applied: the queue is the app's, and its new order arrives as a queue of its own.
+      // Going through the queue controller would shuffle the mirror a second time.
+      updateModes: (zoneId, modes) => {
+        const ctx = zoneRepo.get(zoneId);
+        if (!ctx || ctx.activeInput !== 'spotify' || ctx.queue.authority !== 'spotify') {
+          return;
+        }
+        const repeat = modes.repeat === 'one' ? 3 : modes.repeat === 'all' ? 1 : 0;
+        ctx.queue.shuffle = modes.shuffle;
+        ctx.queue.repeat = repeat;
+        applyPatch(zoneId, { plshuffle: modes.shuffle ? 1 : 0, plrepeat: repeat });
+      },
     });
   }
 }

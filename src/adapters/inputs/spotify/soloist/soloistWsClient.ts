@@ -32,6 +32,15 @@ export type SoloistQueueEntry = {
   item?: SoloistItem;
 };
 
+/** What Spotify will repeat, as Soloist reports it. Set with two switches, see `setRepeat`. */
+export type SoloistRepeat = 'off' | 'context' | 'track';
+
+/** Shuffle and repeat, on `options_changed` and inside every `playback_state`. */
+export type SoloistOptions = {
+  shuffle?: boolean;
+  repeat?: SoloistRepeat;
+};
+
 export type SoloistStateEvent = {
   type: string;
   status?: SoloistStatus;
@@ -70,6 +79,8 @@ export type SoloistStateEvent = {
    * later for one that is being signed in by somebody picking the room in their Spotify app.
    */
   logged_in?: boolean;
+  /** Shuffle and repeat, on `options_changed` and on every `playback_state`. */
+  options?: SoloistOptions;
   /** The command a `command_result` confirms. */
   command?: string;
 };
@@ -379,6 +390,27 @@ export class SoloistWsClient extends EventEmitter {
 
   public skipPrevious(): boolean {
     return this.send('skip_prev');
+  }
+
+  /** Shuffle Spotify's own queue, for a room the Spotify app is driving. */
+  public setShuffle(enabled: boolean): boolean {
+    return this.send('set_shuffle', { enabled });
+  }
+
+  /**
+   * Repeat nothing, the album or playlist, or the one track.
+   *
+   * Soloist has two switches rather than one mode, and the order matters: the one being turned off
+   * goes first, so the two are never both on in between.
+   */
+  public setRepeat(mode: SoloistRepeat): boolean {
+    if (mode === 'context') {
+      return this.send('set_repeat_track', { enabled: false }) && this.send('set_repeat_context', { enabled: true });
+    }
+    if (mode === 'track') {
+      return this.send('set_repeat_context', { enabled: false }) && this.send('set_repeat_track', { enabled: true });
+    }
+    return this.send('set_repeat_track', { enabled: false }) && this.send('set_repeat_context', { enabled: false });
   }
 
   public seek(positionMs: number): boolean {

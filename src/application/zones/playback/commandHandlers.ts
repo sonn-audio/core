@@ -665,6 +665,16 @@ function handleShuffle(
   enabled: boolean | null,
 ): void {
   const next = enabled ?? !ctx.queue.shuffle;
+  if (ctx.queue.authority === 'spotify') {
+    // The queue on screen is the Spotify app's, mirrored. Spotify shuffles its own and says so;
+    // the zone shows the result when it does. Shuffling the mirror here would reorder a copy.
+    void coordinator.playerCommand(zoneId, 'shuffle', { enabled: next }).then((passed) => {
+      if (!passed) {
+        coordinator.setShuffle(zoneId, next);
+      }
+    });
+    return;
+  }
   coordinator.setShuffle(zoneId, next);
 }
 
@@ -684,6 +694,18 @@ function handleRepeat(
     } else {
       resolved = 0;
     }
+  }
+  if (ctx.queue.authority === 'spotify') {
+    // As with shuffle: the app's queue, so the app's repeat. The zone shows it once Spotify reports it.
+    const mode = resolved === 3 ? 'one' : resolved === 0 ? 'off' : 'all';
+    const local = resolved;
+    void coordinator.playerCommand(zoneId, 'repeat', { mode }).then((passed) => {
+      if (!passed) {
+        coordinator.applyPatch(zoneId, { plrepeat: local });
+        ctx.queue.repeat = local;
+      }
+    });
+    return;
   }
   coordinator.applyPatch(zoneId, { plrepeat: resolved });
   ctx.queue.repeat = resolved;

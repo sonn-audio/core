@@ -167,7 +167,7 @@ export class InputsAdapter implements InputsPort {
   ): ReturnType<InputsPort['playerCommand']> {
     // Spotify first: when the app owns a zone's queue, only Spotify can step it, and asking Music
     // Assistant about a zone it does not have would answer for the wrong player.
-    if (this.deps.spotify.playerCommand(args[0], args[1])) {
+    if (this.deps.spotify.playerCommand(args[0], args[1], args[2])) {
       return true;
     }
     return this.deps.musicAssistant.playerCommand(...args);

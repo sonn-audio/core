@@ -1,13 +1,102 @@
 import assert from 'node:assert/strict';
 import { WebSocketServer } from 'ws';
 import { test } from './testHarness';
+import { SoloistPlaybackService } from '../src/adapters/inputs/spotify/soloist/soloistPlaybackService';
 import { readTrack, SoloistWsClient } from '../src/adapters/inputs/spotify/soloist/soloistWsClient';
+import type { ConfigPort } from '../src/ports/ConfigPort';
 
 /**
  * The buttons of a room the Spotify app is driving: they belong to the app's queue, so they are
  * passed to Soloist, and what Soloist reports back is shown rather than acted on a second time.
  * Shapes as measured on Soloist 2.0.0.5.
  */
+
+type Modes = { shuffle: boolean; repeat: string };
+
+function connectRoom(owner: 'connect' | 'queue' = 'connect') {
+  const config = { content: { spotify: { soloist: { apiKey: 'spak_test' } } }, zones: [{ id: 1 }] };
+  const service = new SoloistPlaybackService({
+    getConfig: () => config,
+    updateConfig: async (mutate: (cfg: unknown) => void) => mutate(config),
+  } as unknown as ConfigPort);
+  const sent: Array<[string, Record<string, unknown>?]> = [];
+  const send = (command: string, extra?: Record<string, unknown>): boolean => {
+    sent.push(extra ? [command, extra] : [command]);
+    return true;
+  };
+  const runner = {
+    owner,
+    paused: false,
+    currentUri: 'spotify:track:same',
+    currentTrack: { uri: 'spotify:track:same' },
+    stream: { destroy: () => undefined },
+    adopting: false,
+    track: null,
+    queue: { previous: [], upcoming: [] },
+    volume: null,
+    volumeLatch: null,
+    modes: null,
+    modesPublished: false,
+    ws: {
+      isActive: true,
+      isLoggedIn: true,
+      requestQueue: () => undefined,
+      pause: () => send('pause'),
+      resume: () => send('play'),
+      setShuffle: (enabled: boolean) => send('set_shuffle', { enabled }),
+      setRepeat: (mode: string) => send(`repeat:${mode}`),
+    },
+  };
+  (service as unknown as { runners: Map<number, unknown> }).runners.set(1, runner);
+  const calls: string[] = [];
+  const modes: Modes[] = [];
+  (service as unknown as { controller: unknown }).controller = {
+    pausePlayback: () => calls.push('pause'),
+    resumePlayback: () => calls.push('resume'),
+    stopPlayback: () => calls.push('stop'),
+    updateQueue: () => undefined,
+    updateMetadata: () => undefined,
+    updateTiming: () => undefined,
+    updateModes: (_zoneId: number, reported: Modes) => modes.push(reported),
+  };
+  const fire = (event: Record<string, unknown>): void =>
+    (service as unknown as { onEvent: (id: number, event: unknown) => void }).onEvent(1, event);
+  return { service, runner, sent, calls, modes, fire };
+}
+
+test('shuffle and repeat from the app reach the zone once per change', () => {
+  const { modes, fire } = connectRoom();
+  const options = (shuffle: boolean, repeat: string) => ({
+    shuffle,
+    repeat,
+    playback_speed: 1,
+    modes: { context_enhancement: 'NONE' },
+  });
+  fire({ type: 'options_changed', options: options(true, 'off') });
+  // They ride on every snapshot as well; the same values again are not news.
+  fire({ type: 'playback_state', status: 'playing', item: { uri: 'spotify:track:same' }, options: options(true, 'off') });
+  fire({ type: 'options_changed', options: options(true, 'context') });
+  fire({ type: 'options_changed', options: options(false, 'track') });
+  assert.deepEqual(modes, [
+    { shuffle: true, repeat: 'off' },
+    { shuffle: true, repeat: 'all' },
+    { shuffle: false, repeat: 'one' },
+  ]);
+});
+
+test('shuffle and repeat pressed in the room go to the app, not to the mirror', () => {
+  const { service, sent } = connectRoom();
+  assert.equal(service.setShuffle(1, true), true);
+  assert.equal(service.setRepeat(1, 'all'), true);
+  assert.equal(service.setRepeat(1, 'one'), true);
+  assert.deepEqual(sent, [['set_shuffle', { enabled: true }], ['repeat:context'], ['repeat:track']]);
+});
+
+test('a room playing its own queue keeps its own shuffle', () => {
+  const { service, sent } = connectRoom('queue');
+  assert.equal(service.setShuffle(1, true), false);
+  assert.deepEqual(sent, []);
+});
 
 test('an advertisement is shown as one, not as the next song', () => {
   const track = readTrack({

@@ -55,10 +55,17 @@ export class SpotifyInputService {
    * and resume reach a run of our own; next and previous only mean something while the app owns the
    * room's queue, because a queue of ours is walked by the room itself.
    */
-  public playerCommand(zoneId: number, command: string): boolean {
+  public playerCommand(zoneId: number, command: string, args?: Record<string, unknown>): boolean {
     const normalized = command.trim().toLowerCase();
     if (normalized === 'pause' || normalized === 'resume') {
       return this.soloist.setPaused(zoneId, normalized === 'pause');
+    }
+    // Shuffle and repeat belong to whoever owns the queue, which for these zones is the app.
+    if (normalized === 'shuffle' && typeof args?.enabled === 'boolean') {
+      return this.soloist.setShuffle(zoneId, args.enabled);
+    }
+    if (normalized === 'repeat' && (args?.mode === 'off' || args?.mode === 'all' || args?.mode === 'one')) {
+      return this.soloist.setRepeat(zoneId, args.mode);
     }
     if (normalized !== 'next' && normalized !== 'previous') {
       return false;
