@@ -83,6 +83,12 @@ export class MqttPublisher {
       playContent: (zoneId: number, uri: string) => Promise<void>;
       hasZone: (zoneId: number) => boolean;
     },
+    /**
+     * Whether a zone belongs on the broker. A local destination — a browser tab — does not: the
+     * broker is readable by the whole house, and the HTTP API keeps it out of its own listings and
+     * event stream for the same reason. Applied to events here; `getZones` filters the snapshot.
+     */
+    private readonly isListed: (zoneId: number) => boolean = () => true,
   ) {}
 
   private config(): MqttConfig {
@@ -208,10 +214,12 @@ export class MqttPublisher {
     publishProgress: boolean,
   ): Promise<void> {
     if (event.type === 'zone.changed') {
-      await this.send(zoneMessages(prefix, event.zone));
+      if (this.isListed(event.zone.id)) {
+        await this.send(zoneMessages(prefix, event.zone));
+      }
       return;
     }
-    if (event.type === 'zone.progress' && publishProgress) {
+    if (event.type === 'zone.progress' && publishProgress && this.isListed(event.id)) {
       await this.send(progressMessages(prefix, event.id, event.position));
     }
     // server.snapshot is per-connection bookkeeping for SSE and means nothing here: this

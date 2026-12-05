@@ -13,7 +13,7 @@
  * forget to publish — anything that notifies Loxone notifies the API.
  */
 import type { NotifierPort } from '@/ports/NotifierPort';
-import type { ApiEvent } from '@/domain/zones/apiTypes';
+import type { ApiEvent, ApiZoneState } from '@/domain/zones/apiTypes';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import type {
   ApiAudioFormat,
@@ -23,6 +23,7 @@ import type {
   ApiVolumeLimits,
 } from '@/domain/zones/apiTypes';
 import type { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
+import type { ZoneState } from '@/domain/zones/zoneState';
 import {
   toApiZoneState,
   type OutputDeviceLookup,
@@ -31,31 +32,56 @@ import {
   type InputLabelLookup,
 } from '@/adapters/http/api/zoneProjection';
 
+/**
+ * What a zone needs beyond its `ZoneState` to become the public zone object. One set, shared by
+ * everything that publishes zones outside a request — this tap and the MQTT snapshot — so a
+ * consumer never sees `group` or `output.sync` appear and disappear depending on which path
+ * happened to send the zone last.
+ */
+export type ApiZoneLookups = {
+  device?: OutputDeviceLookup;
+  outputProtocol?: OutputProtocolLookup;
+  outputCapabilities?: (zoneId: number) => ApiOutputCapabilities | null;
+  outputSync?: (zoneId: number) => ApiOutputSync | null;
+  group?: (zoneId: number) => { leader: number; members: number[] } | null;
+  serviceLabel?: ServiceLabelLookup;
+  inputLabel?: InputLabelLookup;
+  streamFormat?: (zoneId: number) => ApiAudioFormat | null;
+  volumeLimits?: (zoneId: number) => ApiVolumeLimits | undefined;
+  powerState?: (zoneId: number) => ApiPowerState | null;
+  /**
+   * The session counters, observed here rather than in the projection.
+   *
+   * This decorator is the one place that sees *every* zone change; the projection below it runs
+   * only while somebody is subscribed. Counting there would mean a house that nobody was watching
+   * played its tracks uncounted, and the numbers would then depend on who had a browser open.
+   */
+  sessions?: ZoneSessionStats;
+};
+
+/** The public zone object for `state`, from the shared lookups. */
+export function projectZone(state: ZoneState, lookups: ApiZoneLookups): ApiZoneState {
+  return toApiZoneState(state, {
+    device: lookups.device,
+    outputProtocol: lookups.outputProtocol,
+    outputCapabilities: lookups.outputCapabilities,
+    outputSync: lookups.outputSync,
+    group: lookups.group,
+    serviceLabel: lookups.serviceLabel,
+    inputLabel: lookups.inputLabel,
+    streamFormat: lookups.streamFormat,
+    volumeLimits: lookups.volumeLimits?.(state.id),
+    powerState: lookups.powerState,
+    session: (zoneId) => lookups.sessions?.get(zoneId) ?? null,
+  });
+}
+
 export function withApiEvents(
   inner: NotifierPort,
   hub: ApiEventHub,
   // Same lookup the request path uses, so an event carries the identical zone shape
   // a GET would — a client must not see `output.device` appear and disappear.
-  lookups: {
-    device?: OutputDeviceLookup;
-    outputProtocol?: OutputProtocolLookup;
-    outputCapabilities?: (zoneId: number) => ApiOutputCapabilities | null;
-    outputSync?: (zoneId: number) => ApiOutputSync | null;
-    group?: (zoneId: number) => { leader: number; members: number[] } | null;
-    serviceLabel?: ServiceLabelLookup;
-    inputLabel?: InputLabelLookup;
-    streamFormat?: (zoneId: number) => ApiAudioFormat | null;
-    volumeLimits?: (zoneId: number) => ApiVolumeLimits | undefined;
-    powerState?: (zoneId: number) => ApiPowerState | null;
-    /**
-     * The session counters, observed here rather than in the projection.
-     *
-     * This decorator is the one place that sees *every* zone change; the projection below it runs
-     * only while somebody is subscribed. Counting there would mean a house that nobody was watching
-     * played its tracks uncounted, and the numbers would then depend on who had a browser open.
-     */
-    sessions?: ZoneSessionStats;
-  } = {},
+  lookups: ApiZoneLookups = {},
 ): NotifierPort {
   /**
    * Publishes to the hub without letting a failure reach the caller: the public API must
@@ -108,21 +134,7 @@ export function withApiEvents(
       // The public API must never be able to break Loxone delivery, so failures
       // here are contained rather than propagated to the caller.
       if (hub.subscriberCount > 0) {
-        hub.publishZoneChanged(
-          toApiZoneState(state, {
-            device: lookups.device,
-            outputProtocol: lookups.outputProtocol,
-            outputCapabilities: lookups.outputCapabilities,
-            outputSync: lookups.outputSync,
-            group: lookups.group,
-            serviceLabel: lookups.serviceLabel,
-            inputLabel: lookups.inputLabel,
-            streamFormat: lookups.streamFormat,
-            volumeLimits: lookups.volumeLimits?.(state.id),
-            powerState: lookups.powerState,
-            session: (zoneId) => lookups.sessions?.get(zoneId) ?? null,
-          }),
-        );
+        hub.publishZoneChanged(projectZone(state, lookups));
       }
     },
     // These three were forwarded to Loxone and dropped here, so a client on our own API

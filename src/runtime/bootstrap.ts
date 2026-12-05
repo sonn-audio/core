@@ -7,7 +7,6 @@ import { createContentAdapter } from '@/adapters/content/ContentAdapter';
 import { toLoxoneAudiopath } from '@/domain/zones/bridgeIdentity';
 import { ServerLifecycle } from '@/domain/server/lifecycle';
 import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
-import { toApiZoneState } from '@/adapters/http/api/zoneProjection';
 import { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
 import { MediaServer } from '@/adapters/mediaserver/mediaServer';
 import { SubsonicApi } from '@/adapters/subsonic/subsonicApi';
@@ -96,7 +95,7 @@ import { fadeController } from '@/application/zones/fadeController';
 import { LoxoneNotifierAdapter } from '@/adapters/loxone/LoxoneNotifierAdapter';
 import { resolveCoverHost } from '@/shared/utils/net';
 import { ApiEventHub } from '@/adapters/http/api/apiEventHub';
-import { withApiEvents } from '@/adapters/http/api/apiNotifierTap';
+import { withApiEvents, projectZone, type ApiZoneLookups } from '@/adapters/http/api/apiNotifierTap';
 import { withDlnaReflection } from '@/adapters/inputs/dlna/dlnaNotifierTap';
 import { readBuildVersion } from '@/shared/serverVersion';
 import { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
@@ -174,28 +173,35 @@ export function createRuntime(): Runtime {
    * what the room has been doing.
    */
   const zoneSessions = new ZoneSessionStats();
+  /*
+   * How a zone becomes the public zone object outside a request: the event tap below and the MQTT
+   * snapshot both project through this one set, so a retained MQTT zone and an SSE event carry the
+   * same fields. The MQTT snapshot once had its own, shorter copy, and every reconnect published
+   * zones with `group: null` and no `output.sync` or `session` until the next change.
+   */
+  const apiZoneLookups: ApiZoneLookups = {
+    device: resolveOutputDevice,
+    outputProtocol: resolveOutputProtocol,
+    outputCapabilities: (zoneId) =>
+      zoneManager.getOutputCapabilities(zoneId) as ApiOutputCapabilities | null,
+    // Same lookup the request path uses: without it a GET carried `output.sync` and an event
+    // did not, which is the field-appears-and-disappears failure this tap exists to prevent.
+    outputSync: (zoneId) => zoneManager.getOutputSyncStatus(zoneId),
+    group: (zoneId) => zoneManager.getGroupMembership(zoneId),
+    serviceLabel: resolveServiceLabel,
+    inputLabel: resolveInputLabel,
+    streamFormat: resolveStreamFormat,
+    volumeLimits: resolveVolumeLimits,
+    powerState: resolvePowerState,
+    sessions: zoneSessions,
+  };
   const ports = createRuntimePorts({
     // Two taps on the one zone-change signal: the public API's event stream, and the
     // per-zone DLNA renderers. Neither is a second source of truth — both project the
     // same `ZoneState` the Loxone notifier gets. The DLNA service is resolved lazily
     // because it is constructed below, from the config port these ports hand out.
     notifier: withDlnaReflection(
-      withApiEvents(new LoxoneNotifierAdapter(loxoneNotifier), apiEventHub, {
-        device: resolveOutputDevice,
-        outputProtocol: resolveOutputProtocol,
-        outputCapabilities: (zoneId) =>
-          zoneManager.getOutputCapabilities(zoneId) as ApiOutputCapabilities | null,
-        // Same lookup the request path uses: without it a GET carried `output.sync` and an event
-        // did not, which is the field-appears-and-disappears failure this tap exists to prevent.
-        outputSync: (zoneId) => zoneManager.getOutputSyncStatus(zoneId),
-        group: (zoneId) => zoneManager.getGroupMembership(zoneId),
-        serviceLabel: resolveServiceLabel,
-        inputLabel: resolveInputLabel,
-        streamFormat: resolveStreamFormat,
-        volumeLimits: resolveVolumeLimits,
-        powerState: resolvePowerState,
-        sessions: zoneSessions,
-      }),
+      withApiEvents(new LoxoneNotifierAdapter(loxoneNotifier), apiEventHub, apiZoneLookups),
       () => dlnaInputService,
     ),
   });
@@ -720,23 +726,18 @@ export function createRuntime(): Runtime {
 
     // MQTT: pushes zone state to a broker so home automation stops polling us. Taps
     // the same event hub the SSE endpoint uses, so both see identical payloads.
+    // A local destination is one person's browser tab, not a room: the HTTP API keeps it out
+    // of its listings and its event stream, and the broker — readable by the whole house —
+    // must not carry it either.
+    const mqttListed = (zoneId: number): boolean => !browserZoneRegistry?.ownerOf(zoneId);
     mqttPublisher = new MqttPublisher(
       configPort,
       apiEventHub,
       () =>
-        zoneManager.getAllZoneStates().map((state) =>
-          toApiZoneState(state, {
-            device: resolveOutputDevice,
-            outputProtocol: resolveOutputProtocol,
-            outputCapabilities: (zoneId) =>
-              zoneManager.getOutputCapabilities(zoneId) as ApiOutputCapabilities | null,
-            serviceLabel: resolveServiceLabel,
-            inputLabel: resolveInputLabel,
-            streamFormat: resolveStreamFormat,
-            volumeLimits: resolveVolumeLimits(state.id),
-            powerState: resolvePowerState,
-          }),
-        ),
+        zoneManager
+          .getAllZoneStates()
+          .filter((state) => mqttListed(state.id))
+          .map((state) => projectZone(state, apiZoneLookups)),
       {
         // The same command engine the Loxone adapter and /api drive, so "pause zone 3"
         // has one implementation regardless of which protocol asked for it.
@@ -745,8 +746,9 @@ export function createRuntime(): Runtime {
         // 'mqtt' as the origin, so anything keying on how playback started can tell this
         // apart from a Loxone tap, a favourite or an API call.
         playContent: (zoneId, uri) => zoneManager.playContent(zoneId, uri, 'mqtt'),
-        hasZone: (zoneId) => Boolean(zoneManager.getZoneState(zoneId)),
+        hasZone: (zoneId) => mqttListed(zoneId) && Boolean(zoneManager.getZoneState(zoneId)),
       },
+      mqttListed,
     );
 
     // Subsonic API: exposes the same browsable content (library, radio, bridges)
