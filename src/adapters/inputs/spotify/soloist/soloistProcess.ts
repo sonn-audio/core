@@ -410,7 +410,12 @@ async function runToCompletion(
  * ordinary startup failure from outside: a store whose lock another process holds, and a store
  * with no session left to restore — which does not fail at all, it advertises itself and waits.
  */
-export type SoloistRunFault = 'store_busy' | 'unpaired' | 'expired';
+export type SoloistRunFault =
+  | 'store_busy'
+  | 'unpaired'
+  | 'expired'
+  | 'login_failed'
+  | 'premium_required';
 
 /** The engine allows one instance per data directory and says so before exiting with a plain 1. */
 const STORE_BUSY_MARKER = /another session is running|cannot lock data directory/i;
@@ -423,6 +428,28 @@ const STORE_BUSY_MARKER = /another session is running|cannot lock data directory
  * waits, which from outside is indistinguishable from a slow start until the budget runs out.
  */
 const UNPAIRED_MARKER = /waiting for login|requires stored credentials/i;
+/**
+ * A stored session that could not be restored: `login failed: make sure the API key is valid`.
+ *
+ * The wording blames the key, but measured on 2.0.0.5 the same line comes for a start without any
+ * network at all. Either way the process does not exit — a daemon and a single-track run were both
+ * still there 20 s later — so this line is the only sign, and waiting for anything else waits out
+ * the whole start budget.
+ */
+const LOGIN_FAILED_MARKER = /login failed/i;
+/**
+ * The account behind the store has no Premium. Since 2.0 a single-track run refuses to play for
+ * it, and this line is all it says about why.
+ */
+const PREMIUM_REQUIRED_MARKER = /requires Spotify Premium/i;
+
+/** Every line the engine can say a run is not going to work with, in the order they are tested. */
+const FAULT_MARKERS: ReadonlyArray<[RegExp, SoloistRunFault]> = [
+  [STORE_BUSY_MARKER, 'store_busy'],
+  [UNPAIRED_MARKER, 'unpaired'],
+  [LOGIN_FAILED_MARKER, 'login_failed'],
+  [PREMIUM_REQUIRED_MARKER, 'premium_required'],
+];
 
 export type SoloistRunHandle = {
   /** Resolves with the exit code once the track is done and the process has gone. */
@@ -432,6 +459,13 @@ export type SoloistRunHandle = {
   expiresInDays: Promise<number | undefined>;
   /** What the engine's own output said was wrong, as soon as it said it. */
   fault: () => SoloistRunFault | null;
+  /**
+   * Resolves the moment the engine says what is wrong, and never otherwise.
+   *
+   * For the faults that do not end the process: a run whose sign-in failed sits there, and the only
+   * way not to wait out a start budget for it is to be told when it says so.
+   */
+  faulted: Promise<SoloistRunFault>;
 };
 
 /**
@@ -562,6 +596,23 @@ function runTracked(
   const expiresInDays = new Promise<number | undefined>((resolve) => {
     resolveExpiry = resolve;
   });
+  let resolveFaulted: (value: SoloistRunFault) => void = () => undefined;
+  const faulted = new Promise<SoloistRunFault>((resolve) => {
+    resolveFaulted = resolve;
+  });
+  const noteFault = (found: SoloistRunFault): void => {
+    if (fault) {
+      return;
+    }
+    fault = found;
+    if (found === 'login_failed') {
+      log.warn('soloist could not sign in: the API key was refused, or there is no connection', {
+        zoneId,
+        what,
+      });
+    }
+    resolveFaulted(found);
+  };
 
   let child: ChildProcess | null = null;
   const done = new Promise<number | null>((resolve) => {
@@ -587,13 +638,12 @@ function runTracked(
       if (expiry?.[1]) {
         resolveExpiry(Number(expiry[1]));
       }
-      // Read from the output because there is nowhere else to read it: both of these end the run
-      // with a plain exit code that says nothing, and one of them does not end it at all.
-      if (!fault && STORE_BUSY_MARKER.test(text)) {
-        fault = 'store_busy';
-      }
-      if (!fault && UNPAIRED_MARKER.test(text)) {
-        fault = 'unpaired';
+      // Read from the output because there is nowhere else to read it: these end the run with a
+      // plain exit code that says nothing, or do not end it at all.
+      for (const [marker, found] of FAULT_MARKERS) {
+        if (!fault && marker.test(text)) {
+          noteFault(found);
+        }
       }
       for (const line of text.split('\n')) {
         const trimmed = line.trim();
@@ -614,7 +664,10 @@ function runTracked(
     child.on('exit', (code) => {
       resolveExpiry(undefined);
       if (code === SOLOIST_EXIT_EXPIRED) {
+        // Overrides whatever was said first: an expired build is the whole reason, and it is the
+        // one fault that is fixed by fetching rather than by anybody doing anything.
         fault = 'expired';
+        resolveFaulted('expired');
         log.error('this Soloist build has expired; a newer one is fetched before the next track', {
           zoneId,
         });
@@ -633,6 +686,7 @@ function runTracked(
     done,
     expiresInDays,
     fault: () => fault,
+    faulted,
     stop: () => {
       if (child && child.exitCode === null) {
         child.kill();

@@ -31,6 +31,10 @@ export type TrackRunFailure =
   | 'no_session'
   | 'store_busy'
   | 'expired'
+  /** The stored session could not be restored: the API key was refused, or there is no network. */
+  | 'login_failed'
+  /** The account has no Premium, which single-track playback needs since Soloist 2.0. */
+  | 'premium_required'
   | 'no_port'
   | 'no_start'
   | 'no_seek';
@@ -171,18 +175,19 @@ export class SoloistTrackRun {
 
     // An engine that has exited will never answer. One refused a store another run holds exits within
     // milliseconds, and waiting out the start timeout for it held the zone, and the queue advance
-    // behind it, for half a minute per try (#467).
-    const engineExited = handle.done.then(() => false);
-    if (!(await Promise.race([ws.connect(START_TIMEOUT_MS), engineExited]))) {
+    // behind it, for half a minute per try (#467). One that has said it cannot sign in will not
+    // answer either, but it stays: without listening for the line, the room waited out the whole
+    // budget to be told nothing.
+    const givenUp = Promise.race([handle.done, handle.faulted]).then(() => false);
+    if (!(await Promise.race([ws.connect(START_TIMEOUT_MS), givenUp]))) {
       return fail('no_start');
     }
-    if (!(await Promise.race([ws.waitUntilReady(START_TIMEOUT_MS), engineExited]))) {
+    if (!(await Promise.race([ws.waitUntilReady(START_TIMEOUT_MS), givenUp]))) {
       return fail('no_start');
     }
 
     const run = new SoloistTrackRun(zoneId, uri, accountId, handle, ws, params.onEnd);
-    const playing = run.waitForPlaying();
-    if (!(await playing)) {
+    if (!(await Promise.race([run.waitForPlaying(), givenUp]))) {
       return fail('no_start');
     }
     if (seekPositionMs > 0 && !(await run.coldSeek(seekPositionMs))) {
@@ -325,6 +330,9 @@ export class SoloistTrackRun {
    * it comes back `seek_to_restricted` — and the engine says so itself: `seek` is absent from
    * `available_actions` and joins it about three hundred milliseconds later. So the position is
    * asked for once the engine will take it, rather than re-sent into a refusal.
+   *
+   * That was 1.3.8.12. On 2.0.0.5 `seek` is offered from the first report and a seek 30 ms into a
+   * run was taken, so the wait costs nothing there; it stays for a build that still restricts.
    */
   private async coldSeek(targetMs: number): Promise<boolean> {
     if (!(await this.waitForSeekAllowed())) {

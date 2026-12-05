@@ -16,6 +16,9 @@ here and is not something this project looks into.
   answers before login. Done in a container without network and with a placeholder key, so
   nothing that needs a signed-in session has been measured on 2.0: playback, events, and the
   answers to accepted commands.
+- **Measured on 2.0.0.5, signed in:** on 2026-12-05, linux/x86_64, a Premium account. Pairing, a
+  single-track run from start to its natural end, and a pause and resume within a run, read from
+  this server's log. Events and the answers to commands are still unmeasured on 2.0.
 - **Changelog:** every release archive carries a `CHANGELOG.md` next to the executable. Read it
   first when a new build arrives.
 - **Official reference:** Spotify documents Soloist at
@@ -144,8 +147,19 @@ among many engine lines. `Error:` lines carry no timestamp in either format.
 | `ready, device_name=<name> device_id=<uuid>` | Advertising under this name | measured |
 | `waiting for login — connect to "<name>" from your Spotify app` | The store holds no session. A daemon stays here forever; it does not fail | measured |
 | `logged in as <username>` | Session established | measured |
+| `became active device` | The account now plays on this device. In a single-track run it comes straight after login | measured, 2.0 |
+| `playing <uri> "<title>" by "<artist>" [m:ss / m:ss]` | Position and duration. Logged when playback starts or resumes, and every 10 s while it plays | measured, 2.0 |
+| `paused <uri> "<title>" by "<artist>" [m:ss / m:ss]` | Playback paused at that position | measured, 2.0 |
+| `stopped` | A single-track run reached the end of its track. Followed by `shutting down` and exit 0 | measured, 2.0 |
+| `restoring session` | A stored session is being used. Comes before `running` in a single-track run | measured, 2.0 |
 | `running` | Main loop entered | measured |
 | `shutting down`, `api: websocket server stopped` | Normal stop | measured |
+
+In a single-track run the `ready` line carries the name given with `-n`, but the `device_id` of
+the store, the same one its pairing run reported. A 2.0 run that plays to its end logs, in this
+order: the version, `client expires in`, `api: websocket server listening`, `ready`,
+`restoring session`, `running`, `logged in as`, `became active device`, `playing` lines, then
+`stopped`, `shutting down`, `api: websocket server stopped` (measured).
 
 ### Pairing
 
@@ -191,7 +205,7 @@ among many engine lines. `Error:` lines carry no timestamp in either format.
 
 | Code | When | Source |
 | --- | --- | --- |
-| 0 | Single track played to its end; pairing completed; `setup-api-key` saved a key | measured |
+| 0 | Single track played to its end; pairing completed; `setup-api-key` saved a key | measured, also on 2.0 for the first two |
 | 0 | Stopped by SIGTERM or SIGINT, in any mode, after a clean `shutting down`. A pairing nobody completed exits 0 this way too | measured, 2.0 |
 | 1 | Every startup failure: missing or invalid flag, missing key, lock held, unpaired single-track store, unusable URI. Also the single-track stall timeout. The log line is the report | measured, 2.0 |
 | 10 | Build expired | measured |
@@ -322,7 +336,7 @@ From the changelog in the archive and a comparison of the two builds' help text.
 | 2.0 | Port 0 publishes `ws.port` | The workaround in `startPersistent` is no longer needed, and costs nothing to keep |
 | 2.0 | Single-track mode requires Premium | The API key can only be created by a Premium account, so the key's owner is never affected. What it hits is any other account paired on the same server: one key serves every account store, and a Free account among them can no longer play this server's queue. The refusal has its own line, which `runTracked` does not recognise yet, so it surfaces as a plain failed run |
 | 2.0 | `deactivate` ends a single-track run | Any `deactivate` sent to a track run is now a stop. `soloistTrackRun.ts` sends none today |
-| 2.0 | Single-track rejects commands that enqueue or start other playback | `soloistTrackRun.ts` sends only `play` without a URI to resume. Whether 2.0 still accepts that is unverified |
+| 2.0 | Single-track rejects commands that enqueue or start other playback | `soloistTrackRun.ts` sends only `play` without a URI to resume, and 2.0.0.5 accepts it: a run paused at 0:14 for 8 s carried on from 0:14 in the same process, with no `error` frame (measured) |
 
 The WebSocket command and event names are the same in both builds. New names in 2.0, shape
 unknown: `play_request_rejected`, `activation_rejected`.
@@ -402,7 +416,7 @@ signs in, talks to Spotify or handles audio data was looked at.
 | `<command> requires an explicit enabled value` | `set_shuffle`, `set_repeat_context`, `set_repeat_track` without a boolean |
 | `add_to_queue requires a valid Spotify track URI` | Not a track URI |
 | `get_queue limit must be non-negative` | Negative `limit` |
-| `<command> is unavailable in single-track mode` | Since 2.0. The check sits on `add_to_queue` and `play`; whether `play` without a URI is caught was not determined |
+| `<command> is unavailable in single-track mode` | Since 2.0. The check sits on `add_to_queue` and `play`. `play` without a URI is not caught: it resumes (measured) |
 
 `available_actions` has two keys with no command behind them, `seek_forward` and `seek_backward`.
 
@@ -473,7 +487,6 @@ Two cautions:
 
 All of these need a signed-in session on 2.0.
 
-- Whether a paused single-track run still resumes on `play` without a URI.
 - The exit code that follows `Single-track mode requires Spotify Premium.`
 - What quality values 0, 4 and 6 deliver, and whether `audio.allow_downgrade=false` keeps a
   lossless stream lossless. `scripts/soloist-quality-probe.ts tier` measures each.
