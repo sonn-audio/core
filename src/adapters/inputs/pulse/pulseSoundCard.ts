@@ -732,6 +732,31 @@ class CardSocket {
     );
   }
 
+  /**
+   * Ask a corked stream to fill its buffer again, after a flush emptied it.
+   *
+   * PulseAudio asks for a full buffer after a flush whether the stream is corked or not. Soloist 2
+   * seeks with its stream corked, which is how every track resumed at a position starts, and waits
+   * for that buffer before it uncorks. Asked for nothing, it sat at the seek position with the room
+   * silent, the same wait as #483, one flush later.
+   */
+  private prefill(): void {
+    const socket = this.socket;
+    const spec = this.spec;
+    if (!socket || !spec) {
+      return;
+    }
+    const want = this.bufferAttr.tlength - this.heldAsSent() - this.granted;
+    const ask = want - (want % frameSize(spec));
+    if (ask <= 0) {
+      return;
+    }
+    this.granted += ask;
+    socket.write(
+      frame(PA_CHANNEL_COMMAND, new TagWriter().u32(PA.REQUEST).u32(0xffffffff).u32(this.streamIndex).u32(ask).build()),
+    );
+  }
+
   /** Come back when the clock has caught up with what the buffer already has room for. */
   private wakeWhenAllowed(missing: number, bytesPerSec: number): void {
     if (this.tokenTimer) {
@@ -911,7 +936,11 @@ class CardSocket {
         this.granted = 0;
         reply(tag);
         this.settleDrainIfEmpty();
-        this.grant();
+        if (this.corked) {
+          this.prefill();
+        } else {
+          this.grant();
+        }
         return version;
       }
       case PA.DELETE_PLAYBACK_STREAM: {

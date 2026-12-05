@@ -247,6 +247,24 @@ test('a stream opened corked is asked to fill its buffer, and for nothing more u
   });
 });
 
+test('a corked stream that is flushed is asked to fill its buffer again', async () => {
+  // Soloist 2 seeks with its stream corked, which is how a track resumed at a position starts, and
+  // waits for the buffer again before it uncorks. Granted nothing after the flush, it sat at the
+  // seek position and the room stayed silent.
+  await withCard(async (card, socketPath) => {
+    const player = await WirePlayer.connect(socketPath);
+    await player.handshake();
+    const { values } = await player.createStream(SPEC, true);
+    drain(card.takeStream(1)!, { bytes: 0 });
+    await settle();
+    const first = values[2] as number;
+    await player.ask(new TagWriter().u32(PA.FLUSH_PLAYBACK_STREAM).u32(3).u32(0).build());
+    await settle(300);
+    player.close();
+    assert.equal(player.sent, first * 2, 'the flush is answered with a full buffer, and nothing more');
+  });
+});
+
 test('a player is never granted more than the card is willing to hold', async () => {
   // The other half of the same promise: nothing reads this stream, so beyond the second the card
   // keeps for the start of a track the player must be made to wait.
