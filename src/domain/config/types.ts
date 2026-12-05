@@ -880,6 +880,32 @@ export interface SoloistConfig {
    * stays possible for a machine with no way out to the internet.
    */
   build?: { signature?: string; digest?: string; checkedAt?: number; installedAt?: number };
+  /**
+   * Whether a new Soloist version is put to use as soon as it is downloaded. Defaults to on.
+   *
+   * Off, a new version is downloaded and kept beside the one in use, to be picked by hand, and the
+   * version in use plays on until it expires. Spotify publishes only its latest version, so an
+   * older one cannot be renewed: when it expires the newest version is put to use and this goes
+   * back on.
+   */
+  autoUpdate?: boolean;
+  /**
+   * The Soloist versions on this machine: the one in use, and those kept to go back to.
+   *
+   * A version, not a download: Spotify publishes the same version again whenever its builds near
+   * their expiry, and a new download of the version in use only renews it.
+   */
+  builds?: SoloistKeptBuild[];
+}
+
+export interface SoloistKeptBuild {
+  version: string;
+  /** When this build stops working, epoch ms, from its own build stamp. */
+  expiresAt?: number;
+  /** When it came onto this machine, epoch ms. */
+  installedAt: number;
+  /** When a track last played on it, epoch ms: a version that has played is one known to work. */
+  playedAt?: number;
 }
 
 export interface GlobalLineInConfig {

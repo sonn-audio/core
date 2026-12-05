@@ -1,14 +1,8 @@
 import { createHash } from 'node:crypto';
-import fsp from 'node:fs/promises';
-import path from 'node:path';
-import { createLogger } from '@/shared/logging/logger';
 import {
   extractSoloistFromArchive,
   looksGzipped,
 } from '@/adapters/inputs/spotify/soloist/soloistArchive';
-import { soloistBinaryPath } from '@/adapters/inputs/spotify/soloist/soloistProcess';
-
-const log = createLogger('Input', 'SoloistUpdate');
 
 /**
  * Where Spotify publishes Soloist, one archive per architecture.
@@ -35,7 +29,7 @@ const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 const ELF_MACHINES: Record<number, string> = { 0x28: 'arm', 0x3e: 'x64', 0xb7: 'arm64' };
 
 export type BuildUpdate =
-  | { status: 'installed'; signature?: string; digest: string; bytes: number }
+  | { status: 'fetched'; program: Buffer; signature?: string; digest: string }
   | { status: 'unchanged'; signature?: string }
   | { status: 'unsupported-arch'; arch: string }
   | { status: 'failed'; message: string };
@@ -61,7 +55,8 @@ export function buildUrlForHost(): string | null {
 /**
  * Fetch the current build unless we already have it.
  *
- * `known` is what was installed last time. The daily check is a HEAD — a couple of hundred bytes —
+ * Only fetches: where the program goes depends on its version and on whether updates are
+ * automatic, which is for `placeBuild` to decide. `known` is what was downloaded last time. The daily check is a HEAD — a couple of hundred bytes —
  * and only a file that says it changed is worth downloading.
  */
 export async function fetchBuild(known?: { signature?: string; digest?: string }): Promise<BuildUpdate> {
@@ -112,16 +107,7 @@ export async function fetchBuild(known?: { signature?: string; digest?: string }
     if (known?.digest && digest === known.digest) {
       return { status: 'unchanged', signature };
     }
-
-    const target = soloistBinaryPath();
-    await fsp.mkdir(path.dirname(target), { recursive: true });
-    // Write beside it and move into place: a half-written program is worse than an expired one,
-    // and a rename is the only way to replace a file nobody may catch mid-swap.
-    const staging = `${target}.new`;
-    await fsp.writeFile(staging, program, { mode: 0o700 });
-    await fsp.rename(staging, target);
-    log.info('installed a new soloist build', { bytes: program.length, signature });
-    return { status: 'installed', signature, digest, bytes: program.length };
+    return { status: 'fetched', program, signature, digest };
   } catch (error) {
     return {
       status: 'failed',

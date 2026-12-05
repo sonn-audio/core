@@ -341,8 +341,7 @@ export const SOLOIST_EXIT_EXPIRED = 10;
  */
 const CACHE_LIMIT_MB = '512';
 
-export async function probeBinary(): Promise<SoloistBinaryStatus> {
-  const binary = soloistBinaryPath();
+export async function probeBinary(binary: string = soloistBinaryPath()): Promise<SoloistBinaryStatus> {
   try {
     const stat = await fsp.stat(binary);
     if (!stat.isFile()) {

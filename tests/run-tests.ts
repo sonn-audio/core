@@ -116,6 +116,7 @@ import './spotifyAccountProvider.artist.test';
 import './spotifyWebTokens.test';
 import './soloistBackend.test';
 import './soloistArchive.test';
+import './soloistBuilds.test';
 import './soloistStores.test';
 import './pulseSoundCard.test';
 import './pulseSoundCardWire.test';

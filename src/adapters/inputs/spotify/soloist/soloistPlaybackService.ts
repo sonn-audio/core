@@ -22,6 +22,15 @@ import {
 } from '@/adapters/inputs/spotify/soloist/soloistTrackRun';
 import { fetchBuild } from '@/adapters/inputs/spotify/soloist/soloistUpdater';
 import {
+  activateKept,
+  compareVersions,
+  newestUsable,
+  notePlayed,
+  placeBuild,
+  type BuildPlacement,
+} from '@/adapters/inputs/spotify/soloist/soloistBuilds';
+import type { SoloistKeptBuild } from '@/domain/config/types';
+import {
   clampVolume,
   readTrack,
   SoloistWsClient,
@@ -312,6 +321,9 @@ export class SoloistPlaybackService {
 
   private controller: SpotifyConnectController | null = null;
   private buildTimer: NodeJS.Timeout | null = null;
+  private buildChange: Promise<void> = Promise.resolve();
+  /** The version in use, as last probed, so marking it played costs no process start. */
+  private activeBuild: { version: string; expiresAt?: number } | null = null;
 
   constructor(private readonly configPort: ConfigPort) {}
 
@@ -422,9 +434,41 @@ export class SoloistPlaybackService {
     this.buildTimer.unref?.();
   }
 
-  private async updateBuild(reason: 'startup' | 'daily' | 'expired'): Promise<void> {
-    const installed = await probeBinary();
-    const known = installed.present ? this.settings.build : undefined;
+  private updateBuild(reason: 'startup' | 'daily' | 'expired'): Promise<void> {
+    return this.oneBuildChangeAtATime(() => this.checkForBuild(reason));
+  }
+
+  /**
+   * Builds are moved about on disk and written to the config, so a daily check landing during a
+   * choice made in the admin screen would leave either of them describing the other's work.
+   */
+  private oneBuildChangeAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.buildChange.then(work, work);
+    this.buildChange = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private async checkForBuild(reason: 'startup' | 'daily' | 'expired'): Promise<void> {
+    const now = Date.now();
+    let installed = await probeBinary();
+    const expired =
+      reason === 'expired' ||
+      (installed.present && typeof installed.expiresAt === 'number' && installed.expiresAt <= now);
+    let mustReplace = false;
+    if (expired) {
+      mustReplace = !(await this.leaveExpiredBuild(installed.version, now));
+      installed = await probeBinary();
+    }
+    this.activeBuild = installed.present && installed.version
+      ? { version: installed.version, expiresAt: installed.expiresAt }
+      : null;
+
+    // With nothing to fall back on, what Spotify has now is better than what will not start, even
+    // if it is the same download as last time.
+    const known = installed.present && !mustReplace ? this.settings.build : undefined;
     const result = await fetchBuild(known);
     if (result.status === 'unsupported-arch') {
       this.log.info('spotify publishes no soloist for this machine; upload one by hand', {
@@ -444,12 +488,190 @@ export class SoloistPlaybackService {
       await this.recordBuild({ signature: result.signature });
       return;
     }
-    await this.recordBuild({
-      signature: result.signature,
-      digest: result.digest,
-      installedAt: Date.now(),
+    const placement = await placeBuild(result.program, {
+      activate: mustReplace || this.settings.autoUpdate !== false,
+      builds: this.settings.builds ?? [],
+      now,
+    }).catch((error: unknown) => {
+      this.log.warn('could not take the downloaded soloist into use', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return null;
     });
+    if (!placement) {
+      return;
+    }
+    await this.recordBuild(
+      { signature: result.signature, digest: result.digest, installedAt: now },
+      placement.builds,
+    );
+    if (placement.outcome !== 'kept') {
+      const entry = placement.builds.find((build) => build.version === placement.version);
+      this.activeBuild = { version: placement.version, expiresAt: entry?.expiresAt };
+    }
+    if (placement.outcome === 'kept') {
+      this.log.info('a new soloist version is available; automatic updates are off, so it waits to be picked', {
+        version: placement.version,
+        inUse: placement.activeVersion,
+      });
+      return;
+    }
     await this.adoptNewBuild();
+  }
+
+  /**
+   * Move off a version that no longer starts.
+   *
+   * The version in use can be one picked by hand and held back from updates, and Spotify
+   * publishes only its latest version, so there is no renewing it: on the day it expires, the
+   * newest version kept here takes over and updates go back on, since staying on an old version
+   * is no longer something that can be chosen. False when nothing kept here would start either.
+   */
+  private async leaveExpiredBuild(version: string | undefined, now: number): Promise<boolean> {
+    const builds = this.settings.builds ?? [];
+    const fallback = newestUsable(builds, version, now);
+    const wasPinned = this.settings.autoUpdate === false;
+    if (!fallback) {
+      this.log.warn('soloist has expired and no other version is kept; fetching the current one', {
+        version,
+      });
+      await this.saveBuildSettings({ autoUpdate: true });
+      return false;
+    }
+    try {
+      const switched = await activateKept(fallback.version, builds, now);
+      await this.saveBuildSettings({ autoUpdate: true, builds: switched.builds });
+      this.log.warn('soloist expired; switched to the newest version kept here', {
+        expired: version,
+        version: fallback.version,
+        ...(wasPinned ? { autoUpdate: 'back on' } : {}),
+      });
+      await this.adoptNewBuild();
+      return true;
+    } catch (error) {
+      this.log.warn('could not switch from an expired soloist', {
+        version: fallback.version,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  }
+
+  /**
+   * Put a kept version to use, picked by hand.
+   *
+   * Picking one is choosing to stay on it, so automatic updates go off: otherwise the next
+   * download would undo the choice the same day.
+   */
+  public activateBuild(version: string): Promise<void> {
+    return this.oneBuildChangeAtATime(async () => {
+      const switched = await activateKept(version, this.settings.builds ?? []);
+      await this.saveBuildSettings({ autoUpdate: false, builds: switched.builds });
+      const probe = await probeBinary();
+      this.activeBuild = probe.version ? { version: probe.version, expiresAt: probe.expiresAt } : null;
+      this.log.info('soloist version picked by hand; automatic updates are off', {
+        version,
+        previous: switched.previous,
+      });
+      if (switched.previous) {
+        await this.adoptNewBuild();
+      }
+    });
+  }
+
+  /**
+   * Take a program uploaded by hand. Somebody went and got it to use it, so it is put to use
+   * whatever the setting says, and the version it replaces is kept like any other.
+   */
+  public installUploadedBuild(program: Buffer): Promise<BuildPlacement> {
+    return this.oneBuildChangeAtATime(async () => {
+      const placement = await placeBuild(program, {
+        activate: true,
+        builds: this.settings.builds ?? [],
+      });
+      await this.saveBuildSettings({ builds: placement.builds });
+      const probe = await probeBinary();
+      this.activeBuild = probe.version ? { version: probe.version, expiresAt: probe.expiresAt } : null;
+      if (placement.outcome !== 'kept') {
+        await this.adoptNewBuild();
+      }
+      return placement;
+    });
+  }
+
+  /**
+   * Switch automatic updates on or off. On again, a newer version that was waiting is put to use
+   * now, rather than at the next download, which may be weeks away.
+   */
+  public setAutoUpdate(enabled: boolean): Promise<void> {
+    return this.oneBuildChangeAtATime(async () => {
+      await this.saveBuildSettings({ autoUpdate: enabled });
+      if (!enabled) {
+        return;
+      }
+      const probe = await probeBinary();
+      const waiting = newestUsable(this.settings.builds ?? [], probe.version, Date.now());
+      if (!waiting || (probe.version && compareVersions(waiting.version, probe.version) <= 0)) {
+        return;
+      }
+      const switched = await activateKept(waiting.version, this.settings.builds ?? []);
+      await this.saveBuildSettings({ builds: switched.builds });
+      this.activeBuild = { version: waiting.version, expiresAt: waiting.expiresAt };
+      this.log.info('automatic updates on; the newer soloist that was waiting is in use', {
+        version: waiting.version,
+        previous: switched.previous,
+      });
+      await this.adoptNewBuild();
+    });
+  }
+
+  /** The versions on this machine and which one is in use, for the admin screen. */
+  public async buildHistory(): Promise<{
+    autoUpdate: boolean;
+    activeVersion: string | null;
+    builds: SoloistKeptBuild[];
+  }> {
+    const probe = await probeBinary();
+    return {
+      autoUpdate: this.settings.autoUpdate !== false,
+      activeVersion: probe.present ? (probe.version ?? null) : null,
+      builds: this.settings.builds ?? [],
+    };
+  }
+
+  /**
+   * Note that the version in use played something, once audio is on its way. The last version
+   * that played is kept whatever else Spotify publishes, so there is always one to go back to.
+   */
+  private markPlayed(): void {
+    void this.oneBuildChangeAtATime(async () => {
+      if (!this.activeBuild) {
+        const probe = await probeBinary();
+        if (!probe.version) {
+          return;
+        }
+        this.activeBuild = { version: probe.version, expiresAt: probe.expiresAt };
+      }
+      const builds = notePlayed(
+        this.settings.builds ?? [],
+        this.activeBuild.version,
+        this.activeBuild.expiresAt,
+        Date.now(),
+      );
+      if (builds) {
+        await this.saveBuildSettings({ builds });
+      }
+    }).catch(() => undefined);
+  }
+
+  private async saveBuildSettings(patch: { autoUpdate?: boolean; builds?: SoloistKeptBuild[] }): Promise<void> {
+    await this.configPort.updateConfig((cfg) => {
+      const spotify = cfg.content?.spotify;
+      if (!spotify) {
+        return;
+      }
+      spotify.soloist = { ...(spotify.soloist ?? {}), ...patch };
+    });
   }
 
   /**
@@ -482,11 +704,14 @@ export class SoloistPlaybackService {
     this.log.info('rooms restarted on the new soloist build', { zones: zoneIds.length });
   }
 
-  private async recordBuild(patch: {
-    signature?: string;
-    digest?: string;
-    installedAt?: number;
-  }): Promise<void> {
+  private async recordBuild(
+    patch: {
+      signature?: string;
+      digest?: string;
+      installedAt?: number;
+    },
+    builds?: SoloistKeptBuild[],
+  ): Promise<void> {
     try {
       await this.configPort.updateConfig((cfg) => {
         const spotify = cfg.content?.spotify;
@@ -497,6 +722,7 @@ export class SoloistPlaybackService {
         spotify.soloist = {
           ...(spotify.soloist ?? {}),
           build: { ...previous, ...patch, checkedAt: Date.now() },
+          ...(builds ? { builds } : {}),
         };
       });
     } catch {
@@ -983,6 +1209,7 @@ export class SoloistPlaybackService {
         return;
       }
       runner.stream = opened.stream;
+      this.markPlayed();
       const source = opened.source;
       this.log.info('the spotify app took this zone over', { zoneId, uri: track.uri });
       this.controller?.startPlayback(zoneId, 'spotify-connect', source, this.metadataFor(track));
@@ -1276,6 +1503,7 @@ export class SoloistPlaybackService {
     if (runner) {
       runner.stream = opened.stream;
     }
+    this.markPlayed();
     return opened.source;
   }
 
