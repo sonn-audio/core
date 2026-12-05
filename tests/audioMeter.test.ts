@@ -388,18 +388,46 @@ test('visualizer: pitch is gated out on silence', () => {
 
 // --- peak (onset) -----------------------------------------------------------
 
-test('visualizer: peak fires on a sudden energy jump, not on steady level', () => {
-  const peaks: number[] = [];
-  const dsp = new AudioMeter(baseOpts({ rateMax: 30, emitPeak: true, onPeak: (s) => peaks.push(s) }));
-  const interval = Math.floor(1_000_000 / 30);
-  // Two steady-quiet windows establish the running mean (no onset)...
-  dsp.push(sineMono16(1000, 0.1, WINDOW), 0);
-  dsp.push(sineMono16(1000, 0.1, WINDOW), interval);
+/** `ms` of a 1 kHz mono sine at `amp`, starting at sample `from` so consecutive pieces join up. */
+function sineAt(amp: number, ms: number, from: number): Buffer {
+  const samples = Math.round((SAMPLE_RATE * ms) / 1000);
+  const buf = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i += 1) {
+    const s = amp * Math.sin((2 * Math.PI * 1000 * (from + i)) / SAMPLE_RATE);
+    buf.writeInt16LE(Math.round(s * 32767), i * 2);
+  }
+  return buf;
+}
+
+test('visualizer rc2: peak fires on a 2 dB rise over the last 300 ms, not on steady level', () => {
+  const peaks: Array<[number, number]> = [];
+  const dsp = new AudioMeter(baseOpts({ emitPeak: true, onPeak: (s, ts) => peaks.push([s, ts]) }));
+  // 400 ms steady: a baseline, and no onset.
+  dsp.push(sineAt(0.1, 400, 0), 0);
   assert.equal(peaks.length, 0, 'steady level produces no onset');
-  // ...then a loud burst (>=4x amplitude => >=16x energy) must trip the detector.
-  dsp.push(sineMono16(1000, 0.6, WINDOW), interval * 2);
-  assert.ok(peaks.length >= 1, 'energy jump produces an onset');
-  assert.ok(peaks[0]! > 0, 'onset strength is non-zero');
+  // Four times the amplitude, 16 times the energy, from 400 ms on.
+  dsp.push(sineAt(0.4, 200, SAMPLE_RATE * 0.4), 400_000);
+  // Each centred in the 40 ms that tripped it, 80 ms apart, until the 300 ms average has caught up
+  // with the new level: at 560 ms the baseline is half loud and the rise is down to 3 dB.
+  assert.deepEqual(peaks.map(([, at]) => at), [400_000, 480_000, 560_000]);
+  // The first check after the rise sees 20 ms loud of its 40: energy 8.5 times the baseline.
+  assert.equal(peaks[0]![0], 255);
+  assert.ok(peaks[2]![0] < peaks[1]![0] && peaks[1]![0] < peaks[0]![0], 'weaker as the baseline rises');
+});
+
+test('visualizer rc2: peak strength grows linearly from 1 at a ratio of 1.6 to 255 at 7.6', () => {
+  const strengthFor = (amp: number): number => {
+    const peaks: number[] = [];
+    const dsp = new AudioMeter(baseOpts({ emitPeak: true, onPeak: (s) => peaks.push(s) }));
+    dsp.push(sineAt(0.1, 400, 0), 0);
+    dsp.push(sineAt(amp, 100, SAMPLE_RATE * 0.4), 400_000);
+    return peaks[0] ?? 0;
+  };
+  // Half the 40 ms loud: the ratio is (1 + g²) / 2 for a gain g. g² = 4.2 gives 2.6, g² = 9.2 gives 5.1.
+  assert.equal(strengthFor(0.1 * Math.sqrt(4.2)), Math.round(1 + ((2.6 - 1.6) * 254) / 6));
+  assert.equal(strengthFor(0.1 * Math.sqrt(9.2)), Math.round(1 + ((5.1 - 1.6) * 254) / 6));
+  // Under 2 dB, nothing: g² = 1.5 never takes the ratio past 1.5.
+  assert.equal(strengthFor(0.1 * Math.sqrt(1.5)), 0);
 });
 
 // --- pacing -----------------------------------------------------------------

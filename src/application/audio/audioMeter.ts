@@ -122,11 +122,20 @@ const PITCH_F_MAX = 1000;
 const PITCH_RMS_GATE = 0.005;
 // Minimum normalized autocorrelation peak to accept a pitch.
 const PITCH_MIN_CONFIDENCE = 0.5;
-// Onset detector: fire when broadband energy exceeds its running mean by this
-// factor, no more often than the gap below.
-const PEAK_THRESHOLD = 1.6;
+/*
+ * The onset detector, in the numbers roles/visualizer/v1.md gives (1.0.0-rc2): every 20 ms, the
+ * unweighted energy of the last 40 ms against its average over the 300 ms before; a `peak` when that
+ * rises 2 dB, at most one per 80 ms, its strength 1 at a ratio of 1.6 growing linearly to 255 at 7.6.
+ */
+const PEAK_HOP_MS = 20;
+const PEAK_ENERGY_HOPS = 2;
+const PEAK_BASELINE_HOPS = 15;
+const PEAK_RISE_RATIO = 10 ** (2 / 10);
 const PEAK_MIN_GAP_US = 80_000;
-const PEAK_EMA = 0.9;
+const PEAK_STRENGTH_LOW_RATIO = 1.6;
+const PEAK_STRENGTH_HIGH_RATIO = 7.6;
+/** Below the display floor (-60 dB) there is nothing to flash for. */
+const PEAK_ENERGY_FLOOR = 1e-6;
 
 /**
  * How many points a scope trace and a goniometer figure carry.
@@ -535,7 +544,11 @@ export class AudioMeter {
   /** A-weighting per FFT bin, as a power gain, for f_peak. */
   private readonly aWeight: Float64Array | null;
   // Onset-detector state.
-  private emaEnergy = 0;
+  private readonly peakHopFrames: number;
+  private peakHopAcc = 0;
+  private peakHopAccFrames = 0;
+  /** Mean power of the latest 20 ms hops, oldest first: the baseline's, then the energy's. */
+  private peakHops: number[] = [];
   private lastPeakTs: number | null = null;
   // Pitch autocorrelation lag bounds.
   private readonly pitchMinLag: number;
@@ -680,6 +693,8 @@ export class AudioMeter {
       this.aWeight = null;
     }
 
+    this.peakHopFrames = Math.max(1, Math.round((options.sampleRate * PEAK_HOP_MS) / 1000));
+
     this.pitchMinLag = Math.max(1, Math.floor(options.sampleRate / PITCH_F_MAX));
     this.pitchMaxLag = Math.min(window - 1, Math.ceil(options.sampleRate / PITCH_F_MIN));
   }
@@ -712,6 +727,8 @@ export class AudioMeter {
   push(pcm: Buffer, frameTsUs: number): void {
     const usable = pcm.length - (pcm.length % this.frameBytes);
     const ch = Math.max(1, this.opts.channels);
+    const wantPeak = this.opts.emitPeak && !!this.opts.onPeak;
+    const usPerFrame = 1_000_000 / this.opts.sampleRate;
     for (let off = 0; off < usable; off += this.frameBytes) {
       let sum = 0;
       let sumSq = 0;
@@ -773,6 +790,17 @@ export class AudioMeter {
           this.fileSubBlock(this.ebuAcc / this.ebuAccFrames);
           this.ebuAcc = 0;
           this.ebuAccFrames = 0;
+        }
+      }
+      if (wantPeak) {
+        this.peakHopAcc += sumSq / ch;
+        this.peakHopAccFrames += 1;
+        if (this.peakHopAccFrames >= this.peakHopFrames) {
+          // This hop ends after this frame; the 40 ms it closes is centred one hop earlier.
+          const endUs = frameTsUs + (off / this.frameBytes + 1) * usPerFrame;
+          this.checkOnset(this.peakHopAcc / this.peakHopAccFrames, Math.round(endUs - PEAK_HOP_MS * 1000));
+          this.peakHopAcc = 0;
+          this.peakHopAccFrames = 0;
         }
       }
       this.ringPos = (this.ringPos + 1) % this.windowSize;
@@ -840,10 +868,6 @@ export class AudioMeter {
         ampToU16(Math.sqrt(powSumR / window)),
         timestampUs,
       );
-    }
-
-    if (o.emitPeak && o.onPeak) {
-      this.detectPeak(powSum, timestampUs);
     }
 
     /*
@@ -1135,21 +1159,31 @@ export class AudioMeter {
     this.opts.onFpeak!(Math.max(1, Math.min(U16_MAX, Math.round(freq))), amp, timestampUs);
   }
 
-  /** Energy-onset detector against a running mean. */
-  private detectPeak(energy: number, timestampUs: number): void {
-    if (this.emaEnergy <= 0) {
-      this.emaEnergy = energy;
-      return;
-    }
-    const ratio = energy / this.emaEnergy;
-    const recentEnough =
-      this.lastPeakTs === null || timestampUs - this.lastPeakTs >= PEAK_MIN_GAP_US;
-    if (ratio >= PEAK_THRESHOLD && recentEnough) {
-      this.lastPeakTs = timestampUs;
-      const strength = Math.max(0, Math.min(255, Math.round((ratio - 1) * 96)));
-      this.opts.onPeak!(strength, timestampUs);
-    }
-    this.emaEnergy = this.emaEnergy * PEAK_EMA + energy * (1 - PEAK_EMA);
+  /**
+   * File one 20 ms hop and check for an onset at its end: the energy of the last 40 ms against the
+   * average of the 300 ms before it. See the PEAK_ constants for the numbers.
+   */
+  private checkOnset(hopPower: number, timestampUs: number): void {
+    const hops = this.peakHops;
+    hops.push(hopPower);
+    if (hops.length > PEAK_BASELINE_HOPS + PEAK_ENERGY_HOPS) hops.shift();
+    if (hops.length < PEAK_BASELINE_HOPS + PEAK_ENERGY_HOPS) return;
+    let baseline = 0;
+    for (let i = 0; i < PEAK_BASELINE_HOPS; i += 1) baseline += hops[i]!;
+    baseline /= PEAK_BASELINE_HOPS;
+    let energy = 0;
+    for (let i = PEAK_BASELINE_HOPS; i < hops.length; i += 1) energy += hops[i]!;
+    energy /= PEAK_ENERGY_HOPS;
+    if (energy < PEAK_ENERGY_FLOOR) return;
+    const ratio = baseline > 0 ? energy / baseline : Infinity;
+    if (ratio < PEAK_RISE_RATIO) return;
+    // A timeline that went back (a seek, a new stream) starts the gap over rather than blocking it.
+    const since = this.lastPeakTs === null ? Infinity : timestampUs - this.lastPeakTs;
+    if (since >= 0 && since < PEAK_MIN_GAP_US) return;
+    this.lastPeakTs = timestampUs;
+    const span = PEAK_STRENGTH_HIGH_RATIO - PEAK_STRENGTH_LOW_RATIO;
+    const strength = 1 + ((Math.min(ratio, PEAK_STRENGTH_HIGH_RATIO) - PEAK_STRENGTH_LOW_RATIO) * 254) / span;
+    this.opts.onPeak!(Math.max(1, Math.min(255, Math.round(strength))), timestampUs);
   }
 
   /**
