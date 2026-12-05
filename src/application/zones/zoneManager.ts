@@ -894,6 +894,11 @@ export class ZoneManager {
   ): void {
     const ctx = this.zoneRepo.get(zoneId);
     if (ctx) {
+      if (/^(stop|off)$/i.test(command.trim())) {
+        // A stop is the last word on what is starting: a Spotify start that never got going was
+        // followed by the next track, and the next, every 30 s after the zone was stopped (#483).
+        ctx.stopCount = (ctx.stopCount ?? 0) + 1;
+      }
       if (this.forwardToFollowedLeader(ctx, command, payload, context?.groupedTargets)) {
         return;
       }

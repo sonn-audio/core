@@ -1676,6 +1676,19 @@ test('play on a squeezelite member that is not held is the group play (#409)', a
   }
 });
 
+test('a stop or off from outside counts, so a start on its way gives up (#483)', async () => {
+  const ZONE = 63;
+  const harness = await getZoneHarness();
+  const { zoneManager } = harness;
+  await zoneManager.replaceAll([createZoneConfig(ZONE, 'Hall')], { spotify: {} });
+  const ctx = (zoneManager as any).zoneRepo.get(ZONE);
+  const before = ctx.stopCount ?? 0;
+  zoneManager.handleCommand(ZONE, 'stop');
+  zoneManager.handleCommand(ZONE, 'off');
+  zoneManager.handleCommand(ZONE, 'volume', '20');
+  assert.equal(ctx.stopCount, before + 2);
+});
+
 test("a sonos group member keeps the group's state, and play on it is the group's play (#481)", async () => {
   // The member's own connection reports an idle player: every volume step on it put the zone at
   // stop under the group's name while the room played, and play on it went to its own empty queue.

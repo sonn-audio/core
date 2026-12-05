@@ -24,7 +24,14 @@ export async function executePlaybackPlan(args: ExecutePlaybackPlanArgs): Promis
   // Resolving a source can take seconds. A zone that gave its speaker up to a source of its own
   // in the meantime must not take it back with what comes in late (#452).
   const yieldsAtStart = ctx.yieldCount ?? 0;
+  const stopsAtStart = ctx.stopCount ?? 0;
   const speakerGivenUp = (label: string | null): boolean => {
+    if ((ctx.stopCount ?? 0) !== stopsAtStart) {
+      // Stopped while the source was resolving: what comes in late is not wanted any more (#483).
+      log.info('playback start dropped; the zone was stopped meanwhile', { zoneId: ctx.id, audiopath: plan.audiopath });
+      if (label === 'spotify') inputs.stopSpotifySession(ctx.id, 'stop');
+      return true;
+    }
     if ((ctx.yieldCount ?? 0) === yieldsAtStart) return false;
     log.info('playback start dropped; the speaker went to another source meanwhile', {
       zoneId: ctx.id,

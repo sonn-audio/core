@@ -533,6 +533,7 @@ export class PlayRequestService {
     const canAutoAdvance = this.deps.queueController.isLocalQueueAuthority(ctx.queue.authority);
     const visited = new Set<number>();
     let firstAttempt = true;
+    const stopsAtStart = ctx.stopCount ?? 0;
 
     for (;;) {
       visited.add(ctx.queueController.currentIndex());
@@ -575,6 +576,13 @@ export class PlayRequestService {
           zoneId: ctx.id,
           audiopath: current.audiopath,
         });
+        return;
+      }
+
+      if ((ctx.stopCount ?? 0) !== stopsAtStart) {
+        // Stopped while this item was starting: the walk ends with the zone where the stop left it.
+        this.deps.log.debug('start given up; the zone was stopped', { zoneId: ctx.id, audiopath: current.audiopath });
+        this.deps.audioManager.clearPlayRequest(ctx.id);
         return;
       }
 

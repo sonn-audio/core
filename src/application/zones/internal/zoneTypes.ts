@@ -174,4 +174,10 @@ export interface ZoneContext {
    * then gives up instead of taking the speaker back (#452).
    */
   yieldCount?: number;
+
+  /**
+   * Bumped by each stop or off from outside: Loxone, the API, an output. A start still on its way
+   * then gives up, and so does a walk past queue items that would not start (#483).
+   */
+  stopCount?: number;
 }

@@ -1457,6 +1457,32 @@ test('a start that fails after the zone went on to something else reports nothin
   assert.ok(!patches.some((entry: any) => entry.patch?.mode === 'stop'));
 });
 
+function playlistHarness(count: number) {
+  const tracks = Array.from({ length: count }, (_, i) =>
+    makeQueueItem({ title: `T${i}`, audiopath: `spotify:track:t${i}`, unique_id: `id-${i}` }),
+  );
+  const harness = createHarness();
+  ((harness.coordinator as any).queueController as FakeQueueController).buildQueueForUri = async () => tracks;
+  harness.ctx.state.mode = 'stop';
+  const tried: string[] = [];
+  return { ...harness, tried };
+}
+
+test('a stop ends a queue walk past tracks that would not start (#483)', async () => {
+  const { coordinator, ctx, tried, outputRouter } = playlistHarness(8);
+  const zoneManagerStop = () => {
+    ctx.stopCount = (ctx.stopCount ?? 0) + 1;
+  };
+  (coordinator as any).startQueuePlayback = async (_ctx: ZoneContext, audiopath: string) => {
+    tried.push(audiopath);
+    zoneManagerStop();
+    return null;
+  };
+  await coordinator.playContent(ctx.id, 'spotify:playlist:p', 'playlist', { title: 'P', artist: '', album: '' });
+  assert.equal(tried.length, 1, 'the next track is not started after the stop');
+  assert.equal(outputRouter.outputCalls.filter((call: any) => call.action === 'stop').length, 0, 'no second stop');
+});
+
 test('playContent ignores MA serviceplay when already playing target', async () => {
   const { coordinator, ctx, inputsPort, outputRouter } = createHarness();
   const items = [
