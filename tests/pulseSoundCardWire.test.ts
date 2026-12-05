@@ -107,7 +107,7 @@ class WirePlayer {
     await this.ask(new TagWriter().u32(PA.SET_CLIENT_NAME).u32(1).proplist({ 'application.name': 'wire' }).build());
   }
 
-  public async createStream(spec: SampleSpec = SPEC): Promise<{ ok: boolean; values: unknown[] }> {
+  public async createStream(spec: SampleSpec = SPEC, corked = false): Promise<{ ok: boolean; values: unknown[] }> {
     const result = await this.ask(
       new TagWriter()
         .u32(PA.CREATE_PLAYBACK_STREAM)
@@ -117,7 +117,7 @@ class WirePlayer {
         .u32(0xffffffff)
         .str(null)
         .u32(0xffffffff)
-        .bool(false)
+        .bool(corked)
         .u32(0xffffffff)
         .u32(0xffffffff)
         .u32(0xffffffff)
@@ -228,6 +228,22 @@ test('a player keeps being granted more for as long as the engine keeps reading'
       received.bytes >= wanted * 0.7,
       `engine received ${received.bytes}, expected around ${wanted * 0.75}`,
     );
+  });
+});
+
+test('a stream opened corked is asked to fill its buffer, and for nothing more until it starts (#483)', async () => {
+  // Soloist 2 opens its stream corked and waits for the buffer to fill before it starts it. Asked
+  // for nothing, it stayed at "buffering" and no track ever played.
+  await withCard(async (card, socketPath) => {
+    const player = await WirePlayer.connect(socketPath);
+    await player.handshake();
+    const { values } = await player.createStream(SPEC, true);
+    drain(card.takeStream(1)!, { bytes: 0 });
+    await settle(300);
+    player.close();
+    const first = values[2] as number;
+    assert.ok(first > 0, 'the first grant fills the buffer');
+    assert.equal(player.sent, first, 'and nothing more is asked while it is corked');
   });
 });
 

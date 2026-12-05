@@ -848,8 +848,11 @@ class CardSocket {
           corked,
         });
 
-        // The reply's third field is the first grant; a corked stream gets nothing until it starts.
-        const initial = corked ? 0 : tlength;
+        // The reply's third field is the first grant, corked or not: PulseAudio asks a corked stream
+        // to fill its buffer, so that it has something to start with. Soloist 2 waits for that
+        // buffer before it uncorks; granted nothing, it sat at "buffering" for good (#483). Nothing
+        // more is asked of a corked stream until it starts (see `grant`).
+        const initial = tlength;
         this.granted = initial;
         const body = new TagWriter().u32(this.streamIndex).u32(this.streamIndex).u32(initial);
         if (version >= 9) {
