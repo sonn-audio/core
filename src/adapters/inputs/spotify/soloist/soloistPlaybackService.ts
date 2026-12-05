@@ -1303,6 +1303,11 @@ export class SoloistPlaybackService {
       this.log.debug('the soloist run for this track is done', { zoneId, uri, reason: end.reason });
       return;
     }
+    if (end.reason === 'released') {
+      // The room stays paused on this track; with no run to take the resume, play starts it again
+      // where it was paused (#479).
+      return;
+    }
     if (end.reason === 'taken') {
       // Somebody picked this room, or another one, in their Spotify app. Either way the account is
       // theirs now — and if it was this room they picked, its daemon is the one holding it, so the
@@ -1508,6 +1513,11 @@ export class SoloistPlaybackService {
       return false;
     }
     return run.seek(positionMs);
+  }
+
+  /** Whether a run of ours still holds the room's track, to be resumed in place. */
+  public holdsTrack(zoneId: number): boolean {
+    return this.trackRunFor(zoneId)?.alive === true;
   }
 
   public isPlaying(zoneId: number): boolean {

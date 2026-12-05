@@ -8,7 +8,7 @@ import type { ConfigPort } from '../src/ports/ConfigPort';
 // started straight after for the next track failed too ("player error (24)"), on a track that played
 // when picked on its own. The queue lost the refused track and the good one behind it (#468).
 
-type Outcome = 'plays' | 'refused' | 'no_start' | 'fails_later';
+type Outcome = 'plays' | 'refused' | 'no_start' | 'fails_later' | 'lets_go';
 
 function harness(outcomes: Outcome[]) {
   const config = { content: { spotify: { soloist: { apiKey: 'spak_test' } } }, zones: [{ id: 5, name: 'Kitchen' }] };
@@ -34,13 +34,19 @@ function harness(outcomes: Outcome[]) {
     tried.push(params.uri);
     const outcome = outcomes.shift() ?? 'plays';
     if (outcome === 'no_start') return { ok: false, failure: 'no_start' };
-    const run = { uri: params.uri, gone: new Promise(() => undefined), stop: () => undefined };
+    const run = { uri: params.uri, gone: new Promise(() => undefined), stop: () => undefined, alive: true };
     if (outcome === 'refused') setTimeout(() => params.onEnd({ reason: 'failed', detail: 'exit 1' }), 1);
+    if (outcome === 'lets_go') {
+      setTimeout(() => {
+        run.alive = false;
+        params.onEnd({ reason: 'released' });
+      }, 30);
+    }
     return { ok: true, run };
   };
   const restore = () => ((SoloistTrackRun as any).start = original);
   const play = (uri: string) => service.getPlaybackSource(5, uri, 0, 'anna');
-  return { play, tried, stops, restore };
+  return { play, tried, stops, restore, service };
 }
 
 test('a track refused right after a refused track gets a second go, and plays (#468)', async () => {
@@ -73,6 +79,19 @@ test('an engine that exits before it plays counts as refusing the track', async 
     assert.equal(await h.play('spotify:track:one'), null);
     assert.ok(await h.play('spotify:track:two'));
     assert.deepEqual(h.tried, ['spotify:track:one', 'spotify:track:two', 'spotify:track:two']);
+  } finally {
+    h.restore();
+  }
+});
+
+test('a paused track whose run lets go leaves the zone paused, with nothing holding it (#479)', async () => {
+  const h = harness(['lets_go']);
+  try {
+    assert.ok(await h.play('spotify:track:one'));
+    assert.equal(h.service.holdsTrack(5), true);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual(h.stops, [], 'the zone is not stopped');
+    assert.equal(h.service.holdsTrack(5), false, 'play starts the track again instead of resuming');
   } finally {
     h.restore();
   }

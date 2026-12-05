@@ -48,6 +48,8 @@ type CommandCoordinator = {
   stopSpotifySession: (zoneId: number, reason: string) => void;
   /** Move the Spotify track the zone plays in its running engine; false when that cannot be done. */
   seekSpotifyTrack: (zoneId: number, positionMs: number) => boolean;
+  /** Whether a run still holds the Spotify track the zone plays; false once it let go. */
+  holdsSpotifyTrack: (zoneId: number) => boolean;
 };
 
 export function handleZoneCommand(args: {
@@ -136,9 +138,18 @@ function handlePlayResume(
   // A play is somebody asking for this zone's music: a queue held after the speaker went to a
   // source of its own walks again from here (#452).
   ctx.queueHeld = false;
-  holdSpotify(coordinator, ctx, false);
-  const session = ctx.player.resume();
-  if (!session && isQueueDrivenInput(mode) && coordinator.isLocalQueueAuthority(ctx.queue.authority)) {
+  const queueDriven = isQueueDrivenInput(mode) && coordinator.isLocalQueueAuthority(ctx.queue.authority);
+  // A paused Spotify track whose run has let go (Soloist gives a paused run up after 60 s) has
+  // nothing left to resume: the paused session would come back silent. It is started again below,
+  // at the position it was paused at (#479).
+  const spotifyLetGo =
+    queueDriven &&
+    /^spotify[:@]/i.test(ctx.state.audiopath ?? '') &&
+    ctx.player.getSession()?.state === 'paused' &&
+    !coordinator.holdsSpotifyTrack(zoneId);
+  if (!spotifyLetGo) holdSpotify(coordinator, ctx, false);
+  const session = spotifyLetGo ? null : ctx.player.resume();
+  if (!session && queueDriven) {
     const current = ctx.queueController.current();
     const fallbackAudiopath = current?.audiopath ?? ctx.state.audiopath ?? '';
     if (fallbackAudiopath) {

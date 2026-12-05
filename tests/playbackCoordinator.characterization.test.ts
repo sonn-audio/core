@@ -221,6 +221,12 @@ class FakeInputsPort implements InputsPort {
   public seekSpotifyCalls: Array<{ zoneId: number; positionMs: number }> = [];
   public seekSpotifyAccepts = false;
 
+  public holdsSpotifyTrackValue = true;
+
+  public holdsSpotifyTrack(): boolean {
+    return this.holdsSpotifyTrackValue;
+  }
+
   public seekSpotifyTrack(zoneId: number, positionMs: number): boolean {
     this.seekSpotifyCalls.push({ zoneId, positionMs });
     return this.seekSpotifyAccepts;
@@ -1283,6 +1289,37 @@ test('a spotify seek the engine will not take starts the track again at the posi
   await flushAsync();
   assert.deepEqual(timing, []);
   assert.deepEqual(restarts, [163]);
+});
+
+test('play on a paused spotify track whose run let go starts it again where it was paused (#479)', async () => {
+  const { coordinator, ctx, inputsPort, restarts } = spotifySeekHarness(false);
+  (ctx.player as any).getSession = () => ({ state: 'paused' });
+  let resumed = false;
+  (ctx.player as any).resume = () => {
+    resumed = true;
+    return null;
+  };
+  ctx.state.audiopath = 'spotify:track:abc';
+  ctx.state.mode = 'pause';
+  ctx.state.time = 194;
+  inputsPort.holdsSpotifyTrackValue = false;
+  coordinator.handleCommand(ctx.id, 'play');
+  await flushAsync();
+  assert.equal(resumed, false, 'the paused session has nothing left to play');
+  assert.deepEqual(restarts, [194]);
+  assert.deepEqual(inputsPort.playerCommandCalls.filter((c) => c.command === 'resume'), []);
+});
+
+test('play on a paused spotify track whose run still holds it resumes that run', async () => {
+  const { coordinator, ctx, inputsPort, restarts } = spotifySeekHarness(false);
+  (ctx.player as any).getSession = () => ({ state: 'paused' });
+  (ctx.player as any).resume = () => ({ state: 'playing' });
+  ctx.state.audiopath = 'spotify:track:abc';
+  ctx.state.time = 194;
+  coordinator.handleCommand(ctx.id, 'play');
+  await flushAsync();
+  assert.deepEqual(restarts, []);
+  assert.deepEqual(inputsPort.playerCommandCalls.map((c) => c.command), ['resume']);
 });
 
 test('position command ignores radio seek requests', async () => {

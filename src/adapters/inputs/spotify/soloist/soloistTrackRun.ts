@@ -46,6 +46,7 @@ export type TrackRunEnd =
   | { reason: 'ended' }
   | { reason: 'taken' }
   | { reason: 'stopped' }
+  | { reason: 'released' }
   | { reason: 'failed'; detail: string };
 
 export type TrackRunStart =
@@ -66,6 +67,7 @@ export type TrackRunStart =
  */
 export class SoloistTrackRun {
   private ended = false;
+  private paused = false;
   private position = 0;
   /**
    * Whether the engine has been seen holding the account at all.
@@ -195,11 +197,18 @@ export class SoloistTrackRun {
   }
 
   public pause(): void {
+    this.paused = true;
     this.ws.pause();
   }
 
   public resume(): void {
+    this.paused = false;
     this.ws.resume();
+  }
+
+  /** Whether the run is still there to take a resume. */
+  public get alive(): boolean {
+    return !this.ended;
   }
 
   /**
@@ -399,6 +408,14 @@ export class SoloistTrackRun {
       this.ws.close();
       if (code === 0 || code === null) {
         this.onEnd({ reason: 'ended' });
+        return;
+      }
+      if (this.paused) {
+        // A paused `--single-track` run gives up on its own after 60 s without progress ("playback
+        // made no progress for 60 seconds", exit 1). Not a fault: the track is still the room's,
+        // paused where it was, and play starts it again there (#479).
+        log.info('soloist let go of a paused track', { zoneId: this.zoneId, code });
+        this.onEnd({ reason: 'released' });
         return;
       }
       const fault = this.handle.fault();

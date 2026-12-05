@@ -43,6 +43,11 @@ export class SpotifyInputService {
     return this.soloist.seek(zoneId, positionMs);
   }
 
+  /** Whether the room's own run still holds its track; false once it is gone. */
+  public holdsTrack(zoneId: number): boolean {
+    return this.soloist.holdsTrack(zoneId);
+  }
+
   /**
    * A transport command for a zone whose queue belongs to the Spotify app.
    *

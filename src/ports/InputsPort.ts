@@ -187,6 +187,11 @@ export interface InputsPort {
    * at the position instead.
    */
   seekSpotifyTrack(zoneId: number, positionMs: number): boolean;
+  /**
+   * Whether a run still holds the Spotify track the zone plays from its own queue. A paused run
+   * gives up after a while, and the track is then started again where it was paused.
+   */
+  holdsSpotifyTrack(zoneId: number): boolean;
   switchAway(zoneId: number): Promise<void>;
   remoteControl(zoneId: number, command: AirplayRemoteCommand): void;
   remoteVolume(zoneId: number, volumePercent: number): void;

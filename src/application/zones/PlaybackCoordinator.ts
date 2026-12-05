@@ -825,6 +825,7 @@ export class PlaybackCoordinator {
         requestLineInStop: (inputId) => this.inputsPort.requestLineInStop(inputId),
         stopSpotifySession: (id, reason) => this.inputsPort.stopSpotifySession(id, reason),
         seekSpotifyTrack: (id, positionMs) => this.inputsPort.seekSpotifyTrack(id, positionMs),
+        holdsSpotifyTrack: (id) => this.inputsPort.holdsSpotifyTrack(id),
       },
       ctx,
       zoneId,
