@@ -48,6 +48,12 @@ const INIT_REJECTIONS: Record<string, string> = {
 const HELLO_WAIT_MS = 10_000;
 /** A connection that lasted this long was working; its drop is not a repeat of an earlier one. */
 const HEALTHY_SESSION_MS = 60_000;
+/** A dialled session that lasted this long worked; the retry backoff starts over after it. */
+const STABLE_SESSION_MS = 10_000;
+/** Ceiling of the retry backoff for a URL mDNS announced. */
+const RETRY_BACKOFF_CAP_MS = 300_000;
+/** Lower ceiling for a URL the operator configured: nothing else tells us it is back. */
+const CONFIGURED_RETRY_BACKOFF_CAP_MS = 30_000;
 /** The core protocol version node-sendspin speaks (`client/hello` `version`). */
 const SUPPORTED_PROTOCOL_VERSION = 1;
 
@@ -146,6 +152,8 @@ export class SendspinClientConnector {
   private readonly failures = new Map<string, { count: number; lastError: string | null; suppressedUntil: number | null }>();
   private readonly lastAttempts = new Map<string, number>();
   private readonly retryTimers = new Map<string, NodeJS.Timeout>();
+  /** Retries in a row for a URL whose connections did not last; doubles the next delay. */
+  private readonly retryRounds = new Map<string, number>();
   private readonly knownServices = new Map<string, MdnsServiceRecord>();
   private readonly inboundClients = new Set<string>();
   private readonly directPortFallbackTried = new Set<string>();
@@ -511,6 +519,9 @@ export class SendspinClientConnector {
       trace.goodbye = session?.getLastGoodbyeReason() ?? null;
       trace.pairingRequired = session?.getPairingRequired?.() ?? null;
       const goodbyeReason = this.parseGoodbyeReason(reason) ?? trace.goodbye;
+      if (trace.openedAt !== null && Date.now() - trace.openedAt >= STABLE_SESSION_MS) {
+        this.retryRounds.delete(endpoint.url);
+      }
       if (endpoint.clientId && goodbyeReason && this.shouldSuppressRetry(goodbyeReason)) {
         this.blockRedial([endpoint.clientId], goodbyeReason);
       }
@@ -614,12 +625,12 @@ export class SendspinClientConnector {
     if (this.serviceWithdrawn(endpoint)) {
       return;
     }
-    const delayMs = endpoint.reason === 'playback' ? 500 : 5_000;
     const failureMeta = this.failures.get(endpoint.url);
     const suppressedUntil = failureMeta?.suppressedUntil ?? null;
     if (suppressedUntil && Date.now() < suppressedUntil) {
       return;
     }
+    const delayMs = this.nextRetryDelayMs(endpoint);
     const timer = setTimeout(() => {
       this.retryTimers.delete(endpoint.url);
       const failureMeta = this.failures.get(endpoint.url);
@@ -632,6 +643,20 @@ export class SendspinClientConnector {
       this.connect(endpoint);
     }, delayMs);
     this.retryTimers.set(endpoint.url, timer);
+  }
+
+  /**
+   * How long to wait before dialing `endpoint` again: the base delay, doubled for every retry in a
+   * row whose connection failed or did not last. messaging.md asks for backoff on repeated
+   * Noise-handshake failures, against tight reconnect loops; a refused connection or a hello the
+   * session turns down repeats just as tightly, so they back off too.
+   */
+  private nextRetryDelayMs(endpoint: Endpoint): number {
+    const base = endpoint.reason === 'playback' ? 500 : 5_000;
+    const cap = endpoint.serviceKey ? RETRY_BACKOFF_CAP_MS : CONFIGURED_RETRY_BACKOFF_CAP_MS;
+    const rounds = this.retryRounds.get(endpoint.url) ?? 0;
+    this.retryRounds.set(endpoint.url, rounds + 1);
+    return Math.min(base * 2 ** Math.min(rounds, 16), Math.max(cap, base));
   }
 
   private recordFailure(endpoint: Endpoint, message: string | null): void {

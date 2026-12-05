@@ -328,3 +328,30 @@ test('loopback and unspecified addresses are told apart from dialable ones', () 
     assert.equal(isLoopbackOrUnspecified(address), false, address);
   }
 });
+
+test('sendspin rc2: retries back off exponentially, capped lower for a configured URL', () => {
+  const mdns = {
+    browse: () => ({ stop: () => {} }),
+    publish: () => ({ stop: () => {} }),
+    shutdown: () => {},
+  } as unknown as MdnsPort;
+  const connector = new SendspinClientConnector(mdns) as unknown as {
+    nextRetryDelayMs(endpoint: Record<string, unknown>): number;
+    retryRounds: Map<string, number>;
+  };
+  const delays = (endpoint: Record<string, unknown>, count: number): number[] =>
+    Array.from({ length: count }, () => connector.nextRetryDelayMs(endpoint));
+
+  const announced = { url: 'ws://192.168.1.20:8928/sendspin', reason: 'discovery', serviceKey: 'sauna-licht:8928' };
+  assert.deepEqual(delays(announced, 8), [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000]);
+
+  const configured = { url: 'ws://192.168.1.21:8928/sendspin', reason: 'discovery' };
+  assert.deepEqual(delays(configured, 4), [5_000, 10_000, 20_000, 30_000]);
+
+  const playing = { url: 'ws://192.168.1.22:8928/sendspin', reason: 'playback', serviceKey: 'sauna-audio:8928' };
+  assert.deepEqual(delays(playing, 3), [500, 1_000, 2_000]);
+
+  // A session that lasted starts the backoff over.
+  connector.retryRounds.delete(announced.url);
+  assert.deepEqual(delays(announced, 1), [5_000]);
+});
