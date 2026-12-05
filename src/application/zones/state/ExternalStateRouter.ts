@@ -104,7 +104,7 @@ export class ExternalStateRouter {
     }
     const session = this.deps.audioManager.getSession(zoneId);
     if (session) {
-      if (isOwnPauseEcho(session, patch)) {
+      if (isOwnPauseEcho(session, patch, stateControllerReportsItsTakeovers(controllerId))) {
         // Not a stale session: it is the pause we just performed, coming back at us. Sonos does
         // not pause a length-less HTTP stream — it drops the connection and reports STOPPED —
         // so tearing the session down here is what left the zone with nothing to resume and the
@@ -194,6 +194,13 @@ export class ExternalStateRouter {
  * again: that is either our resume (which flips the session back to 'playing' first, so it never
  * gets here) or something else taking the speaker over, and then the session really is stale.
  */
-function isOwnPauseEcho(session: PlaybackSession, patch: Partial<ZoneState>): boolean {
-  return session.state === 'paused' && Boolean(session.playbackSource) && patch.mode !== 'play';
+function isOwnPauseEcho(session: PlaybackSession, patch: Partial<ZoneState>, reportsItsTakeovers: boolean): boolean {
+  if (session.state !== 'paused' || !session.playbackSource) return false;
+  if (patch.mode !== 'play') return true;
+  // A speaker still playing out our stream says 'play' once more before it drops it: the stop
+  // sent on the pause had timed out, the speaker played its buffer for another ten seconds, and
+  // that 'play' threw the paused Spotify track away, so play started it from the beginning
+  // (#479). A report of our own stream names nothing, as the controller leaves the speaker's
+  // title and path out of it; another source names itself, and a takeover is reported apart.
+  return reportsItsTakeovers && !('title' in patch) && !('audiopath' in patch) && !('sourceName' in patch);
 }

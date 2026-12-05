@@ -177,6 +177,14 @@ test('ExternalStateRouter onStatePatch drops a paused session once the speaker p
   assert.deepEqual(fakes.applied[0]?.patch, { mode: 'play', title: 'Foreign' });
 });
 
+test('ExternalStateRouter onStatePatch keeps a paused session while the speaker plays out our stream (#479)', () => {
+  const { router, fakes } = buildRouter({ controller: 'sonos' });
+  fakes.sessions.set(1, { state: 'paused', playbackSource: { kind: 'pipe' } } as PlaybackSession);
+  router.onStatePatch(1, { mode: 'play', time: 179, volume: 50 });
+  assert.deepEqual(fakes.stopCalls, [], 'the paused track is the resume point');
+  assert.deepEqual(fakes.applied[0]?.patch, { volume: 50 }, 'the zone stays paused');
+});
+
 test('ExternalStateRouter onStatePatch still clears a paused output-only session', () => {
   // No playbackSource means no engine and no resume point, so there is nothing to protect.
   const { router, fakes } = buildRouter({ controller: 'sonos' });
