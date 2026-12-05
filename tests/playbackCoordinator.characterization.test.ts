@@ -1468,6 +1468,17 @@ function playlistHarness(count: number) {
   return { ...harness, tried };
 }
 
+test('a queue walk gives up after three tracks in a row that would not start (#483)', async () => {
+  const { coordinator, ctx, tried, outputRouter } = playlistHarness(8);
+  (coordinator as any).startQueuePlayback = async (_ctx: ZoneContext, audiopath: string) => {
+    tried.push(audiopath);
+    return null;
+  };
+  await coordinator.playContent(ctx.id, 'spotify:playlist:p', 'playlist', { title: 'P', artist: '', album: '' });
+  assert.equal(tried.length, 3, `tried ${tried.join(', ')}`);
+  assert.equal(outputRouter.outputCalls.at(-1)?.action, 'stop', 'and says nothing would play');
+});
+
 test('a stop ends a queue walk past tracks that would not start (#483)', async () => {
   const { coordinator, ctx, tried, outputRouter } = playlistHarness(8);
   const zoneManagerStop = () => {

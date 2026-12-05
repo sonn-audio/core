@@ -30,6 +30,9 @@ import { isSameAudiopath } from '@/application/zones/playback/targetResolution';
 import { buildQueueItemPlaybackPatch } from '@/application/zones/playback/patchBuilder';
 import { selectQueuePlaybackMetadata } from '@/application/zones/playback/nowPlayingMetadata';
 
+/** How many queue items in a row may fail to start before a walk gives up (#483). */
+const MAX_UNPLAYABLE_IN_A_ROW = 3;
+
 type InputMode = ZoneContext['inputMode'];
 
 export interface PlayRequestServiceDeps {
@@ -534,6 +537,7 @@ export class PlayRequestService {
     const visited = new Set<number>();
     let firstAttempt = true;
     const stopsAtStart = ctx.stopCount ?? 0;
+    let failedInARow = 0;
 
     for (;;) {
       visited.add(ctx.queueController.currentIndex());
@@ -588,7 +592,10 @@ export class PlayRequestService {
 
       this.deps.audioManager.clearPlayRequest(ctx.id);
 
-      const nextIndex = canAutoAdvance ? ctx.queueController.nextIndex() : -1;
+      // Three in a row that would not start says more about the source than about the tracks: with
+      // Spotify refusing everything, the walk went through a whole playlist at 30 s a track (#483).
+      failedInARow += 1;
+      const nextIndex = canAutoAdvance && failedInARow < MAX_UNPLAYABLE_IN_A_ROW ? ctx.queueController.nextIndex() : -1;
       if (nextIndex < 0 || visited.has(nextIndex)) {
         this.handleUnplayableSource(ctx, current.audiopath);
         return;
