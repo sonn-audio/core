@@ -331,7 +331,7 @@ const SEARCH_MAX_LIMIT = 100;
  * What you can do through a `/destinations/…` path.
  *
  * Playback only — but not because a local destination lacks the rest. It *is* a zone: it
- * appears in `GET /zones` with full state, and the queue, favourites, recents and grouping
+ * has full zone state — only the listings leave it out — and the queue, favourites, recents and grouping
  * routes all work on it. So this set is about which name addresses what, not about capability.
  *
  * `/destinations` earns its place for the one thing `/zones` cannot express — registering a

@@ -80,7 +80,7 @@ export interface ApiSource {
   name: string;
   /**
    * Opaque provider-native identifier. Clients may pass it back to
-   * `POST /api/zones/{id}/play` verbatim, but must not parse it — its
+   * `POST /api/v1/zones/{id}/play` verbatim, but must not parse it — its
    * internal form is service-specific and not part of this contract.
    */
   id?: string;
@@ -231,7 +231,7 @@ export interface ApiOutputCapabilities {
 
 /**
  * A zone as the public API presents it. This is the payload of
- * `GET /api/zones`, and of every `zone.changed` event.
+ * `GET /api/v1/zones`, and of every `zone.changed` event.
  */
 /**
  * The audio format a zone is streaming.
