@@ -430,6 +430,45 @@ test('visualizer rc2: peak strength grows linearly from 1 at a ratio of 1.6 to 2
   assert.equal(strengthFor(0.1 * Math.sqrt(1.5)), 0);
 });
 
+test('visualizer rc2: a reading carries the time of the middle of its window', () => {
+  const times: Record<string, number> = {};
+  const dsp = new AudioMeter(baseOpts({
+    rateMax: 5,
+    emitLoudness: true,
+    onLoudness: (_v, ts) => { times.loudness = ts; },
+    spectrum: { n_disp_bins: 8, scale: 'log', f_min: 40, f_max: 16_000 },
+    onSpectrum: (_b, ts) => { times.spectrum = ts; },
+  }));
+  // 200 ms of audio from t = 0: the spectrum's 2048-sample window ends at 200 ms, the loudness's
+  // window at 5 frames a second is all 200 ms of it.
+  dsp.push(sineMono16(1000, 0.5, SAMPLE_RATE / 5), 0);
+  assert.equal(times.spectrum, 200_000 - Math.round((2048 / SAMPLE_RATE) * 500_000));
+  assert.equal(times.loudness, 100_000);
+});
+
+test('visualizer rc2: frames and peaks go out in timestamp order', () => {
+  const sent: Array<[string, number]> = [];
+  const dsp = new AudioMeter(baseOpts({
+    rateMax: 5,
+    emitLoudness: true,
+    emitPeak: true,
+    onLoudness: (_v, ts) => sent.push(['loudness', ts]),
+    onPeak: (_s, ts) => sent.push(['peak', ts]),
+    spectrum: { n_disp_bins: 8, scale: 'log', f_min: 40, f_max: 16_000 },
+    onSpectrum: (_b, ts) => sent.push(['spectrum', ts]),
+  }));
+  // Bursts every 250 ms, fed as 20 ms chunks.
+  const chunk = SAMPLE_RATE / 50;
+  for (let n = 0; n < 100; n += 1) {
+    const loud = n % 12 < 2;
+    dsp.push(sineAt(loud ? 0.6 : 0.05, 20, n * chunk), n * 20_000);
+  }
+  assert.ok(sent.some(([type]) => type === 'peak'), 'the bursts are found');
+  const times = sent.map(([, ts]) => ts);
+  const backwards = times.findIndex((ts, i) => i > 0 && ts < times[i - 1]!);
+  assert.equal(backwards, -1, `went back at ${backwards}: ${JSON.stringify(sent.slice(Math.max(0, backwards - 2), backwards + 1))}`);
+});
+
 // --- pacing -----------------------------------------------------------------
 
 test('visualizer: emits are paced to rate_max', () => {

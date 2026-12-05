@@ -136,6 +136,11 @@ const PEAK_STRENGTH_LOW_RATIO = 1.6;
 const PEAK_STRENGTH_HIGH_RATIO = 7.6;
 /** Below the display floor (-60 dB) there is nothing to flash for. */
 const PEAK_ENERGY_FLOOR = 1e-6;
+/**
+ * How far back a timestamp may fall behind the last one sent and still be taken as out of order
+ * rather than a new timeline (a seek, a new stream), which may start earlier.
+ */
+const MAX_REORDER_US = 1_000_000;
 
 /**
  * How many points a scope trace and a goniometer figure carry.
@@ -550,6 +555,11 @@ export class AudioMeter {
   /** Mean power of the latest 20 ms hops, oldest first: the baseline's, then the energy's. */
   private peakHops: number[] = [];
   private lastPeakTs: number | null = null;
+  /** Peaks found but not yet sent: they wait for the periodic frames that come before them. */
+  private pendingPeaks: Array<[strength: number, timestampUs: number]> = [];
+  /** Whether anything is emitted per window; when not, a peak goes out as soon as it is found. */
+  private readonly periodic: boolean;
+  private lastStampUs: number | null = null;
   // Pitch autocorrelation lag bounds.
   private readonly pitchMinLag: number;
   private readonly pitchMaxLag: number;
@@ -694,6 +704,18 @@ export class AudioMeter {
     }
 
     this.peakHopFrames = Math.max(1, Math.round((options.sampleRate * PEAK_HOP_MS) / 1000));
+    this.periodic = [
+      options.emitLoudness && options.onLoudness,
+      this.planStart && options.onSpectrum,
+      options.emitFpeak && options.onFpeak,
+      options.emitPitch && options.onPitch,
+      options.emitStereo && options.onStereo,
+      options.emitCorrelation && options.onCorrelation,
+      options.emitTruePeak && options.onTruePeak,
+      options.emitEbu && options.onEbu,
+      options.emitScope && options.onScope,
+      options.emitGonio && options.onGonio,
+    ].some(Boolean);
 
     this.pitchMinLag = Math.max(1, Math.floor(options.sampleRate / PITCH_F_MAX));
     this.pitchMaxLag = Math.min(window - 1, Math.ceil(options.sampleRate / PITCH_F_MIN));
@@ -810,11 +832,61 @@ export class AudioMeter {
     if (this.ringFilled < this.windowSize) return;
     if (this.lastEmitTs !== null && frameTsUs - this.lastEmitTs < this.emitIntervalUs) return;
     this.lastEmitTs = frameTsUs;
-    this.emit(frameTsUs);
+    this.emit(frameTsUs + (usable / this.frameBytes) * usPerFrame);
   }
 
-  private emit(timestampUs: number): void {
+  /**
+   * A timestamp in the order visualizer@v1 needs: never earlier than the last one sent, unless it is
+   * so much earlier that the timeline itself started over.
+   */
+  private stamp(timestampUs: number): number {
+    const last = this.lastStampUs;
+    const at = last !== null && timestampUs < last && last - timestampUs < MAX_REORDER_US ? last : timestampUs;
+    this.lastStampUs = at;
+    return at;
+  }
+
+  /**
+   * visualizer@v1 loudness (roles/visualizer/v1.md, 1.0.0-rc2): the K-weighting and the -0.691 dB
+   * offset of BS.1770 and nothing else of it, no gating, over the channels' average power. 0 dB is
+   * a full-scale square wave, so a full-scale 1 kHz sine reads about -3 dB.
+   */
+  private emitLoudness(timestampUs: number): void {
+    const ring = this.ringK!;
+    let kSum = 0;
+    for (let i = 0; i < this.ringKFilled; i += 1) kSum += ring[i]!;
+    const z = this.ringKFilled > 0 ? kSum / this.ringKFilled : 0;
+    this.opts.onLoudness!(z > 0 ? dbToU16(LUFS_OFFSET + 10 * Math.log10(z)) : 0, timestampUs);
+  }
+
+  /** Send the peaks found up to `untilUs`, in order. */
+  private flushPeaks(untilUs: number): void {
+    while (this.pendingPeaks.length && this.pendingPeaks[0]![1] <= untilUs) {
+      const [strength, at] = this.pendingPeaks.shift()!;
+      this.opts.onPeak!(strength, this.stamp(at));
+    }
+  }
+
+  /**
+   * One frame of every periodic reading, for the window that ends at `windowEndUs`.
+   *
+   * roles/visualizer/v1.md: a value computed over a window of audio describes the middle of that
+   * window, and frames go out in timestamp order. So each reading carries its window's middle (the
+   * loudness's own window may be longer, so its middle earlier), and the peaks found since the last
+   * frame are merged in by time: those before the loudness, the loudness, those before the middle,
+   * the rest. A peak later than that waits for the next frame.
+   */
+  private emit(windowEndUs: number): void {
     const o = this.opts;
+    const usPerFrame = 1_000_000 / o.sampleRate;
+    const loudnessUs = this.ringK ? Math.round(windowEndUs - (this.ringKFilled * usPerFrame) / 2) : Infinity;
+    const middleUs = Math.round(windowEndUs - (this.windowSize * usPerFrame) / 2);
+    this.flushPeaks(Math.min(loudnessUs, middleUs));
+    if (this.ringK && o.onLoudness) {
+      this.emitLoudness(this.stamp(loudnessUs));
+    }
+    this.flushPeaks(middleUs);
+    const timestampUs = this.stamp(middleUs);
     // Copy the ring into chronological order; sum the channel powers over the same window.
     const window = this.windowSize;
     const win = new Float64Array(window);
@@ -850,17 +922,7 @@ export class AudioMeter {
     }
     const rms = Math.sqrt(powSum / window);
 
-    /*
-     * visualizer@v1 loudness (roles/visualizer/v1.md, 1.0.0-rc2): the K-weighting and the -0.691 dB
-     * offset of BS.1770 and nothing else of it, no gating, over the channels' average power. 0 dB is
-     * a full-scale square wave, so a full-scale 1 kHz sine reads about -3 dB.
-     */
-    if (this.ringK && o.onLoudness) {
-      let kSum = 0;
-      for (let i = 0; i < this.ringKFilled; i += 1) kSum += this.ringK[i]!;
-      const z = this.ringKFilled > 0 ? kSum / this.ringKFilled : 0;
-      o.onLoudness(z > 0 ? dbToU16(LUFS_OFFSET + 10 * Math.log10(z)) : 0, timestampUs);
-    }
+
 
     if (this.ringPowL && o.onStereo) {
       o.onStereo(
@@ -1183,7 +1245,12 @@ export class AudioMeter {
     this.lastPeakTs = timestampUs;
     const span = PEAK_STRENGTH_HIGH_RATIO - PEAK_STRENGTH_LOW_RATIO;
     const strength = 1 + ((Math.min(ratio, PEAK_STRENGTH_HIGH_RATIO) - PEAK_STRENGTH_LOW_RATIO) * 254) / span;
-    this.opts.onPeak!(Math.max(1, Math.min(255, Math.round(strength))), timestampUs);
+    const value = Math.max(1, Math.min(255, Math.round(strength)));
+    if (this.periodic) {
+      this.pendingPeaks.push([value, timestampUs]);
+    } else {
+      this.opts.onPeak!(value, this.stamp(timestampUs));
+    }
   }
 
   /**
