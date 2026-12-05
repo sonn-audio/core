@@ -276,31 +276,66 @@ test('visualizer: level survives channels in opposite phase', () => {
   assert.ok(loudness > 0, `anti-phase stereo must still read a level (got ${loudness})`);
 });
 
-test('visualizer: bar fall time follows wall-clock, not the frame rate', () => {
-  /*
-   * The decay used to be a fixed factor per emitted frame, so the same music held its bars
-   * three times as long at 10 fps as at 30. Compare the same elapsed time at two rates.
-   */
-  const decayedAt = (rateMax: number): number => {
-    const frames: Uint16Array[] = [];
-    const dsp = new AudioMeter(baseOpts({
-      rateMax,
-      spectrum: { n_disp_bins: 16, scale: 'log', f_min: 40, f_max: 16_000 },
-      onSpectrum: (b) => frames.push(Uint16Array.from(b)),
-    }));
-    const step = Math.floor(1_000_000 / rateMax);
-    dsp.push(sineMono16(1000, 0.6, WINDOW), 0);
-    // 200 ms of silence, delivered at that rate.
-    for (let t = step; t <= 200_000; t += step) dsp.push(Buffer.alloc(WINDOW * 2), t);
-    const last = frames[frames.length - 1]!;
-    return Math.max(...last);
-  };
-  const slow = decayedAt(10);
-  const fast = decayedAt(30);
-  assert.ok(
-    Math.abs(slow - fast) < 0.02 * 65535,
-    `same elapsed time must decay alike (10fps ${slow} vs 30fps ${fast})`,
-  );
+test('visualizer rc2: the spectrum is not smoothed across windows', () => {
+  // roles/visualizer/v1.md: a server SHOULD NOT smooth a value with other windows' values.
+  const frames: Uint16Array[] = [];
+  const dsp = new AudioMeter(baseOpts({
+    spectrum: { n_disp_bins: 16, scale: 'log', f_min: 40, f_max: 16_000 },
+    onSpectrum: (b) => frames.push(Uint16Array.from(b)),
+  }));
+  dsp.push(sineMono16(1000, 0.6, WINDOW), 0);
+  dsp.push(Buffer.alloc(WINDOW * 2), 100_000);
+  assert.ok(Math.max(...frames[0]!) > 0);
+  assert.deepEqual([...frames[1]!], new Array(16).fill(0), 'a silent window reads silent');
+});
+
+test('visualizer rc2: a display bin sums the power in its band', () => {
+  // A full-scale sine is -3 dB, and one wide band holding all of it reads that.
+  let bins: Uint16Array | null = null;
+  const dsp = new AudioMeter(baseOpts({
+    spectrum: { n_disp_bins: 4, scale: 'lin', f_min: 0, f_max: 24_000 },
+    onSpectrum: (b) => { bins = Uint16Array.from(b); },
+  }));
+  dsp.push(sineMono16(1000, 1, WINDOW), 0);
+  const level = -60 + (bins![0]! / 65535) * 60;
+  assert.ok(Math.abs(level - -3.01) < 0.2, `the band holding a full-scale sine reads ${level.toFixed(2)} dB`);
+});
+
+test('visualizer rc2: bins past Nyquist read 0, and a log f_min below 1 Hz counts as 1 Hz', () => {
+  let bins: Uint16Array | null = null;
+  const past = new AudioMeter(baseOpts({
+    spectrum: { n_disp_bins: 4, scale: 'lin', f_min: 0, f_max: 40_000 },
+    onSpectrum: (b) => { bins = Uint16Array.from(b); },
+  }));
+  past.push(sineMono16(1000, 0.6, WINDOW), 0);
+  assert.ok(bins![0]! > 0);
+  assert.equal(bins![3], 0, '30-40 kHz lies entirely past 24 kHz');
+
+  // Edges at 1, 100 and 10000 Hz: a 1 kHz tone is in the upper bin, and nothing is NaN.
+  const log = new AudioMeter(baseOpts({
+    spectrum: { n_disp_bins: 2, scale: 'log', f_min: 0, f_max: 10_000 },
+    onSpectrum: (b) => { bins = Uint16Array.from(b); },
+  }));
+  log.push(sineMono16(1000, 0.6, WINDOW), 0);
+  assert.ok(bins![1]! > bins![0]!, `the tone reads in 100-10000 Hz (${[...bins!]})`);
+});
+
+test('visualizer rc2: the spectrum averages the channels\' power, so opposite phase still shows', () => {
+  const buf = Buffer.alloc(WINDOW * 4);
+  for (let i = 0; i < WINDOW; i += 1) {
+    const s = Math.round(0.5 * Math.sin((2 * Math.PI * 1000 * i) / SAMPLE_RATE) * 32767);
+    buf.writeInt16LE(s, i * 4);
+    buf.writeInt16LE(-s, i * 4 + 2);
+  }
+  let bins: Uint16Array | null = null;
+  const dsp = new AudioMeter(baseOpts({
+    channels: 2,
+    spectrum: { n_disp_bins: 8, scale: 'log', f_min: 40, f_max: 16_000 },
+    onSpectrum: (b) => { bins = Uint16Array.from(b); },
+  }));
+  dsp.push(buf, 0);
+  const level = -60 + (Math.max(...bins!) / 65535) * 60;
+  assert.ok(Math.abs(level - -9.03) < 0.5, `anti-phase tone reads ${level.toFixed(2)} dB (expect ~-9)`);
 });
 
 // --- pitch ------------------------------------------------------------------

@@ -115,14 +115,6 @@ export function windowSizeFor(sampleRate: number): number {
 }
 const DB_FLOOR = ANALYSIS_DB_FLOOR;
 const U16_MAX = ANALYSIS_FULL_SCALE;
-/**
- * Per-bin fall time, so bars settle between attacks instead of flickering.
- *
- * Expressed as a half-life in wall-clock time rather than a factor per emitted frame:
- * the emit rate is the client's choice (`rate_max`), and a per-frame factor made the
- * bars hang three times as long at 10 fps as at 30 fps for the same music.
- */
-const SPECTRUM_HALFLIFE_MS = 45;
 // Pitch search range (Hz) → autocorrelation lag bounds. Covers bass to soprano.
 const PITCH_F_MIN = 80;
 const PITCH_F_MAX = 1000;
@@ -408,6 +400,12 @@ function ampToU16(amp: number): number {
   return dbToU16(20 * Math.log10(amp));
 }
 
+/** Map a mean square (1 = a full-scale square wave) to a u16 over a [-60,0] dB window. */
+function powerToU16(power: number): number {
+  if (power <= 0) return 0;
+  return dbToU16(10 * Math.log10(power));
+}
+
 /** Convert a frequency to a MIDI note in 8.8 fixed-point (clamped to u16). */
 function freqToMidiQ88(freq: number): number {
   if (freq <= 0) return 0;
@@ -508,16 +506,20 @@ export class AudioMeter {
   private readonly emitIntervalUs: number;
   private lastEmitTs: number | null = null;
   private readonly hann: Float64Array;
+  /** The sum of the squared window, which scales an FFT's power back to a mean square. */
+  private readonly hannPower: number;
   /**
-   * Per-display-bin FFT plan: the inclusive FFT-bin range the band covers, or an
-   * empty range (hi < lo) plus a fractional bin to read by interpolation. See the
-   * constructor for why both cases exist.
+   * Each channel's samples, kept for the readings that average the channels' power spectra
+   * (spectrum, f_peak). The mid mix would cancel what the channels carry in opposite phase.
    */
-  private readonly dispLoK: Int32Array | null;
-  private readonly dispHiK: Int32Array | null;
-  private readonly dispCenterK: Float64Array | null;
-  private readonly spectrumState: Float64Array | null;
-  private lastSpectrumTs: number | null = null;
+  private readonly ringCh: Float32Array[] | null;
+  /**
+   * Per-display-bin plan: the FFT bins each display bin overlaps and the share of each bin's power
+   * it takes, flattened. Display bin `i` reads entries `planStart[i]` up to `planStart[i + 1]`.
+   */
+  private readonly planStart: Int32Array | null;
+  private readonly planK: Int32Array | null;
+  private readonly planWeight: Float64Array | null;
   // Onset-detector state.
   private emaEnergy = 0;
   private lastPeakTs: number | null = null;
@@ -598,58 +600,62 @@ export class AudioMeter {
     this.ebuSubBlockFrames = Math.max(1, Math.round((options.sampleRate * EBU_SUBBLOCK_MS) / 1000));
     this.dcAlpha = 1 / Math.max(1, options.sampleRate * DC_AVERAGE_SEC);
     this.hann = new Float64Array(window);
+    let hannPower = 0;
     for (let i = 0; i < window; i += 1) {
       this.hann[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (window - 1));
+      hannPower += this.hann[i]! * this.hann[i]!;
     }
+    this.hannPower = hannPower;
+    const wantChannelSpectra =
+      (!!options.spectrum && options.spectrum.n_disp_bins > 0 && !!options.onSpectrum) ||
+      (options.emitFpeak && !!options.onFpeak);
+    this.ringCh = wantChannelSpectra
+      ? Array.from({ length: channels }, () => new Float32Array(window))
+      : null;
 
     /*
-     * Bin plan, computed per *display* bin rather than per FFT bin.
-     *
-     * The obvious direction — walk the usable FFT bins and drop each into the display bin
-     * its frequency falls in — silently loses bars. A log scale packs its bins closest
-     * together at the bottom: 48 bins over 40 Hz–16 kHz makes the first one 5.3 Hz wide,
-     * where the FFT resolves ~21 Hz. Several low display bins therefore
-     * contain no FFT bin at all, and a map built in that direction leaves them at zero
-     * forever — measured as 5 of 48 bars that could never light up, in exactly the octaves
-     * where music has the most energy.
-     *
-     * So each display bin states what it needs instead: the FFT bins inside its band when
-     * it is wider than the resolution (take the loudest — a band an octave wide at 16 kHz
-     * spans 77 bins, and averaging them would make a treble tone read ~19 dB quieter than
-     * the same tone in the bass), or, when the band is narrower than a single FFT bin, the
-     * magnitude *at* its centre frequency, interpolated between the two bins around it.
+     * The display bins (roles/visualizer/v1.md, 1.0.0-rc2). Edge `i` is where the scale puts
+     * `f_min + i/n` of the way to `f_max` (a log scale's `f_min` below 1 Hz counting as 1 Hz), taken
+     * as the client asked even where it lies past Nyquist: such a bin simply reads 0. Every FFT bin
+     * spans half the bin spacing either side of its frequency, clipped to 0..Nyquist, and its power
+     * is shared between the display bins it overlaps in proportion to the overlap in Hz. So a band
+     * narrower than the FFT's resolution still gets its share, and one wider sums all of its bins.
      */
     const spectrum = options.spectrum;
-    if (spectrum && spectrum.n_disp_bins > 0) {
+    const fMin = spectrum ? (spectrum.scale === 'log' ? Math.max(1, spectrum.f_min) : spectrum.f_min) : 0;
+    if (spectrum && spectrum.n_disp_bins > 0 && options.onSpectrum && spectrum.f_max > fMin) {
       const nyquist = options.sampleRate / 2;
-      const fMin = Math.max(1, Math.min(spectrum.f_min, nyquist - 1));
-      const fMax = Math.max(fMin + 1, Math.min(spectrum.f_max, nyquist));
       const hzPerBin = options.sampleRate / window;
       const maxK = window / 2;
       const n = spectrum.n_disp_bins;
       const scaleLo = hzToScale(spectrum.scale, fMin);
-      const scaleHi = hzToScale(spectrum.scale, fMax);
-      const at = (fraction: number): number =>
-        scaleToHz(spectrum.scale, scaleLo + (scaleHi - scaleLo) * fraction);
-      this.dispLoK = new Int32Array(n);
-      this.dispHiK = new Int32Array(n);
-      this.dispCenterK = new Float64Array(n);
+      const scaleHi = hzToScale(spectrum.scale, spectrum.f_max);
+      const edge = (i: number): number => scaleToHz(spectrum.scale, scaleLo + ((scaleHi - scaleLo) * i) / n);
+      const starts: number[] = [];
+      const ks: number[] = [];
+      const weights: number[] = [];
       for (let i = 0; i < n; i += 1) {
-        // First FFT bin at or above the lower edge, last one strictly below the upper edge:
-        // adjacent bands neither overlap nor skip a bin.
-        const lo = Math.max(1, Math.ceil(at(i / n) / hzPerBin));
-        const hi = Math.min(maxK, Math.ceil(at((i + 1) / n) / hzPerBin) - 1);
-        this.dispLoK[i] = lo;
-        this.dispHiK[i] = hi;
-        // Clamped so the interpolation always has a k+1 to reach for.
-        this.dispCenterK[i] = Math.max(1, Math.min(maxK - 1, at((i + 0.5) / n) / hzPerBin));
+        starts.push(ks.length);
+        const lo = edge(i);
+        const hi = Math.min(edge(i + 1), nyquist);
+        for (let k = Math.max(0, Math.floor(lo / hzPerBin - 0.5)); k <= maxK && (k - 0.5) * hzPerBin < hi; k += 1) {
+          const binLo = Math.max(0, (k - 0.5) * hzPerBin);
+          const binHi = Math.min(nyquist, (k + 0.5) * hzPerBin);
+          const overlap = Math.min(hi, binHi) - Math.max(lo, binLo);
+          if (overlap > 0 && binHi > binLo) {
+            ks.push(k);
+            weights.push(overlap / (binHi - binLo));
+          }
+        }
       }
-      this.spectrumState = new Float64Array(n);
+      starts.push(ks.length);
+      this.planStart = Int32Array.from(starts);
+      this.planK = Int32Array.from(ks);
+      this.planWeight = Float64Array.from(weights);
     } else {
-      this.dispLoK = null;
-      this.dispHiK = null;
-      this.dispCenterK = null;
-      this.spectrumState = null;
+      this.planStart = null;
+      this.planK = null;
+      this.planWeight = null;
     }
 
     this.pitchMinLag = Math.max(1, Math.floor(options.sampleRate / PITCH_F_MAX));
@@ -699,6 +705,7 @@ export class AudioMeter {
         const v = this.readChannel(pcm, off + c * this.bytesPerSample);
         sum += v;
         sumSq += v * v;
+        if (this.ringCh) this.ringCh[c]![this.ringPos] = v;
         if (c === 0) {
           sq0 = v * v;
           v0 = v;
@@ -867,22 +874,55 @@ export class AudioMeter {
       o.onGonio(points, timestampUs);
     }
 
-    const wantSpectrum = !!(this.spectrumState && o.onSpectrum && o.spectrum);
+    const wantSpectrum = !!(this.planStart && o.onSpectrum);
     const wantFpeak = !!(o.emitFpeak && o.onFpeak);
     const wantPitch = !!(o.emitPitch && o.onPitch);
-    if (!wantSpectrum && !wantFpeak && !wantPitch) {
+
+    // Spectrum and f_peak read the channels' average power spectrum, computed once for both.
+    const power = (wantSpectrum || wantFpeak) && this.ringCh ? this.channelPowerSpectrum() : null;
+    if (wantSpectrum && power) this.emitSpectrum(power, timestampUs);
+
+    if (!wantFpeak && !wantPitch) {
       return;
     }
-
-    // One windowed FFT shared by spectrum, f_peak and pitch.
+    // The mid mix's windowed FFT, for f_peak and pitch.
     const re = new Float64Array(window);
     const im = new Float64Array(window);
     for (let i = 0; i < window; i += 1) re[i] = win[i]! * this.hann[i]!;
     fft(re, im);
 
-    if (wantSpectrum) this.emitSpectrum(re, im, timestampUs);
     if (wantFpeak) this.emitFpeak(re, im, timestampUs);
     if (wantPitch) this.emitPitch(re, im, rms, timestampUs);
+  }
+
+  /**
+   * The power in each FFT bin (0 to N/2), as a mean square, averaged over the channels.
+   *
+   * visualizer@v1 has a server average the channels' power rather than their samples, which a mix
+   * in opposite phase would cancel. Each channel's Hann-windowed FFT is scaled so that the bins
+   * sum to the window's mean square (one-sided: every bin but DC and Nyquist counts twice), so a
+   * full-scale sine's bins add up to 0.5, -3 dB, like the loudness.
+   */
+  private channelPowerSpectrum(): Float64Array {
+    const window = this.windowSize;
+    const half = window / 2;
+    const channels = this.ringCh!;
+    const power = new Float64Array(half + 1);
+    const re = new Float64Array(window);
+    const im = new Float64Array(window);
+    for (const ring of channels) {
+      for (let i = 0; i < window; i += 1) {
+        re[i] = ring[(this.ringPos + i) % window]! * this.hann[i]!;
+        im[i] = 0;
+      }
+      fft(re, im);
+      for (let k = 0; k <= half; k += 1) power[k]! += re[k]! * re[k]! + im[k]! * im[k]!;
+    }
+    const scale = 1 / (channels.length * window * this.hannPower);
+    for (let k = 0; k <= half; k += 1) {
+      power[k] = power[k]! * scale * (k === 0 || k === half ? 1 : 2);
+    }
+    return power;
   }
 
   /**
@@ -1023,45 +1063,20 @@ export class AudioMeter {
     this.dc = 0;
   }
 
-  private emitSpectrum(re: Float64Array, im: Float64Array, timestampUs: number): void {
-    const n = this.opts.spectrum!.n_disp_bins;
-    const state = this.spectrumState!;
-    const loK = this.dispLoK!;
-    const hiK = this.dispHiK!;
-    const centerK = this.dispCenterK!;
-    // Full-scale normalization: a unit sine through a Hann window peaks near N/4.
-    const norm = this.windowSize / 4;
-    // Wall-clock decay, so the fall time does not follow the client's frame rate. A
-    // timestamp that did not advance (or jumped backwards on a seek) starts clean.
-    const elapsedMs =
-      this.lastSpectrumTs === null ? Infinity : (timestampUs - this.lastSpectrumTs) / 1000;
-    this.lastSpectrumTs = timestampUs;
-    const decay = elapsedMs > 0 ? 2 ** (-elapsedMs / SPECTRUM_HALFLIFE_MS) : 0;
-
+  /**
+   * One spectrum frame: each display bin sums the power of its share of the FFT bins, and nothing
+   * carries over from earlier windows. visualizer@v1 leaves smoothing to the client.
+   */
+  private emitSpectrum(power: Float64Array, timestampUs: number): void {
+    const starts = this.planStart!;
+    const ks = this.planK!;
+    const weights = this.planWeight!;
+    const n = starts.length - 1;
     const out = new Uint16Array(n);
     for (let i = 0; i < n; i += 1) {
-      const lo = loK[i]!;
-      const hi = hiK[i]!;
-      let mag: number;
-      if (hi >= lo) {
-        let peakPower = 0;
-        for (let k = lo; k <= hi; k += 1) {
-          const power = re[k]! * re[k]! + im[k]! * im[k]!;
-          if (power > peakPower) peakPower = power;
-        }
-        mag = Math.sqrt(peakPower) / norm;
-      } else {
-        // Band narrower than one FFT bin: read the magnitude at its centre frequency.
-        const kf = centerK[i]!;
-        const k0 = Math.floor(kf);
-        const t = kf - k0;
-        const m0 = Math.hypot(re[k0]!, im[k0]!);
-        const m1 = Math.hypot(re[k0 + 1]!, im[k0 + 1]!);
-        mag = (m0 + (m1 - m0) * t) / norm;
-      }
-      const value = Math.max(mag, state[i]! * decay);
-      state[i] = value;
-      out[i] = ampToU16(value);
+      let sum = 0;
+      for (let j = starts[i]!; j < starts[i + 1]!; j += 1) sum += power[ks[j]!]! * weights[j]!;
+      out[i] = powerToU16(sum);
     }
     this.opts.onSpectrum!(out, timestampUs);
   }
