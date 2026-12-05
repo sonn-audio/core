@@ -93,6 +93,33 @@ test('visualizer: the wire value is a dB position, not an amplitude', () => {
   }
 });
 
+test('visualizer rc2: loudness is K-weighted, as BS.1770 hears it', () => {
+  // The shelf lifts the treble by about 4 dB and the RLB high-pass cuts the rumble; 1 kHz is the
+  // reference the -0.691 dB offset cancels against.
+  const levelAt = (freq: number): number => {
+    let seen = -1;
+    const dsp = new AudioMeter(baseOpts({ emitLoudness: true, onLoudness: (v) => { seen = v; } }));
+    dsp.push(sineMono16(freq, 0.5, WINDOW * 4), 0);
+    return -60 + (seen / 65535) * 60;
+  };
+  const reference = levelAt(1000);
+  assert.ok(Math.abs(reference - -9.03) < 0.2, `a -6 dBFS 1 kHz sine reads ${reference.toFixed(2)} dB (expect -9.03)`);
+  const treble = levelAt(10_000) - reference;
+  assert.ok(Math.abs(treble - 3.3) < 0.3, `10 kHz reads ${treble.toFixed(2)} dB above 1 kHz (expect ~+3.3)`);
+  const rumble = levelAt(20) - reference;
+  assert.ok(rumble < -10, `20 Hz reads ${rumble.toFixed(2)} dB below 1 kHz (expect < -10)`);
+});
+
+test('visualizer rc2: loudness is measured over a whole frame interval when rate_max is low', () => {
+  // At 5 frames a second the reading covers 200 ms: a 100 ms burst in it reads 3 dB under its level.
+  let seen = -1;
+  const dsp = new AudioMeter(baseOpts({ rateMax: 5, emitLoudness: true, onLoudness: (v) => { seen = v; } }));
+  dsp.push(Buffer.alloc(SAMPLE_RATE / 10 * 2), 0);
+  dsp.push(sineMono16(1000, 0.5, SAMPLE_RATE / 10), 200_000);
+  const level = -60 + (seen / 65535) * 60;
+  assert.ok(Math.abs(level - (-9.03 - 3.01)) < 0.3, `reads ${level.toFixed(2)} dB (expect ~-12)`);
+});
+
 // --- f_peak -----------------------------------------------------------------
 
 test('visualizer: f_peak locates the dominant tone', () => {

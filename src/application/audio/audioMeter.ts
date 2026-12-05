@@ -395,12 +395,17 @@ function decimatePeaks(samples: Float64Array, count: number): Int8Array {
   return points;
 }
 
+/** Map a level in dB to a u16 over the [-60,0] dB window, clamped at both ends. */
+function dbToU16(db: number): number {
+  if (!Number.isFinite(db)) return db > 0 ? U16_MAX : 0;
+  const norm = Math.max(0, Math.min(1, (db - DB_FLOOR) / -DB_FLOOR));
+  return Math.round(norm * U16_MAX);
+}
+
 /** Map a linear amplitude in [0,1] to a u16 over a [-60,0] dB window. */
 function ampToU16(amp: number): number {
   if (amp <= 0) return 0;
-  const db = 20 * Math.log10(amp);
-  const norm = Math.max(0, Math.min(1, (db - DB_FLOOR) / -DB_FLOOR));
-  return Math.round(norm * U16_MAX);
+  return dbToU16(20 * Math.log10(amp));
 }
 
 /** Convert a frequency to a MIDI note in 8.8 fixed-point (clamped to u16). */
@@ -529,6 +534,15 @@ export class AudioMeter {
    */
   private readonly kShelf: Biquad[] | null;
   private readonly kHighPass: Biquad[] | null;
+  /** Whether the R128 meter was asked for; the K-weighting also runs for the visualizer loudness. */
+  private readonly wantEbu: boolean;
+  /**
+   * Per-frame K-weighted power, averaged over the channels, for the visualizer loudness. Its length
+   * is that reading's own window: about 40 ms, or one frame interval when `rate_max` is lower.
+   */
+  private readonly ringK: Float64Array | null;
+  private ringKPos = 0;
+  private ringKFilled = 0;
   private readonly ebuSubBlockFrames: number;
   private ebuAcc = 0;
   private ebuAccFrames = 0;
@@ -568,12 +582,18 @@ export class AudioMeter {
     this.tpKernel = options.emitTruePeak === true && !!options.onTruePeak ? truePeakKernel() : null;
 
     const wantEbu = options.emitEbu === true && !!options.onEbu;
+    const wantLoudness = options.emitLoudness && !!options.onLoudness;
+    this.wantEbu = wantEbu;
     const channels = Math.max(1, options.channels);
-    this.kShelf = wantEbu
+    const wantK = wantEbu || wantLoudness;
+    this.kShelf = wantK
       ? Array.from({ length: channels }, () => shelfBiquad(options.sampleRate))
       : null;
-    this.kHighPass = wantEbu
+    this.kHighPass = wantK
       ? Array.from({ length: channels }, () => highPassBiquad(options.sampleRate))
+      : null;
+    this.ringK = wantLoudness
+      ? new Float64Array(Math.max(window, Math.ceil(options.sampleRate / Math.max(1, options.rateMax))))
       : null;
     this.ebuSubBlockFrames = Math.max(1, Math.round((options.sampleRate * EBU_SUBBLOCK_MS) / 1000));
     this.dcAlpha = 1 / Math.max(1, options.sampleRate * DC_AVERAGE_SEC);
@@ -673,6 +693,8 @@ export class AudioMeter {
       let v1 = 0;
       /* One weighted mean square across the channels, for the loudness meter's current sub-block. */
       let kSum = 0;
+      /* The K-weighted squares summed plainly, for the visualizer loudness's channel average. */
+      let kPow = 0;
       for (let c = 0; c < ch; c += 1) {
         const v = this.readChannel(pcm, off + c * this.bytesPerSample);
         sum += v;
@@ -693,6 +715,7 @@ export class AudioMeter {
           if (shelf && highPass) {
             const weighted = biquad(highPass, biquad(shelf, v));
             kSum += channelWeight(c) * weighted * weighted;
+            kPow += weighted * weighted;
           }
         }
       }
@@ -709,7 +732,12 @@ export class AudioMeter {
         this.ringL[this.ringPos] = v0;
         this.ringR[this.ringPos] = ch > 1 ? v1 : v0;
       }
-      if (this.kShelf) {
+      if (this.ringK) {
+        this.ringK[this.ringKPos] = kPow / ch;
+        this.ringKPos = (this.ringKPos + 1) % this.ringK.length;
+        if (this.ringKFilled < this.ringK.length) this.ringKFilled += 1;
+      }
+      if (this.wantEbu) {
         this.ebuAcc += kSum;
         this.ebuAccFrames += 1;
         if (this.ebuAccFrames >= this.ebuSubBlockFrames) {
@@ -765,8 +793,16 @@ export class AudioMeter {
     }
     const rms = Math.sqrt(powSum / window);
 
-    if (o.emitLoudness && o.onLoudness) {
-      o.onLoudness(ampToU16(rms), timestampUs);
+    /*
+     * visualizer@v1 loudness (roles/visualizer/v1.md, 1.0.0-rc2): the K-weighting and the -0.691 dB
+     * offset of BS.1770 and nothing else of it, no gating, over the channels' average power. 0 dB is
+     * a full-scale square wave, so a full-scale 1 kHz sine reads about -3 dB.
+     */
+    if (this.ringK && o.onLoudness) {
+      let kSum = 0;
+      for (let i = 0; i < this.ringKFilled; i += 1) kSum += this.ringK[i]!;
+      const z = this.ringKFilled > 0 ? kSum / this.ringKFilled : 0;
+      o.onLoudness(z > 0 ? dbToU16(LUFS_OFFSET + 10 * Math.log10(z)) : 0, timestampUs);
     }
 
     if (this.ringPowL && o.onStereo) {
@@ -804,7 +840,7 @@ export class AudioMeter {
       );
     }
 
-    if (this.kShelf && o.onEbu) {
+    if (this.wantEbu && o.onEbu) {
       o.onEbu(this.ebuReading(timestampUs), timestampUs);
     }
 
