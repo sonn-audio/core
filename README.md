@@ -48,6 +48,9 @@ It sits next to the tests that enforce it.
 Miniserver: how it finds, pairs with and configures an Audioserver, and every command it sends.
 **[docs/bluos.md](docs/bluos.md)** is the same kind of map for BluOS players: what sonn sends to a
 player, when, and what the player was seen to do.
+**[docs/soloist-interface-map.md](docs/soloist-interface-map.md)** maps the outside of Spotify's
+Soloist binary: its command line, files, log lines, exit codes and WebSocket control channel, and
+where the adapter stands against Spotify's reference.
 
 ## Contributing
 
