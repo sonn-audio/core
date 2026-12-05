@@ -128,6 +128,34 @@ test('a client that said a terminal goodbye is not dialled again', async () => {
   }
 });
 
+test('sendspin rc2: after a no-redial goodbye an mDNS announcement does not dial; playback does', async () => {
+  const env = await setup();
+  try {
+    const first = env.nextDial();
+    const unwatch = env.connector.watchClient('sauna-licht');
+    const socket = await first;
+    env.connector.markInboundConnected('sauna-licht');
+    await settle();
+
+    socket.terminate();
+    await settle();
+    env.connector.markInboundDisconnected('sauna-licht', 'another_server');
+    // The client updates its record, or comes back after a reboot: still no auto-reconnect.
+    env.withdraw();
+    env.announce();
+    await settle(300);
+    assert.equal(env.dials(), 1);
+
+    const second = env.nextDial();
+    env.connector.requestPlaybackPriority('sauna-licht');
+    await second;
+    assert.equal(env.dials(), 2);
+    unwatch();
+  } finally {
+    await env.close();
+  }
+});
+
 test('sendspin rc2: a client that withdrew its mDNS service is not redialled until announced again', async () => {
   const env = await setup();
   try {

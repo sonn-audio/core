@@ -153,6 +153,8 @@ export class SendspinClientConnector {
   private readonly resolveListeners = new Map<string, Set<(resolvedClientId: string) => void>>();
   private readonly lastDrops = new Map<string, { why: string; repeats: number }>();
   private readonly pairingRequired = new Map<string, SendspinPairingRequiredReason>();
+  /** Watched clients that ended a session with a goodbye that asks not to be redialled, by reason. */
+  private readonly goodbyeBlocks = new Map<string, string>();
   private browser: MdnsBrowser | null = null;
   private serverRegistration: MdnsRegistration | null = null;
 
@@ -188,6 +190,10 @@ export class SendspinClientConnector {
       return;
     }
     this.desiredReasons.set(normalized, 'playback');
+    // Playback asked for this client: that is the operator's call a no-redial goodbye waits for.
+    for (const id of [normalized, ...this.watchedIdsFor(normalized)]) {
+      this.goodbyeBlocks.delete(id);
+    }
     const url = this.clientSocketUrl.get(normalized);
     if (url) {
       this.lastAttempts.delete(url);
@@ -367,6 +373,9 @@ export class SendspinClientConnector {
     if (this.activeSockets.has(endpoint.url)) {
       return;
     }
+    if (endpoint.clientId && this.goodbyeBlocks.has(endpoint.clientId)) {
+      return;
+    }
     if (endpoint.clientId && this.inboundClients.has(endpoint.clientId)) {
       return;
     }
@@ -502,6 +511,9 @@ export class SendspinClientConnector {
       trace.goodbye = session?.getLastGoodbyeReason() ?? null;
       trace.pairingRequired = session?.getPairingRequired?.() ?? null;
       const goodbyeReason = this.parseGoodbyeReason(reason) ?? trace.goodbye;
+      if (endpoint.clientId && goodbyeReason && this.shouldSuppressRetry(goodbyeReason)) {
+        this.blockRedial([endpoint.clientId], goodbyeReason);
+      }
       const shouldRetry =
         (matchedDesired || endpoint.candidateMatch) &&
         !this.shouldSuppressRetry(goodbyeReason);
@@ -877,6 +889,9 @@ export class SendspinClientConnector {
       this.log.info('Sendspin client identified', { clientId: normalized });
     }
     this.inboundClients.add(normalized);
+    for (const id of [normalized, ...this.watchedIdsFor(normalized)]) {
+      this.goodbyeBlocks.delete(id);
+    }
   }
 
   /**
@@ -893,14 +908,36 @@ export class SendspinClientConnector {
       return;
     }
     this.inboundClients.delete(normalized);
-    if (this.shouldSuppressRetry(goodbyeReason ?? null)) {
+    if (goodbyeReason && this.shouldSuppressRetry(goodbyeReason)) {
+      this.blockRedial(this.watchedIdsFor(normalized), goodbyeReason);
       return;
     }
     this.redial(normalized);
   }
 
-  /** Dial every endpoint known for a watched client now, past the attempt interval. */
-  private redial(clientId: string): void {
+  /**
+   * Hold off every auto-reconnect to these clients after a goodbye that asks for that.
+   *
+   * messaging.md: after `another_server`, `user_request`, `pairing_required` or `unpaired` a
+   * server SHOULD NOT auto-reconnect, and an auto-reconnect includes one prompted by an mDNS
+   * response for the client, whether it reports a new service or updates a known one. Playback
+   * asked for on the client's zone, or the client connecting again, lifts it.
+   */
+  private blockRedial(clientIds: Iterable<string>, reason: string): void {
+    for (const id of clientIds) {
+      if (this.goodbyeBlocks.get(id) === reason) {
+        continue;
+      }
+      this.goodbyeBlocks.set(id, reason);
+      this.log.info('Sendspin client said goodbye; not redialing it until its zone plays again', {
+        clientId: id,
+        reason,
+      });
+    }
+  }
+
+  /** The watched (configured) ids that `clientId` is, or resolved to. */
+  private watchedIdsFor(clientId: string): Set<string> {
     const ids = new Set<string>();
     if (this.desiredClientIds.has(clientId)) {
       ids.add(clientId);
@@ -910,6 +947,12 @@ export class SendspinClientConnector {
         ids.add(configuredId);
       }
     }
+    return ids;
+  }
+
+  /** Dial every endpoint known for a watched client now, past the attempt interval. */
+  private redial(clientId: string): void {
+    const ids = this.watchedIdsFor(clientId);
     const endpoints = new Map<string, Endpoint>();
     for (const id of ids) {
       const direct = this.shouldUseDirectDial(id) ? this.buildDirectEndpoint(id) : null;
