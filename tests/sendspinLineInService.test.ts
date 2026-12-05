@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import { test } from './testHarness';
-import { SendspinLineInService } from '../src/adapters/inputs/linein/sendspinLineInService';
+import { isIngestibleSourceFormat, SendspinLineInService } from '../src/adapters/inputs/linein/sendspinLineInService';
 import type { DecoderHandle, DecoderHandlers } from '../src/adapters/inputs/linein/lineInDecoder';
 import { sendspinCore, SourceControl } from '@sonn-audio/node-sendspin';
 import type { ConfigPort } from '../src/ports/ConfigPort';
@@ -376,5 +376,28 @@ test('sendspin rc2: a FLAC stream without a codec header is not fed to the inges
   } finally {
     (sendspinCore as any).getSessionByClientId = originalGetSession;
     (sendspinCore as any).sendServerCommand = originalSendCommand;
+  }
+});
+
+test('sendspin rc2: the line-in takes every source format a server must, and turns down what it cannot ingest', () => {
+  const header = Buffer.from('fLaC').toString('base64');
+  for (const codec of ['pcm', 'flac']) {
+    for (const bitDepth of [16, 24]) {
+      for (const channels of [1, 2]) {
+        for (const sampleRate of [16000, 44100, 48000]) {
+          const format = { codec, bitDepth, channels, sampleRate, ...(codec === 'flac' ? { codecHeader: header } : {}) };
+          assert.equal(isIngestibleSourceFormat(format as never), true, JSON.stringify(format));
+        }
+      }
+    }
+  }
+  const refused = [
+    { codec: 'opus', bitDepth: 16, channels: 2, sampleRate: 48000 },
+    { codec: 'pcm', bitDepth: 16, channels: 6, sampleRate: 48000 },
+    { codec: 'pcm', bitDepth: 8, channels: 2, sampleRate: 48000 },
+    { codec: 'flac', bitDepth: 16, channels: 2, sampleRate: 48000 },
+  ];
+  for (const format of refused) {
+    assert.equal(isIngestibleSourceFormat(format as never), false, JSON.stringify(format));
   }
 });

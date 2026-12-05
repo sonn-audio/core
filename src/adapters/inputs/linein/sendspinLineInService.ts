@@ -61,6 +61,20 @@ export function flacDecoderArgs(format: LineInIngestFormat): string[] {
   ];
 }
 
+/** Whether the line-in ingest can take a source stream announced in this format. */
+export function isIngestibleSourceFormat(format: SendspinSourceStreamFormat): boolean {
+  const codec = String(format.codec ?? '').toLowerCase();
+  const rateOk = Number.isFinite(format.sampleRate) && format.sampleRate >= 8000 && format.sampleRate <= 192000;
+  const channelsOk = format.channels === 1 || format.channels === 2;
+  if (codec === 'pcm') {
+    return rateOk && channelsOk && [16, 24, 32].includes(format.bitDepth);
+  }
+  if (codec === 'flac') {
+    return rateOk && channelsOk && [16, 24].includes(format.bitDepth) && !!format.codecHeader;
+  }
+  return false;
+}
+
 function defaultSpawnDecoder(args: string[], handlers: DecoderHandlers): DecoderHandle {
   return spawnLineInDecoder(args, handlers, 'SendspinLineInDecoder');
 }
@@ -288,6 +302,26 @@ export class SendspinLineInService {
       },
       onSourceStreamEnd: () => {
         this.stopActiveSource(clientId, 'sendspin-stream-ended');
+      },
+      /*
+       * roles/source/v1.md (1.0.0-rc2): a server MUST accept flac and pcm at 16 or 24 bits, 1 or 2
+       * channels and 16, 44.1 or 48 kHz, and MUST turn down with `unsupported_format` a format it
+       * does not take, after which the source falls back to one in that set. The ingest takes more
+       * than the set: 32-bit PCM and any rate ffmpeg resamples from. Not more than two channels,
+       * not Opus, and not FLAC without the codec header it cannot be decoded without.
+       */
+      acceptSourceFormat: (_session, format) => {
+        const accepted = isIngestibleSourceFormat(format);
+        if (!accepted) {
+          this.log.warn('sendspin line-in source announced a format the ingest does not take; asking for another', {
+            clientId,
+            codec: format.codec,
+            sampleRate: format.sampleRate,
+            bitDepth: format.bitDepth,
+            channels: format.channels,
+          });
+        }
+        return accepted;
       },
       onDisconnected: () => {
         this.stopActiveSource(clientId, 'sendspin-disconnected');

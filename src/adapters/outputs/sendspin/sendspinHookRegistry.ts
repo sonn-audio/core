@@ -35,6 +35,27 @@ export class SendspinHookRegistry implements SendspinHookRegistryPort {
   }
 
   /**
+   * Whether every listener takes a source format: one that turns it down is enough to refuse it,
+   * and a listener without an opinion takes it.
+   */
+  private allAccept(
+    clientId: string,
+    ...args: Parameters<NonNullable<SendspinSessionHooks['acceptSourceFormat']>>
+  ): boolean {
+    const entry = this.entries.get(clientId);
+    if (!entry) return true;
+    for (const hooks of entry.hooks) {
+      try {
+        if (hooks.acceptSourceFormat && !hooks.acceptSourceFormat(...args)) return false;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log.warn('sendspin hook failed', { clientId, hook: 'acceptSourceFormat', message });
+      }
+    }
+    return true;
+  }
+
+  /**
    * The one set of hooks node-sendspin holds for this client, fanning out to every listener.
    *
    * A hook missing here is a hook nobody in core ever hears, however many listeners ask for it,
@@ -51,6 +72,7 @@ export class SendspinHookRegistry implements SendspinHookRegistryPort {
       onSourceAudio: (...args) => this.dispatch(clientId, 'onSourceAudio', ...args),
       onSourceStreamStart: (...args) => this.dispatch(clientId, 'onSourceStreamStart', ...args),
       onSourceStreamEnd: (...args) => this.dispatch(clientId, 'onSourceStreamEnd', ...args),
+      acceptSourceFormat: (...args) => this.allAccept(clientId, ...args),
       onSourceSignalChanged: (...args) => this.dispatch(clientId, 'onSourceSignalChanged', ...args),
       onVisualizerFormatChanged: (...args) => this.dispatch(clientId, 'onVisualizerFormatChanged', ...args),
       onArtworkChannelsChanged: (...args) => this.dispatch(clientId, 'onArtworkChannelsChanged', ...args),

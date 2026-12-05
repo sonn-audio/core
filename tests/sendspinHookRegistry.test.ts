@@ -49,3 +49,20 @@ test('sendspin hook registry: the rc1 session hooks reach their listeners', () =
     capture.restore();
   }
 });
+
+test('sendspin rc2: a source format is turned down when one listener turns it down', () => {
+  const capture = captureCombined();
+  try {
+    const registry = new SendspinHookRegistry();
+    const format = { codec: 'opus', sampleRate: 48000, channels: 2, bitDepth: 16 } as never;
+    const session = {} as SendspinSession;
+    registry.register('kitchen', { onIdentified: () => {} });
+    assert.equal(capture.combined().acceptSourceFormat?.(session, format), true, 'no opinion takes it');
+    const stop = registry.register('kitchen', { acceptSourceFormat: () => false });
+    assert.equal(capture.combined().acceptSourceFormat?.(session, format), false);
+    stop();
+    assert.equal(capture.combined().acceptSourceFormat?.(session, format), true);
+  } finally {
+    capture.restore();
+  }
+});
