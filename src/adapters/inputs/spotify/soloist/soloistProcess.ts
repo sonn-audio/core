@@ -223,10 +223,18 @@ const PREF_QUALITY = 'audio.play_bitrate_non_metered_enumeration';
  * default while the screen says lossless. Both keys and this marker, or none of it means anything.
  */
 const PREF_QUALITY_MIGRATED = 'audio.play_bitrate_non_metered_migrated';
-/** 5 is the ceiling: lossless FLAC. Outside 1-5 the engine falls back to about 160 kbps. */
+/**
+ * Lossless FLAC. Measured on 2.0.0.5 under `-v` (`codec: flac`, about 1 Mbps for a 16-bit track):
+ * the value is a step in a table of seven, and 0 to 3 all deliver 160 kbps Vorbis, so there is no
+ * lower tier to save bandwidth with and no adaptive one either.
+ */
 const QUALITY_LOSSLESS = '5';
-/** Spotify's own "Automatic", which is what it does when nothing says otherwise. */
-const QUALITY_AUTOMATIC = '4';
+/**
+ * Very high: a fixed 320 kbps Vorbis stream, measured on 2.0.0.5. Not Spotify's "Automatic", which
+ * it was long taken for. The best there is short of lossless, which is why it is what a room plays
+ * with lossless off.
+ */
+const QUALITY_VERY_HIGH = '4';
 const PREF_NORMALIZE = 'audio.normalize_v2';
 const PREF_CROSSFADE = 'audio.crossfade_v2';
 /** Milliseconds. Anything under a second silently disables crossfade rather than shortening it. */
@@ -266,7 +274,7 @@ export async function applyPreferences(
   store: SoloistStore,
   options: { lossless: boolean; normalize: boolean },
 ): Promise<void> {
-  const quality = options.lossless ? QUALITY_LOSSLESS : QUALITY_AUTOMATIC;
+  const quality = options.lossless ? QUALITY_LOSSLESS : QUALITY_VERY_HIGH;
   const managed = [
     `${PREF_QUALITY_METERED}=${quality}`,
     `${PREF_QUALITY}=${quality}`,
