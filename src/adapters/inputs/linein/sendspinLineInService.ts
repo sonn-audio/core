@@ -8,6 +8,7 @@ import type { SendspinSourceStreamFormat } from '@sonn-audio/node-sendspin';
 import type { SendspinHookRegistryPort } from '@/adapters/outputs/sendspin/sendspinHookRegistry';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { LineInControlCommand } from '@/ports/InputsPort';
+import { spawnLineInDecoder, type DecoderHandle, type DecoderHandlers } from '@/adapters/inputs/linein/lineInDecoder';
 
 type SendspinLineInMapping = {
   inputId: string;
@@ -19,7 +20,50 @@ type ActiveSource = {
   stream: PassThrough;
   format?: LineInIngestFormat;
   droppingBackpressure?: boolean;
+  /** Decodes a FLAC stream to the ingest's PCM; absent for a PCM stream, which goes in as is. */
+  decoder?: DecoderHandle;
 };
+
+export type SendspinLineInDeps = {
+  spawnDecoder?: (args: string[], handlers: DecoderHandlers) => DecoderHandle;
+};
+
+/**
+ * ffmpeg arguments that turn a source's FLAC stream into the ingest's PCM.
+ *
+ * The stream is the `codec_header` (the `fLaC` marker and STREAMINFO) followed by whole
+ * FLAC frames, which is a complete FLAC stream as far as ffmpeg is concerned. It is live
+ * audio, so nothing is held back to probe, and each decoded frame is written out at once.
+ */
+export function flacDecoderArgs(format: LineInIngestFormat): string[] {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-probesize',
+    '32',
+    '-analyzeduration',
+    '0',
+    '-f',
+    'flac',
+    '-i',
+    'pipe:0',
+    '-vn',
+    '-ac',
+    String(format.channels),
+    '-ar',
+    String(format.sampleRate),
+    '-f',
+    format.pcmFormat,
+    '-flush_packets',
+    '1',
+    'pipe:1',
+  ];
+}
+
+function defaultSpawnDecoder(args: string[], handlers: DecoderHandlers): DecoderHandle {
+  return spawnLineInDecoder(args, handlers, 'SendspinLineInDecoder');
+}
 
 const SOURCE_CONTROL_MAP: Record<LineInControlCommand, SourceControl> = {
   play: SourceControl.PLAY,
@@ -53,15 +97,18 @@ export class SendspinLineInService {
   private readonly wanted = new Set<string>();
   private started = false;
   private readonly configPort: ConfigPort;
+  private readonly spawnDecoder: NonNullable<SendspinLineInDeps['spawnDecoder']>;
 
   constructor(
     registry: LineInIngestRegistry,
     hookRegistry: SendspinHookRegistryPort,
     configPort: ConfigPort,
+    deps: SendspinLineInDeps = {},
   ) {
     this.registry = registry;
     this.hookRegistry = hookRegistry;
     this.configPort = configPort;
+    this.spawnDecoder = deps.spawnDecoder ?? defaultSpawnDecoder;
   }
 
   private getConfigPort(): ConfigPort {
@@ -84,6 +131,7 @@ export class SendspinLineInService {
     this.wanted.clear();
     this.lastAudioLog.clear();
     for (const [clientId, active] of this.activeSources.entries()) {
+      active.decoder?.terminate();
       this.registry.stop(active.inputId, 'sendspin-disconnected');
       try {
         active.stream.end();
@@ -224,9 +272,9 @@ export class SendspinLineInService {
        */
       onSourceStreamStart: (_session, format) => {
         this.log.info('sendspin line-in stream announced', { clientId, format });
-        if (!this.isPcmCodec(format.codec)) {
-          // The server hello names flac and pcm as acceptable, as rc1 requires, but the
-          // ingest takes PCM only; say so rather than feed it encoded bytes in silence.
+        if (!this.isPcmCodec(format.codec) && !this.isFlacCodec(format.codec)) {
+          // The server hello names flac and pcm as acceptable, as rc1 requires; anything
+          // else the ingest cannot take, so say so rather than feed it encoded bytes in silence.
           this.log.warn('sendspin line-in source announced a codec the ingest cannot decode', {
             clientId,
             codec: format.codec,
@@ -270,18 +318,28 @@ export class SendspinLineInService {
     }
     const active = this.ensureActiveSource(clientId, mapping.inputId);
     if (!active) return;
+    if (active.decoder) {
+      active.decoder.stdin.write(payload);
+      return;
+    }
+    this.writeIngest(clientId, active, payload);
+  }
+
+  /** Hand PCM to the ingest, dropping it while the ingest has not drained. */
+  private writeIngest(clientId: string, active: ActiveSource, payload: Buffer): void {
     if (active.droppingBackpressure) {
       return;
     }
     if (!active.stream.write(payload)) {
       active.droppingBackpressure = true;
-      this.log.debug('sendspin line-in backpressure drop', { clientId, inputId: mapping.inputId });
       active.stream.once('drain', () => {
         const current = this.activeSources.get(clientId);
         if (current === active) {
           current.droppingBackpressure = false;
         }
       });
+      const mapping = this.mappings.get(clientId);
+      this.log.debug('sendspin line-in backpressure drop', { clientId, inputId: mapping?.inputId });
     }
   }
 
@@ -309,24 +367,70 @@ export class SendspinLineInService {
       ?? this.resolveFormat(session.getSourceSupport() as unknown as {
         supported_formats?: Array<{ codec?: string; sample_rate: number; channels: number; bit_depth: number }>;
       } | null);
+    const streamFormat = session.getSourceStreamFormat();
+    const flac = !!format && this.isFlacCodec(streamFormat?.codec);
+    const codecHeader = flac && streamFormat?.codecHeader ? Buffer.from(streamFormat.codecHeader, 'base64') : null;
+    if (flac && !codecHeader?.length) {
+      // roles/source/v1.md: a FLAC stream's `codec_header` carries the stream marker and
+      // STREAMINFO, and its chunks are bare frames: without the header they cannot be decoded.
+      this.log.warn('sendspin line-in FLAC stream announced without a codec header', { clientId, inputId });
+      return null;
+    }
     const stream = new PassThrough({ highWaterMark: 1024 * 64 });
     this.registry.start(inputId, stream, { format: format ?? undefined });
     const active: ActiveSource = { inputId, stream, format: format ?? undefined };
     this.activeSources.set(clientId, active);
-    this.log.info('sendspin line-in ingest started', { clientId, inputId, format });
+    if (format && codecHeader) {
+      active.decoder = this.startFlacDecoder(clientId, active, format, codecHeader);
+    }
+    this.log.info('sendspin line-in ingest started', { clientId, inputId, format, codec: flac ? 'flac' : 'pcm' });
     return active;
+  }
+
+  /**
+   * Decode a source's FLAC stream into the ingest. The header goes in first, then every
+   * chunk as it arrives; a decoder that dies ends the ingest like a stream end would.
+   */
+  private startFlacDecoder(
+    clientId: string,
+    active: ActiveSource,
+    format: LineInIngestFormat,
+    codecHeader: Buffer,
+  ): DecoderHandle {
+    const decoder = this.spawnDecoder(flacDecoderArgs(format), {
+      onData: (chunk) => {
+        if (this.activeSources.get(clientId) === active) {
+          this.writeIngest(clientId, active, chunk);
+        }
+      },
+      onExit: (code) => {
+        if (this.activeSources.get(clientId) === active) {
+          this.log.warn('sendspin line-in FLAC decoder exited', { clientId, inputId: active.inputId, code });
+          this.stopActiveSource(clientId, 'sendspin-decoder-exited');
+        }
+      },
+      onError: (message) => {
+        this.log.warn('sendspin line-in FLAC decoder failed', { clientId, inputId: active.inputId, message });
+      },
+    });
+    decoder.stdin.on('error', () => {
+      /* the decoder went away; onExit ends the ingest */
+    });
+    decoder.stdin.write(codecHeader);
+    return decoder;
   }
 
   private stopActiveSource(clientId: string, reason: string): void {
     const active = this.activeSources.get(clientId);
     if (!active) return;
+    this.activeSources.delete(clientId);
+    active.decoder?.terminate();
     this.registry.stop(active.inputId, reason);
     try {
       active.stream.end();
     } catch {
       /* ignore */
     }
-    this.activeSources.delete(clientId);
     this.log.info('sendspin line-in ingest stopped', { clientId, inputId: active.inputId, reason });
   }
 
@@ -482,9 +586,12 @@ export class SendspinLineInService {
     return null;
   }
 
-  /** Turn a `client_stream/start` format into an ingest format, or null if we can't take it. */
+  /**
+   * Turn a `client_stream/start` format into an ingest format, or null if we can't take it.
+   * A FLAC stream is decoded to PCM of its own rate, channels and bit depth.
+   */
   private formatFromStream(format: SendspinSourceStreamFormat | null): LineInIngestFormat | null {
-    if (!format || !this.isPcmCodec(format.codec)) {
+    if (!format || (!this.isPcmCodec(format.codec) && !this.isFlacCodec(format.codec))) {
       return null;
     }
     const { sampleRate, channels, bitDepth } = format;
@@ -526,6 +633,10 @@ export class SendspinLineInService {
       });
     }
     return null;
+  }
+
+  private isFlacCodec(codec: unknown): boolean {
+    return String(codec ?? '').trim().toLowerCase() === 'flac';
   }
 
   private isPcmCodec(codec: unknown): boolean {

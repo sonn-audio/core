@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Writable } from 'node:stream';
 import { test } from './testHarness';
 import { SendspinLineInService } from '../src/adapters/inputs/linein/sendspinLineInService';
+import type { DecoderHandle, DecoderHandlers } from '../src/adapters/inputs/linein/lineInDecoder';
 import { sendspinCore, SourceControl } from '@sonn-audio/node-sendspin';
 import type { ConfigPort } from '../src/ports/ConfigPort';
 import type { AudioServerConfig, RawAudioConfig } from '../src/domain/config/types';
@@ -242,6 +243,136 @@ test('SendspinLineInService starts a wanted rc1 source again when it reports its
     sent.length = 0;
     clientHooks.onSourceSignalChanged?.({} as any, 'present');
     assert.deepEqual(sent, [], 'a deselected input is not started again');
+  } finally {
+    (sendspinCore as any).getSessionByClientId = originalGetSession;
+    (sendspinCore as any).sendServerCommand = originalSendCommand;
+  }
+});
+
+/** A decoder stand-in: records what goes in, and lets a test emit PCM or an exit. */
+class FakeDecoder {
+  public args: string[] = [];
+  public written: Buffer[] = [];
+  public terminated = false;
+  public handlers: DecoderHandlers | null = null;
+
+  public spawn = (args: string[], handlers: DecoderHandlers): DecoderHandle => {
+    this.args = args;
+    this.handlers = handlers;
+    const stdin = new Writable({
+      write: (chunk: Buffer, _encoding, done) => {
+        this.written.push(Buffer.from(chunk));
+        done();
+      },
+    });
+    return { stdin, terminate: () => (this.terminated = true) };
+  };
+}
+
+function flacSession(codecHeader?: string): unknown {
+  return {
+    getSourceStreamFormat: () => ({
+      codec: 'flac',
+      sampleRate: 48000,
+      channels: 2,
+      bitDepth: 24,
+      ...(codecHeader ? { codecHeader } : {}),
+    }),
+    getSourceSupport: () => ({}),
+  };
+}
+
+test('sendspin rc2: a FLAC source is decoded to PCM for the ingest, header first', () => {
+  const originalGetSession = sendspinCore.getSessionByClientId;
+  const originalSendCommand = sendspinCore.sendServerCommand;
+  try {
+    const header = Buffer.from('fLaC-streaminfo');
+    (sendspinCore as any).getSessionByClientId = () => flacSession(header.toString('base64'));
+    (sendspinCore as any).sendServerCommand = () => {};
+
+    const registry = new FakeLineInRegistry();
+    const hooks = new FakeHookRegistry();
+    const decoder = new FakeDecoder();
+    const service = new SendspinLineInService(
+      registry as any,
+      hooks as any,
+      new FakeConfigPort(createConfig()),
+      { spawnDecoder: decoder.spawn },
+    );
+    service.start();
+    const clientHooks = hooks.byClientId.get('client-1');
+    const frame = Buffer.from([0xff, 0xf8, 1, 2, 3]);
+    clientHooks.onSourceAudio?.({} as any, { data: frame });
+
+    assert.deepEqual(registry.lastStarted?.options?.format, {
+      sampleRate: 48000,
+      channels: 2,
+      bitDepth: 24,
+      pcmFormat: 's24le',
+    });
+    assert.deepEqual(decoder.written, [header, frame], 'the codec header, then the frames as they come');
+    const args = decoder.args.join(' ');
+    assert.ok(args.includes('-f flac -i pipe:0'), args);
+    assert.ok(args.includes('-ac 2 -ar 48000 -f s24le'), args);
+
+    const pcm = Buffer.alloc(12, 7);
+    decoder.handlers?.onData(pcm);
+    assert.deepEqual(registry.lastStarted?.stream.read(), pcm, 'decoded PCM goes into the ingest');
+
+    clientHooks.onSourceStreamEnd?.({} as any);
+    assert.equal(decoder.terminated, true, 'the stream end stops the decoder');
+  } finally {
+    (sendspinCore as any).getSessionByClientId = originalGetSession;
+    (sendspinCore as any).sendServerCommand = originalSendCommand;
+  }
+});
+
+test('sendspin rc2: a FLAC decoder that dies ends the ingest', () => {
+  const originalGetSession = sendspinCore.getSessionByClientId;
+  const originalSendCommand = sendspinCore.sendServerCommand;
+  try {
+    (sendspinCore as any).getSessionByClientId = () => flacSession(Buffer.from('fLaC').toString('base64'));
+    (sendspinCore as any).sendServerCommand = () => {};
+
+    const registry = new FakeLineInRegistry();
+    const hooks = new FakeHookRegistry();
+    const decoder = new FakeDecoder();
+    const service = new SendspinLineInService(
+      registry as any,
+      hooks as any,
+      new FakeConfigPort(createConfig()),
+      { spawnDecoder: decoder.spawn },
+    );
+    service.start();
+    hooks.byClientId.get('client-1').onSourceAudio?.({} as any, { data: Buffer.alloc(4) });
+    decoder.handlers?.onExit(1);
+    assert.deepEqual(registry.stopCalls, [{ inputId: 'linein-1', reason: 'sendspin-decoder-exited' }]);
+  } finally {
+    (sendspinCore as any).getSessionByClientId = originalGetSession;
+    (sendspinCore as any).sendServerCommand = originalSendCommand;
+  }
+});
+
+test('sendspin rc2: a FLAC stream without a codec header is not fed to the ingest', () => {
+  const originalGetSession = sendspinCore.getSessionByClientId;
+  const originalSendCommand = sendspinCore.sendServerCommand;
+  try {
+    (sendspinCore as any).getSessionByClientId = () => flacSession();
+    (sendspinCore as any).sendServerCommand = () => {};
+
+    const registry = new FakeLineInRegistry();
+    const hooks = new FakeHookRegistry();
+    const decoder = new FakeDecoder();
+    const service = new SendspinLineInService(
+      registry as any,
+      hooks as any,
+      new FakeConfigPort(createConfig()),
+      { spawnDecoder: decoder.spawn },
+    );
+    service.start();
+    hooks.byClientId.get('client-1').onSourceAudio?.({} as any, { data: Buffer.alloc(4) });
+    assert.equal(registry.lastStarted, null);
+    assert.equal(decoder.handlers, null);
   } finally {
     (sendspinCore as any).getSessionByClientId = originalGetSession;
     (sendspinCore as any).sendServerCommand = originalSendCommand;

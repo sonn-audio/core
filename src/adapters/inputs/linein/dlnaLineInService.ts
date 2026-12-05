@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { PassThrough, Readable, type Writable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { createLogger } from '@/shared/logging/logger';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { buildBaseUrl } from '@/shared/streamUrl';
 import { resolveCoverHost } from '@/shared/utils/net';
-import { FfmpegProcess } from '@/engine/ffmpegProcess';
+import { spawnLineInDecoder, type DecoderHandle, type DecoderHandlers } from '@/adapters/inputs/linein/lineInDecoder';
 import { LINEIN_INGEST_HIGH_WATER_MARK, lineInSource, resolveLineInEntries } from '@/domain/config/lineIn';
 import type { LineInIngestFormat, LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import {
@@ -32,14 +32,7 @@ const BASE_PATH = '/dlna-linein/';
 /** The body of a cast URI, and what the control point said it is. */
 export type OpenedCast = { contentType: string; body: NodeJS.ReadableStream };
 
-/** One running decoder: PCM comes out of `onData`, the cast goes into `stdin`. */
-export type DecoderHandle = { stdin: Writable; terminate(): void };
-
-export type DecoderHandlers = {
-  onData(chunk: Buffer): void;
-  onExit(code: number | null): void;
-  onError(message: string): void;
-};
+export type { DecoderHandle, DecoderHandlers };
 
 export type DlnaLineInDeps = {
   /** Fetch a cast URI. Aborting `signal` must end the body. */
@@ -145,18 +138,7 @@ async function defaultOpenCast(uri: string, signal: AbortSignal): Promise<Opened
 }
 
 function defaultSpawnDecoder(args: string[], handlers: DecoderHandlers): DecoderHandle {
-  const log = createLogger('Input', 'DlnaLineInDecoder');
-  const proc = new FfmpegProcess(
-    args,
-    {
-      onStdout: handlers.onData,
-      onStderr: (line) => log.debug('ffmpeg', { line }),
-      onExit: (code) => handlers.onExit(code),
-      onError: (error) => handlers.onError(error.message),
-    },
-    log,
-  );
-  return { stdin: proc.stdin, terminate: () => proc.terminate() };
+  return spawnLineInDecoder(args, handlers, 'DlnaLineInDecoder');
 }
 
 /**
