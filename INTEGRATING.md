@@ -57,8 +57,8 @@ it to work out which of your players ended up on which zone. `output.device.id` 
 same MAC and `output.device.connected` that same link state, per zone, from one read of
 `/api/v1/zones` — see [the zone object](#zone-object). No session, no credentials.
 
-That last part is the point of all of this: **`/admin/api` needs a session and `/api/v1`
-does not.** If you are logging in — with local accounts or with Miniserver credentials — to
+That last part is the point of all of this: **`/admin/api` needs a session once the server is
+set up, and `/api/v1` never does.** If you are logging in — with local accounts or with Miniserver credentials — to
 read state or steer playback, you are on the wrong surface, and the login can go with it.
 `/admin/api` is the back end of our own Admin UI: it is UI-shaped, it changes without
 notice, and nothing in it is a promise to you.
@@ -168,6 +168,13 @@ host and port you already know, which is what a Docker setup on another network 
 | `muted` | boolean | Silenced on purpose. A muted zone reports `volume: 0`; this says it will come back to the level it had. Any write that puts the volume above zero clears it, so you never have to unmute before turning something up. |
 | `repeat` | `off` \| `one` \| `all` | |
 | `shuffle` | boolean | |
+| `track` | object \| **null** | `null` when the zone has nothing loaded. |
+| `source` | object \| **null** | Where the audio comes from. |
+| `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. |
+| `output` | object \| **null** | `protocol` is e.g. `sendspin`, `snapcast`, `googlecast`, `dlna`, `sonos`, `airplay`. |
+| `format` | object \| **null** | The source audio and output audio format. |
+| `session` | object \| **null** | Counters for the current run of playback: `startedAt` (Unix ms), `tracks`, `bitPerfect` (how many of those reached the output untouched), `formatChanges`, `clockResyncs`. A run survives a pause and ends at a stop. |
+| `error` | string \| *absent* | Why the last thing this zone was asked to play did not play. |
 
 `track.colors` is the palette derived from the current cover artwork. It is `null` when there
 is no cover or when the artwork could not be processed.
@@ -180,12 +187,6 @@ capabilities describe what the client can accept.
 `powerState.power` is the last confirmed physical power signal. `powerState.target` is the
 desired signal. When `managed` is false, no physical power action is configured and
 `idleTimeoutMs` is `null`.
-| `track` | object \| **null** | `null` when the zone has nothing loaded. |
-| `source` | object \| **null** | Where the audio comes from. |
-| `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. |
-| `output` | object \| **null** | `protocol` is e.g. `sendspin`, `snapcast`, `googlecast`, `dlna`, `sonos`, `airplay`. |
-| `format` | object \| **null** | The source audio and output audio format. |
-| `error` | string \| *absent* | Why the last thing this zone was asked to play did not play. |
 
 `output.device` is present when the protocol identifies a specific device — for
 squeezelite that is the SlimProto MAC, i.e. what its `-m` is set to:
@@ -311,7 +312,9 @@ client can show *why* a stream is not bit-perfect rather than only that it is no
 | `requantised` | The sample depth changed — the source declared one, the output carries another. |
 | `channelsRemapped` | The channel count changed: a downmix or an upmix. |
 | `reencoded` | The output codec re-encodes rather than carrying samples (`aac`, `mp3`, `opus`). |
-| `equalizer` | The zone's 10-band EQ, when any band is off zero. Gains in dB, low band first. |
+| `equalizer` | The zone's 10-band EQ, when any band is off zero: `{"bands": [ …10 ]}`, gains in dB, low band first. |
+| `dither` | The dither used where samples lose width, the conversion into a 16-bit output. `null` when nothing narrowed, so `resampled` with `dither: null` is a rate change that kept its precision. |
+| `headroomDb` | Attenuation ahead of a boosting equalizer so its boost cannot clip, in dB (negative). `null` when the curve needed none. |
 | `gainDb` | Gain by origin: `source` is the provider's own loudness normalisation (Spotify sends one), `output` a fixed trim. `null` when both are zero. |
 | `delayMs` | Pre-delay for aligning this source against another output. `null` when none. |
 | `crossfading` | True while a crossfade is blending, which requantises by definition. |
@@ -364,7 +367,7 @@ keep prior state to interpret an event, and a client that reconnects is immediat
 correct.
 
 `zone.progress` is the one exception: while a track plays and nothing but the clock has
-moved, only the new position is sent. A full zone is ~550 bytes and this fires once a
+moved, only the new position is sent. A full zone is a few kB and this fires once a
 second per playing zone. Anything else that changes — volume, a new track, a source
 switch — still arrives as a `zone.changed`, so **a client that ignores
 `zone.progress` stays correct**; its progress bar just moves a beat later.
@@ -405,17 +408,40 @@ For visualizers, an individual zone also exposes the central audio analysis as a
 GET /api/v1/zones/{id}/analysis?types=loudness,spectrum,f_peak,peak,pitch,stereo&rate=20&bins=32
 ```
 
-The stream starts with `analysis.ready`. After that, each `data:` line is one analysis event:
+The stream starts with `analysis.ready`, which states what follows: `zoneId`, `rateMax`,
+`types`, `format`, `floorDb` and `fullScale` (the level encoding below), `spectrum` (the bin
+layout, or `null`), `timeline` and `serverNowUs`. `timeline` says what a timestamp means:
+`presentation` is when the audio will be heard, typically ~250 ms ahead, so render at the stamp
+rather than on arrival; `capture` is when it left the engine. It is sent again when the stream
+format changes. Every 25 s, `{"type":"analysis.clock","serverNowUs":…}` keeps the connection
+open and your clock in step.
+
+After that, each `data:` line is one analysis event:
 
 ```json
-{"type":"loudness","value":0.42,"timestampUs":1720000000000000}
+{"type":"loudness","value":42100,"timestampUs":1720000000000000}
 {"type":"spectrum","bins":[12,18,31],"timestampUs":1720000000050000}
 {"type":"pitch","midiQ88":17612,"confidence":0.81,"timestampUs":1720000000050000}
 {"type":"stereo","left":41200,"right":39880,"timestampUs":1720000000050000}
+{"type":"f_peak","frequencyHz":440.5,"amplitude":38400,"timestampUs":1720000000050000}
+{"type":"peak","strength":12,"timestampUs":1720000000050000}
 ```
 
-`types` selects the features, `rate` is capped at 60 events per second and `bins` controls the
-spectrum resolution. The stream is fed from the zone's PCM output, so it is independent of the
+Levels (`loudness`, `stereo`, `spectrum` bins and `f_peak.amplitude`) are integers on a dB scale:
+`0` is the `floorDb` of −60 dB and `fullScale` (65535) is 0 dBFS. `peak` is an onset, its
+`strength` 1–255.
+
+`types` selects the features, `rate` defaults to 20 and is capped at 60 events per second, and
+`bins` (default 32, 4–256) controls the spectrum resolution. Five more types are opt-in, because
+each costs something the others do not:
+
+| type | payload |
+| --- | --- |
+| `correlation` | `value` (phase correlation, −1..1) and `dcOffset` |
+| `truepeak` | `leftDb`, `rightDb` in dBTP — `null` when silent — and `clips`, full-scale samples so far |
+| `ebu` | EBU R128 `momentary`, `shortTerm`, `integrated` (LUFS) and `range` (LU); each `null` until enough audio has passed |
+| `scope` | `points`: a waveform trace, base64 of signed bytes |
+| `gonio` | `points`: left/right sample pairs, interleaved, base64 of signed bytes | The stream is fed from the zone's PCM output, so it is independent of the
 Sendspin protocol; Sendspin and browser clients consume the same central analysis pipeline.
 Analysis is realtime data rather than zone state and is therefore deliberately not included in
 `zone.changed` or persisted in the zone object.
@@ -461,10 +487,11 @@ is silent. A missing or blank `uri` is `400 missing-uri`.
 GET /api/v1/zones                   →  { "zones": [ … ] }
 GET /api/v1/zones/{id}              →  { … }              404 zone-not-found
 GET /api/v1/zones/{id}/equalizer    →  { "zoneId": 3, "bands": [ …10 ] }
-GET /api/v1/zones/{id}/queue        →  { "items": [ … ], "start": 0, "total": 42, "currentIndex": 3 }
-GET /api/v1/zones/{id}/favorites    →  { "items": [ … ], "start": 0, "total": 8 }
-GET /api/v1/zones/{id}/recents      →  { "items": [ … ], "start": 0, "total": 20 }
+GET /api/v1/zones/{id}/queue        →  { "zoneId": 3, "items": [ … ], "start": 0, "total": 42, "currentIndex": 3 }
+GET /api/v1/zones/{id}/favorites    →  { "zoneId": 3, "items": [ … ], "start": 0, "total": 8 }
+GET /api/v1/zones/{id}/recents      →  { "zoneId": 3, "items": [ … ], "start": 0, "total": 20 }
 GET /api/v1/destinations            →  { "destinations": [ … ] }
+GET /api/v1/destinations/{id}       →  the zone object        404 zone-not-found
 GET /api/v1/audio-servers           →  { "selfId": "…", "servers": [ … ] }
 GET /api/v1/services                →  { "services": [ … ] }
 GET /api/v1/browse                  →  the root: one entry per service
@@ -533,7 +560,10 @@ paired with reports no `loxone` check at all, because an absent integration is n
 one.
 
 `uptimeSec` counts from when the server last became **ready**, not from process start —
-otherwise a restart keeps counting through a window in which nothing was served.
+otherwise a restart keeps counting through a window in which nothing was served. Before the
+first ready it is `null`, and `checks` holds a single `startup` check — `unhealthy` while the
+server is still starting or when startup failed — because every other check would be reporting on
+subsystems that are not up yet.
 
 Neither endpoint needs a session.
 
@@ -600,8 +630,10 @@ exactly when the picture does.
 
 ## Commands
 
-All return **`204 No Content`** on success. The resulting state arrives over
-`/api/v1/events`.
+All return **`204 No Content`** on success, except where a reply is worth reading:
+`equalizer`, `group` and `output/delay` answer `200` with what was applied, `alert` answers
+`200` with the zones it reached, and adding a favourite answers `201` with the favourite. The
+resulting state arrives over `/api/v1/events`.
 
 ```
 POST /api/v1/zones/{id}/play    {"uri": "…"}   or  no body to resume
@@ -730,7 +762,8 @@ curl -s http://server:7090/api/v1/destinations
 
 Playback works the same on either: `POST /destinations/{id}/play`, `/pause`, `/volume` and the
 rest are the same commands as their `/zones/{id}/…` counterparts, and a destination's id *is*
-its zone id.
+its zone id. `GET /destinations/{id}` returns the zone object, and `/cover` and `/alert` work
+there too.
 
 **A local destination is not in `GET /zones`.** A zone is a room in a house — everyone may see
 that the kitchen is playing. A browser tab is not a room, so it appears in neither the zone list
@@ -745,7 +778,8 @@ one time too many.
 
 `GET /destinations` is where a tab finds itself, and it is private: send the `clientId` you were
 given at registration, as an `X-Sonn-Client-Id` header or `?clientId=`, and your own destination
-is listed alongside the configured zones. Send nothing and you get the zones only.
+is listed alongside the configured zones. From a browser on another origin, use `?clientId=`:
+the header is not in the CORS allow-list, so the preflight refuses it. Send nothing and you get the zones only.
 
 Every zone route still *works* on a local destination — `/zones/{id}/queue`, favourites,
 grouping — because it is a zone underneath. It is only absent from the listings. Drive it through
@@ -763,9 +797,11 @@ curl -X POST http://server:7090/api/v1/destinations/local -d '{"name":"This tab"
 ```
 
 ```json
-{ "id": "9000", "kind": "local", "clientId": "browser-9000",
+{ "id": "9000", "name": "This tab", "kind": "local", "clientId": "browser-9000",
   "streamUrl": "ws://server:7090/sendspin", "protocol": "sendspin", "available": true }
 ```
+
+It answers `201`, or `501 local-playback-unavailable` on a server built without local playback.
 
 Then open `streamUrl` and announce `clientId` in a Sendspin `client/hello`. Audio arrives as
 PCM frames on that socket, and `POST /destinations/{id}/play` starts it. The
@@ -901,7 +937,8 @@ nothing on it. The answer is not cached, so asking again asks the service again.
 ### Paging
 
 `start` (or `offset` — both accepted everywhere, and the response field is `start`) and
-`limit`, default 50, max 500. `total` is the number of children — **or `null`
+`limit`, default 50, max 500. Search is the exception: it takes `limit` only, default 20, max
+100, and has no paging. `total` is the number of children — **or `null`
 when the provider cannot say**, which several streaming providers genuinely cannot. When it
 is null, keep paging until you get back fewer items than you asked for. A number here is a
 real count, not an estimate.
@@ -1184,15 +1221,17 @@ If you are an **equalizer provider** — you run the actual DSP and want the ser
 reflect it — write here when your own UI changes, and read here to pick up changes made
 elsewhere. The server does not push your change back to you.
 
-Errors are `4xx` with `{"error":"…"}`: `zone-not-found`, `invalid-json`,
-`invalid-volume`, `invalid-position`, `invalid-power`, `invalid-uri`, `invalid-repeat`, `invalid-shuffle`, `invalid-equalizer-bands`,
+Errors are `4xx` with `{"error":"…"}`: `zone-not-found`, `not-found`, `invalid-json`,
+`invalid-volume`, `invalid-muted`, `invalid-position`, `invalid-power`, `invalid-uri`, `missing-uri`,
+`invalid-repeat`, `invalid-shuffle`, `invalid-equalizer-bands`, `invalid-delay` (with a `detail`),
 `invalid-queue-patch`, `invalid-queue-delete`, `queue-item-not-found`,
-`invalid-target-zone`, `handoff-not-possible`, `handoff-failed`,
+`invalid-target-zone`, `handoff-not-possible`,
 `invalid-favorite-patch`, `invalid-favorite-delete`, `invalid-favorite-order`,
 `favorite-not-found`, `invalid-members`,
-`invalid-alert-kind`, `invalid-text`, `invalid-zones`,
-`invalid-input`, `input-not-found`, `invalid-query`,
-`method-not-allowed`.
+`invalid-alert-kind`, `invalid-text`, `invalid-url`, `invalid-zones`, `alert-failed` (422),
+`invalid-input`, `input-not-found`, `invalid-query`, `destination-not-found`, `no-waveform`,
+`method-not-allowed`. Two are not the caller's fault: `handoff-failed` is a `500`, and
+`local-playback-unavailable` a `501`.
 
 ## MQTT
 
@@ -1214,7 +1253,7 @@ the same zone object described above — the API model, not Loxone's field names
 ### What it publishes
 
 ```
-sonn/server/online              1        (0 when the server dies — this is an MQTT will)
+sonn/server/online              1        (0 on a clean stop, and as an MQTT will when it dies)
 sonn/zones/3                    {"id":3,"name":"Kitchen","state":"playing",…}
 sonn/zones/3/state              playing
 sonn/zones/3/volume             40
@@ -1224,6 +1263,12 @@ sonn/zones/3/source/name        Apple Music
 sonn/zones/3/output/protocol    sendspin
 ```
 
+The per-field topics, under `zones/<id>/`: `name`, `state`, `volume`, `muted`, `position`,
+`duration`, `repeat`, `shuffle`, `power/state`, `power/target`, `power/managed`,
+`power/idleTimeoutMs`, `track/title`, `track/artist`, `track/album`, `track/coverUrl`,
+`source/kind`, `source/name`, `source/id`, `group/leader`, `group/isLeader`, `output/protocol`
+and `output/device`. Power is read at `power/state` and written at `set/power`.
+
 Two shapes on purpose. The `zones/<id>` topic carries the whole object as JSON. The
 per-field topics carry plain scalars, because a Miniserver or a KNX gateway can subscribe
 to a topic and read a number but cannot parse JSON. Booleans are `1`/`0` for the same
@@ -1231,7 +1276,8 @@ reason, and a field with no value is published empty rather than dropped — so 
 clears when playback stops instead of keeping the last track.
 
 Everything is **retained**, so a consumer that connects later sees current state
-immediately instead of waiting for the next change.
+immediately instead of waiting for the next change. The one exception is the per-second
+`position` tick (below): a stale position is worse than none.
 
 A topic is only written when **its own** value moved: a volume step publishes `volume` and the
 JSON object, and leaves the title, album and cover url alone. So the message rate on a topic is
@@ -1263,7 +1309,8 @@ mosquitto_pub -t 'sonn/zones/3/cmd' -m '{"play":"applemusic:track:…"}'
 
 Writable fields: `volume`, `muted`, `state`, `power`, `position`, `repeat`, `shuffle`,
 `next`, `previous`, `play`. The values are the ones the state topics publish — write `paused`, not
-some separate command word — and booleans accept `1`/`true`/`on`/`yes` and their opposites.
+some separate command word, though `play`, `pause` and `stop` are understood too; `muted` also
+takes `toggle` — and booleans accept `1`/`true`/`on`/`yes` and their opposites.
 A message carrying several fields is applied in a sensible order regardless of key order:
 power before volume, so `{"power":"on","volume":40}` does what it looks like, and mute
 after volume, so `{"volume":40,"muted":true}` sets the level it will come back to.
@@ -1312,5 +1359,6 @@ curl -N http://server:7090/api/v1/events
 - **The version is in the path.** Within `v1`, fields are only ever added — nothing is
   renamed or removed under you. Anything that has to break appears as `v2`, served
   alongside `v1` rather than replacing it, so you migrate when it suits you. Calling
-  `/api/...` without a version returns `404 api-version-required` and names the prefix
+  `/api/...` without a version — other than the device paths `/api/sonnclients/` and
+  `/api/beoremote/`, which belong to Sonn Client — returns `404 api-version-required` and names the prefix
   to use, rather than failing in some way you have to guess at.
