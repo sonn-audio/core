@@ -13,6 +13,8 @@ interface Endpoint {
   candidateMatch: boolean;
   reason: 'discovery' | 'playback';
   clientId?: string;
+  /** The mDNS service the URL came from; absent for a configured or direct one. */
+  serviceKey?: string;
 }
 
 /** What a dialled socket showed of itself, kept to explain its close. */
@@ -306,7 +308,29 @@ export class SendspinClientConnector {
     this.browser = this.mdns.browse(
       { type: 'sendspin', protocol: 'tcp' },
       (service) => this.handleService(service),
+      (service) => this.handleServiceRemoved(service),
     );
+  }
+
+  /**
+   * A client withdrew its mDNS service. messaging.md: while it is removed, a server SHOULD stop
+   * retrying an auto-reconnect and wait for an mDNS response to report the client again. So the
+   * URL it announced is no longer retried, nor redialled when a session on it ends; one the
+   * operator configured is, since it never came from mDNS.
+   */
+  private handleServiceRemoved(service: MdnsServiceRecord): void {
+    const key = this.serviceKey(service);
+    if (!this.knownServices.delete(key)) {
+      return;
+    }
+    this.log.info('Sendspin client withdrew its mDNS service; not redialing it until it is announced again', {
+      service: service.name,
+    });
+  }
+
+  /** Whether an endpoint came from an mDNS service that has since been withdrawn. */
+  private serviceWithdrawn(endpoint: Endpoint): boolean {
+    return !!endpoint.serviceKey && !this.knownServices.has(endpoint.serviceKey);
   }
 
   private retryKnownServices(): void {
@@ -317,6 +341,7 @@ export class SendspinClientConnector {
 
   private handleService(service: MdnsServiceRecord): void {
     const key = this.serviceKey(service);
+    const announcedAnew = !this.knownServices.has(key);
     this.knownServices.set(key, service);
     if (!this.desiredClientIds.size) {
       return;
@@ -329,6 +354,11 @@ export class SendspinClientConnector {
 
     const endpoint = this.toEndpoint(service, matchedClientId);
     if (endpoint) {
+      if (announcedAnew) {
+        // A service that is new, or back after it was withdrawn, is dialled now, however
+        // recently its URL was tried before it went away.
+        this.lastAttempts.delete(endpoint.url);
+      }
       this.connect(endpoint);
     }
   }
@@ -569,6 +599,9 @@ export class SendspinClientConnector {
       return;
     }
 
+    if (this.serviceWithdrawn(endpoint)) {
+      return;
+    }
     const delayMs = endpoint.reason === 'playback' ? 500 : 5_000;
     const failureMeta = this.failures.get(endpoint.url);
     const suppressedUntil = failureMeta?.suppressedUntil ?? null;
@@ -579,6 +612,9 @@ export class SendspinClientConnector {
       this.retryTimers.delete(endpoint.url);
       const failureMeta = this.failures.get(endpoint.url);
       if (failureMeta?.suppressedUntil && Date.now() < failureMeta.suppressedUntil) {
+        return;
+      }
+      if (this.serviceWithdrawn(endpoint)) {
         return;
       }
       this.connect(endpoint);
@@ -646,6 +682,7 @@ export class SendspinClientConnector {
       candidateMatch: true,
       reason: this.desiredReasons.get(clientId) ?? 'discovery',
       clientId,
+      serviceKey: this.serviceKey(service),
     };
   }
 

@@ -126,11 +126,15 @@ export class MdnsService implements MdnsPort {
   public browse(
     options: MdnsBrowseOptions,
     onService: (service: MdnsServiceRecord) => void,
+    onRemoved?: (service: MdnsServiceRecord) => void,
   ): MdnsBrowser {
     const browser = this.bonjour.find(
       { type: options.type, protocol: options.protocol ?? 'tcp' },
       (service) => onService(service as MdnsServiceRecord),
     );
+    if (onRemoved) {
+      browser.on('down', (service) => onRemoved(service as MdnsServiceRecord));
+    }
     browser.start();
     return {
       stop: () => {

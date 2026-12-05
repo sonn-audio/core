@@ -21,6 +21,10 @@ async function setup(): Promise<{
   /** Resolves with the next socket the connector opens to the client. */
   nextDial(): Promise<WebSocket>;
   dials(): number;
+  /** Announce the client over mDNS again, as a fresh response would. */
+  announce(): void;
+  /** Withdraw the client's mDNS service, as its goodbye would. */
+  withdraw(): void;
   close(): Promise<void>;
 }> {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
@@ -38,10 +42,19 @@ async function setup(): Promise<{
   const savedHandle = core.handleConnection;
   core.handleConnection = () => {};
 
+  // Announced by host: a loopback *address* is one the connector does not dial (connection.md).
+  const record = { name: 'sauna-licht', host: '127.0.0.1', port, txt: {} };
+  let announce = (): void => {};
+  let withdraw = (): void => {};
   const mdns = {
-    browse: (_options: unknown, onService: (service: unknown) => void) => {
-      // Announced by host: a loopback *address* is one the connector does not dial (connection.md).
-      onService({ name: 'sauna-licht', host: '127.0.0.1', port, txt: {} });
+    browse: (
+      _options: unknown,
+      onService: (service: unknown) => void,
+      onRemoved?: (service: unknown) => void,
+    ) => {
+      announce = () => onService({ ...record });
+      withdraw = () => onRemoved?.({ ...record });
+      announce();
       return { stop: () => {} };
     },
     publish: () => ({ stop: () => {} }),
@@ -60,6 +73,8 @@ async function setup(): Promise<{
         });
       }),
     dials: () => count,
+    announce: () => announce(),
+    withdraw: () => withdraw(),
     close: async () => {
       core.handleConnection = savedHandle;
       for (const client of server.clients) client.terminate();
@@ -113,6 +128,33 @@ test('a client that said a terminal goodbye is not dialled again', async () => {
   }
 });
 
+test('sendspin rc2: a client that withdrew its mDNS service is not redialled until announced again', async () => {
+  const env = await setup();
+  try {
+    const first = env.nextDial();
+    const unwatch = env.connector.watchClient('sauna-licht');
+    const socket = await first;
+    env.connector.markInboundConnected('sauna-licht');
+    await settle();
+
+    // Powering off: the service goes first, then the session.
+    env.withdraw();
+    socket.terminate();
+    await settle();
+    env.connector.markInboundDisconnected('sauna-licht', null);
+    await settle(300);
+    assert.equal(env.dials(), 1);
+
+    const second = env.nextDial();
+    env.announce();
+    await second;
+    assert.equal(env.dials(), 2);
+    unwatch();
+  } finally {
+    await env.close();
+  }
+});
+
 test('a client whose hello the session refuses is redialled with the reason in the log (#423)', async () => {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise<void>((resolve) => server.once('listening', () => resolve()));
@@ -135,10 +177,12 @@ test('a client whose hello the session refuses is redialled with the reason in t
   const unwatch = connector.watchClient('sauna-audio');
   try {
     const deadline = Date.now() + 2_000;
-    while (Date.now() < deadline && !lines.some((line) => line.includes('Sendspin connection dropped'))) {
+    // Only this client's lines: an earlier test's socket may still be closing.
+    const ours = (line: string): boolean => line.includes('clientId=sauna-audio');
+    while (Date.now() < deadline && !lines.some((line) => ours(line) && line.includes('Sendspin connection dropped'))) {
       await settle(25);
     }
-    const drop = lines.find((line) => line.includes('Sendspin connection dropped; redialing'));
+    const drop = lines.find((line) => ours(line) && line.includes('Sendspin connection dropped; redialing'));
     assert.ok(drop, `no drop line among:\n${lines.join('\n')}`);
     assert.match(drop, /protocol version/);
     assert.match(drop, /1\.0\.0-rc1/);

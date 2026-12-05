@@ -37,6 +37,15 @@ export type MdnsBrowser = {
 
 export interface MdnsPort {
   publish: (options: MdnsPublishOptions) => MdnsRegistration;
-  browse: (options: MdnsBrowseOptions, onService: (service: MdnsServiceRecord) => void) => MdnsBrowser;
+  /**
+   * Watch for services of a type. `onService` hears each one announced or updated, and
+   * `onRemoved` each one withdrawn (an mDNS goodbye), after which an announcement of it
+   * comes through `onService` again.
+   */
+  browse: (
+    options: MdnsBrowseOptions,
+    onService: (service: MdnsServiceRecord) => void,
+    onRemoved?: (service: MdnsServiceRecord) => void,
+  ) => MdnsBrowser;
   shutdown: () => void;
 }
