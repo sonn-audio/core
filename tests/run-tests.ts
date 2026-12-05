@@ -121,6 +121,7 @@ import './soloistStores.test';
 import './pulseSoundCard.test';
 import './pulseSoundCardWire.test';
 import './soloistTransport.test';
+import './soloistConnectControls.test';
 import './deezerRetryStream.test';
 import './subsonicIds.test';
 import './subsonicResponse.test';

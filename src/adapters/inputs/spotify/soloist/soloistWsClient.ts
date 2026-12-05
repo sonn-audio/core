@@ -68,7 +68,20 @@ export type SoloistStateEvent = {
    * later for one that is being signed in by somebody picking the room in their Spotify app.
    */
   logged_in?: boolean;
+  /** The command a `command_result` confirms. */
+  command?: string;
 };
+
+/**
+ * What became of a control command: confirmed with `command_result`, or refused with `error`.
+ *
+ * Confirmed means accepted and dispatched, not that playback has changed: measured on 2.0.0.5, a
+ * single-track run confirms a `set_shuffle` and changes nothing.
+ */
+export type SoloistCommandOutcome = { ok: true } | { ok: false; message: string };
+
+/** How long an answer gets before the command is given up on. Measured answers take milliseconds. */
+const COMMAND_ANSWER_TIMEOUT_MS = 5000;
 
 /** Soloist refuses anything outside 0-100, and a zone's level can arrive as a fraction. */
 export function clampVolume(volume: number): number {
@@ -121,6 +134,15 @@ export class SoloistWsClient extends EventEmitter {
   private loggedIn = false;
   /** Whether Spotify is playing on this device, as opposed to merely telling it what is on. */
   private active = false;
+  /**
+   * Control commands sent and not yet answered, oldest first.
+   *
+   * Soloist answers every control command exactly once, in the order they were sent: a
+   * `command_result` naming it, or an `error` that names nothing — `command requires
+   * authentication` says nothing about which. So an error belongs to the oldest command still
+   * waiting. Query commands are not in here: they are answered with the event they ask for.
+   */
+  private pending: Array<{ command: string; settle: (outcome: SoloistCommandOutcome) => void }> = [];
 
   constructor(
     private readonly zoneId: number,
@@ -176,6 +198,9 @@ export class SoloistWsClient extends EventEmitter {
       });
       socket.on('close', () => {
         this.socket = null;
+        for (const entry of this.pending.splice(0)) {
+          entry.settle({ ok: false, message: 'disconnected' });
+        }
         if (!this.closed) {
           this.emit('disconnected');
         }
@@ -199,14 +224,25 @@ export class SoloistWsClient extends EventEmitter {
     if (typeof event.is_active === 'boolean') {
       this.active = event.is_active;
     }
+    if (event.type === 'command_result' && event.command) {
+      const index = this.pending.findIndex((entry) => entry.command === event.command);
+      if (index >= 0) {
+        const [entry] = this.pending.splice(index, 1);
+        entry?.settle({ ok: true });
+      }
+    }
     if (event.type === 'error') {
       // Never re-emit this under its own name. An EventEmitter throws on an unhandled `error`
       // event, so one line of JSON from a child process would take the whole server down — which
       // is exactly what a "command requires authentication" reply did.
+      const refused = this.pending.shift();
+      const message = event.message ?? '';
       this.log.warn('soloist refused a command', {
         zoneId: this.zoneId,
-        message: event.message ?? '',
+        command: refused?.command,
+        message,
       });
+      refused?.settle({ ok: false, message });
     }
     this.emit('event', event);
   }
@@ -254,12 +290,49 @@ export class SoloistWsClient extends EventEmitter {
     return this.loggedIn;
   }
 
-  private send(command: string, extra: Record<string, unknown> = {}): boolean {
+  /** Send a query, which is answered with the event it asks for rather than a result. */
+  private query(command: string, extra: Record<string, unknown> = {}): boolean {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
     this.socket.send(JSON.stringify({ type: 'command', command, ...extra }));
     return true;
+  }
+
+  /** Send a control command and keep track of its answer, for whoever wants to wait for it. */
+  private send(command: string, extra: Record<string, unknown> = {}): boolean {
+    return this.command(command, extra).sent;
+  }
+
+  /**
+   * Send a control command, and learn whether Soloist took it.
+   *
+   * `sent` says whether it went out at all; `answer` resolves with Soloist's reply, or with a
+   * refusal of our own when none came in time or the socket went first.
+   */
+  public command(
+    command: string,
+    extra: Record<string, unknown> = {},
+  ): { sent: boolean; answer: Promise<SoloistCommandOutcome> } {
+    if (!this.query(command, extra)) {
+      return { sent: false, answer: Promise.resolve({ ok: false, message: 'not connected' }) };
+    }
+    const answer = new Promise<SoloistCommandOutcome>((resolve) => {
+      const entry = {
+        command,
+        settle: (outcome: SoloistCommandOutcome): void => {
+          clearTimeout(timer);
+          resolve(outcome);
+        },
+      };
+      const timer = setTimeout(() => {
+        this.pending = this.pending.filter((candidate) => candidate !== entry);
+        resolve({ ok: false, message: 'no answer' });
+      }, COMMAND_ANSWER_TIMEOUT_MS);
+      timer.unref?.();
+      this.pending.push(entry);
+    });
+    return { sent: true, answer };
   }
 
   public play(uri: string): boolean {
@@ -288,7 +361,7 @@ export class SoloistWsClient extends EventEmitter {
    * unknown until the listener happened to change something.
    */
   public requestQueue(): boolean {
-    return this.send('get_queue');
+    return this.query('get_queue');
   }
 
   /** Move through the queue Soloist owns. Only meaningful while it is the one holding the list. */
@@ -369,5 +442,9 @@ export class SoloistWsClient extends EventEmitter {
     this.closed = true;
     this.socket?.close();
     this.socket = null;
+    // Nobody is going to answer these now.
+    for (const entry of this.pending.splice(0)) {
+      entry.settle({ ok: false, message: 'closed' });
+    }
   }
 }
