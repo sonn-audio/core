@@ -379,21 +379,24 @@ run.
 
 ## 8. Where the adapter stands against the reference
 
-What the documented interface offers and `src/adapters/inputs/spotify/soloist` does not use yet,
-most useful first.
+What the documented interface offers and `src/adapters/inputs/spotify/soloist` does not use, and
+why. Most useful first.
 
 | Offered | Today | Worth doing |
 | --- | --- | --- |
-| `position.timestamp_ms` and `speed` on `position_sync` | Only `position_ms` is read, so a report is taken as "now" whenever it arrives | Anchor the position on the daemon's timestamp. Both run on one machine, so the clocks agree |
-| `options_changed`, `set_shuffle`, `set_repeat_*` | Not read, not sent | A room taken over from the Spotify app can show and change shuffle and repeat like any other source |
-| `entity_type: "ad"` | Not read | A room's daemon signed in by a Free account plays ads. Recognise them instead of presenting them as a track |
-| `queue_changed` entry `source: "autoplay"` | `source` is carried but not acted on | Tell recommendations from the listener's own queue; `player.autoplay` is not honoured, so this is the only signal |
-| `command_result` and `error` per command | Commands are fire-and-forget; `waitUntilActive` infers success from later events | Resolve a command on its `command_result` or `error`, so a refusal is known at once instead of by timeout |
-| `playback_state` on connect and `get_state` | The state is built up from granular events | Ask once after a takeover instead of waiting for the listener to change something |
-| `context_changed` | Not read | The name of the album or playlist a taken-over room plays from |
-| `get_auth_state` | Not sent | Ask rather than rely on having seen the frame sent at connect |
-| `setup-api-key` (1.4) | `-k` on every command line | Save the key per store and drop it from the process table |
+| `queue_changed` entry `source: "autoplay"` | `source` is carried but not acted on | Tell recommendations from the listener's own queue; `player.autoplay` is not honoured, so this is the only signal. Needs a place in the queue item to show it first; there is none today |
+| `context_changed` | Not read | The name of the album or playlist a taken-over room plays from. Needs a field for a name; `station` in the metadata holds a URI |
 | `CHANGELOG.md` in the archive | Discarded by `extractSoloistFromArchive` | Keep it and show what changed when a build is installed |
+| `setup-api-key` (1.4) | `-k` on every command line | Would take the key out of the process table, but measured on 2.0 it is stored as a 64-byte blob with mode 664, readable by the same local users, and cannot be compared with the configured key, so every store would need it set again on every change. Not worth it while the server runs in its own container |
+| `playback_state` on connect and `get_state` | The state is built up from granular events | Ask once after a takeover instead of waiting for the listener to change something |
+| `get_auth_state` | Not sent | Ask rather than rely on having seen the frame sent at connect |
+| `position.timestamp_ms` and `speed` | Only `position_ms` is read | Little to gain: `position_sync` only comes on a jump (start, seek, pause, resume), and the zone keeps its own clock between them |
+
+In use since 2.0 was measured: `options_changed`, `set_shuffle` and the repeat switches for a room
+the Spotify app drives; `entity_type: "ad"`, shown as an advertisement; `command_result` and
+`error`, matched to the command that caused them so a refusal is logged with its name;
+`pause` and `play` for a room the app drives, sent when the room itself is paused or resumed; and
+`login failed` and the Premium refusal as faults of their own (section 4).
 
 Things this server relies on that the reference does not promise:
 
