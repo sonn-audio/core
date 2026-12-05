@@ -200,10 +200,10 @@ export class InputsAdapter implements InputsPort {
     } else if (command === 'deactivate') {
       this.deps.lineInActivation.deactivate(inputId);
     } else {
-      // Transport commands (play/pause/next/previous) go to the bridge's hook, which is where the
-      // knowledge of how to drive the attached hardware lives. activate/deactivate are already
-      // expressed as the start/stop the bridge derives from source_active, so they are not queued
-      // twice.
+      // Transport commands (play/pause/next/previous) go to the source feeding the input — on a
+      // Sonn Client, the input's control script, which is where the knowledge of how to drive the
+      // attached hardware lives. activate/deactivate are already expressed as the start/stop sent
+      // on selection, so they are not queued twice.
       //
       // An input marked uncontrollable gets nothing: queueing for a turntable would
       // leave the command sitting until some later selection drained it.
