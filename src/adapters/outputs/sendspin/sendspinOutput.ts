@@ -611,6 +611,7 @@ export class SendspinOutput implements ZoneOutput {
         currentStreamFormat: () => this.currentStreamStartParams(),
         futureFrames: () => this.getFutureFrames(),
         currentVolume: () => this.lastKnownVolume,
+        announceGroup: () => this.announceGroupTo(sender),
         joined: () => this.startVisualizerFor(sender),
         visualizerChanged: () => this.restartVisualizerIfRunning(sender),
         left: () => this.stopVisualizerFor(sender),
@@ -2439,11 +2440,39 @@ export class SendspinOutput implements ZoneOutput {
           ? PlaybackStateType.PAUSED
           : PlaybackStateType.STOPPED;
     sendspinCore.setClientPlaybackState(this.activeClientId(), mappedState, groupId, groupName);
+    this.forEachConnectedSatellite((satellite) =>
+      sendspinCore.setClientPlaybackState(satellite.activeClientId(), mappedState, groupId, groupName),
+    );
     this.ports.sendspinGroup.broadcastPlaybackState(this.zoneId, mappedState, groupId, groupName);
     if (mappedState === PlaybackStateType.STOPPED) {
       this.dropPlaybackActivity();
     }
     this.lastSentPlaybackState = state;
+  }
+
+  /**
+   * Give a satellite that just connected the zone's group and playback state.
+   *
+   * Satellites take part in the zone's group like the primary does, and an rc2 client only
+   * accepts visualizer frames while its group is playing (roles/visualizer/v1.md), so one that
+   * never heard `group/update` would drop them all. A zone that does not own its client says
+   * nothing, as for the primary.
+   */
+  private announceGroupTo(satellite: SendspinClientSender): void {
+    if (!this.isOwner()) {
+      return;
+    }
+    const { groupId, groupName } = this.getGroupInfo();
+    sendspinCore.setClientPlaybackState(
+      satellite.activeClientId(),
+      this.playbackState === 'playing'
+        ? PlaybackStateType.PLAYING
+        : this.playbackState === 'paused'
+          ? PlaybackStateType.PAUSED
+          : PlaybackStateType.STOPPED,
+      groupId,
+      groupName,
+    );
   }
 
   /**

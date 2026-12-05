@@ -24,6 +24,8 @@ export interface SatelliteHandlers {
   futureFrames(): PcmFrame[];
   /** The zone's current volume, pushed so the satellite joins at the right level. */
   currentVolume(): number;
+  /** Tell the satellite the zone's group and playback state (`group/update`). */
+  announceGroup(): void;
   /** The satellite joined a running stream; start whatever else it asked for (visualizer@v1). */
   joined(): void;
   /** The satellite's visualizer changed what it asks for; feed it the new request. */
@@ -155,6 +157,7 @@ export class SendspinClientSender {
           this.sendPendingDelay();
           this.pushVolume(handlers.currentVolume());
         }
+        handlers.announceGroup();
         if (handlers.isPlaying()) {
           const format = handlers.currentStreamFormat();
           if (format) {
