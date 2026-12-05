@@ -431,3 +431,26 @@ test('sonos state controller trusts the speaker over a cached play once events w
   await controller.checkTransportState();
   assert.equal(asked, 0);
 });
+
+test('sonos state controller asks the speaker about a group that was never set up (#482)', async () => {
+  const patches: any[] = [];
+  const controller = new SonosStateController({
+    zone: { id: 5, name: 'Living', output: { host: '192.168.20.34' } as any } as any,
+    configPort,
+    onStatePatch: (_zoneId: number, patch: any) => patches.push(patch),
+  } as any) as any;
+  // A group left without subscriptions after a regroup: no status, so it reads as stopped.
+  const group: any = { playbackState: 'PLAYBACK_STATE_IDLE', playbackMetadataStatus: null };
+  controller.client = { player: { group } };
+  let reconnects = 0;
+  controller.connect = async () => {
+    reconnects += 1;
+  };
+  controller.fetchTransportState = async () => 'PLAYING';
+
+  await controller.checkTransportState();
+  assert.equal(reconnects, 0, 'one answer alone is not believed');
+  await controller.checkTransportState();
+  assert.deepEqual(patches, [{ mode: 'play' }]);
+  assert.equal(reconnects, 1, 'the connection is rebuilt, which sets the group up');
+});

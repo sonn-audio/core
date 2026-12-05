@@ -433,7 +433,11 @@ export class SonosStateController implements ZoneStateController {
     // cache says it does not play it: that one stuck at 'stop' while the stream was audible, and
     // Loxone said the favourite could not be played (#464).
     const cached = mapPlaybackState(group.playbackState);
-    if (cached !== 'play' && !this.holdsOwnStream()) {
+    // And while the group has never been set up: a group that came in during a regroup can be
+    // left without its subscriptions, and reads as stopped while the speaker plays a Spotify
+    // session of its own, until a restart (#482). Its metadata stays unset until it is set up.
+    const neverSetUp = group.playbackMetadataStatus === null;
+    if (cached !== 'play' && !this.holdsOwnStream() && !neverSetUp) {
       this.transportStaleCount = 0;
       return;
     }
