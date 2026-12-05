@@ -19,6 +19,7 @@ import {
 } from '@/adapters/content/providers/spotify/serviceAuth';
 import {
   handleSoloistBinaryUpload,
+  handleSoloistBuildActivate,
   handleSoloistPairing,
   handleSoloistSettings,
   handleSoloistStatus,
@@ -87,7 +88,7 @@ export function buildSpotifyRoutes(deps: SpotifyHandlerDeps): Route[] {
       pattern: /^\/spotify\/soloist\/settings$/,
       handler: async (req, res) => {
         const body = (await deps.readJsonBody(req, res)) as
-          | { apiKey?: string; lossless?: boolean; normalize?: boolean }
+          | { apiKey?: string; lossless?: boolean; normalize?: boolean; autoUpdate?: boolean }
           | null;
         if (res.writableEnded) return;
         await handleSoloistSettings(res, deps, body);
@@ -97,6 +98,16 @@ export function buildSpotifyRoutes(deps: SpotifyHandlerDeps): Route[] {
       method: 'POST',
       pattern: /^\/spotify\/soloist\/binary$/,
       handler: async (req, res) => handleSoloistBinaryUpload(req, res, deps),
+    },
+    // Going back to a version kept on this machine, or forward to one that was waiting.
+    {
+      method: 'POST',
+      pattern: /^\/spotify\/soloist\/builds\/activate$/,
+      handler: async (req, res) => {
+        const body = (await deps.readJsonBody(req, res)) as { version?: string } | null;
+        if (res.writableEnded) return;
+        await handleSoloistBuildActivate(res, deps, body);
+      },
     },
     // Signing an account in, once. Returns at once; the GET reports whether anyone has picked the
     // device in their Spotify app yet.

@@ -7,6 +7,7 @@ import {
   type AppleMusicHandlerDeps,
 } from '../src/adapters/http/adminApi/applemusic/appleMusicHandlers';
 import {
+  handleSoloistBuildActivate,
   handleSoloistStatus,
   type SoloistHandlerDeps,
 } from '../src/adapters/http/adminApi/spotify/soloistHandlers';
@@ -142,6 +143,7 @@ test('soloist status reports a missing binary and the accounts it has', async ()
     }),
     spotifyInputService: {
       soloistAccounts: async () => [{ id: 'rudy', label: 'Rudy', paired: false }],
+      soloistBuildHistory: async () => ({ autoUpdate: true, activeVersion: null, builds: [] }),
     } as never,
     sendJson: (_res: ServerResponse, status: number, body: unknown) => sent.push({ status, body }),
   } as unknown as SoloistHandlerDeps;
@@ -156,4 +158,65 @@ test('soloist status reports a missing binary and the accounts it has', async ()
     sent[0]!.body.accounts.map((a: { id: string; pairing: { state: string } }) => [a.id, a.pairing.state]),
     [['rudy', 'idle']],
   );
+});
+
+// The screen lists the versions kept here, newest first, and says when a newer one is waiting
+// because automatic updates are off.
+function soloistBuildHarness(history: { autoUpdate: boolean; activeVersion: string | null; builds: any[] }) {
+  const sent: Sent[] = [];
+  const activated: string[] = [];
+  const deps = {
+    configPort: {
+      getConfig: () => ({ content: { spotify: { soloist: {}, accounts: [] } } }),
+    } as unknown as ConfigPort,
+    soloistAdmin: makeSoloistAdminFake(),
+    spotifyInputService: {
+      soloistAccounts: async () => [],
+      soloistBuildHistory: async () => history,
+      activateSoloistBuild: async (version: string) => {
+        activated.push(version);
+      },
+    } as never,
+    sendJson: (_res: ServerResponse, status: number, body: unknown) => sent.push({ status, body }),
+  } as unknown as SoloistHandlerDeps;
+  return { deps, sent, activated };
+}
+
+test('soloist status lists the kept versions and names a newer one that waits', async () => {
+  const now = Date.now();
+  const day = 24 * 3600_000;
+  const h = soloistBuildHarness({
+    autoUpdate: false,
+    activeVersion: '1.4.0.33',
+    builds: [
+      { version: '1.4.0.33', installedAt: now - 40 * day, expiresAt: now + 10 * day + 1000, playedAt: now - day },
+      { version: '2.0.0.10', installedAt: now - day, expiresAt: now + 89 * day + 1000 },
+      { version: '2.0.0.9', installedAt: now - 5 * day, expiresAt: now + 85 * day + 1000 },
+    ],
+  });
+  await handleSoloistStatus({} as ServerResponse, h.deps);
+  const body = h.sent[0]!.body;
+  assert.equal(body.autoUpdate, false);
+  assert.deepEqual(body.builds.map((b: { version: string }) => b.version), ['2.0.0.10', '2.0.0.9', '1.4.0.33']);
+  assert.deepEqual(body.builds.map((b: { active: boolean }) => b.active), [false, false, true]);
+  assert.equal(body.builds[2].expiresInDays, 10);
+  assert.equal(body.newerAvailable, '2.0.0.10');
+});
+
+test('putting a kept version to use refuses one that is not kept or has expired', async () => {
+  const now = Date.now();
+  const h = soloistBuildHarness({
+    autoUpdate: true,
+    activeVersion: '2.0.0.5',
+    builds: [
+      { version: '2.0.0.5', installedAt: now },
+      { version: '1.4.0.33', installedAt: now, expiresAt: now - 1000 },
+      { version: '2.0.0.4', installedAt: now, expiresAt: now + 1e9 },
+    ],
+  });
+  await handleSoloistBuildActivate({} as ServerResponse, h.deps, { version: '9.9' });
+  await handleSoloistBuildActivate({} as ServerResponse, h.deps, { version: '1.4.0.33' });
+  await handleSoloistBuildActivate({} as ServerResponse, h.deps, { version: '2.0.0.4' });
+  assert.deepEqual(h.sent.map((s) => s.status), [404, 400, 200]);
+  assert.deepEqual(h.activated, ['2.0.0.4']);
 });

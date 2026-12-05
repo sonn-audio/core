@@ -100,6 +100,23 @@ export class SpotifyInputService {
     return this.soloist.pairedAccounts();
   }
 
+  /** The Soloist versions on this machine, which one is in use, and whether updates are automatic. */
+  public soloistBuildHistory(): ReturnType<SoloistPlaybackService['buildHistory']> {
+    return this.soloist.buildHistory();
+  }
+
+  public activateSoloistBuild(version: string): Promise<void> {
+    return this.soloist.activateBuild(version);
+  }
+
+  public installSoloistBuild(program: Buffer): ReturnType<SoloistPlaybackService['installUploadedBuild']> {
+    return this.soloist.installUploadedBuild(program);
+  }
+
+  public setSoloistAutoUpdate(enabled: boolean): Promise<void> {
+    return this.soloist.setAutoUpdate(enabled);
+  }
+
   public configure(controller: SpotifyConnectController): void {
     this.controller = controller;
     // The way back into a zone for playback this server did not start: every room is a Connect

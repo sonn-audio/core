@@ -1,15 +1,16 @@
 import type { SoloistAdminPort } from '@/ports/SoloistAdminPort';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import fsp from 'node:fs/promises';
-import path from 'node:path';
 import { createLogger } from '@/shared/logging/logger';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInputService';
+import { compareVersions } from '@/adapters/inputs/spotify/soloist/soloistBuilds';
 
 const log = createLogger('Content', 'Soloist');
 
 /** Generous enough for any published build (the arm64 one is ~33 MB) without inviting a disk fill. */
 const MAX_BINARY_BYTES = 200 * 1024 * 1024;
+
+const DAY_MS = 24 * 3600_000;
 
 const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 /** `e_machine` values for the architectures Spotify publishes, so a mismatch is caught on upload. */
@@ -59,6 +60,36 @@ export type SoloistHandlerDeps = {
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
 };
 
+/**
+ * The versions on this machine, newest first, as the screen lists them: which is in use, which
+ * is newer than that and waiting to be picked, and how long each has left.
+ */
+async function buildList(deps: SoloistHandlerDeps) {
+  const history = await deps.spotifyInputService.soloistBuildHistory();
+  const now = Date.now();
+  const active = history.activeVersion;
+  const builds = [...history.builds]
+    .sort((a, b) => compareVersions(b.version, a.version))
+    .map((build) => {
+      const expired = typeof build.expiresAt === 'number' && build.expiresAt <= now;
+      return {
+        version: build.version,
+        expiresAt: build.expiresAt ?? null,
+        expiresInDays:
+          typeof build.expiresAt === 'number' ? Math.floor((build.expiresAt - now) / DAY_MS) : null,
+        installedAt: build.installedAt,
+        playedAt: build.playedAt ?? null,
+        active: build.version === active,
+        newer: !expired && active !== null && compareVersions(build.version, active) > 0,
+      };
+    });
+  return {
+    autoUpdate: history.autoUpdate,
+    builds,
+    newerAvailable: history.autoUpdate ? null : (builds.find((build) => build.newer)?.version ?? null),
+  };
+}
+
 /** What the setup screen needs to tell the user which step is still missing. */
 export async function handleSoloistStatus(
   res: ServerResponse,
@@ -74,6 +105,7 @@ export async function handleSoloistStatus(
     ...account,
     pairing: deps.soloistAdmin.pairingSnapshot(account.id) ?? { state: 'idle' as const },
   }));
+  const versions = await buildList(deps);
   deps.sendJson(res, 200, {
     ok: true,
     // The key is the switch: with one there is Spotify, without one there is not.
@@ -87,6 +119,10 @@ export async function handleSoloistStatus(
     // looked rather than asking anyone to keep track of a 90-day clock.
     build: settings.build ?? null,
     autoUpdates: deps.soloistAdmin.autoUpdateUrl() !== null,
+    // Whether a new version is put to use as it arrives, and the versions to go back to.
+    autoUpdate: versions.autoUpdate,
+    builds: versions.builds,
+    newerAvailable: versions.newerAvailable,
     hostArch: hostArch(),
     binary,
     accounts,
@@ -97,8 +133,12 @@ export async function handleSoloistStatus(
 export async function handleSoloistSettings(
   res: ServerResponse,
   deps: SoloistHandlerDeps,
-  body: { apiKey?: string; lossless?: boolean; normalize?: boolean } | null,
+  body: { apiKey?: string; lossless?: boolean; normalize?: boolean; autoUpdate?: boolean } | null,
 ): Promise<void> {
+  if (typeof body?.autoUpdate === 'boolean') {
+    // Not a plain config write: switched back on, a newer version that was waiting is put to use.
+    await deps.spotifyInputService.setSoloistAutoUpdate(body.autoUpdate);
+  }
   const before = deps.configPort.getConfig()?.content?.spotify?.soloist ?? {};
   const qualityBefore = `${before.lossless !== false}/${before.normalize !== false}`;
   await deps.configPort.updateConfig((cfg) => {
@@ -198,23 +238,51 @@ export async function handleSoloistBinaryUpload(
     return;
   }
 
-  const target = deps.soloistAdmin.binaryPath();
+  // Through the version history rather than straight over the program: the version it replaces is
+  // kept to go back to, and the same version uploaded again only renews it.
   try {
-    await fsp.mkdir(path.dirname(target), { recursive: true });
-    await fsp.writeFile(target, program, { mode: 0o700 });
+    const placed = await deps.spotifyInputService.installSoloistBuild(program);
+    log.info('soloist binary stored', { version: placed.version, outcome: placed.outcome, arch: elf.arch });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     log.warn('storing the soloist binary failed', { message });
     deps.sendJson(res, 500, { error: 'store-failed', message });
     return;
   }
-
-  // Run it once now rather than discovering at play time that it does not work on this host.
-  const binary = await deps.soloistAdmin.binaryStatus();
-  log.info('soloist binary stored', { version: binary.version, arch: elf.arch });
   await handleSoloistStatus(res, deps);
 }
 
+/** Put a kept version to use. Picking one holds it there, so automatic updates go off. */
+export async function handleSoloistBuildActivate(
+  res: ServerResponse,
+  deps: SoloistHandlerDeps,
+  body: { version?: string } | null,
+): Promise<void> {
+  const version = (body?.version ?? '').trim();
+  if (!version) {
+    deps.sendJson(res, 400, { error: 'missing-version' });
+    return;
+  }
+  const history = await deps.spotifyInputService.soloistBuildHistory();
+  const build = history.builds.find((entry) => entry.version === version);
+  if (!build) {
+    deps.sendJson(res, 404, { error: 'version-not-kept' });
+    return;
+  }
+  if (typeof build.expiresAt === 'number' && build.expiresAt <= Date.now()) {
+    deps.sendJson(res, 400, { error: 'version-expired' });
+    return;
+  }
+  try {
+    await deps.spotifyInputService.activateSoloistBuild(version);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log.warn('switching soloist version failed', { version, message });
+    deps.sendJson(res, 500, { error: 'activate-failed', message });
+    return;
+  }
+  await handleSoloistStatus(res, deps);
+}
 
 /** Start signing an account's playback store in, and report on one already under way. */
 export async function handleSoloistPairing(
