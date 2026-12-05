@@ -18,7 +18,9 @@ here and is not something this project looks into.
   answers to accepted commands.
 - **Measured on 2.0.0.5, signed in:** on 2026-12-05, linux/x86_64, a Premium account. Pairing, a
   single-track run from start to its natural end, and a pause and resume within a run, read from
-  this server's log. Events and the answers to commands are still unmeasured on 2.0.
+  this server's log. Then, in a local container (linux/aarch64) paired with the same account:
+  every control command and event in single-track and Connect mode, the error messages,
+  `soloist ctl`, each quality value under `-v`, and the single-track failure paths.
 - **Changelog:** every release archive carries a `CHANGELOG.md` next to the executable. Read it
   first when a new build arrives.
 - **Official reference:** Spotify documents Soloist at
@@ -91,12 +93,21 @@ Notes that are measured:
 - **`-v` changes the line format**, see section 4. `VERSION_RE` in `soloistProcess.ts` is anchored
   to the start of a line and would not match a verbose first line.
 - **Volume is a label.** Soloist applies no gain. It hands the level to the sound server, so
-  `-i 100` only sets what the Spotify app shows.
+  `-i 100` only sets what the Spotify app shows. On 2.0, `set_volume 30` set the PulseAudio
+  stream's volume to 30% and logged `volume changed to 30%`.
+- **`-v` says what was delivered.** Each track logs `codec: flac` or `codec: vorbis`,
+  `bitrate: <n> bits/s` (the step from the quality table in section 9) and
+  `FileStreamer file average bitrate: <n>` (the file itself). Measured on 2.0.
+- **Unknown options are not all refused.** An unknown short option stops the start with
+  `Error: Unknown option: -x` and exit 1. Unknown long options (`--foo`, `--bogus=1`) and stray
+  arguments are ignored and the run starts as usual (measured, 2.0). A mistyped long flag goes
+  unnoticed.
 - **Output goes to PulseAudio or PipeWire**, both loaded at run time (`libpulse.so.0`,
   `libpipewire-0.3.so.0`). This server points it at its own socket with `PULSE_SERVER`,
   `PULSE_CLIENTCONFIG` and `PIPEWIRE_RUNTIME_DIR`; see `pulseSoundCard.ts`.
 
-Validation messages (help text): `--api-key requires a nonempty key`, `--device-name is required`,
+Validation messages (help text; the single-track ones measured on 2.0, exit 1, the second for an
+album or artist URI): `--api-key requires a nonempty key`, `--device-name is required`,
 `--initial-volume must be 0-100`, `--cache-size must be 0 (no limit) or >= 100`,
 `--ws requires <addr>:<port> (e.g. 127.0.0.1:9090)`,
 `--single-track requires a valid playable Spotify URI`,
@@ -106,13 +117,13 @@ Validation messages (help text): `--api-key requires a nonempty key`, `--device-
 
 | Path | What it is | Source |
 | --- | --- | --- |
-| `.lock`, `soloist.pid` | One process per directory; a second refuses to start. A process ended with SIGKILL leaves no stale lock: the next start succeeds | measured, 2.0 |
+| `.lock`, `soloist.pid` | One process per directory; a second refuses to start. A process ended with SIGKILL leaves no stale lock: the next start succeeds. `.lock` stays behind as an empty file after a clean stop; `soloist.pid` is removed | measured, 2.0 |
 | `.device_id` | The device id reported on the `ready` line | measured, 2.0 |
 | `credentials/api_key` | The key saved by `setup-api-key`. Since 1.4 | measured, 2.0 |
 | `cache/` | Engine state that stays under the data directory whatever `-C` says | measured, 2.0 |
-| `ws.addr`, `ws.port` | Where the WebSocket API listens. `ws.port` is missing when port 0 was asked for | measured |
+| `ws.addr`, `ws.port` | Where the WebSocket API listens. Removed on a clean stop. On 1.3.7 `ws.port` was missing when port 0 was asked for | measured |
 | `settings/prefs` | Global `key=value` preferences, read at startup only | measured |
-| `settings/Users/<account>/prefs` | Per-account preferences. Override the global file key by key; exist only after a sign-in | measured |
+| `settings/Users/<account>-user/prefs` | Per-account preferences. Override the global file key by key; exist only after a sign-in. On 2.0 the sign-in itself writes `audio.gapless_migrated_to_ps=true`, `audio.crossfade_migrated_to_ps=true` and `audio.play_bitrate_non_metered_migrated=true` here | measured, 2.0 |
 | `crashpad/` | Crash report database of the bundled crash handler | help text |
 
 Preferences this server writes before every start (`applyPreferences`), because no flag or
@@ -120,7 +131,7 @@ command sets them:
 
 | Key | Value | Effect |
 | --- | --- | --- |
-| `audio.play_bitrate_enumeration` | 1–5 | Quality on metered connections. 5 is lossless, 4 is Automatic; out of range falls back to about 160 kbps |
+| `audio.play_bitrate_enumeration` | 1–5 | Quality on metered connections. What each value delivers is in section 9: 5 is lossless FLAC, 4 is a fixed 320 kbps, 0–3 and anything above 6 gave 160 kbps |
 | `audio.play_bitrate_non_metered_enumeration` | 1–5 | Quality otherwise |
 | `audio.play_bitrate_non_metered_migrated` | `true` | Without it the non-metered value is derived from the metered one and ours is ignored, silently |
 | `audio.normalize_v2` | `true`/`false` | Loudness normalisation inside the decoder |
@@ -148,9 +159,11 @@ among many engine lines. `Error:` lines carry no timestamp in either format.
 | `waiting for login — connect to "<name>" from your Spotify app` | The store holds no session. A daemon stays here forever; it does not fail | measured |
 | `logged in as <username>` | Session established | measured |
 | `became active device` | The account now plays on this device. In a single-track run it comes straight after login | measured, 2.0 |
+| `no longer active device` | Another device took the account's playback. A single-track run can log it once, then `became active device` again, within a second of starting | measured, 2.0 |
+| `volume changed to <n>%` | `set_volume` or the Spotify app changed the level | measured, 2.0 |
 | `playing <uri> "<title>" by "<artist>" [m:ss / m:ss]` | Position and duration. Logged when playback starts or resumes, and every 10 s while it plays | measured, 2.0 |
-| `paused <uri> "<title>" by "<artist>" [m:ss / m:ss]` | Playback paused at that position | measured, 2.0 |
-| `stopped` | A single-track run reached the end of its track. Followed by `shutting down` and exit 0 | measured, 2.0 |
+| `paused <uri> "<title>" by "<artist>" [m:ss / m:ss]` | Playback paused at that position. The title is the track's full name, version suffix included | measured, 2.0 |
+| `stopped` | A single-track run reached the end of its track, or was ended by `skip_next`. Followed by `shutting down` and exit 0. A run ended by `deactivate` goes straight to `shutting down` | measured, 2.0 |
 | `restoring session` | A stored session is being used. Comes before `running` in a single-track run | measured, 2.0 |
 | `running` | Main loop entered | measured |
 | `shutting down`, `api: websocket server stopped` | Normal stop | measured |
@@ -180,7 +193,7 @@ order: the version, `client expires in`, `api: websocket server listening`, `rea
 | `single-track: play failed (<n>)` | The play request was refused | help text |
 | `single-track: player error (<n>)` | Player reported an error before the track sounded. `22` was seen on a track not available to the account, and `24` on the run started straight after it, for a track that played when picked on its own (#468) | measured for 22, 24 |
 | `single-track: ignoring player error after start (<n>)` | Error after audio started; the run carries on | help text |
-| `single-track: requested item did not start within 60 seconds` | Start timeout | help text |
+| `single-track: requested item did not start within 60 seconds` | Start timeout; exits 1. Seen for a track id that does not exist: no player error comes first, the run just waits | measured, 2.0 |
 | `single-track: playback made no progress for 60 seconds` | Stall timeout; exits 1 | measured |
 | `single-track: playback did not finish within expected duration plus 60 seconds` | Overrun timeout | help text |
 
@@ -190,23 +203,25 @@ order: the version, `client expires in`, `api: websocket server listening`, `rea
 | --- | --- | --- |
 | `Error: another session is running for data directory "<path>".` then `Stop the running session before starting soloist again.` | Lock is held; exits 1 | measured |
 | `Error: cannot lock data directory "<path>"` | Same outcome | measured |
-| `Error: cannot create data directory "<path>"` / `cache directory` | Path not writable | help text |
-| `Error: --data-dir is required (no platform default available)` / `--cache-dir` | Flag missing | help text |
+| `Error: cannot create data directory "<path>": <reason>` / `cache directory`, then `Use --data-dir to specify a writable location.` | Path not writable | measured, 2.0 |
+| `Error: --data-dir is required (no platform default available)` / `--cache-dir` | Flag missing. Not reached on Linux even with an empty environment: Soloist still finds a default | help text |
 | `client expired, please update to a newer version. Exiting with exit code <n>` | Build is past 90 days | help text |
 | `Error: API key setup is incomplete. Run soloist setup-api-key with the same --data-dir, or supply --api-key.` | No `-k` and no saved key in this data directory; exits 1. Since 1.4 | measured, 2.0 |
 | `Error: cannot read API key. Supply one nonempty line without spaces (at most 4096 characters).` | `setup-api-key` got an empty line; exits 1 | measured, 2.0 |
-| `login failed: make sure the API key is valid` | Key refused. Since 1.4 | help text |
-| `waiting for network` | No connectivity at start. Since 1.4 | help text |
+| `login failed: make sure the API key is valid` | Restoring the stored session failed. Since 1.4. Logged for a wrong key, and also when the container has no network at all. The process does not exit: a daemon with a wrong key and a single-track run without network were both still running 20 s later | measured, 2.0 |
+| `waiting for network` | No connectivity at start. Since 1.4. Not logged on 2.0 for a start without any network; that gave `login failed` instead | help text |
 
-`soloistProcess.ts` turns three of these into a `SoloistRunFault`: `store_busy` (the lock lines),
-`unpaired` (`waiting for login`, `requires stored credentials`) and `expired` (exit code 10).
+`soloistProcess.ts` turns five of these into a `SoloistRunFault`: `store_busy` (the lock lines),
+`unpaired` (`waiting for login`, `requires stored credentials`), `login_failed`, `premium_required`
+and `expired` (exit code 10). `login_failed` is the one that does not end the process, so a track
+run listens for it and gives up at once rather than waiting out its start budget.
 
 ## 5. Exit codes
 
 | Code | When | Source |
 | --- | --- | --- |
 | 0 | Single track played to its end; pairing completed; `setup-api-key` saved a key | measured, also on 2.0 for the first two |
-| 0 | Stopped by SIGTERM or SIGINT, in any mode, after a clean `shutting down`. A pairing nobody completed exits 0 this way too | measured, 2.0 |
+| 0 | Stopped by SIGTERM or SIGINT, in any mode, after a clean `shutting down`. A pairing nobody completed exits 0 this way too. A single-track run ended by `skip_next` or `deactivate` exits 0 as well | measured, 2.0 |
 | 1 | Every startup failure: missing or invalid flag, missing key, lock held, unpaired single-track store, unusable URI. Also the single-track stall timeout. The log line is the report | measured, 2.0 |
 | 10 | Build expired | measured |
 | 137 | SIGKILL, as the shell reports it; Node reports `code === null` with a signal | measured, 2.0 |
@@ -216,9 +231,9 @@ order: the version, `client expires in`, `api: websocket server listening`, `rea
 | Code | When |
 | --- | --- |
 | 0 | `status` against a running daemon |
-| 1 | Unknown command or bad arguments |
+| 1 | Unknown command or bad arguments, for example `queue 0`: `error: queue limit must be a positive number` |
 | 2 | No daemon for this data directory: `soloist: not running (no pid file at <path>)`, or `error: cannot determine websocket port` |
-| 3 | The command was sent and refused or unanswered, for example `error: not logged in` |
+| 3 | The command was sent and refused or unanswered, for example `error: not logged in`, or an `error` frame such as `error: add_to_queue requires a valid Spotify track URI` |
 
 The exit code alone never identifies a pairing result: a pairing told to stop exits the same way
 as one that completed, so `soloistPairing.ts` checks the store.
@@ -234,29 +249,36 @@ Frame: `{ "type": "command", "command": "<name>", ...arguments }`.
 
 | Command | Arguments | Notes | Source |
 | --- | --- | --- | --- |
-| `play` | `uri` optional | With a URI plays it; without resumes. There is no `resume` | measured |
-| `pause` | | | measured |
-| `skip_next`, `skip_prev` | | Only meaningful while Soloist holds the queue | measured |
-| `seek` | `position_ms` | Refused with `seek_to_restricted` in the first ~300 ms of a track; wait for `seek` in `available_actions` | measured, 1.3.8.12 |
-| `set_volume` | `volume` 0–100 | A label only, see section 2 | measured |
-| `activate` | | Become the device the account plays on. Without it `play` goes to whichever device holds the session | measured |
-| `deactivate` | | Give the account back. Since 2.0 it also ends a single-track run (changelog) | measured |
-| `get_queue` | `limit` optional | Answered with a `queue_changed`. `ctl queue` sends `limit: 10` | measured |
-| `get_state` | | Answered with `playback_state` | documented |
-| `get_auth_state` | | Answered with `auth_state`. The only command that needs no login | documented |
-| `add_to_queue` | `uri` | Track URIs only | documented |
-| `set_shuffle` | `enabled` boolean | | documented |
-| `set_repeat_track`, `set_repeat_context` | `enabled` boolean | Two switches, not one mode. For `off` clear both; for `context` clear track then set context; for `track` clear context then set track | documented |
+| `play` | `uri` optional | With a URI plays it; without resumes. There is no `resume`. In a single-track run only the form without a URI is allowed | measured, 2.0 |
+| `pause` | | | measured, 2.0 |
+| `skip_next`, `skip_prev` | | In Connect mode they move through the queue. In a single-track run `skip_next` ends the run (exit 0) and `skip_prev` restarts the track, although neither `skip_prev` nor the queue is offered there | measured, 2.0 |
+| `seek` | `position_ms` | On 1.3.8.12 refused with `seek_to_restricted` in the first ~300 ms of a track. On 2.0 a seek 30 ms after the start of a run and one 300 ms after a skip were both accepted | measured |
+| `set_volume` | `volume` 0–100 | A label only, see section 2. Answered with `volume_changed`, then `command_result` | measured, 2.0 |
+| `activate` | | Become the device the account plays on. Without it `play` goes to whichever device holds the session | measured, 2.0 |
+| `deactivate` | | Give the account back. In Connect mode the state stays as it was (`paused`), with `is_active: false`. Since 2.0 it ends a single-track run, exit 0 | measured, 2.0 |
+| `get_queue` | `limit` optional | Answered with a `queue_changed`. `ctl queue` sends `limit: 10` | measured, 2.0 |
+| `get_state` | | Answered with `playback_state` | measured, 2.0 |
+| `get_auth_state` | | Answered with `auth_state`. The only command that needs no login | measured, 2.0 |
+| `add_to_queue` | `uri` | Track URIs only. The entry goes first in `upcoming`, with `source: "queue"` and a `uid` starting with `q`. Refused in a single-track run | measured, 2.0 |
+| `set_shuffle` | `enabled` boolean | Connect mode: `options_changed`, then a reordered `queue_changed`. Single-track: `command_result` and nothing else | measured, 2.0 |
+| `set_repeat_track`, `set_repeat_context` | `enabled` boolean | Two switches, not one mode. For `off` clear both; for `context` clear track then set context; for `track` clear context then set track. A switch set to the value it already has gets `command_result` without `options_changed` | measured, 2.0 |
 
-`play` accepts track, album, playlist and episode URIs. `queue_changed` broadcasts are capped at
-ten entries; `get_queue` without `limit`, or with `limit: 0`, returns everything. A queue entry's
+`play` accepts track, album, playlist and episode URIs (documented), and on 2.0 also an artist
+URI, which plays the artist's popular tracks from a context
+`spotify:list:popular-release-segments-main-roles:artist_<id>` named `<artist> Popular`. A track
+URI in Connect mode becomes its own context, with empty decorations, and everything upcoming is
+`autoplay`. `queue_changed` broadcasts are capped at ten entries; `get_queue` without `limit`, or
+with `limit: 0`, returns everything: 9 entries for an album, 49 for a playlist, 50 autoplay
+entries after a single track (measured, 2.0). A queue entry's
 `source` is `context`, `queue` or `autoplay`. The frames above were also captured from Soloist's
 own `ctl` talking to a stand-in server on 2.0.0.5, and match the reference.
 
 A frame is checked in this order (measured, 2.0): it must be JSON with `type` and `command`, or
 the answer is `invalid JSON or missing required fields`; then the daemon must be logged in, or
 the answer is `command requires authentication`. Arguments and command names are only looked at
-after that, so an unknown command sent before login is reported as unauthenticated.
+after that, so an unknown command sent before login is reported as unauthenticated. In a
+single-track run the single-track check comes before the URI is validated: `play` with `uri:
+"foo"` is answered `play is unavailable in single-track mode`.
 
 ### Events
 
@@ -265,62 +287,75 @@ Every frame has a `type`. Fields this server reads:
 | Type | Fields | Meaning | Source |
 | --- | --- | --- | --- |
 | `auth_state` | `logged_in`, `is_active`, `device_name` | Sent as the first frame on every new socket, with `logged_in: false` when there is no session yet, and again when that changes. Commands before `logged_in: true` are refused | measured, 2.0 |
-| `device_changed` | `is_active` | Whether Spotify is playing on this device. The only thing that tells a sounding room from one mirroring the account | measured |
-| `track_changed` | `item`, `status` | New current track | measured |
-| `position_sync` | `position.position_ms` | Position report | measured |
-| `volume_changed` | `volume` | Level set from the Spotify app | measured |
-| `queue_changed` | `previous[]`, `upcoming[]` | Queue either side of the current track, which is in neither list. Entries carry `uid`, `source`, `item` | measured |
-| `error` | `message` | A refused command. Never re-emit under the name `error` | measured |
-| `playback_state` | `status`, `item`, `context`, `position`, `volume`, `is_active`, `options`, `available_actions` | Full snapshot: on connect when logged in, in answer to `get_state`, and after broad changes | documented |
-| `playback_changed` | `status` | Status alone changed | documented |
-| `context_changed` | `context` | The album, playlist or show being played from, as an entity | documented |
-| `options_changed` | `options` | `shuffle` (boolean), `repeat` (`off`, `context`, `track`), `playback_speed`, `modes` | documented |
-| `command_result` | `command` | A control command was accepted and dispatched. Not proof that playback changed. Query commands get their own event instead | documented |
-| `alias_changed` | unknown | Present in the build | name only |
+| `device_changed` | `is_active`, `device_name` | Whether Spotify is playing on this device. The only thing that tells a sounding room from one mirroring the account. A single-track run can report true, false, true within its first second | measured, 2.0 |
+| `track_changed` | `item` | New current track. On 2.0 it carries no `status`; that comes in the `playback_changed` right after it | measured, 2.0 |
+| `position_sync` | `position` | Position report, sent whenever the anchor moves: start, seek, pause, resume. Not a periodic tick | measured, 2.0 |
+| `volume_changed` | `volume` | Level set from the Spotify app or by `set_volume` | measured, 2.0 |
+| `queue_changed` | `previous[]`, `upcoming[]` | Queue either side of the current track, which is in neither list. Entries carry `uid`, `source`, `item`. A context change sends a short one (3 entries) first and the full one, at most ten, about 200 ms later | measured, 2.0 |
+| `error` | `message` | A refused command, only to the client that sent it; the socket stays open. Never re-emit under the name `error` | measured, 2.0 |
+| `playback_state` | `status`, `item`, `context`, `position`, `volume`, `is_active`, `options`, `available_actions` | Full snapshot: on connect when logged in (with `status: "idle"` and empty `item` and `context` when nothing plays), in answer to `get_state`, and after every status change, seek and skip | measured, 2.0 |
+| `playback_changed` | `status` | Status alone changed | measured, 2.0 |
+| `context_changed` | `context` | The album, playlist or show being played from, as an entity. A single-track run plays from `spotify:list:soloist-single-track:<id>`, `entity_type: "unknown"`, named `Soloist single-track` | measured, 2.0 |
+| `options_changed` | `options` | `shuffle` (boolean), `repeat` (`off`, `context`, `track`), `playback_speed`, `modes` | measured, 2.0 |
+| `command_result` | `command` | A control command was accepted and dispatched. Not proof that playback changed: a single-track run accepts `set_shuffle` and changes nothing. Query commands get their own event instead | measured, 2.0 |
+| `alias_changed` | unknown | Present in the build. Never seen on the socket in any of the 2.0 runs | name only |
 
 Fields that can ride on any event:
 
 - `status`: `playing`, `paused`, `buffering`, `idle` (documented). `SoloistStatus` also lists
-  `stopped`, which the reference does not. `buffering` also precedes the move to the next track.
+  `stopped`, which the reference does not. `buffering` precedes every start, seek and skip, and
+  `idle` follows the last track of a single-track run.
 - `position`: `position_ms`, `timestamp_ms` (Unix epoch ms on the daemon's clock) and `speed`
-  (`0.0` when not advancing). The reference's estimator is
+  (`0` while buffering or paused, `1` while playing). The reference's estimator is
   `position_ms + (now - timestamp_ms) * speed`.
 - `available_actions`: an object keyed by action name, listing what Spotify accepts right now:
   `pause`, `play`, `seek`, `seek_forward`, `seek_backward`, `skip_next`, `skip_prev`,
   `add_to_queue`, `shuffle`, `set_repeat`. Action names, not always command names: `shuffle`
-  stands for `set_shuffle`.
+  stands for `set_shuffle`. Values are `{}`, except `seek_forward` and `seek_backward`, which
+  carry `step_ms: 15000`. `skip_prev` appears only once there is a previous track. A single-track
+  run offers only `pause` or `play`, the seeks and `skip_next` (measured, 2.0).
+- `options.modes`: `{}` while idle, `{ "context_enhancement": "NONE" }` once something plays; the
+  reference also names `RECOMMENDATION`.
 - `item`: `uri`, `entity_type` (`track`, `episode`, `artist`, `album`, `playlist`, `show`, `ad`,
   `unknown`) plus `decorations` with `playback.content_ratings[]` (for example `explicit`) and `identity.name`, `creators[].entity…identity.name`,
   `parent.entity…identity.name` (album), `playback.duration_ms` and `visual_identity.cover[]`
-  (`url`, `size` of `default`, `large` or `xlarge`). See `readTrack`.
+  (`url`, `size` of `small`, `default`, `large` or `xlarge`). See `readTrack`.
+- **The name can change under a track.** `track_changed` and the first `playback_state` carry the
+  name the context lists ("Never Gonna Give You Up"); the `playback_state` once it plays carries
+  the track's own, version suffix included ("Never Gonna Give You Up - 2022 Remaster"). Measured,
+  2.0.
 
 ### Error messages
 
-| `message` | Cause | Source |
-| --- | --- | --- |
-| `command requires authentication` | Sent before `auth_state` reported `logged_in: true` | measured |
-| `unknown command` | For example `resume` | measured |
-| `seek_to_restricted` | Seek before the track allows it | measured |
-| `invalid JSON or missing required fields` | Malformed frame | help text |
-| `<command> is unavailable in single-track mode` | Since 2.0 a single-track run refuses commands that enqueue or start other playback | help text |
+All measured on 2.0 except where noted; the full list the dispatcher can send is in section 9.
+
+| `message` | Cause |
+| --- | --- |
+| `command requires authentication` | Sent before `auth_state` reported `logged_in: true` |
+| `unknown command: <x>` | For example `resume` |
+| `seek_to_restricted` | Seek before the track allows it. Measured on 1.3.8.12; not seen on 2.0 |
+| `invalid JSON or missing required fields` | Not JSON, no `type` or `command`, or an argument of the wrong type (`enabled: "yes"`) |
+| `<command> is unavailable in single-track mode` | `play` with a URI and `add_to_queue` in a single-track run |
 
 ### `soloist ctl`
 
 A client for the same socket, built into the binary. It finds the daemon through `ws.addr` and
 `ws.port` in `-D <data-dir>`, or takes `-w <addr>:<port>` directly. `status` needs no login and
-prints `soloist: running (pid <n>)`, `ws: listening on <addr>:<port>` and `logged in: yes|no`.
+prints `soloist: running (pid <n>)`, `ws: listening on <addr>:<port>`, `logged in: yes|no` and,
+once logged in, `active device: yes|no`. Control commands print nothing when accepted and the
+`error` message with exit 3 when refused (measured, 2.0).
 
 | Command | Does |
 | --- | --- |
 | `status` | Login, active device and `ws:` address |
-| `now [--json]` | Current playback |
-| `queue [n]` | Upcoming tracks, 10 by default |
+| `now [--json]` | Current playback: `<title> - <artist>`, `playing \| 0:05 / 3:33 \| vol 100%`, `from: <context>`. `--json` prints the raw `playback_state` |
+| `queue [n] [--json]` | Upcoming tracks, 10 by default. `n` must be positive. `--json` prints the raw `queue_changed` |
 | `play [uri]`, `pause`, `next`, `prev` | Transport |
 | `seek <ms>`, `volume <0-100>` | Position and level |
-| `shuffle <on\|off>`, `repeat <off\|context\|track>` | Modes |
+| `shuffle <on\|off>`, `repeat <off\|context\|track>` | Modes. `shuffle` also takes `true`, `false`, `1`, `0` |
 | `add-to-queue <uri>` | Queue a track |
 | `activate`, `deactivate` | Take or release the account's playback |
-| `trace` | Stream every WebSocket event to stdout |
+| `trace` | Stream every WebSocket event to stdout as `<epoch ms> <json>`; `connected to ws://…` goes to stderr. Starts with the `auth_state` and `playback_state` every new socket gets |
 
 `ctl trace` is the quickest way to turn a "name only" event into a measured one: run it against a
 room's daemon and use the Spotify app.
@@ -334,12 +369,13 @@ From the changelog in the archive and a comparison of the two builds' help text.
 | 1.4 | `soloist setup-api-key` saves a key per data directory; `-k` becomes an override | The key could leave the argument list, which ends the process-table exposure noted in `soloistProcess.ts`. Every store would need the key set up, and `promotePairedStore` swaps the whole data directory, so the staged store needs it too |
 | 1.4 | `--audio-device` replaces `--pipewire-device` | Nothing; neither is passed |
 | 2.0 | Port 0 publishes `ws.port` | The workaround in `startPersistent` is no longer needed, and costs nothing to keep |
-| 2.0 | Single-track mode requires Premium | The API key can only be created by a Premium account, so the key's owner is never affected. What it hits is any other account paired on the same server: one key serves every account store, and a Free account among them can no longer play this server's queue. The refusal has its own line, which `runTracked` does not recognise yet, so it surfaces as a plain failed run |
+| 2.0 | Single-track mode requires Premium | The API key can only be created by a Premium account, so the key's owner is never affected. What it hits is any other account paired on the same server: one key serves every account store, and a Free account among them can no longer play this server's queue. The refusal has its own line, which `runTracked` reports as `premium_required` |
 | 2.0 | `deactivate` ends a single-track run | Any `deactivate` sent to a track run is now a stop. `soloistTrackRun.ts` sends none today |
 | 2.0 | Single-track rejects commands that enqueue or start other playback | `soloistTrackRun.ts` sends only `play` without a URI to resume, and 2.0.0.5 accepts it: a run paused at 0:14 for 8 s carried on from 0:14 in the same process, with no `error` frame (measured) |
 
 The WebSocket command and event names are the same in both builds. New names in 2.0, shape
-unknown: `play_request_rejected`, `activation_rejected`.
+unknown: `play_request_rejected`, `activation_rejected`. Neither reached the socket in any 2.0
+run.
 
 ## 8. Where the adapter stands against the reference
 
@@ -357,7 +393,6 @@ most useful first.
 | `context_changed` | Not read | The name of the album or playlist a taken-over room plays from |
 | `get_auth_state` | Not sent | Ask rather than rely on having seen the frame sent at connect |
 | `setup-api-key` (1.4) | `-k` on every command line | Save the key per store and drop it from the process table |
-| `Single-track mode requires Spotify Premium.` (2.0) | Surfaces as a failed run | A fourth `SoloistRunFault`, so the screen can say why |
 | `CHANGELOG.md` in the archive | Discarded by `extractSoloistFromArchive` | Keep it and show what changed when a build is installed |
 
 Things this server relies on that the reference does not promise:
@@ -387,8 +422,10 @@ signs in, talks to Spotify or handles audio data was looked at.
 
 - The option parser registers exactly these: `help`, `device-name`, `data-dir`, `cache-dir`,
   `cache-size`, `audio-device`, `pipewire-device`, `initial-volume`, `verbose`, `version`, `ws`,
-  `api-key`, `single-track`, `pair`. Anything else is answered with `Unknown option: <x>`.
-  `setup-api-key` takes only `--data-dir` and `--help`.
+  `api-key`, `single-track`, `pair`. Measured on 2.0, only an unknown short option is answered
+  with `Error: Unknown option: <x>`; unknown long options and stray arguments are ignored (section
+  2). `setup-api-key` takes only `--data-dir` and `--help`, and answers anything else with
+  `Error: unrecognised option '<x>'`.
 - The dispatcher knows exactly the documented commands: `get_auth_state`, `get_state`,
   `get_queue`, `play`, `pause`, `skip_next`, `skip_prev`, `seek`, `set_volume`, `set_shuffle`,
   `set_repeat_context`, `set_repeat_track`, `add_to_queue`, `activate`, `deactivate`. Anything
@@ -402,7 +439,8 @@ signs in, talks to Spotify or handles audio data was looked at.
   variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) and the certificate paths
   (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `SPOTIFY_SSL_CERT_FILE`, `SPOTIFY_SSL_CERT_DIR`).
 
-**Error messages the dispatcher can send**, which the reference does not list:
+**Error messages the dispatcher can send**, which the reference does not list. Every one was
+also measured on 2.0:
 
 | `message` | When |
 | --- | --- |
@@ -413,12 +451,13 @@ signs in, talks to Spotify or handles audio data was looked at.
 | `play requires a valid playable Spotify URI` | `play` with a `uri` it cannot use |
 | `seek requires an explicit non-negative position_ms` | Missing or negative |
 | `set_volume requires an explicit volume in the 0-100 range` | Missing or out of range |
-| `<command> requires an explicit enabled value` | `set_shuffle`, `set_repeat_context`, `set_repeat_track` without a boolean |
+| `<command> requires an explicit enabled value` | `set_shuffle`, `set_repeat_context`, `set_repeat_track` without `enabled`. With an `enabled` that is not a boolean the answer is `invalid JSON or missing required fields` |
 | `add_to_queue requires a valid Spotify track URI` | Not a track URI |
 | `get_queue limit must be non-negative` | Negative `limit` |
-| `<command> is unavailable in single-track mode` | Since 2.0. The check sits on `add_to_queue` and `play`. `play` without a URI is not caught: it resumes (measured) |
+| `<command> is unavailable in single-track mode` | Since 2.0. The check sits on `add_to_queue` and `play`, before the URI is validated. `play` without a URI is not caught: it resumes |
 
-`available_actions` has two keys with no command behind them, `seek_forward` and `seek_backward`.
+`available_actions` has two keys with no command behind them, `seek_forward` and `seek_backward`,
+which carry `step_ms: 15000`.
 
 **The only undocumented controls are the engine's preference keys** (section 3). They can be
 derived from the code: every key is registered with a type and a default through one of two
@@ -449,29 +488,32 @@ has been measured except where section 3 says so.
 | `storage.size` | int, MB | 0 | by Soloist, from `-z` |
 | `storage.location` | string | none | no |
 
-The quality enumeration is a table of seven steps, the same in 1.3.10.51 and 2.0.0.5:
+The quality enumeration is a table of seven steps, the same in 1.3.10.51 and 2.0.0.5. The last
+column is what 2.0.0.5 delivered for each value, read from `-v` (section 2), with both
+`play_bitrate` keys set to the value, on a fast connection and a 16-bit track:
 
-| Value | Bitrate in the table | Reads as |
-| --- | --- | --- |
-| 0 | 0 | No fixed bitrate: the registered default, so presumably Spotify's Automatic |
-| 1 | 24 000 | Low |
-| 2 | 96 000 | Normal |
-| 3 | 160 000 | High |
-| 4 | 320 000 | Very high |
-| 5 | 700 000 | Lossless |
-| 6 | 3 200 000 | A second lossless step; the build also names a 24-bit FLAC format |
-| above 6 | 160 000 | Fallback |
+| Value | Bitrate in the table | Reads as | Delivered |
+| --- | --- | --- | --- |
+| 0 | 0 | No fixed bitrate: the registered default | Vorbis, 160 kbps |
+| 1 | 24 000 | Low | Vorbis, 160 kbps |
+| 2 | 96 000 | Normal | Vorbis, 160 kbps |
+| 3 | 160 000 | High | Vorbis, 160 kbps |
+| 4 | 320 000 | Very high | Vorbis, 320 kbps |
+| 5 | 700 000 | Lossless | FLAC, step 700 kbps, file 1 012 kbps |
+| 6 | 3 200 000 | A second lossless step; the build also names a 24-bit FLAC format | The same as 5 |
+| above 6 | 160 000 | Fallback | Vorbis, 160 kbps (7 tried) |
 
-Three things follow for this server, each to be confirmed with
-`scripts/soloist-quality-probe.ts` before anything is changed:
+What follows for this server:
 
-- **`QUALITY_AUTOMATIC = '4'` is probably "Very high", not Automatic.** The table gives 4 a fixed
-  320 kbps and makes 0 the value without a bitrate. `soloistProcess.ts` says 4 is Automatic.
-- **6 is a step the table accepts.** `soloistProcess.ts` records that anything outside 1–5 falls
-  back to about 160 kbps, which this table contradicts for 6. Either a second check elsewhere
-  rejects it, or that measurement predates the step.
-- **`audio.allow_downgrade` defaults to true** and is not written. If it does what its name says,
-  a room set to lossless may still be handed a lower tier on a slow connection, silently.
+- **4 is "Very high", not Automatic.** It delivers a fixed 320 kbps Vorbis stream, the best there
+  is short of lossless, so it stays what a room plays with lossless off; the constant is now
+  `QUALITY_VERY_HIGH`.
+- **There is no lower tier and no adaptive one.** 0 to 3 all gave 160 kbps. Whether 0 adapts on
+  a slow connection was not measured.
+- **6 is accepted** and on a 16-bit track gives the same as 5. Whether it selects 24-bit FLAC on a
+  hi-res track was not measured.
+- **`audio.allow_downgrade`** made no difference on a fast connection, set either way. What it does
+  on a slow one was not measured.
 
 Two cautions:
 
@@ -480,16 +522,21 @@ Two cautions:
 - **The `*_migrated_to_ps` flags** (`audio.normalization_migrated_to_ps`,
   `audio.gapless_migrated_to_ps`, `audio.crossfade_migrated_to_ps`,
   `audio.non_metered_quality_migrated_to_playback_settings`) default to false and mark a setting
-  as moved to another store. No local `prefs` file carries one today. If a future build sets
-  them, the values this server writes may stop counting.
+  as moved to another store. 2.0 sets two of them at sign-in: `audio.gapless_migrated_to_ps=true`
+  and `audio.crossfade_migrated_to_ps=true` appear in the account's `prefs` straight after
+  pairing (measured). The quality keys still count (the table above). Whether the
+  `audio.crossfade_v2` this server writes still counts was not measured; a single-track run never
+  crossfades, so it only matters for a room's Connect daemon.
 
 ## 10. Open leads
 
-All of these need a signed-in session on 2.0.
+These need either a Free account or conditions not set up yet.
 
-- The exit code that follows `Single-track mode requires Spotify Premium.`
-- What quality values 0, 4 and 6 deliver, and whether `audio.allow_downgrade=false` keeps a
-  lossless stream lossless. `scripts/soloist-quality-probe.ts tier` measures each.
-- The numbers in `single-track: player error (<n>)` beyond 22 and 24. The reference documents one
-  exit code, 1, for every single-track playback failure.
-- Whether `-v` reports the quality tier a track was played at; nothing reports it today.
+- The exit code that follows `Single-track mode requires Spotify Premium.` Needs a Free account.
+- The numbers in `single-track: player error (<n>)` beyond 22 and 24. A track id that does not
+  exist does not produce one: the run hits the 60-second start timeout instead.
+- Whether 6 selects 24-bit FLAC on a hi-res track, and what 0 and `audio.allow_downgrade` do on a
+  slow connection.
+- Whether `audio.crossfade_v2` still counts now that 2.0 marks crossfade as migrated.
+- A single-track run of an episode. The one tried (`spotify:episode:512ojhOuo1ktJprKbVcKyQ`) hit
+  the start timeout; whether that id is playable was not checked.
