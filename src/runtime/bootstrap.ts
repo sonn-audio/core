@@ -96,6 +96,7 @@ import { LoxoneNotifierAdapter } from '@/adapters/loxone/LoxoneNotifierAdapter';
 import { resolveCoverHost } from '@/shared/utils/net';
 import { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import { withApiEvents, projectZone, type ApiZoneLookups } from '@/adapters/http/api/apiNotifierTap';
+import { resolveUriFromRef } from '@/domain/media/browseRef';
 import { withDlnaReflection } from '@/adapters/inputs/dlna/dlnaNotifierTap';
 import { readBuildVersion } from '@/shared/serverVersion';
 import { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
@@ -753,7 +754,9 @@ export function createRuntime(): Runtime {
         },
         // 'mqtt' as the origin, so anything keying on how playback started can tell this
         // apart from a Loxone tap, a favourite or an API call.
-        playContent: (zoneId, uri) => zoneManager.playContent(zoneId, uri, 'mqtt'),
+        // A browse id as well as a raw audiopath, as on HTTP: browse hands out ids, and the guide
+        // promises they round-trip into play on either surface.
+        playContent: (zoneId, uri) => zoneManager.playContent(zoneId, resolveUriFromRef(uri), 'mqtt'),
         hasZone: (zoneId) => mqttListed(zoneId) && Boolean(zoneManager.getZoneState(zoneId)),
       },
       mqttListed,
