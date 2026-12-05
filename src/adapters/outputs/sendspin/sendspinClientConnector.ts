@@ -1,4 +1,5 @@
 import type { IncomingMessage } from 'node:http';
+import { isIPv4, isIPv6 } from 'node:net';
 import WebSocket from 'ws';
 import type { RawData } from 'ws';
 import { createLogger } from '@/shared/logging/logger';
@@ -47,6 +48,27 @@ const HELLO_WAIT_MS = 10_000;
 const HEALTHY_SESSION_MS = 60_000;
 /** The core protocol version node-sendspin speaks (`client/hello` `version`). */
 const SUPPORTED_PROTOCOL_VERSION = 1;
+
+/**
+ * RFC 3986 `path-absolute`: "/" followed by an optional non-empty segment and further
+ * "/"-separated segments, each made of `pchar` (unreserved, percent-encoded, sub-delims,
+ * ":" and "@"). So no "//" at the start, no query or fragment, no spaces.
+ */
+const PATH_ABSOLUTE = /^\/(?:(?:[A-Za-z0-9\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})+(?:\/(?:[A-Za-z0-9\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)*)?$/;
+
+/** Whether an advertised address is a loopback or unspecified one, which no other host can dial. */
+export function isLoopbackOrUnspecified(address: string): boolean {
+  const lower = address.trim().toLowerCase().replace(/%.*$/, '');
+  const v4 = lower.startsWith('::ffff:') ? lower.slice('::ffff:'.length) : lower;
+  if (isIPv4(v4)) {
+    return v4.startsWith('127.') || v4 === '0.0.0.0';
+  }
+  if (isIPv6(lower)) {
+    const compact = lower.replace(/(^|:)0+(?=[0-9a-f])/g, '$1');
+    return compact === '::1' || compact === '::' || compact === '0:0:0:0:0:0:0:1' || compact === '0:0:0:0:0:0:0:0';
+  }
+  return false;
+}
 
 /** Why a dialled socket closed, in words a log reader can act on. */
 export function describeDrop(trace: Omit<SocketTrace, 'helloTimer' | 'openedAt'>, code: number, reason: string): string {
@@ -591,13 +613,31 @@ export class SendspinClientConnector {
     }
   }
 
+  /**
+   * The URL to dial for an announced client, or null when the announcement offers none we may use.
+   *
+   * connection.md: a server SHOULD only connect to an advertised address that is not a loopback
+   * or unspecified address, and only when the advertised `path` is an RFC 3986 `path-absolute`.
+   * A client that leaves `path` out is dialled on the default one, as before.
+   */
   private toEndpoint(service: MdnsServiceRecord, clientId: string): Endpoint | null {
     const address = this.pickAddress(service);
     if (!address || !service.port) {
-      this.log.debug('Sendspin mDNS entry missing address/port', { service: service.name });
+      this.log.debug('Sendspin mDNS entry missing a usable address/port', {
+        service: service.name,
+        addresses: service.addresses,
+      });
       return null;
     }
-    const path = this.normalizePathFromTxt(service.txt);
+    const advertisedPath = typeof service.txt?.path === 'string' ? service.txt.path : undefined;
+    if (advertisedPath !== undefined && !PATH_ABSOLUTE.test(advertisedPath)) {
+      this.log.debug('Sendspin mDNS entry advertises a path that is not path-absolute', {
+        service: service.name,
+        path: advertisedPath,
+      });
+      return null;
+    }
+    const path = this.normalizePathValue(advertisedPath);
     const hostFmt = address.includes(':') ? `[${address}]` : address;
     const url = `ws://${hostFmt}:${service.port}${path}`;
     return {
@@ -669,7 +709,11 @@ export class SendspinClientConnector {
   }
 
   private pickAddress(service: MdnsServiceRecord): string | null {
-    const addresses = (service.addresses || []).filter(Boolean) as string[];
+    const advertised = (service.addresses || []).filter(Boolean) as string[];
+    const addresses = advertised.filter((addr) => !isLoopbackOrUnspecified(addr));
+    if (advertised.length && !addresses.length) {
+      return null;
+    }
     const ipv4 = addresses.find((addr) => addr.includes('.'));
     if (ipv4) {
       return ipv4;
@@ -681,10 +725,6 @@ export class SendspinClientConnector {
       return service.name;
     }
     return null;
-  }
-
-  private normalizePathFromTxt(txt?: Record<string, unknown>): string {
-    return this.normalizePathValue(typeof txt?.path === 'string' ? txt.path : undefined);
   }
 
   private normalizePathValue(path?: string): string {

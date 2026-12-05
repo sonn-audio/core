@@ -6,6 +6,7 @@ import { test } from './testHarness';
 import {
   describeDrop,
   describePairingRequired,
+  isLoopbackOrUnspecified,
   SendspinClientConnector,
 } from '../src/adapters/outputs/sendspin/sendspinClientConnector';
 import { logBuffer } from '../src/shared/logging/logBuffer';
@@ -39,7 +40,8 @@ async function setup(): Promise<{
 
   const mdns = {
     browse: (_options: unknown, onService: (service: unknown) => void) => {
-      onService({ name: 'sauna-licht', addresses: ['127.0.0.1'], port, txt: {} });
+      // Announced by host: a loopback *address* is one the connector does not dial (connection.md).
+      onService({ name: 'sauna-licht', host: '127.0.0.1', port, txt: {} });
       return { stop: () => {} };
     },
     publish: () => ({ stop: () => {} }),
@@ -123,7 +125,7 @@ test('a client whose hello the session refuses is redialled with the reason in t
   const unsubscribe = logBuffer.subscribe((entry) => lines.push(entry.line));
   const mdns = {
     browse: (_options: unknown, onService: (service: unknown) => void) => {
-      onService({ name: 'sauna-audio', addresses: ['127.0.0.1'], port, txt: {} });
+      onService({ name: 'sauna-audio', host: '127.0.0.1', port, txt: {} });
       return { stop: () => {} };
     },
     publish: () => ({ stop: () => {} }),
@@ -214,4 +216,43 @@ test('a drop reads well for an rc1 client: its goodbye, a refused init, an idle 
     '',
   );
   assert.match(idle, /^client closed it \(code 1000\) \(the session was held idle: .*unpaired access/);
+});
+
+test('sendspin rc2: an announcement with only a loopback address, or a path that is not path-absolute, is not dialled', async () => {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  let dials = 0;
+  server.on('connection', () => (dials += 1));
+  const announcements = [
+    { name: 'sauna-licht', addresses: ['127.0.0.1', '::1'], port, txt: {} },
+    { name: 'sauna-licht', host: '127.0.0.1', port, txt: { path: 'sendspin' } },
+    { name: 'sauna-licht', host: '127.0.0.1', port, txt: { path: '//evil/sendspin' } },
+  ];
+  const mdns = {
+    browse: (_options: unknown, onService: (service: unknown) => void) => {
+      for (const announcement of announcements) onService(announcement);
+      return { stop: () => {} };
+    },
+    publish: () => ({ stop: () => {} }),
+    shutdown: () => {},
+  } as unknown as MdnsPort;
+  const connector = new SendspinClientConnector(mdns);
+  const unwatch = connector.watchClient('sauna-licht');
+  try {
+    await settle(200);
+    assert.equal(dials, 0);
+  } finally {
+    unwatch();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('loopback and unspecified addresses are told apart from dialable ones', () => {
+  for (const address of ['127.0.0.1', '127.4.5.6', '0.0.0.0', '::1', '::', '::ffff:127.0.0.1']) {
+    assert.equal(isLoopbackOrUnspecified(address), true, address);
+  }
+  for (const address of ['192.168.1.20', 'fe80::1%en0', 'fd00::20', '::ffff:192.168.1.20', 'sauna.local']) {
+    assert.equal(isLoopbackOrUnspecified(address), false, address);
+  }
 });
