@@ -135,3 +135,7 @@ public/alerts/Event_Sounds/*
 
 # Written by the in-place core update on a deployment
 installed-release.json
+
+# What an image is built with and a checkout may hold for testing; never part of the repository.
+widevine_cdm/
+tidal_client/
