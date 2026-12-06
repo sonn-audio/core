@@ -72,6 +72,10 @@ async function readCdmFiles(dir: string): Promise<CdmFiles> {
   return { privateKey, clientIdBlob };
 }
 
+function reasonOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 /** Throws unless the pair is one the widevine library will actually open a session with. */
 function assertUsable(privateKey: Buffer, clientIdBlob: Buffer): void {
   const issues: string[] = [];
@@ -95,17 +99,19 @@ function assertUsable(privateKey: Buffer, clientIdBlob: Buffer): void {
   }
 
   // Strong validation: ensure the private key is parseable and that the widevine library accepts the pair.
+  // The library's own reason goes along: "widevine init failed" alone left a client id that had
+  // been mangled into text looking the same as any other broken set (#490).
   const strongIssues: string[] = [];
   try {
     createPrivateKey(privateKey);
-  } catch {
-    strongIssues.push('private_key.pem parse failed');
+  } catch (err) {
+    strongIssues.push(`private_key.pem parse failed: ${reasonOf(err)}`);
   }
   if (strongIssues.length === 0) {
     try {
       Widevine.init(clientIdBlob, privateKey);
-    } catch {
-      strongIssues.push('widevine init failed');
+    } catch (err) {
+      strongIssues.push(`widevine init failed: ${reasonOf(err)}`);
     }
   }
   if (strongIssues.length) {

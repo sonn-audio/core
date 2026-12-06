@@ -88,6 +88,17 @@ test('a broken upload is reported as invalid, not covered by the bundled set', a
   });
 });
 
+// A client id that went through a text conversion: what the library said is what tells it apart (#490).
+test('a client id the library cannot read is reported with the library\'s reason', async () => {
+  await withDirs(async (dirs) => {
+    await writeFile(join(dirs.bundled, 'private_key.pem'), PRIVATE_KEY);
+    await writeFile(join(dirs.bundled, 'client_id.bin'), Buffer.concat([Buffer.from([0x08, 0x00, 0x12, 0xef, 0xbf, 0xbd, 0x0b]), Buffer.alloc(0x60, 0x41)]));
+    const err = await verdict(dirs);
+    assert.equal(err.code, 'invalid');
+    assert.deepEqual(err.details, ['widevine init failed: premature EOF']);
+  });
+});
+
 // A build without the secrets — a fork, a local `docker build` — carries no CDM, and says so.
 test('with no CDM anywhere both files are named as missing', async () => {
   await withDirs(async (dirs) => {
