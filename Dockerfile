@@ -27,7 +27,19 @@ COPY . .
 ARG BUILD_CHANNEL
 ENV BUILD_CHANNEL=${BUILD_CHANNEL}
 RUN npm run build
-RUN npm prune --omit=dev
+
+# The image runs the same package that is published to npm, installed the way anyone would
+# install it: packed here, then installed with its own locked dependencies into what becomes
+# /app. So what the image runs and what an in-app update installs beside it are laid out
+# alike, and nothing reaches the image that the package does not carry.
+#
+# Installed in this stage because it has the compiler: some native add-ons ship no prebuilt
+# binary for arm64 and are built here.
+RUN npm pack --pack-destination /tmp \
+    && mkdir /image \
+    && cd /image \
+    && npm install --omit=dev --no-audit --no-fund /tmp/sonn-audio-core-*.tgz \
+    && node -e "require('/image/node_modules/@sonn-audio/core/package.json')"
 
 # Stage 2: Build crelay binary
 FROM debian:trixie-slim AS crelay-builder
@@ -88,10 +100,7 @@ RUN curl -L -o /usr/local/bin/yt-dlp "https://github.com/yt-dlp/yt-dlp/releases/
     && chmod +x /usr/local/bin/yt-dlp \
     && /usr/local/bin/yt-dlp --version
 WORKDIR /app
-COPY --from=builder --chown=node:node /app/dist ./dist
-COPY --from=builder --chown=node:node /app/public ./public
-COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/package*.json ./
+COPY --from=builder --chown=node:node /image/ ./
 COPY --from=crelay-builder /usr/local/bin/crelay /usr/local/bin/crelay
 RUN chmod +x /usr/local/bin/crelay \
     && /usr/local/bin/crelay --help >/dev/null || true
@@ -113,6 +122,7 @@ RUN --mount=type=secret,id=widevine_private_key \
         && install -o node -g node -m 0644 /run/secrets/widevine_private_key /app/widevine_cdm/private_key.pem \
         && base64 -d /run/secrets/widevine_client_id_b64 > /app/widevine_cdm/client_id.bin \
         && chown node:node /app/widevine_cdm/client_id.bin && chmod 0644 /app/widevine_cdm/client_id.bin \
+        && cd /app/node_modules/@sonn-audio/core \
         && node -e "const fs = require('node:fs'); require('widevine').Widevine.init(fs.readFileSync('/app/widevine_cdm/client_id.bin'), fs.readFileSync('/app/widevine_cdm/private_key.pem'))" \
         && echo "widevine cdm: bundled"; \
     else \
@@ -134,4 +144,4 @@ RUN --mount=type=secret,id=tidal_client_id \
     fi
 RUN mkdir -p /app/data/.cache && chown -R node:node /app/data
 # Start the application
-CMD ["node", "dist/launch.js"]
+CMD ["node", "node_modules/@sonn-audio/core/dist/launch.js"]
