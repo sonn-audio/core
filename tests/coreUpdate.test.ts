@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from './testHarness';
 import { overrideInstallDirForTests } from '../src/shared/paths';
-import { channelOfVersion, readBuildChannel, readPackageVersion } from '../src/shared/serverVersion';
+import { channelOfVersion, readBuildChannel, readBuildVersion, readPackageVersion } from '../src/shared/serverVersion';
 import {
   MAX_START_ATTEMPTS,
   confirmRunningCore,
@@ -111,6 +111,17 @@ test('a version says which channel it belongs to', () => {
   assert.equal(channelOfVersion('4.0.1-dev.20270101000000'), 'dev');
   assert.equal(channelOfVersion('4.0.0-beta.25.dev.20261206111310'), 'dev', 'the first dev build, named the old way');
   assert.equal(channelOfVersion('4.0.0-devel.1'), 'beta', 'only the identifier dev, not a word that starts with it');
+});
+
+test('a dev build is not stamped twice: its version is its build time already', async () => {
+  await installation('4.0.0-dev.20261206112706', () => {
+    process.env.BUILD_TIMESTAMP = 'dev-20261206112706';
+    assert.equal(readBuildVersion(), '4.0.0-dev.20261206112706');
+  });
+  await installation('4.0.0-beta.25', () => {
+    process.env.BUILD_TIMESTAMP = 'dev-20261206112706';
+    assert.equal(readBuildVersion(), '4.0.0-beta.25+dev-20261206112706', 'an image built before dev builds had a version of their own');
+  });
 });
 
 test('a channel offers the newest version that belongs on it', () => {

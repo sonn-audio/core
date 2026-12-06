@@ -81,8 +81,33 @@ test('the update check reports the newest tags it found', async () => {
       sonnClient: '1.4.0',
       components: { '@sonn-audio/node-sendspin': '0.3.8' },
       componentDescriptions: undefined,
+      coreOffered: null,
+      coreChannel: null,
     },
   );
+});
+
+test('the update check says which core version this installation is offered', async () => {
+  const offered = createUpdateChecker({
+    fetchJson: async () => ({}),
+    declaredPackages: () => ({}),
+    coreOffer: async () => ({ version: '4.0.0-dev.20261207000000', channel: 'dev' }),
+  });
+  const latest = (await offered.check(false)).latest;
+  assert.equal(latest.coreOffered, '4.0.0-dev.20261207000000');
+  assert.equal(latest.coreChannel, 'dev');
+
+  // Not knowing it costs only itself: the component versions that did arrive are kept.
+  const unknown = createUpdateChecker({
+    fetchJson: async (url) => (url.includes('registry.npmjs.org') ? { 'dist-tags': { latest: '0.3.8' } } : {}),
+    declaredPackages: () => ({ '@sonn-audio/node-sendspin': '^0.3.0' }),
+    coreOffer: async () => {
+      throw new Error('registry unreachable');
+    },
+  });
+  const partial = (await unknown.check(false)).latest;
+  assert.equal(partial.coreOffered, null);
+  assert.deepEqual(partial.components, { '@sonn-audio/node-sendspin': '0.3.8' });
 });
 
 test('a refused lookup keeps the versions the check already knew', async () => {

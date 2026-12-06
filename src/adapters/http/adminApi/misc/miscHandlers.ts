@@ -26,6 +26,7 @@ import {
 import { readBaseVersion, readFailedCoreVersion } from '@/shared/coreVersions';
 import {
   listCoreVersions,
+  readCoreOffer,
   performCoreUpdate,
   type CoreUpdateDeps,
   type CoreUpdateResult,
@@ -73,6 +74,7 @@ function ttlFromEnv(name: string, fallbackMs: number): number {
 const updateChecker = createUpdateChecker({
   fetchJson: fetchUpstreamJson,
   declaredPackages: () => readDeclaredAddonPackages(),
+  coreOffer: () => readCoreOffer(fetchUpstreamJson),
   githubTtlMs: ttlFromEnv('UPDATE_CHECK_GITHUB_TTL_S', 15 * 60 * 1000),
   npmTtlMs: ttlFromEnv('UPDATE_CHECK_NPM_TTL_S', 60 * 1000),
 });

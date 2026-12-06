@@ -122,6 +122,14 @@ async function fetchDistTags(fetchJson: CoreUpdateDeps['fetchJson']): Promise<Di
   return readDistTags(await fetchJson(`${REGISTRY}/-/package/${PACKAGE_PATH}/dist-tags`));
 }
 
+/** What an update asked for without a version would install, for the update check to report. */
+export async function readCoreOffer(
+  fetchJson: CoreUpdateDeps['fetchJson'],
+): Promise<{ version: string | null; channel: CoreChannel }> {
+  const channel = coreUpdateChannel();
+  return { version: pickChannelVersion(await fetchDistTags(fetchJson), channel), channel };
+}
+
 /**
  * Turns what was asked for into a version: a version or a release tag (`v4.0.0`) is taken as
  * said, a channel name means the newest on that channel, and nothing or `latest` means the

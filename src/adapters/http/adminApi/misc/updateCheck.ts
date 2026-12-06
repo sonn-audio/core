@@ -36,6 +36,14 @@ export type UpdateCheckLatest = {
   sonnClient: string | null;
   components: Record<string, string>;
   componentDescriptions: Record<string, string>;
+  /**
+   * The version the in-app update would install if asked now, and the channel that makes it
+   * so. Decided here and not in the console, because it is the server that will act on it:
+   * `core` and `corePrerelease` say what was released, this says what this installation is
+   * offered, which on a dev build is neither.
+   */
+  coreOffered: string | null;
+  coreChannel: string | null;
 };
 
 export type UpdateCheckResult = { latest: UpdateCheckLatest; checkedAt: string };
@@ -56,6 +64,8 @@ export type GithubPart = {
 export type NpmPart = {
   components: Record<string, string>;
   componentDescriptions: Record<string, string>;
+  coreOffered: string | null;
+  coreChannel: string | null;
 };
 
 const EMPTY_GITHUB: GithubPart = {
@@ -71,7 +81,7 @@ const EMPTY_GITHUB: GithubPart = {
   playerPrereleaseMinCore: null,
   sonnClient: null,
 };
-const EMPTY_NPM: NpmPart = { components: {}, componentDescriptions: {} };
+const EMPTY_NPM: NpmPart = { components: {}, componentDescriptions: {}, coreOffered: null, coreChannel: null };
 
 /** How long to leave an upstream alone after it refused, when it did not say itself. */
 const DEFAULT_BACKOFF_MS = 60_000;
@@ -82,6 +92,8 @@ export type UpdateCheckerDeps = {
   fetchJson: (url: string) => Promise<unknown>;
   /** Declared addon packages to look up on npm, as name → range. */
   declaredPackages: () => Record<string, string>;
+  /** What the in-app core update would install now; see `UpdateCheckLatest.coreOffered`. */
+  coreOffer?: () => Promise<{ version: string | null; channel: string }>;
   now?: () => number;
   githubTtlMs?: number;
   npmTtlMs?: number;
@@ -316,6 +328,11 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
     const components: Record<string, string> = {};
     const componentDescriptions: Record<string, string> = {};
     let failures = 0;
+    // Beside the components and not counted with them: it is one more registry lookup, and
+    // not knowing it must not cost the component versions that did arrive.
+    const coreOffer = deps.coreOffer
+      ? deps.coreOffer().catch(() => null)
+      : Promise.resolve(null);
     await Promise.all(
       names.map(async (name) => {
         try {
@@ -330,7 +347,13 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
     if (names.length > 0 && failures === names.length) {
       throw new Error('every npm lookup failed');
     }
-    return { components, componentDescriptions };
+    const offer = await coreOffer;
+    return {
+      components,
+      componentDescriptions,
+      coreOffered: offer?.version ?? null,
+      coreChannel: offer?.channel ?? null,
+    };
   }
 
   const github = new CachedPart(

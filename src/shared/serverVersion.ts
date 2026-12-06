@@ -190,6 +190,10 @@ export function readBuildVersion(pkgVersion: string = readPackageVersion()): str
   if (readInstalledRelease()) {
     return pkgVersion;
   }
+  // A dev build's version carries its build time already (`4.0.0-dev.<time>`).
+  if (channelOfVersion(pkgVersion) === 'dev') {
+    return pkgVersion;
+  }
   const tsRaw = process.env.BUILD_TIMESTAMP?.trim();
   if (!tsRaw) {
     return pkgVersion;
