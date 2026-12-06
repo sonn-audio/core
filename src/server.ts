@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { assertSupportedNodeVersion } from '@/shared/utils/nodeVersion';
 import { createLogger } from '@/shared/logging/logger';
 import { createRuntime } from '@/runtime/bootstrap';

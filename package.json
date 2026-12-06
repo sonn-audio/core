@@ -1,13 +1,23 @@
 {
-  "name": "sonn-core",
+  "name": "@sonn-audio/core",
   "version": "4.0.0-beta.25",
   "description": "Complete multiroom audio solution — runs standalone or integrates with Loxone as a full Loxone Audio Server emulation",
-  "private": true,
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sonn-audio/core.git"
   },
   "main": "dist/server.js",
+  "bin": {
+    "sonn-core": "dist/server.js"
+  },
+  "files": [
+    "dist",
+    "public",
+    "npm-shrinkwrap.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "sonn": {
     "minAdminUi": null,
     "minPlayer": null
@@ -24,6 +34,8 @@
     "fetch:player": "node scripts/fetch-player-dist.mjs",
     "build": "rimraf ./dist && tsc && tsc-alias -p tsconfig.json && npm run fetch:admin && npm run fetch:player",
     "start": "node dist/server.js",
+    "prepack": "node scripts/pack-lockfile.mjs write",
+    "postpack": "node scripts/pack-lockfile.mjs remove",
     "test": "npm run typecheck && npm run depcheck && ts-node --transpile-only tests/supervise.ts",
     "prepare": "husky .husky || true"
   },

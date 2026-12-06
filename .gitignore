@@ -1,6 +1,9 @@
 # Ignore compiled code
 dist
 
+# Written into the package while it is packed (scripts/pack-lockfile.mjs)
+npm-shrinkwrap.json
+
 # Ignore Config files
 data
 
