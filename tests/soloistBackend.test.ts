@@ -217,7 +217,7 @@ test('a room the app is playing through keeps its daemon', () => {
 
 function withConnectRunner(state: { currentUri: string | null; stream: unknown; plays?: boolean }): {
   service: SoloistPlaybackService;
-  runner: { currentUri: string | null; stream: unknown; currentTrack: unknown };
+  runner: { owner: string; track: unknown; currentUri: string | null; stream: unknown; currentTrack: unknown };
   adopted: string[];
   calls: string[];
   fire: (event: Record<string, unknown>) => void;
@@ -234,7 +234,7 @@ function withConnectRunner(state: { currentUri: string | null; stream: unknown; 
     currentTrack: { id: 'x' },
     stream: state.stream,
     adopting: false,
-    track: null,
+    track: null as unknown,
     queue: { previous: [], upcoming: [] },
     volume: null,
     volumeLatch: null,
@@ -291,6 +291,46 @@ test('a room that stopped reading the stream is taken over again on the next tra
   assert.deepEqual(adopted, ['spotify:track:next']);
   assert.equal(runner.stream, null);
   assert.equal(destroyed, true);
+});
+
+test('a room whose own queue let go is taken over when the app picks it (#457)', () => {
+  // The queue's track ended when the app skipped it, and the room was still marked as playing its
+  // own queue: the app picked it, the daemon became the active device and nothing took its stream.
+  const { adopted, runner, fire } = withConnectRunner({
+    currentUri: null,
+    stream: { destroy: () => undefined },
+  });
+  runner.owner = 'queue';
+  fire({ type: 'device_changed', is_active: true, item: { uri: 'spotify:track:picked' } });
+  assert.deepEqual(adopted, ['spotify:track:picked']);
+  assert.equal(runner.owner, 'idle');
+  assert.equal(runner.stream, null);
+});
+
+test('a room playing a run of its own queue does not hear its daemon', () => {
+  const { adopted, runner, fire } = withConnectRunner({ currentUri: null, stream: null });
+  runner.owner = 'queue';
+  runner.track = { uri: 'spotify:track:queue' };
+  fire({ type: 'device_changed', is_active: true, item: { uri: 'spotify:track:picked' } });
+  assert.deepEqual(adopted, []);
+  assert.equal(runner.owner, 'queue');
+});
+
+test('a room starting a track of its own queue does not hear its daemon', () => {
+  const { service, adopted, runner, fire } = withConnectRunner({ currentUri: null, stream: null });
+  runner.owner = 'queue';
+  (service as unknown as { queueStarts: Map<number, number> }).queueStarts.set(1, 1);
+  fire({ type: 'device_changed', is_active: true, item: { uri: 'spotify:track:picked' } });
+  assert.deepEqual(adopted, []);
+  assert.equal(runner.owner, 'queue');
+});
+
+test('a room whose own queue let go does not read the account\'s playback as its own', () => {
+  const { adopted, runner, fire } = withConnectRunner({ currentUri: null, stream: null });
+  runner.owner = 'queue';
+  fire({ type: 'playback_state', status: 'playing', item: { uri: 'spotify:track:elsewhere' } });
+  assert.deepEqual(adopted, []);
+  assert.equal(runner.owner, 'queue');
 });
 
 test('a room that stopped reading the stream is taken over again when the app plays (#486)', () => {

@@ -335,6 +335,8 @@ export class SoloistPlaybackService {
    */
   private readonly startTurns = new Map<string, Promise<void>>();
   private readonly starting = new Map<number, Promise<ZoneRunner | null>>();
+  /** Rooms with a track of their own queue on its way, before its run is the room's. */
+  private readonly queueStarts = new Map<number, number>();
   /** Track lengths as Soloist reported them, so a position update can carry one. */
   private readonly durations = new Map<number, number>();
 
@@ -967,7 +969,7 @@ export class SoloistPlaybackService {
     this.releaseHeldVolume(zoneId, runner);
     // This server is driving the room from its own queue, through a run of its own. Whatever the
     // room's Connect device has to say, it is not about the music that is playing in here.
-    if (runner.owner === 'queue') {
+    if (runner.owner === 'queue' && !this.pickedAfterQueue(zoneId, runner, event)) {
       return;
     }
     const track = readTrack(event.item);
@@ -1197,6 +1199,26 @@ export class SoloistPlaybackService {
     runner.volumeLatch = null;
     runner.volume = clamped;
     return runner.ws.setVolume(clamped);
+  }
+
+  /**
+   * Whether the app picked a room whose own queue has no run left, and the room is the app's now.
+   *
+   * The queue only owns the room while a run of its own plays in it. Once that run is gone (the
+   * track ended, the engine went to a track of its own, or a paused run let go), the daemon is the
+   * only Spotify device the room has. When it becomes the active one, somebody picked this room in
+   * the app. Read as the queue's, that pick was ignored for good: the app showed the room playing
+   * at 0:05 while nothing took its stream (#457).
+   */
+  private pickedAfterQueue(zoneId: number, runner: ZoneRunner, event: SoloistStateEvent): boolean {
+    if (event.type !== 'device_changed' || !runner.ws.isActive) return false;
+    if (runner.track || this.queueStarts.has(zoneId)) return false;
+    this.log.info('the spotify app picked this room after its own queue let go', { zoneId });
+    runner.owner = 'idle';
+    // The stream of the run that ended belongs to the queue's session, and the takeover opens its own.
+    runner.stream = null;
+    runner.paused = false;
+    return true;
   }
 
   /** Send the level held while the device was idle, now that it plays (#445). */
@@ -1486,11 +1508,18 @@ export class SoloistPlaybackService {
       return null;
     }
 
-    const endTurn = await this.takeStartTurn(account);
+    this.queueStarts.set(zoneId, (this.queueStarts.get(zoneId) ?? 0) + 1);
     try {
-      return await this.startTrack(zoneId, uri, seekPositionMs, account, willRetry, endTurn);
+      const endTurn = await this.takeStartTurn(account);
+      try {
+        return await this.startTrack(zoneId, uri, seekPositionMs, account, willRetry, endTurn);
+      } finally {
+        endTurn();
+      }
     } finally {
-      endTurn();
+      const left = (this.queueStarts.get(zoneId) ?? 1) - 1;
+      if (left > 0) this.queueStarts.set(zoneId, left);
+      else this.queueStarts.delete(zoneId);
     }
   }
 
