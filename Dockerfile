@@ -100,12 +100,16 @@ RUN chmod +x /usr/local/bin/crelay \
 # than under /app/data, which is a volume and would hide it. Both secrets are optional: a build
 # without them — a fork, a local `docker build` — simply carries no CDM, and the server then asks
 # for an upload as it always did. A set uploaded through the admin screen still wins over this one.
+#
+# The client id is binary and arrives base64-encoded, because the build tooling reads secret files
+# as text and mangled it into something the library could not open (#490).
 RUN --mount=type=secret,id=widevine_private_key \
-    --mount=type=secret,id=widevine_client_id \
-    if [ -s /run/secrets/widevine_private_key ] && [ -s /run/secrets/widevine_client_id ]; then \
+    --mount=type=secret,id=widevine_client_id_b64 \
+    if [ -s /run/secrets/widevine_private_key ] && [ -s /run/secrets/widevine_client_id_b64 ]; then \
         install -d -o node -g node /app/widevine_cdm \
         && install -o node -g node -m 0644 /run/secrets/widevine_private_key /app/widevine_cdm/private_key.pem \
-        && install -o node -g node -m 0644 /run/secrets/widevine_client_id /app/widevine_cdm/client_id.bin \
+        && base64 -d /run/secrets/widevine_client_id_b64 > /app/widevine_cdm/client_id.bin \
+        && chown node:node /app/widevine_cdm/client_id.bin && chmod 0644 /app/widevine_cdm/client_id.bin \
         && echo "widevine cdm: bundled"; \
     else \
         echo "widevine cdm: not provided, image carries none"; \

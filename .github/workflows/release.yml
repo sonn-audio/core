@@ -137,9 +137,12 @@ jobs:
           mkdir -p "$dir"
           files=()
           printf '%s' "$WIDEVINE_PRIVATE_KEY_B64" | base64 -d > "$dir/private_key.pem"
-          printf '%s' "$WIDEVINE_CLIENT_ID_B64" | base64 -d > "$dir/client_id.bin"
-          if [ -s "$dir/private_key.pem" ] && [ -s "$dir/client_id.bin" ]; then
-            files+=("widevine_private_key=$dir/private_key.pem" "widevine_client_id=$dir/client_id.bin")
+          # The client id goes in still base64-encoded and the Dockerfile decodes it: build-push-action
+          # reads secret files as UTF-8 text, which turned every byte of the binary that was not valid
+          # UTF-8 into U+FFFD, and the bundled CDM never loaded (#490).
+          printf '%s' "$WIDEVINE_CLIENT_ID_B64" | tr -d '\n\r ' > "$dir/client_id.b64"
+          if [ -s "$dir/private_key.pem" ] && [ -s "$dir/client_id.b64" ]; then
+            files+=("widevine_private_key=$dir/private_key.pem" "widevine_client_id_b64=$dir/client_id.b64")
           else
             echo "::warning::Widevine CDM secrets are not set; this image will carry no CDM."
           fi
@@ -251,9 +254,12 @@ jobs:
           mkdir -p "$dir"
           files=()
           printf '%s' "$WIDEVINE_PRIVATE_KEY_B64" | base64 -d > "$dir/private_key.pem"
-          printf '%s' "$WIDEVINE_CLIENT_ID_B64" | base64 -d > "$dir/client_id.bin"
-          if [ -s "$dir/private_key.pem" ] && [ -s "$dir/client_id.bin" ]; then
-            files+=("widevine_private_key=$dir/private_key.pem" "widevine_client_id=$dir/client_id.bin")
+          # The client id goes in still base64-encoded and the Dockerfile decodes it: build-push-action
+          # reads secret files as UTF-8 text, which turned every byte of the binary that was not valid
+          # UTF-8 into U+FFFD, and the bundled CDM never loaded (#490).
+          printf '%s' "$WIDEVINE_CLIENT_ID_B64" | tr -d '\n\r ' > "$dir/client_id.b64"
+          if [ -s "$dir/private_key.pem" ] && [ -s "$dir/client_id.b64" ]; then
+            files+=("widevine_private_key=$dir/private_key.pem" "widevine_client_id_b64=$dir/client_id.b64")
           else
             echo "::warning::Widevine CDM secrets are not set; this image will carry no CDM."
           fi
@@ -361,9 +367,12 @@ jobs:
           mkdir -p "$dir"
           files=()
           printf '%s' "$WIDEVINE_PRIVATE_KEY_B64" | base64 -d > "$dir/private_key.pem"
-          printf '%s' "$WIDEVINE_CLIENT_ID_B64" | base64 -d > "$dir/client_id.bin"
-          if [ -s "$dir/private_key.pem" ] && [ -s "$dir/client_id.bin" ]; then
-            files+=("widevine_private_key=$dir/private_key.pem" "widevine_client_id=$dir/client_id.bin")
+          # The client id goes in still base64-encoded and the Dockerfile decodes it: build-push-action
+          # reads secret files as UTF-8 text, which turned every byte of the binary that was not valid
+          # UTF-8 into U+FFFD, and the bundled CDM never loaded (#490).
+          printf '%s' "$WIDEVINE_CLIENT_ID_B64" | tr -d '\n\r ' > "$dir/client_id.b64"
+          if [ -s "$dir/private_key.pem" ] && [ -s "$dir/client_id.b64" ]; then
+            files+=("widevine_private_key=$dir/private_key.pem" "widevine_client_id_b64=$dir/client_id.b64")
           else
             echo "::warning::Widevine CDM secrets are not set; this image will carry no CDM."
           fi
