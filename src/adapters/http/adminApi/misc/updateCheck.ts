@@ -232,26 +232,42 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
    * A refusal propagates, which is what leaves the cache holding what it already knew. A
    * 404 does not: a repo with no releases has *answered*, and turning that into a rejection
    * would take the other repos' tags down with it — they share one `Promise.all`.
+   *
+   * With `assetName`, a release counts only once that file hangs on it. A bundle release is
+   * published first and its files are attached by a workflow some seconds later; in between
+   * the tag exists and nothing about it can be read. A check that landed there reported the
+   * new version with no minimum, and the console offered a bundle the server then refused.
    */
-  async function fetchRepoLatest(repo: string): Promise<{ tag: string | null; prerelease: string | null }> {
+  async function fetchRepoLatest(
+    repo: string,
+    assetName?: string,
+  ): Promise<{ tag: string | null; prerelease: string | null }> {
     let data: unknown = null;
     try {
       data = await deps.fetchJson(`https://api.github.com/repos/${repo}/releases?per_page=20`);
     } catch (err) {
       if (isRefusal(err)) throw err;
     }
+    type Entry = { tag_name?: string; prerelease?: boolean; assets?: Array<{ name?: string }> };
     const entries = (Array.isArray(data) ? data : []).filter(
-      (r): r is { tag_name?: string; prerelease?: boolean } =>
-        !!r && typeof r === 'object' && !(r as { draft?: boolean }).draft,
+      (r): r is Entry => !!r && typeof r === 'object' && !(r as { draft?: boolean }).draft,
     );
+    // A listing that does not say what hangs on a release is taken at its word.
+    const complete = (r: Entry): boolean =>
+      !assetName || !Array.isArray(r.assets) || r.assets.some((asset) => asset?.name === assetName);
     const pick = (wantPrerelease: boolean): string | null =>
-      entries.find((r) => (r.prerelease === true) === wantPrerelease)?.tag_name ?? null;
+      entries.find((r) => (r.prerelease === true) === wantPrerelease && complete(r))?.tag_name ?? null;
 
     const prerelease = pick(true);
     const tag = pick(false);
+    if (tag || entries.some((r) => r.prerelease !== true)) {
+      // Found, or there is an ordinary release that is not complete yet: the walk below would
+      // only hand back the very tag that was just passed over.
+      return { tag, prerelease };
+    }
     // No ordinary release inside the window — a repo that only ships prereleases, or one
     // whose last stable is more than twenty releases back. The walk still finds it.
-    return { tag: tag ?? (await fetchRepoLatestTag(repo)), prerelease };
+    return { tag: await fetchRepoLatestTag(repo), prerelease };
   }
 
   /**
@@ -285,8 +301,8 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
   async function fetchGithubPart(): Promise<GithubPart> {
     const [core, ui, player, sonnClientTag] = await Promise.all([
       fetchRepoLatest(coreRepo),
-      fetchRepoLatest(uiRepo),
-      fetchRepoLatest(playerRepo),
+      fetchRepoLatest(uiRepo, 'admin-dist.tgz'),
+      fetchRepoLatest(playerRepo, 'player-dist.tgz'),
       // The speaker client has no prerelease channel of its own, so one lookup is enough.
       fetchRepoLatestTag(sonnClientRepo),
     ]);

@@ -216,3 +216,39 @@ test('the stated reset drives the wait, and nonsense falls back to a fixed one',
   // A reset an implausible distance out is a clock disagreement, not a real wait.
   assert.equal(backoffMsFor(new UpstreamHttpError('x', 403, now + 5 * 3600_000), now), 3600_000);
 });
+
+test('a bundle release is not reported until its files hang on it', async () => {
+  // A release is published first, and a workflow attaches the bundle and its version.json
+  // some seconds later. A check in between saw the tag, could read no minimum for it, and
+  // the console offered an Admin UI that the server then refused to install.
+  const listing = (assets: string[]) => [
+    { tag_name: 'v6.12.0', assets: assets.map((name) => ({ name })) },
+    { tag_name: 'v6.11.1', assets: [{ name: 'admin-dist.tgz' }, { name: 'version.json' }] },
+  ];
+  const checkWith = async (assets: string[]) => {
+    const checker = createUpdateChecker({
+      fetchJson: async (url: string) => {
+        if (url === 'https://api.github.com/repos/o/ui/releases?per_page=20') return listing(assets);
+        if (url.endsWith('/releases/download/v6.12.0/version.json')) return { minCore: '4.0.0-beta.26' };
+        if (url.endsWith('/releases/download/v6.11.1/version.json')) return { minCore: '4.0.0-beta.25' };
+        // Would hand back the newest tag whatever hangs on it, so it must not be asked.
+        if (url === 'https://api.github.com/repos/o/ui/releases/latest') return { tag_name: 'v6.12.0' };
+        throw new UpstreamHttpError(`not found ${url}`, 404, null);
+      },
+      declaredPackages: () => ({}),
+      coreRepo: 'o/core',
+      uiRepo: 'o/ui',
+      playerRepo: 'o/player',
+      sonnClientRepo: 'o/sonn-client',
+    });
+    return (await checker.check(false)).latest;
+  };
+
+  const justPublished = await checkWith([]);
+  assert.equal(justPublished.ui, '6.11.1', 'the release before it is still the newest there is');
+  assert.equal(justPublished.uiMinCore, '4.0.0-beta.25');
+
+  const attached = await checkWith(['admin-dist.tgz', 'version.json']);
+  assert.equal(attached.ui, '6.12.0');
+  assert.equal(attached.uiMinCore, '4.0.0-beta.26');
+});
