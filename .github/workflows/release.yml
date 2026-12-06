@@ -100,6 +100,28 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ steps.release_meta.outputs.tag }}" server-dist.tgz --clobber
 
+      # The release as an npm package, which is what the in-app update installs. A prerelease
+      # goes on the `beta` dist-tag; a release takes npm's own `latest`. Nothing moves `beta` to
+      # a release: the update reads both tags and takes the newer.
+      #
+      # As a trusted publisher, like the dev build below, and ahead of the image for the same
+      # reason as the bundle above. A version cannot be published twice, so a job run again
+      # after the image failed finds it there and goes on to the image.
+      - name: Publish to npm
+        if: ${{ github.repository == 'sonn-audio/core' }}
+        shell: bash
+        run: |
+          VERSION="${{ steps.release_meta.outputs.version }}"
+          if npm view "@sonn-audio/core@$VERSION" version >/dev/null 2>&1; then
+            echo "@sonn-audio/core@$VERSION is on npm already"
+            exit 0
+          fi
+          if [ "${{ steps.release_meta.outputs.prerelease }}" = "true" ]; then
+            npm publish --tag beta --access public
+          else
+            npm publish --access public
+          fi
+
       - name: Define Docker tags
         id: tags
         shell: bash
@@ -179,22 +201,6 @@ jobs:
             BUILD_VERSION=${{ steps.release_meta.outputs.version }}
             BUILD_CHANNEL=${{ steps.release_meta.outputs.prerelease == 'true' && 'beta' || 'stable' }}
 
-      # The release as an npm package, which is what the in-app update installs. A prerelease
-      # goes on the `beta` dist-tag; a release takes npm's own `latest`. Nothing moves `beta` to
-      # a release: the update reads both tags and takes the newer.
-      #
-      # As a trusted publisher, like the dev build below, and last for the same reason: a
-      # publish that fails does not cost the image, and the job can be run again.
-      - name: Publish to npm
-        if: ${{ github.repository == 'sonn-audio/core' }}
-        shell: bash
-        run: |
-          if [ "${{ steps.release_meta.outputs.prerelease }}" = "true" ]; then
-            npm publish --tag beta --access public
-          else
-            npm publish --access public
-          fi
-
   dev:
     if: ${{ github.ref_name == 'dev' }}
     runs-on: ubuntu-latest
@@ -239,19 +245,6 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v2
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Define dev build metadata
         id: dev_meta
         shell: bash
@@ -275,6 +268,33 @@ jobs:
           npm version "$VERSION" --no-git-tag-version
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "build_id=dev-$BUILD_TS" >> "$GITHUB_OUTPUT"
+
+      # The same build as an npm package, under the `dev` dist-tag, with the version given
+      # above. It never becomes `latest`: only a release publishes without a tag.
+      #
+      # No token: npm trusts this workflow in this repository (a trusted publisher, set on the
+      # package at npmjs.com), and the job's `id-token` permission is what proves it is this
+      # workflow asking. A fork has no such trust, so it does not try.
+      #
+      # Ahead of the image on purpose, like the server-dist bundle of a release: it needs dist/
+      # from Build and nothing from Docker, so the package is there in a minute instead of
+      # after the multi-arch build.
+      - name: Publish to npm (dev)
+        if: ${{ github.repository == 'sonn-audio/core' }}
+        run: npm publish --tag dev --access public
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v2
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       # What the image is built with so it works without setup: the Widevine CDM Apple Music and
       # Amazon Music decrypt with, and the TIDAL client the device sign-in runs as. The CDM secrets
@@ -332,18 +352,6 @@ jobs:
             BUILD_VERSION=${{ steps.dev_meta.outputs.version }}
             BUILD_TIMESTAMP=${{ steps.dev_meta.outputs.build_id }}
             BUILD_CHANNEL=dev
-
-      # The same build as an npm package, under the `dev` dist-tag, with the version the image
-      # was given above. It never becomes `latest`: only a release publishes without a tag.
-      #
-      # No token: npm trusts this workflow in this repository (a trusted publisher, set on the
-      # package at npmjs.com), and the job's `id-token` permission is what proves it is this
-      # workflow asking. A fork has no such trust, so it does not try.
-      #
-      # Last on purpose: a publish that fails does not cost the image.
-      - name: Publish to npm (dev)
-        if: ${{ github.repository == 'sonn-audio/core' }}
-        run: npm publish --tag dev --access public
 
   test:
     if: ${{ github.ref_name == 'test' }}
