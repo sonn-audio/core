@@ -26,7 +26,7 @@ import {
 
 const REGISTRY = 'https://registry.npmjs.org';
 const PACKAGE_PATH = CORE_PACKAGE.replace('/', '%2F');
-const MAX_LISTED_DEV_VERSIONS = 20;
+const MAX_LISTED_DEV_VERSIONS = 3;
 
 /** The channel an installation follows when it is not told a version. */
 export type CoreChannel = 'stable' | 'beta' | 'dev';

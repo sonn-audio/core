@@ -315,3 +315,20 @@ test('the version list is newest first, and shows dev builds only to an installa
     ]);
   });
 });
+
+test('of the dev builds only the three most recent are listed', async () => {
+  const builds = ['20261201', '20261202', '20261203', '20261204', '20261205'].map((day) => `4.0.0-dev.${day}000000`);
+  const [oldest, , third, fourth, newest] = builds as [string, string, string, string, string];
+  const document = {
+    'dist-tags': { dev: newest },
+    versions: Object.fromEntries([...builds, '4.0.0-beta.26'].map((version) => [version, {}])),
+    time: {},
+  };
+  await installation(oldest, async () => {
+    const list = await listCoreVersions(async () => document);
+    assert.deepEqual(
+      list.versions.map((entry) => entry.version),
+      [newest, fourth, third, '4.0.0-beta.26'],
+    );
+  });
+});
