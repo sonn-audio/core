@@ -19,9 +19,10 @@
  * Both fields are optional on purpose. Every bundle released before this existed has
  * neither, and those must keep installing: see `satisfiesMin`, which is open on unknowns.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { satisfiesMin } from '@/shared/semver';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { dataDir } from '@/shared/paths';
+import { compareVersions, satisfiesMin } from '@/shared/semver';
 
 /** The sub-directory of `publicDir` a bundle is served from. */
 export type WebBundleName = 'admin' | 'player';
@@ -79,6 +80,75 @@ export function bundleDir(publicDir: string, name: WebBundleName): string {
   return join(publicDir, name);
 }
 
+/** Where an in-app update puts a bundle: under the data directory, never into `public/`. */
+export function updatedBundleDir(name: WebBundleName): string {
+  return dataDir('web', name);
+}
+
+function fetchedForFile(name: WebBundleName): string {
+  return join(dirname(updatedBundleDir(name)), `${name}.fetched-for-core`);
+}
+
+let bundleGeneration = 0;
+
+/** Counts in-app bundle updates, so an answer worked out from disk can be kept until one happens. */
+export function currentBundleGeneration(): number {
+  return bundleGeneration;
+}
+
+/** Called by the in-app update once a fetched bundle is in place under `updatedBundleDir`. */
+export function noteBundleFetched(name: WebBundleName, runningCore: string): void {
+  const file = fetchedForFile(name);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${runningCore}\n`);
+  bundleGeneration += 1;
+}
+
+function fetchedForCore(name: WebBundleName): string | null {
+  try {
+    return readFileSync(fetchedForFile(name), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The directory a bundle is served from: the one that shipped with this core, or the one an
+ * in-app update fetched.
+ *
+ * The fetched one is state, and it outlives the core it was fetched for. A newer core ships a
+ * newer bundle and must not go on serving the old fetched one, so across a core change the
+ * fetched bundle is used only while it is at least as new as the shipped one. On the core it
+ * was fetched for it is used whatever its version: somebody chose it, and may have chosen an
+ * older one on purpose. A core put back to an older version must not serve a bundle that needs
+ * the newer one, which is the same `minCore` rule the update applies before installing —
+ * waived, as there, when `newestWins`.
+ */
+export function servedBundleDir(
+  publicDir: string,
+  name: WebBundleName,
+  runningCore: string,
+  newestWins = false,
+): string {
+  const shipped = bundleDir(publicDir, name);
+  const updated = updatedBundleDir(name);
+  if (!existsSync(join(updated, 'index.html'))) {
+    return shipped;
+  }
+  const updatedManifest = readBundleManifest(updated);
+  if (!newestWins && !satisfiesMin(runningCore, updatedManifest.minCore)) {
+    return shipped;
+  }
+  if (fetchedForCore(name) === runningCore) {
+    return updated;
+  }
+  const shippedVersion = readBundleManifest(shipped).version;
+  if (updatedManifest.version && shippedVersion && compareVersions(updatedManifest.version, shippedVersion) < 0) {
+    return shipped;
+  }
+  return updated;
+}
+
 /** Why a bundle may not be installed here. */
 export type BundleRejection = { requiredCore: string; runningCore: string };
 
@@ -105,8 +175,9 @@ export function describeBundle(
   publicDir: string,
   name: WebBundleName,
   runningCore: string,
+  newestWins = false,
 ): BundleStatus {
-  const manifest = readBundleManifest(bundleDir(publicDir, name));
+  const manifest = readBundleManifest(servedBundleDir(publicDir, name, runningCore, newestWins));
   return {
     ...manifest,
     installed: manifest.version,

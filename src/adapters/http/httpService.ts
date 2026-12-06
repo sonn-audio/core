@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { createLogger } from '@/shared/logging/logger';
 import { alertsDataDir } from '@/shared/paths';
+import { currentBundleGeneration, servedBundleDir, type WebBundleName } from '@/shared/bundleManifest';
+import { isDevBuild, readPackageVersion } from '@/shared/serverVersion';
 import type { HttpServerConfig } from '@/config/http';
 import { AdminApiHandler } from '@/adapters/http/adminApi/adminApiHandler';
 import { createAdminApiDeps, type AdminSurfaceDeps } from '@/adapters/http/adminApi/adminApiDeps';
@@ -146,7 +148,11 @@ export class HttpService {
       }),
     );
     this.music = new MusicStreamingHandler(config.musicDir);
-    this.staticFiles = new StaticFileHandler(config.publicDir, [{ prefix: 'alerts', dir: alertsDataDir() }]);
+    this.staticFiles = new StaticFileHandler(config.publicDir, [
+      { prefix: 'alerts', dir: alertsDataDir(), mode: 'files' },
+      { prefix: 'admin', dir: servedBundle(config.publicDir, 'admin'), mode: 'whole' },
+      { prefix: 'player', dir: servedBundle(config.publicDir, 'player'), mode: 'whole' },
+    ]);
     this.audioStream = new AudioStreamHandler(
       options.engine,
       options.streamEvents,
@@ -510,4 +516,20 @@ export class HttpService {
       return path || '/';
     }
   }
+}
+
+/**
+ * Which copy of a web bundle to serve. Asked on every request and worked out from disk once,
+ * then again after each in-app update: nothing else changes the answer while the server runs.
+ */
+function servedBundle(publicDir: string, name: WebBundleName): () => string {
+  let dir = '';
+  let generation = -1;
+  return () => {
+    if (generation !== currentBundleGeneration()) {
+      generation = currentBundleGeneration();
+      dir = servedBundleDir(publicDir, name, readPackageVersion(), isDevBuild());
+    }
+    return dir;
+  };
 }

@@ -18,6 +18,8 @@ import {
 import { compareVersions } from '@/shared/semver';
 import {
   describeBundle,
+  updatedBundleDir,
+  noteBundleFetched,
   readBundleManifest,
   readCoreBundleRequirements,
   rejectIfCoreTooOld,
@@ -454,8 +456,8 @@ function handleInfo(
     const dev = isDevBuild();
     const fitsAnything = (bundle: ReturnType<typeof describeBundle>) =>
       dev ? { ...bundle, satisfied: true } : bundle;
-    const player = fitsAnything(describeBundle(publicDir, 'player', pkgVersion));
-    const adminUi = fitsAnything(describeBundle(publicDir, 'admin', pkgVersion));
+    const player = fitsAnything(describeBundle(publicDir, 'player', pkgVersion, dev));
+    const adminUi = fitsAnything(describeBundle(publicDir, 'admin', pkgVersion, dev));
     // The oldest, because that is what "the speakers run X" has to mean when they disagree.
     const runningClients = (deps.sonnClientVersions?.() ?? []).filter(Boolean).sort(compareVersions);
     const sonnClient = { installed: runningClients[0] ?? null };
@@ -886,9 +888,12 @@ async function performWebBundleUpdate(
   releaseOverride: string | undefined,
   deps: MiscHandlerDeps,
 ): Promise<AdminUiUpdateResult> {
-  const targetDir = join(deps.runtimeConfig.http.publicDir, spec.publicSubdir);
-  const stagingDir = join(deps.runtimeConfig.http.publicDir, `${spec.workPrefix}-staging-${Date.now()}`);
-  const backupDir = join(deps.runtimeConfig.http.publicDir, `${spec.workPrefix}-backup-${Date.now()}`);
+  // Under the data directory, not into `public/`: the installation is not written to, and the
+  // server serves whichever of the two copies is the newer (see `servedBundleDir`).
+  const targetDir = updatedBundleDir(spec.publicSubdir);
+  const workDir = dirname(targetDir);
+  const stagingDir = join(workDir, `${spec.workPrefix}-staging-${Date.now()}`);
+  const backupDir = join(workDir, `${spec.workPrefix}-backup-${Date.now()}`);
   const archivePath = join(os.tmpdir(), `${spec.workPrefix}-dist-${Date.now()}.tgz`);
   const runningCore = readPackageVersion();
 
@@ -972,6 +977,8 @@ async function performWebBundleUpdate(
         deps.log.warn(`${spec.label} cleanup failed`, { cleanupMessage });
       }
     }
+
+    noteBundleFetched(spec.publicSubdir, runningCore);
 
     // Read back from what is now being served, rather than echoing the tag: the two differ
     // whenever the resolver fell back to `latest`, and the UI shows this as the version.

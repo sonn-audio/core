@@ -18,6 +18,7 @@ import { resolvePlaybackSource } from '../src/application/playback/sourceResolve
 import { listAlertFiles, revertAlertFile, updateAlertFile } from '../src/application/alerts/alertFileManager';
 import { moveLegacyAlertFiles } from '../src/application/alerts/legacyAlertFiles';
 import { StaticFileHandler } from '../src/adapters/http/static/staticFileHandler';
+import { describeBundle, noteBundleFetched, servedBundleDir, updatedBundleDir } from '../src/shared/bundleManifest';
 import type { ComponentLogger } from '../src/shared/logging/logger';
 
 // The server used to find everything from the working directory: the files it ships with and
@@ -131,7 +132,7 @@ test('a shipped alert sound plays from the installation, a written one from the 
 test('replacing an alert sound leaves the installation untouched, and reverting brings the shipped one back', async () => {
   await elsewhere(async ({ install, data }) => {
     const shipped = path.join(install, 'public', 'alerts', 'bell.mp3');
-    const handler = new StaticFileHandler(path.join(install, 'public'), [{ prefix: 'alerts', dir: alertsDataDir() }]);
+    const handler = new StaticFileHandler(path.join(install, 'public'), [{ prefix: 'alerts', dir: alertsDataDir(), mode: 'files' }]);
     const bell = async () => (await listAlertFiles()).find((entry) => entry.id === 'bell');
 
     assert.equal((await bell())?.hasBackup, false);
@@ -155,7 +156,7 @@ test('the static overlay does not reach outside its directory', async () => {
   await elsewhere(async ({ install, data }) => {
     fs.mkdirSync(data, { recursive: true });
     fs.writeFileSync(path.join(data, 'config.json'), 'secret');
-    const handler = new StaticFileHandler(path.join(install, 'public'), [{ prefix: 'alerts', dir: alertsDataDir() }]);
+    const handler = new StaticFileHandler(path.join(install, 'public'), [{ prefix: 'alerts', dir: alertsDataDir(), mode: 'files' }]);
     const response = await serve(handler, '/alerts/../config.json');
     assert.notEqual(response.body, 'secret');
   });
@@ -192,5 +193,72 @@ test('alert files an older version wrote under public/ are taken over once', asy
     fs.writeFileSync(path.join(legacy, 'bell.mp3'), 'my bell');
     await moveLegacyAlertFiles(quiet);
     assert.equal(fs.existsSync(path.join(data, 'alerts', 'bell.mp3')), false, 'the replacement does not come back');
+  });
+});
+
+function writeBundle(dir: string, version: string, minCore?: string): void {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.html'), `console ${version}`);
+  fs.writeFileSync(path.join(dir, `app-${version}.js`), 'js');
+  fs.writeFileSync(path.join(dir, 'version.json'), JSON.stringify({ version, minCore }));
+}
+
+test('a fetched web bundle lives in the data directory and is served in place of the shipped one', async () => {
+  await elsewhere(async ({ install, data }) => {
+    const publicDir = path.join(install, 'public');
+    writeBundle(path.join(publicDir, 'admin'), '6.1.0');
+    const handler = new StaticFileHandler(publicDir, [
+      { prefix: 'admin', dir: () => servedBundleDir(publicDir, 'admin', '4.0.0'), mode: 'whole' },
+    ]);
+    assert.equal((await serve(handler, '/admin/')).body, 'console 6.1.0');
+
+    assert.equal(updatedBundleDir('admin'), path.join(data, 'web', 'admin'));
+    writeBundle(updatedBundleDir('admin'), '6.2.0');
+    noteBundleFetched('admin', '4.0.0');
+
+    assert.equal((await serve(handler, '/admin/')).body, 'console 6.2.0');
+    assert.equal((await serve(handler, '/admin')).body, 'console 6.2.0');
+    assert.equal((await serve(handler, '/admin/app-6.2.0.js')).status, 200);
+    assert.equal(
+      (await serve(handler, '/admin/app-6.1.0.js')).status,
+      404,
+      'a file of the shipped build is not mixed into the fetched one',
+    );
+    assert.equal(describeBundle(publicDir, 'admin', '4.0.0').installed, '6.2.0');
+    assert.equal(fs.readFileSync(path.join(publicDir, 'admin', 'index.html'), 'utf8'), 'console 6.1.0');
+  });
+});
+
+test('a fetched web bundle does not outlive a core that ships a newer one', async () => {
+  await elsewhere(({ install }) => {
+    const publicDir = path.join(install, 'public');
+    const shipped = path.join(publicDir, 'admin');
+    writeBundle(shipped, '6.1.0');
+    writeBundle(updatedBundleDir('admin'), '6.2.0', '4.0.0');
+    noteBundleFetched('admin', '4.0.0');
+    assert.equal(servedBundleDir(publicDir, 'admin', '4.0.0'), updatedBundleDir('admin'));
+
+    // The core is updated and ships 6.3.0: the fetched 6.2.0 is the older one now.
+    writeBundle(shipped, '6.3.0');
+    assert.equal(servedBundleDir(publicDir, 'admin', '4.1.0'), shipped);
+
+    // An older bundle chosen on purpose is served on the core it was chosen on, and only there.
+    writeBundle(updatedBundleDir('admin'), '6.0.0');
+    noteBundleFetched('admin', '4.1.0');
+    assert.equal(servedBundleDir(publicDir, 'admin', '4.1.0'), updatedBundleDir('admin'));
+    assert.equal(servedBundleDir(publicDir, 'admin', '4.2.0'), shipped);
+  });
+});
+
+test('a core put back to an older version does not serve a fetched bundle that needs the newer one', async () => {
+  await elsewhere(({ install }) => {
+    const publicDir = path.join(install, 'public');
+    const shipped = path.join(publicDir, 'player');
+    writeBundle(shipped, '2.0.0');
+    writeBundle(updatedBundleDir('player'), '2.5.0', '4.1.0');
+    noteBundleFetched('player', '4.1.0');
+    assert.equal(servedBundleDir(publicDir, 'player', '4.1.0'), updatedBundleDir('player'));
+    assert.equal(servedBundleDir(publicDir, 'player', '4.0.0'), shipped);
+    assert.equal(servedBundleDir(publicDir, 'player', '4.0.0', true), updatedBundleDir('player'), 'except on dev');
   });
 });
