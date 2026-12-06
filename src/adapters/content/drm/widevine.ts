@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { hostDir } from '@/shared/paths';
+import { clientFilesDir } from '@/shared/paths';
 import { createPrivateKey } from 'node:crypto';
 import { Widevine } from 'widevine';
 import protobuf from 'protobufjs';
@@ -9,10 +9,10 @@ import { ensureDir, readFileBuffer, resolveDataDir } from '@/shared/utils/file';
  * Where a CDM can come from, in the order it is looked for.
  *
  * `uploaded` is the set the user put there through the admin screen; it lives in the data
- * directory, so it survives an image update. `bundled` is the set the release image is built
- * with, which is what lets Apple Music and Amazon Music play without anyone having to find a CDM
- * of their own. It sits beside the code rather than under `data/`, because `data/` is a volume
- * and would hide it.
+ * directory, so it survives an image update. `bundled` is the set the installation came with,
+ * which is what lets Apple Music and Amazon Music play without anyone having to find a CDM of
+ * their own: beside the code when the deployment put it there, otherwise from the client-files
+ * package. Never under `data/`, which is a volume and would hide it.
  */
 export type WidevineSource = 'uploaded' | 'bundled';
 
@@ -24,7 +24,7 @@ const CLIENT_ID_FILE = 'client_id.bin';
 export function defaultWidevineCdmDirs(): WidevineCdmDirs {
   return {
     uploaded: resolveDataDir('widevine_cdm'),
-    bundled: hostDir('widevine_cdm'),
+    bundled: clientFilesDir('widevine_cdm'),
   };
 }
 

@@ -6,7 +6,9 @@ import type { ServerResponse } from 'node:http';
 import { test } from './testHarness';
 import {
   DATA_DIR_ENV,
+  CLIENT_FILES_PACKAGE,
   alertsDataDir,
+  clientFilesDir,
   dataDir,
   installDir,
   overrideInstallDirForTests,
@@ -260,5 +262,21 @@ test('a core put back to an older version does not serve a fetched bundle that n
     assert.equal(servedBundleDir(publicDir, 'player', '4.1.0'), updatedBundleDir('player'));
     assert.equal(servedBundleDir(publicDir, 'player', '4.0.0'), shipped);
     assert.equal(servedBundleDir(publicDir, 'player', '4.0.0', true), updatedBundleDir('player'), 'except on dev');
+  });
+});
+
+test('client files come from beside the code when they are there, otherwise from their package', async () => {
+  await elsewhere((dirs) => {
+    const beside = path.join(dirs.cwd, 'tidal_client');
+    assert.equal(clientFilesDir('tidal_client'), beside, 'with neither, the place a deployment would put them');
+
+    const packaged = path.join(dirs.install, 'node_modules', ...CLIENT_FILES_PACKAGE.split('/'));
+    fs.mkdirSync(path.join(packaged, 'tidal_client'), { recursive: true });
+    fs.writeFileSync(path.join(packaged, 'package.json'), JSON.stringify({ name: CLIENT_FILES_PACKAGE, version: '1.0.0' }));
+    assert.equal(clientFilesDir('tidal_client'), path.join(packaged, 'tidal_client'));
+    assert.equal(clientFilesDir('widevine_cdm'), path.join(dirs.cwd, 'widevine_cdm'), 'a package without that directory');
+
+    fs.mkdirSync(beside);
+    assert.equal(clientFilesDir('tidal_client'), beside, 'what the deployment put there wins');
   });
 });

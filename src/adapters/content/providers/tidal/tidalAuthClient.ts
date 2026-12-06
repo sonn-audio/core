@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hostDir } from '@/shared/paths';
+import { clientFilesDir } from '@/shared/paths';
 import type { StreamingServiceConfig } from '@/domain/config/types';
 import { JSONAPI_CONTENT_TYPE, TIDAL_OPENAPI_BASE } from '@/adapters/content/providers/tidal/tidalOpenApi';
 
@@ -36,16 +36,16 @@ export type TidalClientCredentials = {
 };
 
 export type TidalClient = TidalClientCredentials & {
-  /** Where it came from: the environment, the service's config, or the image it was built into. */
+  /** Where it came from: the environment, the service's config, or what the installation came with. */
   source: 'env' | 'config' | 'bundled';
 };
 
 /**
- * Where a release image keeps the client it was built with: beside the code, not under `data/`,
- * which is a volume and would hide it. The files arrive as build secrets, so they are in neither
- * the repository nor the build context.
+ * Where the client the installation came with is kept: beside the code when the deployment put
+ * it there, otherwise in the client-files package. Not under `data/`, which is a volume and
+ * would hide it, and not in this repository.
  */
-const BUNDLED_CLIENT_DIR = hostDir('tidal_client');
+const BUNDLED_CLIENT_DIR = clientFilesDir('tidal_client');
 
 let bundledCache: TidalClientCredentials | null | undefined;
 
@@ -57,7 +57,7 @@ function readTrimmed(filePath: string): string | undefined {
   }
 }
 
-/** The client this image was built with, or null for a build without one (a fork, a local build). */
+/** The client the installation came with, or null for one without (a fork, a checkout). */
 export function bundledTidalClient(dir: string = BUNDLED_CLIENT_DIR): TidalClientCredentials | null {
   if (dir === BUNDLED_CLIENT_DIR && bundledCache !== undefined) return bundledCache;
   const clientId = readTrimmed(join(dir, 'client_id'));

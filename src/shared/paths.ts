@@ -15,6 +15,9 @@
  *   already has it.
  * - The host directory holds what the surrounding deployment adds beside the code, such as the
  *   credentials an image is built with. That is the working directory.
+ *
+ * The client files a service needs before anyone has set it up are the one thing with two
+ * homes: the host directory, or a package installed beside the code. See `clientFilesDir`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,6 +41,44 @@ export function dataDir(...segments: string[]): string {
 
 export function hostDir(...segments: string[]): string {
   return path.resolve(process.cwd(), ...segments);
+}
+
+/** The package that carries the client files for an installation no image was built for. */
+export const CLIENT_FILES_PACKAGE = '@sonn-audio/client-files';
+
+/**
+ * Where the client files of one service are, by the name of their directory (`widevine_cdm`,
+ * `tidal_client`).
+ *
+ * What the deployment put beside the code comes first: it was put there on purpose. Without
+ * it, the directory of the same name in the client-files package is used, when that package
+ * is installed. It is an optional dependency, so an installation from npm has it and a
+ * checkout or a fork may not; then this is the host directory, where nothing is found and
+ * the caller reports the service as not set up, the way it always did.
+ */
+export function clientFilesDir(name: string): string {
+  const beside = hostDir(name);
+  if (isDirectory(beside)) {
+    return beside;
+  }
+  const packaged = clientFilesPackageDir();
+  if (packaged) {
+    const inPackage = path.join(packaged, name);
+    if (isDirectory(inPackage)) {
+      return inPackage;
+    }
+  }
+  return beside;
+}
+
+function clientFilesPackageDir(): string | null {
+  try {
+    // Resolved from the install directory, not from this file, so a made-up installation in a
+    // test finds its own. In a real one the two are the same place.
+    return path.dirname(require.resolve(`${CLIENT_FILES_PACKAGE}/package.json`, { paths: [installDir()] }));
+  } catch {
+    return null;
+  }
 }
 
 /** For tests that need a made-up installation; pass null to return to the real one. */
@@ -84,6 +125,14 @@ export function resolveAlertFile(segments: readonly string[]): string | null {
 function within(root: string, segments: readonly string[]): string | null {
   const candidate = path.resolve(root, ...segments);
   return candidate.startsWith(`${root}${path.sep}`) ? candidate : null;
+}
+
+function isDirectory(dirPath: string): boolean {
+  try {
+    return fs.statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function isFile(filePath: string): boolean {
