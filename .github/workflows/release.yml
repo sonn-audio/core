@@ -298,9 +298,12 @@ jobs:
             BUILD_CHANNEL=dev
 
       # The same build as an npm package, under the `dev` dist-tag. It never becomes `latest`:
-      # only a release publishes without a tag. The version is the checkout's own with the build
-      # time after it, which orders it above the last release and below the next
-      # (4.0.0-beta.25 < 4.0.0-beta.25.dev.<time> < 4.0.0-beta.26).
+      # only a release publishes without a tag.
+      #
+      # A dev build is named for the release it is on the way to, never for the one it follows:
+      # `4.0.0-dev.<time>` while the checkout says 4.0.0-beta.25, `4.0.1-dev.<time>` once it says
+      # 4.0.0. So the name says dev and nothing else, it sorts below the release it leads to and
+      # above the last one, and two dev builds sort by when they were built.
       #
       # No token: npm trusts this workflow in this repository (a trusted publisher, set on the
       # package at npmjs.com), and the job's `id-token` permission is what proves it is this
@@ -315,7 +318,15 @@ jobs:
           BUILD_ID: ${{ steps.dev_meta.outputs.build_id }}
           VERSION: ${{ steps.dev_meta.outputs.version }}
         run: |
-          npm version "${VERSION}.dev.${BUILD_ID#dev-}" --no-git-tag-version
+          DEV_VERSION=$(node -e '
+            const [version, stamp] = process.argv.slice(1);
+            const match = /^(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(version);
+            if (!match) throw new Error(`unexpected version ${version}`);
+            const [, major, minor, patch, prerelease] = match;
+            const next = prerelease ? `${major}.${minor}.${patch}` : `${major}.${minor}.${Number(patch) + 1}`;
+            console.log(`${next}-dev.${stamp}`);
+          ' "$VERSION" "${BUILD_ID#dev-}")
+          npm version "$DEV_VERSION" --no-git-tag-version
           npm publish --tag dev --access public
 
   test:
