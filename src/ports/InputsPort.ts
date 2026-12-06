@@ -129,6 +129,15 @@ export type SpotifyConnectController = InputPlaybackController & {
    * `null` for a zone this server does not have.
    */
   currentZoneVolume(zoneId: number): number | null;
+  /**
+   * Whether the zone is still playing the stream this input handed it.
+   *
+   * A zone can let go of that stream without the input hearing of it: a speaker that closes its
+   * connection ends the session, and the zone goes by what the speaker reports from then on. An
+   * input that keeps a stream for as long as it believes the room is listening needs this to see
+   * that the room has stopped.
+   */
+  playsStream?(zoneId: number, stream: NodeJS.ReadableStream): boolean;
 };
 
 export type MusicAssistantInputHandlers = {

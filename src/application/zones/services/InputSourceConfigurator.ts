@@ -36,6 +36,7 @@ export type InputSourceConfiguratorDeps = {
     | 'setInputMode'
     | 'alignOutputFormat'
     | 'handleCommand'
+    | 'playsStream'
   >;
   outputRouter: Pick<OutputRouter, 'dispatchVolume'>;
   stateStore: Pick<ZoneStateStore, 'applyPatch'>;
@@ -211,6 +212,7 @@ export class InputSourceConfigurator {
         }
         return ctx.state.volume ?? getZoneDefaultVolume(ctx.config);
       },
+      playsStream: (zoneId, stream) => playback.playsStream(zoneId, stream),
       updateTiming: (zoneId, elapsed, duration) => {
         const ctx = zoneRepo.get(zoneId);
         if (!ctx || ctx.activeInput !== 'spotify') {

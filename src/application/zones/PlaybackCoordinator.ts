@@ -372,6 +372,12 @@ export class PlaybackCoordinator {
     applyPreferredPlaybackSettings(this.zoneAudioPrefs, zoneId, settings);
   }
 
+  /** Whether the zone's session is the one reading this input stream. */
+  public playsStream(zoneId: number, stream: NodeJS.ReadableStream): boolean {
+    const source = this.audioManager.getSession(zoneId)?.playbackSource;
+    return source?.kind === 'pipe' && source.stream === stream;
+  }
+
   public stopInputSource(zoneId: number): void {
     handleStopInputSource({ coordinator: this.buildInputCoordinator(), zoneId });
   }

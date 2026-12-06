@@ -215,7 +215,7 @@ test('a room the app is playing through keeps its daemon', () => {
  * displayed perfect playback and stayed silent, with no event left that could open the pipe. #383.
  */
 
-function withConnectRunner(state: { currentUri: string | null; stream: unknown }): {
+function withConnectRunner(state: { currentUri: string | null; stream: unknown; plays?: boolean }): {
   service: SoloistPlaybackService;
   runner: { currentUri: string | null; stream: unknown; currentTrack: unknown };
   adopted: string[];
@@ -248,6 +248,7 @@ function withConnectRunner(state: { currentUri: string | null; stream: unknown }
     updateQueue: () => undefined,
     updateMetadata: () => undefined,
     updateTiming: () => undefined,
+    ...(state.plays === undefined ? {} : { playsStream: () => state.plays }),
   };
   (service as unknown as { adoptConnectPlayback: unknown }).adoptConnectPlayback = (
     _zoneId: number,
@@ -275,6 +276,42 @@ test('playing the track that is already sounding is left alone', () => {
   });
   fire({ type: 'playback_state', status: 'playing', item: { uri: 'spotify:track:same' } });
   assert.deepEqual(adopted, []);
+});
+
+test('a room that stopped reading the stream is taken over again on the next track (#486)', () => {
+  // The speaker closed its connection and the zone ended its session on its own, so the stream
+  // was still on the runner: the next track only moved the labels and the room stayed silent.
+  let destroyed = false;
+  const { adopted, runner, fire } = withConnectRunner({
+    currentUri: 'spotify:track:old',
+    stream: { destroy: () => { destroyed = true; } },
+    plays: false,
+  });
+  fire({ type: 'track_changed', item: { uri: 'spotify:track:next' } });
+  assert.deepEqual(adopted, ['spotify:track:next']);
+  assert.equal(runner.stream, null);
+  assert.equal(destroyed, true);
+});
+
+test('a room that stopped reading the stream is taken over again when the app plays (#486)', () => {
+  const { adopted, fire } = withConnectRunner({
+    currentUri: 'spotify:track:same',
+    stream: { destroy: () => undefined },
+    plays: false,
+  });
+  fire({ type: 'playback_state', status: 'playing', item: { uri: 'spotify:track:same' } });
+  assert.deepEqual(adopted, ['spotify:track:same']);
+});
+
+test('a room still reading the stream keeps it', () => {
+  const { adopted, runner, fire } = withConnectRunner({
+    currentUri: 'spotify:track:same',
+    stream: { destroy: () => undefined },
+    plays: true,
+  });
+  fire({ type: 'playback_state', status: 'playing', item: { uri: 'spotify:track:same' } });
+  assert.deepEqual(adopted, []);
+  assert.notEqual(runner.stream, null);
 });
 
 test('the stream going takes what it was playing with it', () => {

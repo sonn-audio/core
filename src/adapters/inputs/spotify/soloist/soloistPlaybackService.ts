@@ -985,6 +985,8 @@ export class SoloistPlaybackService {
       return;
     }
 
+    this.letGoOfUnreadStream(zoneId, runner);
+
     // Just became the active device again, but with nothing carrying its audio.
     //
     // The handoff that moved the account away tore this zone's stream down, and coming back is
@@ -1084,6 +1086,31 @@ export class SoloistPlaybackService {
         this.controller?.updateTiming(zoneId, elapsed, this.durations.get(zoneId) ?? 0);
       }
     }
+  }
+
+  /**
+   * Forget a stream the room has stopped reading (#486).
+   *
+   * A speaker that closes its connection ends the zone's session, and the zone goes by what the
+   * speaker reports from then on; nobody tells this input. The stream stayed on the runner, and
+   * everything in `onEvent` reads a stream as the room already playing the app: the next tracks
+   * only moved the labels, while Soloist played into a card nobody read and sat at 0:00. Without
+   * the stream, the next play or track from the app takes the room over again.
+   *
+   * Not while a takeover is under way: the zone is only just being given the stream.
+   */
+  private letGoOfUnreadStream(zoneId: number, runner: ZoneRunner): void {
+    const stream = runner.stream;
+    if (!stream || runner.owner !== 'connect' || runner.adopting) {
+      return;
+    }
+    if (this.controller?.playsStream?.(zoneId, stream) !== false) {
+      return;
+    }
+    this.log.info('the room stopped playing the spotify app; its next play takes the room over again', { zoneId });
+    runner.stream = null;
+    runner.paused = false;
+    stream.destroy();
   }
 
   /**

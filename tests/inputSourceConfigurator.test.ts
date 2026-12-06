@@ -107,6 +107,7 @@ function buildConfigurator(opts: { activeInput?: ZoneContext['activeInput'] } = 
       handleCommand: () => {
         /* noop */
       },
+      playsStream: () => true,
     },
     outputRouter: {
       dispatchVolume: (ctx, outputs, level) =>
