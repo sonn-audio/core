@@ -76,6 +76,16 @@ const STORE_WAIT_MS = 1500;
 const STREAM_WAIT_MS = 20_000;
 
 /**
+ * How long a takeover from the Spotify app waits for Soloist to open its stream.
+ *
+ * Long, because the stream follows playback rather than the app picking the room: a room picked
+ * while paused opens it when somebody presses play (#457). A room that stopped being the app's in the
+ * meantime is left alone when the stream comes, and one picked after the wait ran out is taken over
+ * by its next play.
+ */
+const TAKEOVER_STREAM_WAIT_MS = 120_000;
+
+/**
  * How soon a run has to fail, before a sound, for the failure to count as a refusal: counted from
  * when its engine said it was playing, or from the start for an engine that never said so. Not
  * from the start in the first case: the first run after a restart can take 15 s to bring its engine
@@ -1259,9 +1269,14 @@ export class SoloistPlaybackService {
       // keeps Connect's out of the way here.
       runner.volumeLatch = { until: Date.now() + ACTIVATION_VOLUME_LATCH_MS, value: null };
       // The first track of a session has to wait for the player to say what it plays in; after
-      // that the answer is already there. Without this a takeover that arrives before the player
-      // has opened its stream finds no format and gives up, and nothing tries again.
-      await this.audio.waitForSpec(zoneId);
+      // that the answer is already there. Soloist opens its stream only once it plays, which can
+      // be well after the app picked the room: a room picked while paused waits for somebody to
+      // press play. Five seconds of waiting gave up on those, and the stream that opened after it
+      // was never read (#457). So the wait lasts as long as the room is still the app's.
+      await this.audio.waitForSpec(zoneId, TAKEOVER_STREAM_WAIT_MS);
+      if (this.runners.get(zoneId) !== runner || runner.owner !== 'connect' || !runner.ws.isActive || runner.stream) {
+        return;
+      }
       const opened = this.openAudio(zoneId);
       if (!opened) {
         return;
@@ -1269,8 +1284,11 @@ export class SoloistPlaybackService {
       runner.stream = opened.stream;
       this.markPlayed();
       const source = opened.source;
-      this.log.info('the spotify app took this zone over', { zoneId, uri: track.uri });
-      this.controller?.startPlayback(zoneId, 'spotify-connect', source, this.metadataFor(track));
+      // The app may have moved on while the stream was awaited; the track events that came in the
+      // meantime kept `currentTrack` up to date.
+      const current = runner.currentTrack ?? track;
+      this.log.info('the spotify app took this zone over', { zoneId, uri: current.uri });
+      this.controller?.startPlayback(zoneId, 'spotify-connect', source, this.metadataFor(current));
       // Reported with the takeover, before the zone was the app's; only now can it be told.
       if (event.options) {
         this.onModesReported(zoneId, runner, event.options);

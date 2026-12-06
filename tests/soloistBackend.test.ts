@@ -508,6 +508,91 @@ test('a takeover announced four times opens one stream', async () => {
   assert.equal(started, 1, 'one start');
 });
 
+/** A takeover whose stream opens only when the test says so, as Soloist's does once it plays. */
+function withLateStream(): {
+  runner: { owner: string; currentTrack: unknown; stream: unknown };
+  waits: number[];
+  started: Array<{ title?: string; audiopath?: string }>;
+  fire: (event: Record<string, unknown>) => void;
+  openStream: () => Promise<void>;
+} {
+  const service = new SoloistPlaybackService(
+    fakeConfigPort({ content: { spotify: { soloist: { apiKey: 'spak_test' } } }, zones: [{ id: 1 }] }),
+  );
+  const runner = {
+    owner: 'idle',
+    paused: false,
+    currentUri: null,
+    currentTrack: null,
+    stream: null,
+    adopting: false,
+    track: null,
+    queue: { previous: [], upcoming: [] },
+    volume: null,
+    volumeLatch: null,
+    ws: { isActive: true, isLoggedIn: true, requestQueue: () => undefined },
+  };
+  (service as unknown as { runners: Map<number, unknown> }).runners.set(1, runner);
+  const waits: number[] = [];
+  const started: Array<{ title?: string; audiopath?: string }> = [];
+  let release = (): void => undefined;
+  const spec = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const internals = service as unknown as {
+    audio: unknown;
+    openAudio: unknown;
+    controller: unknown;
+    onEvent: (id: number, event: unknown) => void;
+  };
+  internals.audio = {
+    waitForSpec: (_id: number, timeoutMs: number) => {
+      waits.push(timeoutMs);
+      return spec;
+    },
+  };
+  internals.openAudio = () => ({ stream: { destroy: () => undefined }, source: { kind: 'pipe' } });
+  internals.controller = {
+    startPlayback: (_id: number, _label: string, _source: unknown, metadata: { title?: string; audiopath?: string }) =>
+      started.push(metadata),
+    updateQueue: () => undefined,
+    updateMetadata: () => undefined,
+    updateTiming: () => undefined,
+  };
+  return {
+    runner,
+    waits,
+    started,
+    fire: (event) => internals.onEvent(1, event),
+    openStream: async () => {
+      release();
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+  };
+}
+
+test('a takeover waits for a stream that opens long after the app picked the room (#457)', async () => {
+  // Picked while paused: Soloist opens its stream when somebody presses play, and the five seconds
+  // a takeover used to wait had run out by then.
+  const { waits, started, fire, openStream } = withLateStream();
+  fire({ type: 'device_changed', status: 'paused', item: { uri: 'spotify:track:first', name: 'First' } });
+  assert.ok((waits[0] ?? 0) >= 60_000, `waits ${waits[0]} ms`);
+  // The app moved on before the stream came; the room shows where it is now.
+  fire({ type: 'track_changed', item: { uri: 'spotify:track:second', name: 'Second' } });
+  await openStream();
+  assert.equal(started.length, 1);
+  assert.equal(started[0]?.audiopath, 'spotify:track:second');
+});
+
+test('a room that stopped being the app\'s while its stream was awaited is left alone', async () => {
+  const { runner, started, fire, openStream } = withLateStream();
+  fire({ type: 'device_changed', status: 'paused', item: { uri: 'spotify:track:first' } });
+  runner.owner = 'idle';
+  await openStream();
+  assert.equal(started.length, 0);
+  assert.equal(runner.stream, null);
+});
+
 test('a room the app paused carries on when the app resumes it', () => {
   // `paused` holds the zone and nothing ever let it go again: the app showed its bar moving while
   // the room stayed silent, and only the next track brought it back.
