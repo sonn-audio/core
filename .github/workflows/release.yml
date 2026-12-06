@@ -177,6 +177,11 @@ jobs:
   dev:
     if: ${{ github.ref_name == 'dev' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      # For the npm publish at the end of the job, which signs in as this workflow.
+      id-token: write
 
     steps:
       - name: Checkout
@@ -291,6 +296,27 @@ jobs:
             BUILD_VERSION=${{ steps.dev_meta.outputs.version }}
             BUILD_TIMESTAMP=${{ steps.dev_meta.outputs.build_id }}
             BUILD_CHANNEL=dev
+
+      # The same build as an npm package, under the `dev` dist-tag. It never becomes `latest`:
+      # only a release publishes without a tag. The version is the checkout's own with the build
+      # time after it, which orders it above the last release and below the next
+      # (4.0.0-beta.25 < 4.0.0-beta.25.dev.<time> < 4.0.0-beta.26).
+      #
+      # No token: npm trusts this workflow in this repository (a trusted publisher, set on the
+      # package at npmjs.com), and the job's `id-token` permission is what proves it is this
+      # workflow asking. A fork has no such trust, so it does not try.
+      #
+      # Last on purpose: the version bump stays out of the image, and a publish that fails does
+      # not cost the image.
+      - name: Publish to npm (dev)
+        if: ${{ github.repository == 'sonn-audio/core' }}
+        shell: bash
+        env:
+          BUILD_ID: ${{ steps.dev_meta.outputs.build_id }}
+          VERSION: ${{ steps.dev_meta.outputs.version }}
+        run: |
+          npm version "${VERSION}.dev.${BUILD_ID#dev-}" --no-git-tag-version
+          npm publish --tag dev --access public
 
   test:
     if: ${{ github.ref_name == 'test' }}
