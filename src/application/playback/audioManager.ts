@@ -600,22 +600,26 @@ export class AudioManager {
       return true;
     }
     let maxSubscribers = 0;
+    let lastEmptiedAt = 0;
     for (const stat of stats) {
       const subscribers = Number.isFinite(stat.subscribers) ? Math.max(0, Math.floor(stat.subscribers)) : 0;
       if (subscribers > maxSubscribers) {
         maxSubscribers = subscribers;
       }
+      lastEmptiedAt = Math.max(lastEmptiedAt, stat.lastEmptiedAt ?? 0);
     }
     if (maxSubscribers > 0) {
       return true;
     }
-    // Grace window: immediately after start there can be a short no-subscriber period.
-    const activeSince =
-      session.firstAudioReadyAt ??
-      session.playbackStartedAt ??
-      session.startedAt ??
-      session.updatedAt;
-    const ageMs = Number.isFinite(activeSince) ? Math.max(0, Date.now() - Number(activeSince)) : 0;
+    // Grace window: immediately after start there can be a short no-subscriber period, and so is
+    // there when a speaker reconnects. A DLNA renderer handed new metadata, or a speaker moving to
+    // the next track, drops the stream and asks for it again a moment later; a state report in that
+    // moment had the session cleared as stale, and the speaker came back to no stream at all (#486).
+    const activeSince = Math.max(
+      Number(session.firstAudioReadyAt ?? session.playbackStartedAt ?? session.startedAt ?? session.updatedAt) || 0,
+      lastEmptiedAt,
+    );
+    const ageMs = activeSince > 0 ? Math.max(0, Date.now() - activeSince) : 0;
     return ageMs < 5000;
   }
 

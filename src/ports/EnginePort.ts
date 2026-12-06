@@ -72,6 +72,13 @@ export type EngineSessionStats = {
   lastExitAt: number | null;
   subscriberDrops: number;
   lastSubscriberDropAt: number | null;
+  /**
+   * When the last subscriber left, as epoch ms; null while that has not happened.
+   *
+   * A speaker that reconnects leaves the session with nobody listening for a moment, and this is
+   * what tells that moment apart from a session nobody has listened to for a while.
+   */
+  lastEmptiedAt?: number | null;
 };
 
 export type EngineHandoffOptions = EngineHandoffSpec;

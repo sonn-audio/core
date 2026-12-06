@@ -1186,6 +1186,7 @@ export class AudioSession {
       lastExitAt: this.lastExitAt,
       subscriberDrops: drops.count,
       lastSubscriberDropAt: drops.lastAt,
+      lastEmptiedAt: this.fanout.lastEmptiedAt,
     };
   }
 

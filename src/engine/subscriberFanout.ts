@@ -45,6 +45,7 @@ export class SubscriberFanout {
   private backpressureCount = 0;
   private dropCount = 0;
   private lastDropAt: number | null = null;
+  private lastLeftAt: number | null = null;
 
   constructor(
     private readonly upstream: FanoutUpstream,
@@ -58,6 +59,11 @@ export class SubscriberFanout {
 
   public get drops(): { count: number; lastAt: number | null } {
     return { count: this.dropCount, lastAt: this.lastDropAt };
+  }
+
+  /** When the last subscriber went, leaving nobody listening; null while that has not happened. */
+  public get lastEmptiedAt(): number | null {
+    return this.lastLeftAt;
   }
 
   public hasBackpressure(): boolean {
@@ -123,6 +129,7 @@ export class SubscriberFanout {
           subscriberCount: this.subscribers.size,
         });
         if (this.subscribers.size === 0) {
+          this.lastLeftAt = Date.now();
           this.upstream.pause();
         }
       }

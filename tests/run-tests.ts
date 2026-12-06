@@ -118,6 +118,7 @@ import './spotifyWebTokens.test';
 import './soloistBackend.test';
 import './soloistArchive.test';
 import './soloistBuilds.test';
+import './subscriberFanout.test';
 import './soloistStores.test';
 import './pulseSoundCard.test';
 import './pulseSoundCardWire.test';
@@ -800,6 +801,16 @@ test('audio manager active local session detection ignores stale no-subscriber s
   session.playbackStartedAt = Date.now() - 1000;
   session.startedAt = Date.now() - 1000;
   assert.equal(manager.hasActiveLocalSession(1), true);
+
+  // A speaker reconnecting, long after the start: the session stays its own for a moment (#486).
+  session.playbackStartedAt = Date.now() - 60_000;
+  session.startedAt = Date.now() - 60_000;
+  stats[0]!.lastEmptiedAt = Date.now() - 100;
+  assert.equal(manager.hasActiveLocalSession(1), true);
+
+  // Nobody came back: stale after all.
+  stats[0]!.lastEmptiedAt = Date.now() - 10_000;
+  assert.equal(manager.hasActiveLocalSession(1), false);
 
   hasEngineSession = false;
   assert.equal(manager.hasActiveLocalSession(1), false);
