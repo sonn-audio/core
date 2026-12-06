@@ -7,6 +7,7 @@ import * as mm from 'music-metadata';
 import { Jimp, JimpMime } from 'jimp';
 import { createLogger } from '@/shared/logging/logger';
 import { ensureDir, resolveDataDir } from '@/shared/utils/file';
+import { alertsDataDir, shippedAlertsDir } from '@/shared/paths';
 import { bestEffort, bestEffortSync } from '@/shared/bestEffort';
 import { isLibraryAudioFile, mayLackAudioStream } from '@/shared/audio/libraryAudioFiles';
 import {
@@ -66,7 +67,6 @@ const LIBRARY_COVER_DIR = 'covers';
 const ONLINE_LOOKUP_TIMEOUT_MS = 10_000;
 const MUSICBRAINZ_USER_AGENT = 'sonn-core/1.0 (library-cover-fallback)';
 const COVER_ART_ARCHIVE_RELEASE = 'https://coverartarchive.org/release';
-const ALERTS_PUBLIC_DIR = path.resolve(process.cwd(), 'public', 'alerts');
 const SD_ROOT_FOLDER_ID = 'library-sd';
 const SD_ALERTS_FOLDER_ID = 'library-sd-alerts';
 const SD_EVENT_SOUNDS_FOLDER_ID = 'library-sd-event-sounds';
@@ -1132,18 +1132,25 @@ export class LocalLibraryProvider {
   }
 
   private async listAlertAudioFiles(relativeDir: string): Promise<Array<{ name: string; relativePath: string; duration?: number }>> {
-    const baseDir = relativeDir ? path.join(ALERTS_PUBLIC_DIR, relativeDir) : ALERTS_PUBLIC_DIR;
-    let entries: Dirent[];
-    try {
-      entries = await fsp.readdir(baseDir, { withFileTypes: true });
-    } catch {
-      return [];
+    // Shipped sounds first, then the data directory over them: a replaced sound is listed once,
+    // as the file that will play.
+    const files = new Map<string, string>();
+    for (const baseDir of [shippedAlertsDir(relativeDir), alertsDataDir(relativeDir)]) {
+      let entries: Dirent[];
+      try {
+        entries = await fsp.readdir(baseDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.isFile() && isLibraryAudioFile(entry.name)) {
+          files.set(entry.name, path.join(baseDir, entry.name));
+        }
+      }
     }
-    const audioEntries = entries.filter((entry) => entry.isFile() && isLibraryAudioFile(entry.name));
     const mapped = await Promise.all(
-      audioEntries.map(async (entry) => {
-        const relativePath = relativeDir ? path.join(relativeDir, entry.name) : entry.name;
-        const absolutePath = path.join(baseDir, entry.name);
+      [...files].map(async ([name, absolutePath]) => {
+        const relativePath = relativeDir ? path.join(relativeDir, name) : name;
         let duration: number | undefined;
         try {
           const meta = await mm.parseFile(absolutePath);
@@ -1154,7 +1161,7 @@ export class LocalLibraryProvider {
           // Ignore probe failures; duration fallback logic will remain active.
         }
         return {
-          name: entry.name,
+          name,
           relativePath,
           duration,
         };

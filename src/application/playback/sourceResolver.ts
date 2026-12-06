@@ -1,12 +1,12 @@
 import path from 'node:path';
 import { decodeAudiopath } from '@/domain/zones/audiopath';
 import { resolveDataDir } from '@/shared/utils/file';
+import { resolveAlertFile } from '@/shared/paths';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import { createLogger } from '@/shared/logging/logger';
 import { buildProxyUrl } from '@/shared/urlProxy';
 
 const musicRoot = path.resolve(resolveDataDir('music'));
-const alertsRoot = path.resolve(process.cwd(), 'public', 'alerts');
 const log = createLogger('Audio', 'SourceResolver');
 
 export function resolvePlaybackSource(audiopath: string): PlaybackSource | null {
@@ -97,11 +97,7 @@ function normalizeAlertsPath(input: string): string | null {
     return null;
   }
 
-  const candidate = path.resolve(alertsRoot, ...safeSegments);
-  if (!candidate.startsWith(alertsRoot)) {
-    return null;
-  }
-  return candidate;
+  return resolveAlertFile(safeSegments);
 }
 
 function safeDecode(value: string): string {

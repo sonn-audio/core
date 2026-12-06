@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createLogger } from '@/shared/logging/logger';
 import { safeJsonParse } from '@/shared/bestEffort';
+import { dataDir } from '@/shared/paths';
 
 const log = createLogger('Core', 'File');
 let tmpWriteCounter = 0;
@@ -41,10 +42,10 @@ export async function readFileBuffer(filePath: string): Promise<Buffer> {
 }
 
 /**
- * Resolves an absolute path under the `/data` directory.
+ * Resolves an absolute path under the data directory (see `shared/paths`).
  */
 export function resolveDataDir(...segments: string[]): string {
-  return path.resolve(process.cwd(), 'data', ...segments);
+  return dataDir(...segments);
 }
 
 /**

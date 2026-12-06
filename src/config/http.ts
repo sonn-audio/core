@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { EnvironmentConfig } from '@/config/environment';
+import { dataDir, installDir } from '@/shared/paths';
 
 /**
  * Runtime options for the HTTP gateway.
@@ -18,8 +19,8 @@ export function buildHttpServerConfig(env: EnvironmentConfig): HttpServerConfig 
   return {
     port: env.httpPort,
     host: env.httpHost,
-    publicDir: resolveDir(path.resolve(process.cwd(), 'public')),
-    musicDir: resolveDir(path.resolve(process.cwd(), 'data', 'music')),
+    publicDir: resolveDir(installDir('public')),
+    musicDir: resolveDir(dataDir('music')),
   };
 }
 

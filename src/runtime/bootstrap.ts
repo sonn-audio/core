@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { loadConfig } from '@/config';
+import { moveLegacyAlertFiles } from '@/application/alerts/legacyAlertFiles';
 import { loadEnvironment } from '@/config/environment';
 import { createLogger, logManager } from '@/shared/logging/logger';
 import { createContentManager } from '@/adapters/content/contentManager';
@@ -576,6 +577,7 @@ export function createRuntime(): Runtime {
     const logLevel = storedConfig.system?.logging?.consoleLevel ?? config.env.logLevel;
     logManager.configure({ level: logLevel });
     const log = createLogger('Server');
+    await moveLegacyAlertFiles(createLogger('Alerts', 'Files'));
 
     // "uit is uit": in standalone mode the server exposes no Loxone protocol at
     // all — neither the dedicated Miniserver/native-app server (7091/7095 + UDP

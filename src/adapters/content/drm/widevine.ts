@@ -1,4 +1,5 @@
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { hostDir } from '@/shared/paths';
 import { createPrivateKey } from 'node:crypto';
 import { Widevine } from 'widevine';
 import protobuf from 'protobufjs';
@@ -23,7 +24,7 @@ const CLIENT_ID_FILE = 'client_id.bin';
 export function defaultWidevineCdmDirs(): WidevineCdmDirs {
   return {
     uploaded: resolveDataDir('widevine_cdm'),
-    bundled: resolve(process.cwd(), 'widevine_cdm'),
+    bundled: hostDir('widevine_cdm'),
   };
 }
 

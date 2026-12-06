@@ -14,6 +14,7 @@ import {
 } from '../src/shared/bundleManifest';
 import { buildMiscRoutes } from '../src/adapters/http/adminApi/misc/miscHandlers';
 import { isDevBuild } from '../src/shared/serverVersion';
+import { overrideInstallDirForTests } from '../src/shared/paths';
 import {
   bundleManifestUrl,
   channelFor,
@@ -216,15 +217,14 @@ test('a dev build is one that says so, never one that failed to say otherwise', 
    * The one that matters. `readBuildChannel` answers `dev` for anything that does not claim
    * otherwise, which is right for a warning and wrong for a permission: a server-dist tarball
    * unpacked outside a repository declares nothing, and must not inherit what dev may do.
-   * Asserted from a working directory with no `.git`, which is exactly that deployment.
+   * Asserted from an installation with no `.git`, which is exactly that deployment.
    */
   const nowhere = mkdtempSync(join(tmpdir(), 'sonn-nogit-'));
-  const cwd = process.cwd();
-  process.chdir(nowhere);
+  overrideInstallDirForTests(nowhere);
   try {
     assert.equal(withEnv(clean, isDevBuild), false, 'silence is not a claim to be dev');
   } finally {
-    process.chdir(cwd);
+    overrideInstallDirForTests(null);
   }
 });
 

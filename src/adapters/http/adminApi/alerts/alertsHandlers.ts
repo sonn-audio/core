@@ -1,13 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { promises as fs } from 'node:fs';
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import type { ComponentLogger } from '@/shared/logging/logger';
 import type { AlertFilesPort } from '@/ports/AlertFilesPort';
 import { ensureDir } from '@/shared/utils/file';
+import { alertsDataDir } from '@/shared/paths';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
 
 const MAX_EVENT_SOUND_UPLOAD_JSON_BODY_BYTES = 32 * 1024 * 1024;
-const EVENT_SOUNDS_DIR = resolve(process.cwd(), 'public', 'alerts', 'Event_Sounds');
+const EVENT_SOUNDS_DIR = alertsDataDir('Event_Sounds');
 const ALLOWED_EVENT_SOUND_EXTENSIONS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac']);
 
 export type AlertsHandlerDeps = {

@@ -3,8 +3,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { probeAlertDurationSeconds } from '@/application/alerts/alertClipDuration';
 import type { AlertMediaResource } from '@/application/alerts/types';
+import { alertsDataDir } from '@/shared/paths';
 
-const CACHE_DIR = path.resolve(process.cwd(), 'public', 'alerts', 'cache');
+const CACHE_DIR = alertsDataDir('cache');
 const MAX_TITLE_CHARS = 48;
 
 export interface TtsClipRequest {

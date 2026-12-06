@@ -6,10 +6,11 @@
  */
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { installDir } from '@/shared/paths';
 
 export function readPackageVersion(): string {
   try {
-    const json = readFileSync(resolve(process.cwd(), 'package.json'), 'utf8');
+    const json = readFileSync(installDir('package.json'), 'utf8');
     const parsed = JSON.parse(json) as { version?: string };
     return parsed.version ?? 'dev';
   } catch {
@@ -46,7 +47,7 @@ export const INSTALLED_RELEASE_FILE = 'installed-release.json';
 
 type InstalledRelease = { version: string; channel: BuildChannel };
 
-export function writeInstalledRelease(version: string, cwd: string = process.cwd()): void {
+export function writeInstalledRelease(version: string, cwd: string = installDir()): void {
   const channel: BuildChannel = version.includes('-') ? 'beta' : 'stable';
   const record: InstalledRelease = { version, channel };
   writeFileSync(resolve(cwd, INSTALLED_RELEASE_FILE), `${JSON.stringify(record, null, 2)}\n`);
@@ -54,7 +55,7 @@ export function writeInstalledRelease(version: string, cwd: string = process.cwd
 
 function readInstalledRelease(): InstalledRelease | null {
   try {
-    const raw = JSON.parse(readFileSync(resolve(process.cwd(), INSTALLED_RELEASE_FILE), 'utf8')) as
+    const raw = JSON.parse(readFileSync(installDir(INSTALLED_RELEASE_FILE), 'utf8')) as
       Partial<InstalledRelease>;
     if (
       typeof raw.version !== 'string' ||
@@ -85,7 +86,7 @@ const BRANCH_CHANNELS: Readonly<Record<string, BuildChannel>> = {
  * the path of an API request, and a detached HEAD or a missing repository has to
  * be an ordinary `null`, not a thrown error or a spawned process.
  */
-export function readGitBranch(cwd: string = process.cwd()): string | null {
+export function readGitBranch(cwd: string = installDir()): string | null {
   try {
     let gitDir = resolve(cwd, '.git');
     const stat = statSync(gitDir);

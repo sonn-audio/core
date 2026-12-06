@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
-import path from 'node:path';
+import { dataDir } from '@/shared/paths';
 import {
   AUTH_COOKIE_NAME,
   SESSION_TTL_MS,
@@ -11,7 +11,7 @@ import {
 // Sessions live next to the config so they survive a server restart — otherwise
 // every restart would force a re-login. Random 32-byte ids, same trust level as
 // the config file (a LAN admin tool); expired entries are pruned on load.
-const SESSIONS_PATH = path.resolve(process.cwd(), 'data', 'sessions.json');
+const SESSIONS_PATH = dataDir('sessions.json');
 
 export function parseCookies(req: IncomingMessage): Record<string, string> {
   const raw = req.headers.cookie;

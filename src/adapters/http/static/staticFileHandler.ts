@@ -7,13 +7,25 @@ import { getMimeType } from '@/adapters/http/utils/mimeTypes';
 
 /**
  * Serves sanitized static files from the configured public directory.
+ *
+ * The public directory ships with the code and is not written to. A path prefix can be given
+ * a second directory that is looked in first, which is how a file the server wrote itself is
+ * served under the same URL as the shipped ones.
  */
+export interface StaticOverlay {
+  /** First path segment the overlay applies to, e.g. `alerts`. */
+  prefix: string;
+  dir: string;
+}
+
 export class StaticFileHandler {
   private readonly log = createLogger('Http', 'Static');
   private readonly baseDir: string;
+  private readonly overlays: StaticOverlay[];
 
-  constructor(publicDir: string) {
+  constructor(publicDir: string, overlays: StaticOverlay[] = []) {
     this.baseDir = path.resolve(publicDir);
+    this.overlays = overlays.map((overlay) => ({ prefix: overlay.prefix, dir: path.resolve(overlay.dir) }));
   }
 
   public async handle(pathname: string, res: ServerResponse): Promise<void> {
@@ -26,6 +38,15 @@ export class StaticFileHandler {
 
     let target = resolved;
     let stats = await this.safeStat(target);
+
+    const overlaid = this.resolveOverlay(relative);
+    if (overlaid) {
+      const overlaidStats = await this.safeStat(overlaid);
+      if (overlaidStats?.isFile()) {
+        target = overlaid;
+        stats = overlaidStats;
+      }
+    }
 
     if (stats?.isDirectory()) {
       target = path.join(target, 'index.html');
@@ -63,6 +84,17 @@ export class StaticFileHandler {
     }
 
     return absolute;
+  }
+
+  private resolveOverlay(relative: string): string | null {
+    for (const overlay of this.overlays) {
+      if (!relative.startsWith(`${overlay.prefix}/`)) {
+        continue;
+      }
+      const absolute = path.resolve(overlay.dir, relative.slice(overlay.prefix.length + 1));
+      return absolute.startsWith(`${overlay.dir}${path.sep}`) ? absolute : null;
+    }
+    return null;
   }
 
   private async safeStat(filePath: string): Promise<Stats | null> {

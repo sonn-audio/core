@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { hostDir } from '@/shared/paths';
 import type { StreamingServiceConfig } from '@/domain/config/types';
 import { JSONAPI_CONTENT_TYPE, TIDAL_OPENAPI_BASE } from '@/adapters/content/providers/tidal/tidalOpenApi';
 
@@ -44,7 +45,7 @@ export type TidalClient = TidalClientCredentials & {
  * which is a volume and would hide it. The files arrive as build secrets, so they are in neither
  * the repository nor the build context.
  */
-const BUNDLED_CLIENT_DIR = resolve(process.cwd(), 'tidal_client');
+const BUNDLED_CLIENT_DIR = hostDir('tidal_client');
 
 let bundledCache: TidalClientCredentials | null | undefined;
 

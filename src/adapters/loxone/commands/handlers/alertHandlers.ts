@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { alertsDataDir } from '@/shared/paths';
 import { mkdir, writeFile } from 'node:fs/promises';
 import type { AlertsPort } from '@/ports/AlertsPort';
 import type { AlertAction } from '@/ports/types/alerts';
@@ -8,7 +9,7 @@ import { decodeSegment, splitCommand } from '@/adapters/loxone/commands/utils/co
 
 export type { AlertAction };
 
-const alertsCacheRoot = path.resolve(process.cwd(), 'public', 'alerts', 'cache');
+const alertsCacheRoot = alertsDataDir('cache');
 const log = createLogger('Alerts', 'Upload');
 
 export function createAlertHandlers(alerts: AlertsPort) {

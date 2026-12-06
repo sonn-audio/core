@@ -2,6 +2,7 @@ import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { createLogger } from '@/shared/logging/logger';
+import { alertsDataDir } from '@/shared/paths';
 import type { HttpServerConfig } from '@/config/http';
 import { AdminApiHandler } from '@/adapters/http/adminApi/adminApiHandler';
 import { createAdminApiDeps, type AdminSurfaceDeps } from '@/adapters/http/adminApi/adminApiDeps';
@@ -145,7 +146,7 @@ export class HttpService {
       }),
     );
     this.music = new MusicStreamingHandler(config.musicDir);
-    this.staticFiles = new StaticFileHandler(config.publicDir);
+    this.staticFiles = new StaticFileHandler(config.publicDir, [{ prefix: 'alerts', dir: alertsDataDir() }]);
     this.audioStream = new AudioStreamHandler(
       options.engine,
       options.streamEvents,

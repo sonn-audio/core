@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { createWriteStream, promises as fs, existsSync, readFileSync } from 'node:fs';
 import https from 'node:https';
 import os from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
+import { installDir } from '@/shared/paths';
 import { pipeline } from 'node:stream/promises';
 import {
   isDevBuild,
@@ -494,7 +495,7 @@ function handleInfo(
        * the page — so it is reported for the UI to say out loud and point at its own
        * update button.
        */
-      requires: readCoreBundleRequirements(resolve(process.cwd(), 'package.json')),
+      requires: readCoreBundleRequirements(installDir('package.json')),
       sonnClient,
       containerized,
       // Whether a server-core update will auto-restart, so the UI can either
@@ -727,7 +728,7 @@ function readAddonPackageVersions(): Record<string, { installed: string | null; 
 
 function readDeclaredAddonPackages(): Record<string, string> {
   try {
-    const json = readFileSync(resolve(process.cwd(), 'package.json'), 'utf8');
+    const json = readFileSync(installDir('package.json'), 'utf8');
     const parsed = JSON.parse(json) as { dependencies?: Record<string, string> };
     const deps = parsed.dependencies ?? {};
     const result: Record<string, string> = {};
@@ -745,12 +746,31 @@ function readDeclaredAddonPackages(): Record<string, string> {
 function readInstalledPackageVersion(name: string): string | null {
   try {
     const parts = name.split('/').filter(Boolean);
-    const pkgJsonPath = resolve(process.cwd(), 'node_modules', ...parts, 'package.json');
-    const json = readFileSync(pkgJsonPath, 'utf8');
+    const json = readFileSync(findInstalledPackageManifest(parts), 'utf8');
     const parsed = JSON.parse(json) as { version?: string };
     return typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * A dependency sits in this installation's own `node_modules` in a checkout and in the image,
+ * and one or more levels up once the server is itself installed as a package, where npm hoists
+ * it beside the server. So the search goes the way Node's own resolution does.
+ */
+function findInstalledPackageManifest(parts: string[]): string {
+  let dir = installDir();
+  for (;;) {
+    const candidate = join(dir, 'node_modules', ...parts, 'package.json');
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      return candidate;
+    }
+    dir = parent;
   }
 }
 
@@ -1117,7 +1137,7 @@ async function performServerUpdate(
   willRestart: boolean,
   deps: MiscHandlerDeps,
 ): Promise<ServerUpdateResult> {
-  const root = process.cwd();
+  const root = installDir();
   const targetDir = join(root, 'dist');
   const stagingDir = join(root, `server-staging-${Date.now()}`);
   const backupDir = join(root, `server-backup-${Date.now()}`);
@@ -1279,7 +1299,7 @@ async function performComponentPackageUpdate(
     const { code, stderr } = await spawnForCompletion(
       'npm',
       ['install', packageSpec, '--no-audit', '--no-fund'],
-      process.cwd(),
+      installDir(),
     );
     if (code !== 0) {
       const message = stderr.trim() || `npm exited with code ${code}`;

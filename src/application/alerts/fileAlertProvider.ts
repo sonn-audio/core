@@ -1,9 +1,8 @@
-import path from 'node:path';
+import { resolveAlertFile } from '@/shared/paths';
 import { ALERT_FILE_MAP } from '@/application/alerts/alertFileManager';
 import { probeAlertDurationSeconds } from '@/application/alerts/alertClipDuration';
 import type { AlertMediaResource } from '@/application/alerts/types';
 
-const ALERTS_DIR = path.resolve(process.cwd(), 'public', 'alerts');
 const LOOPING_ALERT_TYPES = new Set(['alarm', 'firealarm']);
 
 export class FileAlertProvider {
@@ -62,11 +61,8 @@ export class FileAlertProvider {
         return p;
       }
     });
-    const abs = path.resolve(ALERTS_DIR, ...parts);
-    if (!abs.startsWith(ALERTS_DIR)) {
-      return undefined;
-    }
-    return probeAlertDurationSeconds(abs);
+    const abs = resolveAlertFile(parts);
+    return abs ? probeAlertDurationSeconds(abs) : undefined;
   }
 }
 

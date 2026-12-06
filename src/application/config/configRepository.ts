@@ -1,4 +1,4 @@
-import path from 'node:path';
+import { dataDir } from '@/shared/paths';
 import type { StoragePort } from '@/ports/StoragePort';
 import { defaultMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
@@ -13,7 +13,7 @@ import type {
   ZoneConfig,
 } from '@/domain/config/types';
 
-const CONFIG_PATH = path.resolve(process.cwd(), 'data', 'config.json');
+const CONFIG_PATH = dataDir('config.json');
 
 /**
  * Minimal configuration store backed by a JSON file on disk.

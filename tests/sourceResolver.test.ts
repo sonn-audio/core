@@ -11,7 +11,7 @@ test('source resolver ignores alert pre-delay query for alerts files', () => {
     return;
   }
   assert.equal(source.preDelayMs, undefined);
-  assert.equal(source.path, path.resolve(process.cwd(), 'public', 'alerts', 'cache', 'tts-demo.mp3'));
+  assert.equal(source.path, path.resolve(process.cwd(), 'data', 'alerts', 'cache', 'tts-demo.mp3'));
 });
 
 test('source resolver ignores invalid alert pre-delay query', () => {
@@ -42,5 +42,5 @@ test('source resolver strips query string from alerts paths', () => {
   if (!source || source.kind !== 'file') {
     return;
   }
-  assert.equal(source.path, path.resolve(process.cwd(), 'public', 'alerts', 'cache', 'tts-demo.mp3'));
+  assert.equal(source.path, path.resolve(process.cwd(), 'data', 'alerts', 'cache', 'tts-demo.mp3'));
 });

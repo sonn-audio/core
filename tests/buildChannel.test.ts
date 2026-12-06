@@ -11,6 +11,7 @@ import {
   readGitBranch,
   writeInstalledRelease,
 } from '../src/shared/serverVersion';
+import { overrideInstallDirForTests } from '../src/shared/paths';
 
 /** A throwaway working copy with just enough of a .git to be read. */
 function withCheckout(head: string, fn: (dir: string) => void, asFile = false): void {
@@ -33,8 +34,10 @@ function inCheckout(head: string, fn: () => void): void {
     const previous = process.cwd();
     try {
       process.chdir(dir);
+      overrideInstallDirForTests(dir);
       fn();
     } finally {
+      overrideInstallDirForTests(null);
       process.chdir(previous);
     }
   });
@@ -171,6 +174,7 @@ test('a dev image updated in place to a beta release reports the beta', () => {
   const previous = process.cwd();
   try {
     process.chdir(dir);
+    overrideInstallDirForTests(dir);
     const pkg = (version: string) => fs.writeFileSync('package.json', JSON.stringify({ version }));
     withEnv({ BUILD_CHANNEL: 'dev', BUILD_TIMESTAMP: 'dev-20261115.3' }, () => {
       pkg('4.0.0-beta.24');
@@ -191,6 +195,7 @@ test('a dev image updated in place to a beta release reports the beta', () => {
       assert.ok(fs.existsSync(INSTALLED_RELEASE_FILE));
     });
   } finally {
+    overrideInstallDirForTests(null);
     process.chdir(previous);
     fs.rmSync(dir, { recursive: true, force: true });
   }
