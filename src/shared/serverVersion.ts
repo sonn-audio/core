@@ -7,6 +7,7 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { installDir } from '@/shared/paths';
+import { runsFromVersionsDir } from '@/shared/coreVersions';
 
 export function readPackageVersion(): string {
   try {
@@ -47,6 +48,18 @@ export const INSTALLED_RELEASE_FILE = 'installed-release.json';
 
 type InstalledRelease = { version: string; channel: BuildChannel };
 
+/**
+ * The channel a published version belongs to, which its number states: `4.0.0` is a release,
+ * `4.0.0-beta.26` a beta, `4.0.0-dev.<time>` a dev build.
+ */
+export function channelOfVersion(version: string): BuildChannel {
+  const prerelease = version.split('+')[0]?.split('-').slice(1).join('-') ?? '';
+  if (!prerelease) {
+    return 'stable';
+  }
+  return /(^|\.)dev(\.|$)/.test(prerelease) ? 'dev' : 'beta';
+}
+
 export function writeInstalledRelease(version: string, cwd: string = installDir()): void {
   const channel: BuildChannel = version.includes('-') ? 'beta' : 'stable';
   const record: InstalledRelease = { version, channel };
@@ -54,6 +67,12 @@ export function writeInstalledRelease(version: string, cwd: string = installDir(
 }
 
 function readInstalledRelease(): InstalledRelease | null {
+  // A version an update installed as a package is what its number says it is; the image it
+  // runs in was built for another one.
+  if (runsFromVersionsDir()) {
+    const version = readPackageVersion();
+    return { version, channel: channelOfVersion(version) };
+  }
   try {
     const raw = JSON.parse(readFileSync(installDir(INSTALLED_RELEASE_FILE), 'utf8')) as
       Partial<InstalledRelease>;

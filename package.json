@@ -8,7 +8,7 @@
   },
   "main": "dist/server.js",
   "bin": {
-    "sonn-core": "dist/server.js"
+    "sonn-core": "dist/launch.js"
   },
   "files": [
     "dist",
@@ -33,7 +33,7 @@
     "fetch:admin": "node scripts/fetch-admin-dist.mjs",
     "fetch:player": "node scripts/fetch-player-dist.mjs",
     "build": "rimraf ./dist && tsc && tsc-alias -p tsconfig.json && npm run fetch:admin && npm run fetch:player",
-    "start": "node dist/server.js",
+    "start": "node dist/launch.js",
     "prepack": "node scripts/pack-lockfile.mjs write",
     "postpack": "node scripts/pack-lockfile.mjs remove",
     "test": "npm run typecheck && npm run depcheck && ts-node --transpile-only tests/supervise.ts",

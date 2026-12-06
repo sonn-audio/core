@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, rmSync } from 'node:fs';
 const [action] = process.argv.slice(2);
 
 if (action === 'write') {
-  for (const required of ['dist/server.js', 'public/admin/index.html', 'public/player/index.html']) {
+  for (const required of ['dist/launch.js', 'dist/server.js', 'public/admin/index.html', 'public/player/index.html']) {
     if (!existsSync(required)) {
       console.error(`cannot pack: ${required} is missing, run "npm run build" first`);
       process.exit(1);

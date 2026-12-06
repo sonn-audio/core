@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { createWriteStream, promises as fs, existsSync, readFileSync } from 'node:fs';
 import https from 'node:https';
 import os from 'node:os';
@@ -13,7 +12,6 @@ import {
   readBuildVersion,
   readGitBranch,
   readPackageVersion,
-  writeInstalledRelease,
 } from '@/shared/serverVersion';
 import { compareVersions } from '@/shared/semver';
 import {
@@ -25,6 +23,13 @@ import {
   rejectIfCoreTooOld,
   type WebBundleName,
 } from '@/shared/bundleManifest';
+import { readBaseVersion, readFailedCoreVersion } from '@/shared/coreVersions';
+import {
+  listCoreVersions,
+  performCoreUpdate,
+  type CoreUpdateDeps,
+  type CoreUpdateResult,
+} from '@/adapters/http/adminApi/misc/coreUpdate';
 import type { ComponentLogger } from '@/shared/logging/logger';
 import { logManager } from '@/shared/logging/logger';
 import { logBuffer } from '@/shared/logging/logBuffer';
@@ -100,21 +105,6 @@ type AdminUiUpdateResult = {
 
 /** Result of a server-core update. Extends the web-bundle shape with the
  *  dependency-sync + restart signals that only apply to the backend. */
-type ServerUpdateResult = {
-  ok: boolean;
-  release: string;
-  distUrl: string;
-  targetDir: string;
-  /** True when the lockfile changed and node_modules was brought in line with it. */
-  depsChanged?: boolean;
-  /** New code is staged but only takes effect after a process restart. */
-  restartRequired?: boolean;
-  /** Whether this deployment will restart itself (containerized/supervised). */
-  willRestart?: boolean;
-  updatedAt?: string;
-  error?: string;
-};
-
 type ComponentPackageUpdateRequest = {
   name?: string;
   version?: string;
@@ -176,7 +166,7 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
   // /components/update reject overlapping requests with 409.
   let adminUiUpdateInFlight: Promise<AdminUiUpdateResult> | null = null;
   let playerUpdateInFlight: Promise<AdminUiUpdateResult> | null = null;
-  let serverUpdateInFlight: Promise<ServerUpdateResult> | null = null;
+  let serverUpdateInFlight: Promise<CoreUpdateResult> | null = null;
   let componentPackageUpdateInFlight: Promise<ComponentPackageUpdateResult> | null = null;
   const containerized = detectContainerized();
 
@@ -288,7 +278,7 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
         // Containerized deployments are brought back by the restart policy; native
         // installs only auto-restart when a supervisor (systemd/pm2) is signalled.
         const willRestart = containerized || isRestartSupervised();
-        const task = performServerUpdate(release || undefined, willRestart, deps);
+        const task = performCoreUpdate(release || undefined, willRestart, coreUpdateDeps(deps));
         serverUpdateInFlight = task;
         try {
           const result = await task;
@@ -305,6 +295,19 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
           if (serverUpdateInFlight === task) {
             serverUpdateInFlight = null;
           }
+        }
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/server\/versions$/,
+      handler: async (_req, res) => {
+        try {
+          deps.sendJson(res, 200, await listCoreVersions(fetchUpstreamJson));
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          deps.log.warn('server versions unavailable', { message });
+          deps.sendJson(res, 502, { error: 'server-versions-unavailable', message });
         }
       },
     },
@@ -503,6 +506,10 @@ function handleInfo(
       // Whether a server-core update will auto-restart, so the UI can either
       // promise a reboot or tell the user to restart the service manually.
       restartSupervised: containerized || isRestartSupervised(),
+      // What the in-app update works from: the version the installation was built as, and a
+      // version that was chosen but did not start, so the UI can say why it is not running.
+      coreBase: readBaseVersion(),
+      coreUpdateFailed: readFailedCoreVersion(),
     };
 
     deps.sendJson(res, 200, payload);
@@ -1024,9 +1031,6 @@ async function performWebBundleUpdate(
   }
 }
 
-const SERVER_REPO = 'sonn-audio/core';
-const SERVER_ASSET = 'server-dist.tgz';
-const SERVER_MANIFESTS = ['package.json', 'package-lock.json'] as const;
 
 /** True when a native (non-container) deployment runs under a supervisor that
  *  restarts the process on exit (systemd `Restart=`, pm2, …). Set explicitly so
@@ -1042,16 +1046,6 @@ function scheduleRestart(): void {
   setTimeout(() => process.exit(0), 500).unref();
 }
 
-function fileSha256(path: string): string | null {
-  try {
-    return createHash('sha256').update(readFileSync(path)).digest('hex');
-  } catch {
-    return null;
-  }
-}
-
-type ResolvedRelease = { release: string; distUrl: string; channel: ReleaseChannel | 'pinned' };
-
 /** Determines the release channel from the running version: a SemVer prerelease
  *  suffix (e.g. `4.0.0-beta.15`) means the beta channel. Override with
  *  SERVER_RELEASE_CHANNEL. Mirrors the Docker `:latest` vs `:beta` tag split. */
@@ -1062,236 +1056,8 @@ function detectReleaseChannel(): ReleaseChannel {
   return readPackageVersion().includes('-') ? 'beta' : 'stable';
 }
 
-/** Newest prerelease tag that actually carries a server-dist asset — older betas
- *  predating this feature are skipped so we never resolve to a 404. */
-async function fetchLatestPrereleaseTag(): Promise<string | null> {
-  const data = await fetchUpstreamJson(
-    `https://api.github.com/repos/${SERVER_REPO}/releases?per_page=30`,
-  );
-  if (!Array.isArray(data)) return null;
-  for (const entry of data) {
-    if (!entry || typeof entry !== 'object') continue;
-    const rel = entry as {
-      tag_name?: string;
-      prerelease?: boolean;
-      draft?: boolean;
-      assets?: Array<{ name?: string }>;
-    };
-    if (rel.draft || !rel.prerelease) continue;
-    if (!Array.isArray(rel.assets) || !rel.assets.some((a) => a?.name === SERVER_ASSET)) continue;
-    const tag = typeof rel.tag_name === 'string' ? rel.tag_name.trim() : '';
-    if (tag) return tag;
-  }
-  return null;
-}
-
-/**
- * Resolves which release the server should update to. An explicit tag or a
- * SERVER_DIST_URL override is honoured verbatim ('pinned'). Otherwise the
- * channel is derived from the running version: stable uses the fast static
- * `releases/latest` URL; beta queries the releases API for the newest
- * prerelease, since `releases/latest` never resolves to a prerelease.
- */
-async function resolveServerRelease(releaseOverride: string | undefined): Promise<ResolvedRelease> {
-  const urlOverride = process.env.SERVER_DIST_URL?.trim();
-  const explicit = (releaseOverride ?? process.env.SERVER_RELEASE ?? '').trim();
-
-  if (explicit && explicit !== 'latest') {
-    return {
-      release: explicit,
-      distUrl:
-        urlOverride ||
-        `https://github.com/${SERVER_REPO}/releases/download/${encodeURIComponent(explicit)}/${SERVER_ASSET}`,
-      channel: 'pinned',
-    };
-  }
-  if (urlOverride) {
-    return { release: explicit || 'latest', distUrl: urlOverride, channel: 'pinned' };
-  }
-
-  const channel = detectReleaseChannel();
-  if (channel === 'stable') {
-    return {
-      release: 'latest',
-      distUrl: `https://github.com/${SERVER_REPO}/releases/latest/download/${SERVER_ASSET}`,
-      channel,
-    };
-  }
-
-  const tag = await fetchLatestPrereleaseTag();
-  if (!tag) {
-    throw new Error('no beta release with a server-dist asset found');
-  }
-  return {
-    release: tag,
-    distUrl: `https://github.com/${SERVER_REPO}/releases/download/${encodeURIComponent(tag)}/${SERVER_ASSET}`,
-    channel,
-  };
-}
-
-/**
- * Updates the server core in place: downloads server-dist.tgz (dist/ + manifests),
- * atomically swaps dist/, overwrites the package manifests, and — only when the
- * lockfile changed — runs `npm install --omit=dev` to resync node_modules. On any
- * failure it rolls dist/ and the manifests back. The running process keeps its
- * in-memory code; the new code only loads after the restart signalled by the
- * caller. Mirrors the web-bundle swap (performWebBundleUpdate) but placement
- * differs: the tarball carries files at two levels (dist/ + root manifests), so
- * it gets its own orchestration rather than the generic whole-dir move.
- */
-async function performServerUpdate(
-  releaseOverride: string | undefined,
-  willRestart: boolean,
-  deps: MiscHandlerDeps,
-): Promise<ServerUpdateResult> {
-  const root = installDir();
-  const targetDir = join(root, 'dist');
-  const stagingDir = join(root, `server-staging-${Date.now()}`);
-  const backupDir = join(root, `server-backup-${Date.now()}`);
-  const manifestBackup = join(root, `server-manifest-backup-${Date.now()}`);
-  const archivePath = join(os.tmpdir(), `server-dist-${Date.now()}.tgz`);
-
-  // Resolved inside the try so a failed channel lookup yields a clean error result.
-  let release = (releaseOverride ?? process.env.SERVER_RELEASE ?? 'latest').trim() || 'latest';
-  let distUrl = '';
-  let distBackupCreated = false;
-  let manifestBackupCreated = false;
-
-  // Capture the deployed lockfile hash before anything is overwritten, so we can
-  // tell afterwards whether dependencies actually changed.
-  const prevLockHash = fileSha256(join(root, 'package-lock.json'));
-
-  try {
-    const resolved = await resolveServerRelease(releaseOverride);
-    release = resolved.release;
-    distUrl = resolved.distUrl;
-    deps.log.info('server update started', { release, distUrl, channel: resolved.channel, targetDir });
-
-    await fs.rm(archivePath, { force: true }).catch(() => {});
-    await fs.rm(stagingDir, { recursive: true, force: true });
-    await fs.mkdir(stagingDir, { recursive: true });
-
-    await downloadBundle(distUrl, archivePath);
-    await extractBundle(archivePath, stagingDir);
-    await fs.rm(archivePath, { force: true }).catch(() => {});
-
-    const stagedDist = join(stagingDir, 'dist');
-    if (!(await pathExists(stagedDist))) {
-      throw new Error('server bundle missing dist/ directory');
-    }
-
-    // 1. Atomic dist swap with backup.
-    if (await pathExists(targetDir)) {
-      await fs.rm(backupDir, { recursive: true, force: true });
-      await moveDir(targetDir, backupDir);
-      distBackupCreated = true;
-    }
-    await moveDir(stagedDist, targetDir);
-
-    // 2. Overwrite the package manifests, backing up the current ones first.
-    await fs.mkdir(manifestBackup, { recursive: true });
-    for (const file of SERVER_MANIFESTS) {
-      const staged = join(stagingDir, file);
-      if (!(await pathExists(staged))) continue;
-      const current = join(root, file);
-      if (await pathExists(current)) {
-        await fs.cp(current, join(manifestBackup, file));
-        manifestBackupCreated = true;
-      }
-      await fs.cp(staged, current);
-    }
-
-    // 3. Resync node_modules only when the lockfile actually changed.
-    const newLockHash = fileSha256(join(root, 'package-lock.json'));
-    const depsChanged = !!newLockHash && newLockHash !== prevLockHash;
-    if (depsChanged) {
-      // `npm install`, not `npm ci`: ci deletes node_modules and installs every
-      // package again, which rebuilds every native addon. The runtime image has
-      // no compiler, so an addon without a prebuild for the platform (utf-8-validate
-      // on arm64) fails the whole update, and a failure halfway leaves the server
-      // without the modules it is running on. install against the same lockfile
-      // only touches the packages that changed.
-      deps.log.info('server update: lockfile changed, running npm install', {});
-      const { code, stderr } = await spawnForCompletion(
-        'npm',
-        ['install', '--omit=dev', '--no-audit', '--no-fund'],
-        root,
-      );
-      if (code !== 0) {
-        throw new Error(stderr.trim() || `npm install exited with code ${code}`);
-      }
-    }
-
-    // The image's BUILD_CHANNEL still names whatever the image was built as; record what
-    // is installed now, so a dev image updated to a beta stops reporting itself as dev.
-    try {
-      writeInstalledRelease(readPackageVersion());
-    } catch (err) {
-      deps.log.warn('server update: could not record the installed release', {
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
-
-    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
-    if (distBackupCreated) {
-      await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
-    }
-    if (manifestBackupCreated) {
-      await fs.rm(manifestBackup, { recursive: true, force: true }).catch(() => {});
-    }
-
-    deps.log.info('server update finished', { release, depsChanged, willRestart });
-    return {
-      ok: true,
-      updatedAt: new Date().toISOString(),
-      depsChanged,
-      restartRequired: true,
-      willRestart,
-      release,
-      distUrl,
-      targetDir,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    deps.log.warn('server update failed', { release, distUrl, message });
-
-    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
-    await fs.rm(archivePath, { force: true }).catch(() => {});
-
-    if (distBackupCreated) {
-      try {
-        await fs.rm(targetDir, { recursive: true, force: true });
-        await moveDir(backupDir, targetDir);
-      } catch (rollbackErr) {
-        const rollbackMessage =
-          rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
-        deps.log.warn('server dist rollback failed', { rollbackMessage });
-      }
-    }
-    if (manifestBackupCreated) {
-      try {
-        for (const file of SERVER_MANIFESTS) {
-          const bak = join(manifestBackup, file);
-          if (await pathExists(bak)) await fs.cp(bak, join(root, file));
-        }
-        await fs.rm(manifestBackup, { recursive: true, force: true });
-      } catch (rollbackErr) {
-        const rollbackMessage =
-          rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
-        deps.log.warn('server manifest rollback failed', { rollbackMessage });
-      }
-    }
-
-    return {
-      ok: false,
-      error: message,
-      restartRequired: false,
-      willRestart: false,
-      release,
-      distUrl,
-      targetDir,
-    };
-  }
+function coreUpdateDeps(deps: MiscHandlerDeps): CoreUpdateDeps {
+  return { fetchJson: fetchUpstreamJson, run: spawnForCompletion, log: deps.log };
 }
 
 async function performComponentPackageUpdate(

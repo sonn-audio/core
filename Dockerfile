@@ -134,4 +134,4 @@ RUN --mount=type=secret,id=tidal_client_id \
     fi
 RUN mkdir -p /app/data/.cache && chown -R node:node /app/data
 # Start the application
-CMD ["node", "dist/server.js"]
+CMD ["node", "dist/launch.js"]

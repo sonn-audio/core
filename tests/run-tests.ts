@@ -11,6 +11,7 @@ import { test, tests, type TestFn } from './testHarness';
 import './sessionKey.test';
 import './buildChannel.test';
 import './installAndDataDirs.test';
+import './coreUpdate.test';
 import './somaFmProvider.test';
 import './startWithTimeout.test';
 import './loxoneServiceFolders.test';

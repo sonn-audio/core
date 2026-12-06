@@ -1,8 +1,8 @@
-#!/usr/bin/env node
 import { assertSupportedNodeVersion } from '@/shared/utils/nodeVersion';
 import { createLogger } from '@/shared/logging/logger';
 import { createRuntime } from '@/runtime/bootstrap';
 import { registerShutdownHandlers } from '@/runtime/shutdown';
+import { confirmRunningCore } from '@/shared/coreVersions';
 
 assertSupportedNodeVersion();
 
@@ -19,12 +19,23 @@ const runtime = createRuntime();
 // (#472).
 const shutdown = registerShutdownHandlers(runtime);
 
-runtime.start().catch((error) => {
-  const log = createLogger('Server');
-  const message = error instanceof Error ? error.message : String(error);
-  log.error('fatal bootstrap error', { message });
-  // Whatever the log level: a fresh install logs nothing to the console, and a start that failed
-  // there said nothing at all (#472).
-  process.stderr.write(`sonn could not start: ${message}\n`);
-  void shutdown(1);
-});
+runtime
+  .start()
+  .then(() => {
+    // An update installed this version on trial; having started is what it was waiting for.
+    try {
+      confirmRunningCore();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      createLogger('Server').warn('could not confirm the running version', { message });
+    }
+  })
+  .catch((error) => {
+    const log = createLogger('Server');
+    const message = error instanceof Error ? error.message : String(error);
+    log.error('fatal bootstrap error', { message });
+    // Whatever the log level: a fresh install logs nothing to the console, and a start that failed
+    // there said nothing at all (#472).
+    process.stderr.write(`sonn could not start: ${message}\n`);
+    void shutdown(1);
+  });
