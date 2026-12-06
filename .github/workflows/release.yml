@@ -18,6 +18,11 @@ jobs:
   release:
     if: ${{ github.event_name == 'release' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      # For the npm publish at the end of the job, which signs in as this workflow.
+      id-token: write
 
     steps:
       - name: Checkout
@@ -173,6 +178,22 @@ jobs:
           build-args: |
             BUILD_VERSION=${{ steps.release_meta.outputs.version }}
             BUILD_CHANNEL=${{ steps.release_meta.outputs.prerelease == 'true' && 'beta' || 'stable' }}
+
+      # The release as an npm package, which is what the in-app update installs. A prerelease
+      # goes on the `beta` dist-tag; a release takes npm's own `latest`. Nothing moves `beta` to
+      # a release: the update reads both tags and takes the newer.
+      #
+      # As a trusted publisher, like the dev build below, and last for the same reason: a
+      # publish that fails does not cost the image, and the job can be run again.
+      - name: Publish to npm
+        if: ${{ github.repository == 'sonn-audio/core' }}
+        shell: bash
+        run: |
+          if [ "${{ steps.release_meta.outputs.prerelease }}" = "true" ]; then
+            npm publish --tag beta --access public
+          else
+            npm publish --access public
+          fi
 
   dev:
     if: ${{ github.ref_name == 'dev' }}
