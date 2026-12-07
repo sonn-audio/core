@@ -901,10 +901,18 @@ export class ZoneManager {
   ): void {
     const ctx = this.zoneRepo.get(zoneId);
     if (ctx) {
-      if (/^(stop|off)$/i.test(command.trim())) {
+      const transport = command.trim().toLowerCase();
+      if (transport === 'stop' || transport === 'off') {
         // A stop is the last word on what is starting: a Spotify start that never got going was
         // followed by the next track, and the next, every 30 s after the zone was stopped (#483).
         ctx.stopCount = (ctx.stopCount ?? 0) + 1;
+      } else if (transport === 'pause') {
+        // So is a pause, but it keeps the track: a pause a moment after picking one found nothing
+        // playing yet to pause, and the track played once its start came through (#486).
+        ctx.pauseCount = (ctx.pauseCount ?? 0) + 1;
+        ctx.pauseStands = true;
+      } else if (transport === 'play' || transport === 'resume') {
+        ctx.pauseStands = false;
       }
       if (this.forwardToFollowedLeader(ctx, command, payload, context?.groupedTargets)) {
         return;

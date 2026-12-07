@@ -1494,6 +1494,125 @@ test('a stop ends a queue walk past tracks that would not start (#483)', async (
   assert.equal(outputRouter.outputCalls.filter((call: any) => call.action === 'stop').length, 0, 'no second stop');
 });
 
+/**
+ * A Spotify queue whose first start sends `during` along while its run is still coming up, as a
+ * command from the app a moment after the pick would arrive. `fromOutside` does what zoneManager
+ * does with the command before it reaches the coordinator.
+ */
+function spotifyStartHarness(during: (fromOutside: (command: string) => void) => void = () => undefined) {
+  const harness = createHarness();
+  const { coordinator, ctx, inputsPort, playbackQueue } = harness;
+  playbackQueue.setItems(
+    [
+      makeQueueItem({ title: 'One', audiopath: 'spotify:track:one', unique_id: 'id-1' }),
+      makeQueueItem({ title: 'Two', audiopath: 'spotify:track:two', unique_id: 'id-2' }),
+    ],
+    0,
+  );
+  ctx.queue.authority = 'local';
+  ctx.state.audiopath = 'spotify:track:one';
+  const fromOutside = (command: string): void => {
+    if (command === 'pause') {
+      ctx.pauseCount = (ctx.pauseCount ?? 0) + 1;
+      ctx.pauseStands = true;
+    } else {
+      ctx.pauseStands = false;
+    }
+    coordinator.handleCommand(ctx.id, command);
+  };
+  let sent = false;
+  inputsPort.getPlaybackSourceForUri = async () => {
+    // Only the first start: a play here starts the track a second time, and that one must not
+    // send it again.
+    if (!sent) {
+      sent = true;
+      during(fromOutside);
+    }
+    return { kind: 'pipe' } as unknown as PlaybackSource;
+  };
+  return { ...harness, fromOutside };
+}
+
+async function settle(): Promise<void> {
+  await flushAsync();
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+test('a pause while the track is still starting has it come up paused (#486)', async () => {
+  const { coordinator, ctx, inputsPort, outputRouter } = spotifyStartHarness((fromOutside) =>
+    fromOutside('pause'),
+  );
+  const session = await coordinator.startQueuePlayback(ctx, 'spotify:track:one', {
+    title: 'One',
+    artist: '',
+    album: '',
+    audiopath: 'spotify:track:one',
+  });
+  await settle();
+  assert.equal(session?.state, 'paused', 'the track is there, paused');
+  assert.equal(ctx.player.getSession(), session, 'on the track that was asked for');
+  assert.equal(ctx.state.mode, 'pause');
+  assert.equal(outputRouter.outputCalls.at(-1)?.action, 'pause');
+  assert.equal(inputsPort.playerCommandCalls.at(-1)?.command, 'pause', "spotify's own player is held too");
+
+  coordinator.handleCommand(ctx.id, 'play');
+  assert.equal(session?.state, 'playing', 'play resumes it');
+  assert.equal(ctx.state.mode, 'play');
+});
+
+test('a pause while next is still starting is not overruled when the step reports play (#486)', async () => {
+  const { coordinator, ctx } = spotifyStartHarness((fromOutside) => fromOutside('pause'));
+  coordinator.handleCommand(ctx.id, 'queueplus');
+  await settle();
+  assert.equal(ctx.state.qid, 'id-2', 'the zone is on the next track');
+  assert.equal(ctx.player.getSession()?.state, 'paused');
+  assert.equal(ctx.state.mode, 'pause');
+});
+
+test('a pause while the queue for a pick is still being built has the track come up paused (#486)', async () => {
+  const { coordinator, ctx, fromOutside } = spotifyStartHarness();
+  ctx.state.mode = 'stop';
+  const tracks = [makeQueueItem({ title: 'Three', audiopath: 'spotify:track:three', unique_id: 'id-3' })];
+  ((coordinator as any).queueController as FakeQueueController).buildQueueForUri = async () => {
+    fromOutside('pause');
+    return tracks;
+  };
+  await coordinator.playContent(ctx.id, 'spotify:playlist:p', 'playlist', { title: 'P', artist: '', album: '' });
+  await settle();
+  assert.equal(ctx.player.getSession()?.metadata?.audiopath, 'spotify:track:three');
+  assert.equal(ctx.player.getSession()?.state, 'paused');
+  assert.equal(ctx.state.mode, 'pause');
+});
+
+test('a play after the pause, while the track is still starting, has it play (#486)', async () => {
+  const { coordinator, ctx } = spotifyStartHarness((fromOutside) => {
+    fromOutside('pause');
+    fromOutside('play');
+  });
+  const session = await coordinator.startQueuePlayback(ctx, 'spotify:track:one', {
+    title: 'One',
+    artist: '',
+    album: '',
+    audiopath: 'spotify:track:one',
+  });
+  await settle();
+  assert.equal(session?.state, 'playing');
+});
+
+test('a pause from before the start does not hold the next start (#486)', async () => {
+  const { coordinator, ctx } = spotifyStartHarness();
+  ctx.pauseCount = 1;
+  ctx.pauseStands = true;
+  const session = await coordinator.startQueuePlayback(ctx, 'spotify:track:one', {
+    title: 'One',
+    artist: '',
+    album: '',
+    audiopath: 'spotify:track:one',
+  });
+  await settle();
+  assert.equal(session?.state, 'playing');
+});
+
 test('playContent ignores MA serviceplay when already playing target', async () => {
   const { coordinator, ctx, inputsPort, outputRouter } = createHarness();
   const items = [

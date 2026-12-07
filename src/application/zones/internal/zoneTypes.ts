@@ -180,4 +180,12 @@ export interface ZoneContext {
    * then gives up, and so does a walk past queue items that would not start (#483).
    */
   stopCount?: number;
+
+  /**
+   * Bumped by each pause from outside, as `stopCount` is by a stop. A start still on its way when
+   * the pause came comes up paused, unless a play or resume came after it: `pauseStands` says
+   * whether the last of them was the pause.
+   */
+  pauseCount?: number;
+  pauseStands?: boolean;
 }

@@ -499,8 +499,11 @@ export class PlaybackCoordinator {
     ctx: ZoneContext,
     audiopath: string,
     metadata?: PlaybackMetadata,
-    options?: { skipExternalStop?: boolean; startAtSec?: number },
+    options?: { skipExternalStop?: boolean; startAtSec?: number; pausesAtStart?: number },
   ): Promise<PlaybackSession | null> {
+    // A pause after this is one the start has to honour. A play request passes the count from when
+    // it came in, as its queue may have taken a while to build before it got here.
+    const pausesAtStart = options?.pausesAtStart ?? ctx.pauseCount ?? 0;
     this.crossfade.clear(ctx.id);
     this.gapless.clear(ctx.id);
     const hasRadioParadise =
@@ -634,7 +637,35 @@ export class PlaybackCoordinator {
       return null;
     }
     this.queueAdvance.prefetchNext(ctx);
+    if ((ctx.pauseCount ?? 0) !== pausesAtStart) {
+      this.pauseOnceStarted(ctx, session);
+    }
     return session;
+  }
+
+  /**
+   * Pause a start that a pause overtook.
+   *
+   * A pause that comes while the source is still resolving finds nothing playing yet: it reported
+   * the zone paused and the track played anyway once its start came through (#486). Giving the start
+   * up, as a stop does, would lose the track the zone was asked for. So it starts, and is paused the
+   * way a pause from the app pauses it, Spotify's own player included, and play resumes it.
+   *
+   * Not before whoever asked for the start is done with it: next, the end of a track and the return
+   * after an alert all report the zone playing once their start is through, and that report would
+   * stand over the pause. A play or resume after the pause takes it back, and a zone that went on
+   * to something else in the meantime is left to it.
+   */
+  private pauseOnceStarted(ctx: ZoneContext, session: PlaybackSession): void {
+    setImmediate(() => {
+      if (!ctx.pauseStands || ctx.alert || this.zoneRepo.get(ctx.id) !== ctx) return;
+      if (ctx.player.getSession() !== session || session.state !== 'playing') return;
+      this.log.info('playback start paused; the zone was paused meanwhile', {
+        zoneId: ctx.id,
+        audiopath: session.metadata?.audiopath ?? session.source,
+      });
+      this.handleCommand(ctx.id, 'pause');
+    });
   }
 
   private hasPlaybackOutput(ctx: ZoneContext): boolean {

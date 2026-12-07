@@ -1709,6 +1709,23 @@ test('a stop or off from outside counts, so a start on its way gives up (#483)',
   assert.equal(ctx.stopCount, before + 2);
 });
 
+test('a pause from outside counts and stands until a play, so a start on its way comes up paused (#486)', async () => {
+  const ZONE = 64;
+  const harness = await getZoneHarness();
+  const { zoneManager } = harness;
+  await zoneManager.replaceAll([createZoneConfig(ZONE, 'Study')], { spotify: {} });
+  const ctx = (zoneManager as any).zoneRepo.get(ZONE);
+  const before = ctx.pauseCount ?? 0;
+  zoneManager.handleCommand(ZONE, 'pause');
+  assert.equal(ctx.pauseCount, before + 1);
+  assert.equal(ctx.pauseStands, true);
+  zoneManager.handleCommand(ZONE, 'volume', '20');
+  assert.equal(ctx.pauseStands, true);
+  zoneManager.handleCommand(ZONE, 'play');
+  assert.equal(ctx.pauseStands, false);
+  assert.equal(ctx.pauseCount, before + 1);
+});
+
 test("a sonos group member keeps the group's state, and play on it is the group's play (#481)", async () => {
   // The member's own connection reports an idle player: every volume step on it put the zone at
   // stop under the group's name while the room played, and play on it went to its own empty queue.
