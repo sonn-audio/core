@@ -3,7 +3,7 @@ import type { FavoriteItem, FavoriteResponse } from '@/application/zones/favorit
 import type { NotifierPort } from '@/ports/NotifierPort';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
-import { BRIDGE_STREAMING_SERVICES, parseServiceNativeAudiopath } from '@/domain/zones/audiopath';
+import { BRIDGE_STREAMING_SERVICES, decodeAudiopath, parseServiceNativeAudiopath } from '@/domain/zones/audiopath';
 import { bestEffort } from '@/shared/bestEffort';
 import { isRadioAudiopath } from '@/application/zones/internal/zoneAudioHelpers';
 import { AudioType } from '@/domain/zones/enums';
@@ -177,11 +177,23 @@ export class FavoritesManager {
         ...ownerFields,
       };
     });
+    // A Radio Paradise station shows the logo the catalogue has for it today. The one stored with the
+    // favourite is an address on this server as it was reached on the day the favourite was added: a
+    // server that has since moved, or was reached another way then, left the favourite blank (#489).
+    const withLogos = await Promise.all(
+      normalized.map(async (item) => {
+        if (!/^radioparadise:/i.test(decodeAudiopath(item.audiopath) || item.audiopath)) {
+          return item;
+        }
+        const station = await bestEffort(() => this.contentPort.resolveMetadata(item.audiopath), { fallback: null });
+        return station?.coverurl ? { ...item, coverurl: station.coverurl } : item;
+      }),
+    );
     return {
       ...stored,
       start,
       totalitems: stored.items.length,
-      items: normalized,
+      items: withLogos,
     };
   }
 

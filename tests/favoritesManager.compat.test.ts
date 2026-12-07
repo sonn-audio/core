@@ -419,3 +419,58 @@ test('a stream favourite that carries a stale owner plays its own url, not a spo
     assert.equal(await favoritesManager.getAudiopathForFavorite(12, 3), 'spotify@md123121:playlist:abc');
   });
 });
+
+// A favourite keeps the cover it had on the day it was added. For a Radio Paradise station that
+// is an address on this server; one stored while the server was reached another way stayed blank
+// in the app, next to the same station's logo everywhere else (#489).
+test('a Radio Paradise favourite shows the catalogue logo, not the address stored with it (#489)', async () => {
+  await withTempCwd(async () => {
+    await fs.mkdir(path.join(process.cwd(), 'data', 'favorites'), { recursive: true });
+    const stored = (id: number, audiopath: string, coverurl: string) => ({
+      id,
+      slot: id,
+      plus: true,
+      name: `Favourite ${id}`,
+      title: `Favourite ${id}`,
+      audiopath,
+      type: 'tunein',
+      coverurl,
+      artist: '',
+      album: '',
+      owner: '',
+    });
+    await fs.writeFile(
+      path.join(process.cwd(), 'data', 'favorites', '5.json'),
+      JSON.stringify({
+        id: 5,
+        type: 4,
+        start: 0,
+        totalitems: 3,
+        items: [
+          stored(1, 'radioparadise:0', 'https://old.example:7091/assets/icons/radioparadise-logo-main.png'),
+          stored(2, 'tunein:station:b64_cmFkaW9wYXJhZGlzZTow', 'https://old.example:7091/assets/icons/radioparadise-logo-main.png'),
+          stored(3, 'tunein:station:s1234', 'https://cdn.example/logo.png'),
+        ],
+      }),
+    );
+    const asked: string[] = [];
+    const favoritesManager = createFavoritesManager({
+      notifier: { notifyRoomFavoritesChanged: () => {} } as any,
+      contentPort: {
+        resolveMetadata: async (audiopath: string) => {
+          asked.push(audiopath);
+          return { title: 'Radio Paradise - Main Mix', artist: '', album: '', coverurl: 'http://10.0.0.5:7090/assets/icons/radioparadise-logo-main.png' };
+        },
+      } as any,
+    });
+    favoritesManager.initOnce({ zoneManager: { getState: () => undefined } as any });
+
+    const result = await favoritesManager.get(5);
+    assert.deepEqual(result.items.map((item) => item.coverurl), [
+      'http://10.0.0.5:7090/assets/icons/radioparadise-logo-main.png',
+      'http://10.0.0.5:7090/assets/icons/radioparadise-logo-main.png',
+      'https://cdn.example/logo.png',
+    ]);
+    assert.equal(asked.length, 2, 'only the catalogue stations are looked up');
+  });
+});
