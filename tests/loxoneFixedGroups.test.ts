@@ -135,7 +135,7 @@ test('only our own section and our own players make up a fixed group (#434)', ()
 });
 
 test('a setconfig with a fixed group groups its players, leader first (#434)', async () => {
-  const { cfg, groupManager, setconfig, syncEvents, cleanUp } = setUp();
+  const { cfg, setconfig, cleanUp } = setUp();
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
 
@@ -148,11 +148,85 @@ test('a setconfig with a fixed group groups its players, leader first (#434)', a
     assert.equal(getAllGroups().length, 1, "the other audioserver's group is not ours");
 
     assert.deepEqual(cfg.groups?.audioGroups, [], 'the Miniserver owns it: not persisted');
-    assert.deepEqual(groupManager.getGroupSyncPayload(), [], 'not announced as a dynamic group');
-    assert.ok(
-      syncEvents.every((event) => event.every((g) => g.group !== GROUP)),
-      'no audio_sync_event names it',
+  } finally {
+    cleanUp();
+  }
+});
+
+// The Loxone app knows a fixed group only from the audio_sync_event list, which the Miniserver
+// passes on as the audioserver's `grouping` state. Its grouping screens hide the players of a
+// group listed there as `static` and offer the fixed group instead. sonn left fixed groups out
+// of the list, so the app offered the guest bathroom of a fixed group as a free player (#485).
+
+const staticGroup = (players: number[], mastervolume = 30): AudioSyncGroupPayload => ({
+  group: GROUP,
+  mastervolume,
+  players: players.map((id) => ({ id: `zone-${id}`, playerid: id, name: `Zone ${id}` })),
+  type: 'static',
+});
+
+test('a fixed group is announced to the app as a static group (#485)', async () => {
+  const { groupManager, setconfig, syncEvents, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+
+    assert.deepEqual(groupManager.getGroupSyncPayload(), [staticGroup([14, 15])], 'listed for a new client');
+    assert.deepEqual(syncEvents.at(-1), [staticGroup([14, 15])], 'and sent to those connected');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a fixed group stays static while a dynamic group holds its players (#485)', async () => {
+  const { groupManager, setconfig, handlers, syncEvents, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    const reply = await handlers.audioCfgDynamicGroup('audio/cfg/dgroup/update/new/16,15');
+    const id = (JSON.stringify(reply).match(/grp-16-[^"\\]+/) ?? [])[0];
+    assert.ok(id);
+
+    const payloads = groupManager.getGroupSyncPayload();
+    assert.deepEqual(
+      payloads.map((g) => [g.group, g.type, g.players.map((p) => p.playerid)]),
+      [
+        [GROUP, 'static', [14, 15]],
+        [id, 'dynamic', [16, 14, 15]],
+      ],
+      'the app shows the dynamic group for them, and the fixed one again once it is gone',
     );
+    assert.deepEqual(syncEvents.at(-1), payloads);
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a fixed group taken out of the config is retracted from the app (#485)', async () => {
+  const { setconfig, syncEvents, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    syncEvents.length = 0;
+
+    await setconfig(payload([]));
+    assert.deepEqual(syncEvents, [[{ ...staticGroup([]), mastervolume: 0 }]], 'named once without players');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('editing a fixed group in the app makes a dynamic group with an id of its own (#485)', async () => {
+  const { groupManager, setconfig, handlers, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+
+    const reply = await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${GROUP}/14,15,16`);
+    const group = getGroupByZone(16);
+    assert.equal(group?.source, 'manual');
+    assert.deepEqual(group?.members, [14, 15, 16]);
+    assert.notEqual(group?.externalId, GROUP, 'not the fixed group under another name');
+    assert.match(JSON.stringify(reply), new RegExp(group?.externalId ?? 'missing'));
+
+    groupManager.removeGroup(group!.externalId!);
+    assert.equal(getGroupByZone(15)?.source, 'fixed', 'the fixed group is back');
   } finally {
     cleanUp();
   }

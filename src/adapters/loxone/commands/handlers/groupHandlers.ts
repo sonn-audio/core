@@ -133,8 +133,10 @@ async function audioCfgDynamicGroup(
 
   const protocols = new Set([leaderProtocol, ...memberProtocols.map((member) => member.protocol)]);
   const groupProtocol = allowMixedGroup && protocols.size > 1 ? 'mixedgroup' : leaderProtocol;
+  // The app lists a fixed group as a group of its own and lets it be edited, which sends its
+  // uuid here. A group that takes in more players is a dynamic one, with an id of its own.
   const externalId =
-    groupIdRaw === 'new'
+    groupIdRaw === 'new' || groupTracker.getGroupByExternalId(groupIdRaw)?.source === 'fixed'
       ? `grp-${leader}-${groupProtocol}-${Date.now().toString(36)}`
       : groupIdRaw;
   groupManager.upsert({

@@ -8,7 +8,8 @@ export interface AudioSyncGroupPayload {
   group: string;
   mastervolume: number;
   players: AudioSyncEventPlayer[];
-  type: 'dynamic';
+  /** `static` is a Loxone fixed group, `dynamic` every other group. */
+  type: 'dynamic' | 'static';
 }
 
 /**
@@ -18,8 +19,8 @@ export interface AudioSyncGroupPayload {
  * - `backend`: reported by an outside system that keeps it itself.
  * - `fixed`: a Loxone fixed group ("Audio Player Gruppe fixed"), configured in Loxone Config
  *   and handed to us in the Miniserver's audioserver config. The Miniserver is its source of
- *   truth: it is never persisted, never announced as a dynamic group, and no ungroup command
- *   dissolves it. See `GroupManager.reconcileFixedGroups`.
+ *   truth: it is never persisted, it is announced as a static group rather than a dynamic one,
+ *   and no ungroup command dissolves it. See `GroupManager.reconcileFixedGroups`.
  */
 export type GroupSource = 'manual' | 'backend' | 'fixed';
 

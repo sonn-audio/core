@@ -81,7 +81,9 @@ export class GroupManager {
               }
             });
           }
-          // A fixed group was never announced as a dynamic one, so there is nothing to retract.
+          // A fixed group is announced from `fixedDefinitions`, not from its tracked record: it
+          // stays listed while it changes leader or a dynamic group holds its players, and
+          // `reconcileFixedGroups` retracts it once the Miniserver's config drops it.
           if (record?.source === 'fixed') {
             this.refreshZoneEmit(leader);
             record.members.forEach((memberId) => this.refreshZoneEmit(memberId));
@@ -133,15 +135,31 @@ export class GroupManager {
    * The current groups as the `audio_sync_event` list. Built here once so the
    * change broadcast below and a client's connect snapshot send the same thing.
    *
-   * Fixed groups are left out: the event only knows `type: 'dynamic'`, and the app already
-   * shows a fixed group from the Miniserver's structure. Announcing it here as well would put
-   * a dynamic group on top of the app's own fixed one.
+   * The Loxone app learns every group from this list, the fixed ones too: the Miniserver
+   * passes it on as the audioserver's `grouping` state, and the app's grouping screens only
+   * treat players as a fixed group when it is listed here as `type: 'static'`. Left out, its
+   * players were offered one by one, as if they were not grouped (#485).
+   *
+   * A fixed group is listed as Loxone configured it, also while a dynamic group holds its
+   * players: the app expects that and shows the dynamic group for them. The static groups go
+   * first, so the older app screens, which take the last group a player is in, see the dynamic
+   * one.
    */
   public getGroupSyncPayload(): AudioSyncGroupPayload[] {
-    return getAllGroups()
+    const fixed = this.fixedDefinitions.map((definition) =>
+      this.buildGroupPayload(definition.externalId, definition.leader, definition.members, 'static'),
+    );
+    const dynamic = getAllGroups()
       .filter((record) => record.source !== 'fixed')
-      .map((record) => this.buildGroupPayload(record))
-      .filter((p): p is AudioSyncGroupPayload => Boolean(p));
+      .map((record) =>
+        this.buildGroupPayload(
+          record.externalId ?? `group-${record.leader}`,
+          record.leader,
+          record.members,
+          'dynamic',
+        ),
+      );
+    return [...fixed, ...dynamic].filter((p): p is AudioSyncGroupPayload => Boolean(p));
   }
 
   public broadcastGroupState(): void {
@@ -188,14 +206,19 @@ export class GroupManager {
     void this.airplayGroup.syncCurrentGroup(leader);
   }
 
-  private buildGroupPayload(record: GroupRecord): AudioSyncGroupPayload | null {
-    const leaderState = this.zones.getState(record.leader);
+  private buildGroupPayload(
+    group: string,
+    leader: number,
+    members: readonly number[],
+    type: AudioSyncGroupPayload['type'],
+  ): AudioSyncGroupPayload | null {
+    const leaderState = this.zones.getState(leader);
     if (!leaderState) {
       return null;
     }
 
     const masterVolume = clampVolume(leaderState.volume);
-    const zoneIds = Array.from(new Set<number>([record.leader, ...record.members]));
+    const zoneIds = Array.from(new Set<number>([leader, ...members]));
 
     const players: AudioSyncEventPlayer[] = zoneIds
       .map((zoneId) => {
@@ -215,12 +238,7 @@ export class GroupManager {
       return null;
     }
 
-    return {
-      group: record.externalId ?? `group-${record.leader}`,
-      mastervolume: masterVolume,
-      players,
-      type: 'dynamic',
-    };
+    return { group, mastervolume: masterVolume, players, type };
   }
 
   public async applyMasterVolume(zoneId: number, target: number): Promise<void> {
@@ -456,8 +474,32 @@ export class GroupManager {
       const leader = kept !== undefined && zones.includes(kept) ? kept : zones[0]!;
       wanted.push({ externalId: definition.externalId, leader, members: zones });
     }
+    const listed = (list: readonly FixedGroupDefinition[]): string =>
+      JSON.stringify(list.map((definition) => [definition.externalId, definition.members]));
+    const changed = listed(this.fixedDefinitions) !== listed(wanted);
+    const dropped = this.fixedDefinitions.filter(
+      (definition) => !wanted.some((w) => w.externalId === definition.externalId),
+    );
     this.fixedDefinitions = wanted;
     this.applyFixedGroups();
+    if (!changed) {
+      return;
+    }
+    // Retracted as a dissolved dynamic group is, by naming it without players: the broadcast
+    // below sends nothing once no group is left, and the app would go on showing it.
+    if (dropped.length) {
+      this.notifier.notifyAudioSyncEvent(
+        dropped.map((definition) => ({
+          group: definition.externalId,
+          mastervolume: 0,
+          players: [],
+          type: 'static',
+        })),
+      );
+    }
+    // A fixed group whose players a dynamic group holds is not in the tracker, so no group
+    // change announces what happened to it.
+    this.broadcastGroupState();
   }
 
   /**
