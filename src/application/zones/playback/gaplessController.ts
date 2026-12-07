@@ -24,6 +24,15 @@ const ARM_AHEAD_SEC = 20;
  * connection open for minutes would be asking for a timeout.
  */
 const FILE_ARM_AHEAD_SHARE = 0.11;
+/**
+ * The shortest station song that is joined onto, or joined on.
+ *
+ * A join is made in the engine some seconds before the room hears it, as far ahead as the outputs
+ * buffer, and only when the room gets there is the song after it lined up. A station announcement of
+ * five seconds is over in the engine before that: nothing is lined up behind it, the stream ends, and
+ * the room that was told nothing goes quiet. Such a song starts and ends as a session of its own.
+ */
+const STATION_JOIN_MIN_SEC = 60;
 /** How long the end of a track waits for a join that is under way but not yet reported. */
 const JOIN_WAIT_MS = 3000;
 
@@ -137,6 +146,7 @@ export class GaplessController {
     // song used to be a session of its own: seven to thirteen seconds of nothing between two (#479).
     const currentPath = ctx.queueController.current()?.audiopath ?? '';
     if (this.deps.songStation?.isStationAudiopath(currentPath)) {
+      if (duration < STATION_JOIN_MIN_SEC) return;
       this.register(ctx, {
         nextAudiopath: currentPath,
         nextQueueIndex: ctx.queueController.currentIndex(),
@@ -225,7 +235,7 @@ export class GaplessController {
   private async nextStationSong(zoneId: number, entry: GaplessEntry): Promise<PlaybackSource | null> {
     const next = await this.deps.songStation?.peekNextSong(zoneId).catch(() => null);
     const track = next?.song.track;
-    if (!next || !track || !entry.station) {
+    if (!next || !track || !entry.station || !(track.durationSec >= STATION_JOIN_MIN_SEC)) {
       return null;
     }
     entry.station.commit = next.commit;

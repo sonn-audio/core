@@ -197,7 +197,7 @@ test('gapless: off by setting, under crossfade, at the last track and on Squeeze
 // was started as a new session: the speaker let go of the stream and fetched another, seven to
 // thirteen seconds of nothing between two songs (#479).
 
-function stationHarness(next: { url: string; title: string } | null) {
+function stationHarness(next: { url: string; title: string; durationSec?: number } | null) {
   const shown: Array<Record<string, unknown>> = [];
   let committed = 0;
   const h = harness({
@@ -208,7 +208,7 @@ function stationHarness(next: { url: string; title: string } | null) {
           song: {
             url: next.url,
             stationLabel: 'Radio Paradise - Main Mix',
-            track: { title: next.title, artist: 'Artist', album: 'Album', coverurl: 'cover', durationSec: 240 },
+            track: { title: next.title, artist: 'Artist', album: 'Album', coverurl: 'cover', durationSec: next.durationSec ?? 240 },
           },
           commit: () => {
             committed += 1;
@@ -248,4 +248,20 @@ test('gapless: a station with no next song to join leaves the end of the song as
   assert.deepEqual(h.calls, []);
   assert.equal(await h.controller.takeOver(h.ctx), false);
   assert.equal(h.committed(), 0);
+});
+
+// A station announcement of a few seconds is over in the engine before the room has reached it, and
+// the song after it can only be lined up once the room has: joined on, the stream ended behind it
+// and the room went quiet with the zone still saying it played.
+test('gapless: a station announcement is neither joined on nor joined onto', async () => {
+  const promoNext = stationHarness({ url: 'https://audio.example/g/promo.flac', title: 'Station ID', durationSec: 5 });
+  promoNext.controller.onPosition(1, 185, 200);
+  await promoNext.tick();
+  assert.deepEqual(promoNext.calls, [], 'a short next song is left to start by itself');
+  assert.equal(await promoNext.controller.takeOver(promoNext.ctx), false);
+
+  const promoNow = stationHarness({ url: 'https://audio.example/g/2.flac', title: 'Next song' });
+  promoNow.controller.onPosition(1, 1, 5);
+  await promoNow.tick();
+  assert.deepEqual(promoNow.calls, [], 'nothing is joined onto a short song');
 });
