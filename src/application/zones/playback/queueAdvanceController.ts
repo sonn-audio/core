@@ -47,6 +47,7 @@ export interface QueueAdvanceControllerDeps {
     metadata: {
       title: string;
       artist: string;
+      album?: string;
       coverurl?: string;
       duration?: number;
       controllable?: boolean;

@@ -201,7 +201,7 @@ export function updateInputMetadata(args: {
 export function updateRadioMetadata(args: {
   coordinator: InputCoordinator;
   zoneId: number;
-  metadata: { title: string; artist: string; coverurl?: string; duration?: number; controllable?: boolean };
+  metadata: { title: string; artist: string; album?: string; coverurl?: string; duration?: number; controllable?: boolean };
 }): void {
   const { coordinator, zoneId, metadata } = args;
   const ctx = coordinator.getZone(zoneId);

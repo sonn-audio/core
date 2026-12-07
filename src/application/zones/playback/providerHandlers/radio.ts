@@ -7,7 +7,7 @@ import type { ProviderAction, ProviderPatchResult } from '@/application/zones/pl
 export function handleRadioMetadataUpdate(args: {
   state: ZoneState;
   zoneName: string;
-  metadata: { title: string; artist: string; coverurl?: string; duration?: number; controllable?: boolean };
+  metadata: { title: string; artist: string; album?: string; coverurl?: string; duration?: number; controllable?: boolean };
   audioHelpers: ZoneAudioHelpers;
   radioStationFallback?: string | null;
   radioControllable?: boolean;
@@ -26,6 +26,10 @@ export function handleRadioMetadataUpdate(args: {
   }
   if (metadata.coverurl) {
     patch.coverurl = metadata.coverurl;
+  }
+  // Only a source that knows the album says so; a station's stream title has none and leaves it.
+  if (typeof metadata.album === 'string') {
+    patch.album = metadata.album;
   }
   if (metadata.controllable === true) {
     patch.audiotype = AudioType.File;

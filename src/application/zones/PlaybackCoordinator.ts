@@ -400,7 +400,7 @@ export class PlaybackCoordinator {
 
   public updateRadioMetadata(
     zoneId: number,
-    metadata: { title: string; artist: string; coverurl?: string; duration?: number; controllable?: boolean },
+    metadata: { title: string; artist: string; album?: string; coverurl?: string; duration?: number; controllable?: boolean },
   ): void {
     handleUpdateRadioMetadata({
       coordinator: this.buildInputCoordinator(),
@@ -418,7 +418,7 @@ export class PlaybackCoordinator {
     const next: PlaybackMetadata = {
       title: metadata.title?.trim() || prev?.title || '',
       artist: metadata.artist?.trim() || '',
-      album: prev?.album || '',
+      album: typeof metadata.album === 'string' ? metadata.album : prev?.album || '',
       coverurl: metadata.coverurl || prev?.coverurl,
       duration: typeof metadata.duration === 'number' ? metadata.duration : prev?.duration,
       isRadio: prev?.isRadio ?? true,

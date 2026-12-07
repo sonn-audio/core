@@ -70,7 +70,7 @@ export class RadioParadiseBlockService {
       getZone: (zoneId: number) => ZoneContext | undefined;
       updateRadioMetadata: (
         zoneId: number,
-        metadata: { title: string; artist: string; coverurl?: string; duration?: number; controllable?: boolean },
+        metadata: { title: string; artist: string; album?: string; coverurl?: string; duration?: number; controllable?: boolean },
       ) => void;
     },
   ) {}
@@ -444,6 +444,7 @@ export class RadioParadiseBlockService {
     this.deps.updateRadioMetadata(zoneId, {
       title: track.title,
       artist: track.artist,
+      album: track.album,
       coverurl: track.coverurl,
       duration: track.durationSec,
       controllable: true,

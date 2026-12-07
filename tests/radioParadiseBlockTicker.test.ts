@@ -99,3 +99,30 @@ test('a cue in the first ten seconds of a block is milliseconds too', async () =
     globalThis.fetch = realFetch;
   }
 });
+
+// One block file holds several songs; the ticker says which one the player has reached. It left
+// the album out, so the album of the block's first song stayed for every song after it.
+test('a song reached inside a block brings its album', () => {
+  const ctx = zone('radioparadise:0', 'radioparadise:0');
+  ctx.state.mode = 'play';
+  ctx.player.getState = () => ({ time: 310 });
+  const updates: Array<{ title: string; album?: string }> = [];
+  const service = new RadioParadiseBlockService({
+    getZone: () => ctx as any,
+    updateRadioMetadata: (_zoneId, metadata) => updates.push(metadata),
+  }) as any;
+  service.sessions.set(2, {
+    stationId: '0',
+    mode: 'block',
+    current: {
+      url: 'u',
+      lengthSec: 600,
+      tracks: [
+        { startSec: 0, durationSec: 300, artist: 'A', title: 'First', album: 'One' },
+        { startSec: 300, durationSec: 300, artist: 'B', title: 'Second', album: 'Two' },
+      ],
+    },
+  });
+  service.tick(2);
+  assert.deepEqual(updates.map((u) => [u.title, u.album]), [['Second', 'Two']]);
+});
