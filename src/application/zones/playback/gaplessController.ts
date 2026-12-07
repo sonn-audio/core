@@ -125,10 +125,21 @@ export class GaplessController {
       }
       this.state.delete(zoneId);
     }
-    if (!duration || duration <= 0 || !this.enabled()) return;
+    if (!this.enabled()) return;
+    const session = this.deps.audioManager.getSession(zoneId);
+    // A station's song has its length on the session. The zone's clock reports none for it: what
+    // the zone shows as the length is the station's to say, so the clock's own is held back, and
+    // with a length of nothing no song was ever lined up.
+    if (
+      !(duration > 0) &&
+      session?.duration &&
+      this.deps.songStation?.isStationAudiopath(session.metadata?.audiopath ?? '')
+    ) {
+      duration = session.duration;
+    }
+    if (!duration || duration <= 0) return;
     const remaining = duration - time;
     if (remaining <= 0) return;
-    const session = this.deps.audioManager.getSession(zoneId);
     const kind = session?.playbackSource?.kind;
     if (!session || session.state !== 'playing' || session.metadata?.isRadio) return;
     if (kind !== 'file' && kind !== 'url') return;

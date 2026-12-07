@@ -99,7 +99,7 @@ function harness(
     songStation: options.songStation,
   });
   const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
-  return { controller, ctx, calls, patches, navigator, queue, engine, join: (ok: boolean) => settleJoin(ok), tick };
+  return { controller, ctx, calls, patches, navigator, queue, engine, session, join: (ok: boolean) => settleJoin(ok), tick };
 }
 
 test('gapless: the next track is lined up near the end and taken over without starting anything', async () => {
@@ -264,4 +264,17 @@ test('gapless: a station announcement is neither joined on nor joined onto', asy
   promoNow.controller.onPosition(1, 1, 5);
   await promoNow.tick();
   assert.deepEqual(promoNow.calls, [], 'nothing is joined onto a short song');
+});
+
+// The zone's clock passes no length for a station: the length the zone shows is set by the station.
+// With a length of nothing, no song of a station was ever lined up and every one ended as before.
+test('gapless: a station song is lined up by the length its session has', async () => {
+  const h = stationHarness({ url: 'https://audio.example/g/2.flac', title: 'Next song' });
+  Object.assign(h.session, { duration: 200, metadata: { isRadio: false, audiopath: 'radioparadise:0' } });
+  h.controller.onPosition(1, 100, 0);
+  await h.tick();
+  assert.deepEqual(h.calls, [], 'not yet: the end is far off');
+  h.controller.onPosition(1, 185, 0);
+  await h.tick();
+  assert.equal(h.calls.length, 1, 'lined up near the end of the song');
 });
