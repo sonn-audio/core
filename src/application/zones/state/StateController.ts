@@ -17,7 +17,19 @@ export interface ZoneStateController {
    * when it cannot say. Asked only while sonn has no session of its own on the zone.
    */
   getTransportCapabilities?(): ZoneTransportCapabilities | null;
+  /**
+   * The zone's speaker and the speaker that leads the group it is in on the devices themselves,
+   * the same one when it leads (or plays alone); null while it cannot say. For a protocol whose
+   * speakers group by themselves, outside sonn's own groups (Sonos).
+   */
+  getSpeakerGroup?(): SpeakerGroup | null;
 }
+
+/** Ids of a speaker and of the speaker leading its group, as the protocol names them. */
+export type SpeakerGroup = {
+  playerId: string;
+  coordinatorId: string;
+};
 
 export type ZoneStateControllerFactoryArgs = {
   zone: ZoneConfig;

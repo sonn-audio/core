@@ -25,7 +25,7 @@ import { settleWithin } from '@/shared/utils/settleWithin';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { createLogger } from '@/shared/logging/logger';
 import { reportedVolumeForZone } from '@/application/zones/helpers/stateHelpers';
-import type { ExternalTakeover, ZoneStateController } from '@/application/zones/state/StateController';
+import type { ExternalTakeover, SpeakerGroup, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneTransportCapabilities } from '@/application/zones/playback/transportCapabilities';
 import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
@@ -369,6 +369,13 @@ export class SonosStateController implements ZoneStateController {
       shuffle: false,
       repeat: false,
     };
+  }
+
+  public getSpeakerGroup(): SpeakerGroup | null {
+    const player = this.client?.player;
+    const coordinatorId = cleanString(player?.group?.coordinatorId);
+    const playerId = cleanString(player?.id);
+    return playerId && coordinatorId ? { playerId, coordinatorId } : null;
   }
 
   private seekSpeaker(payload: string | undefined): void {

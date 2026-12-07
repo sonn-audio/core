@@ -10,6 +10,11 @@ type GroupingCoordinatorDeps = {
    * out of the group keeps the hold, so this only asks.
    */
   isMemberHeld: (memberId: number) => boolean;
+  /**
+   * The zones whose speakers are members of the leader's speaker group on the devices, grouped in
+   * the speakers' own app rather than in sonn; see `StateControllerManager.speakerGroupMembersOf`.
+   */
+  speakerGroupMembersOf?: (leaderId: number) => number[];
 };
 
 export class GroupingCoordinator {
@@ -22,6 +27,15 @@ export class GroupingCoordinator {
     }
     const patch = this.stripGroupStateFields(leaderState);
     this.applyGroupPatchToMembers(leaderId, patch, true);
+  }
+
+  /** Put the leader's state on one member, as `syncGroupMembersToLeader` does for all of them. */
+  public syncMemberToLeader(memberId: number, leaderId: number): void {
+    const leaderState = this.deps.getState(leaderId);
+    if (!leaderState) {
+      return;
+    }
+    this.deps.applyPatch(memberId, this.stripGroupStateFields(leaderState));
   }
 
   public syncGroupMembersPatch(
@@ -41,11 +55,13 @@ export class GroupingCoordinator {
     patch: Partial<ZoneState>,
     force: boolean,
   ): void {
-    const group = getGroupByLeader(leaderId);
-    if (!group) {
-      return;
-    }
-    for (const memberId of group.members) {
+    // A speaker grouped in the speakers' own app has no group of sonn's, but plays its leader's
+    // music all the same (#481).
+    const members = new Set([
+      ...(getGroupByLeader(leaderId)?.members ?? []),
+      ...(this.deps.speakerGroupMembersOf?.(leaderId) ?? []),
+    ]);
+    for (const memberId of members) {
       if (memberId === leaderId) {
         continue;
       }

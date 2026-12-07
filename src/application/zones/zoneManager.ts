@@ -288,7 +288,8 @@ export class ZoneManager {
         forgetPlayContext(ctx);
         return shown;
       },
-      playsInLeadersDeviceGroup: (zoneId) => this.playsInLeadersDeviceGroup(zoneId),
+      deviceGroupLeaderOf: (zoneId) => this.deviceGroupLeaderOf(zoneId),
+      syncMemberToLeader: (memberId, leaderId) => this.groupingCoordinator.syncMemberToLeader(memberId, leaderId),
       log: this.log,
     });
     this.stateControllers = new StateControllerManager({
@@ -338,6 +339,7 @@ export class ZoneManager {
       getState: (zoneId) => this.getState(zoneId),
       applyPatch: (zoneId, patch, force) => this.applyPatch(zoneId, patch, force),
       isMemberHeld: (memberId) => this.memberPauseOf(memberId)?.isHeld() ?? false,
+      speakerGroupMembersOf: (leaderId) => this.stateControllers.speakerGroupMembersOf(leaderId),
     });
     this.artworkColors = new ZoneArtworkColorService({
       getPalette: (coverUrl) => artworkService.getPalette(coverUrl),
@@ -957,6 +959,19 @@ export class ZoneManager {
     if (!leader || followsLeaderStream(ctx.outputs)) return false;
     if (!this.supportsNativeGrouping(zoneId) || !this.supportsNativeGrouping(group.leader)) return false;
     return activeOutputType(ctx) === activeOutputType(leader);
+  }
+
+  /**
+   * The leader whose speaker this zone's speaker follows on the devices, or null when it plays its
+   * own: the leader of its group in sonn when `playsInLeadersDeviceGroup`, or else the zone whose
+   * speaker leads the group it was put in from the speakers' own app. The Sonos app groups rooms
+   * without sonn knowing, and such a member showed the group's name, its own last cover and a
+   * transport flapping between stop, pause and play while it played the group's music (#481).
+   */
+  private deviceGroupLeaderOf(zoneId: number): number | null {
+    if (this.playsInLeadersDeviceGroup(zoneId)) return getGroupByZone(zoneId)!.leader;
+    const leader = this.stateControllers.speakerGroupLeaderOf(zoneId);
+    return leader !== null && this.zoneRepo.get(leader) ? leader : null;
   }
 
   /**

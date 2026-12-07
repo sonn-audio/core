@@ -169,6 +169,7 @@ import './storageMountOptions.test';
 import './sonosExternalTakeover.test';
 import './sonosSpeakerVolume.test';
 import './sonosPosition.test';
+import './sonosSpeakerGroup.test';
 import './sonosExternalSeek.test';
 import './sonosOwnStreamUrl.test';
 import './sonosOwnStreamState.test';
@@ -1808,6 +1809,71 @@ test('a track picked in the sonos app does not keep the album sonn played from (
   } finally {
     manager.notifier.notifyZoneStateChanged = realNotify;
   }
+});
+
+/**
+ * Two Sonos zones whose state controllers report the speaker groups given by `groups` (zone id to
+ * its speaker and that speaker's group leader), as grouped in the Sonos app: sonn has no group.
+ */
+async function setUpSpeakerGroup(
+  zones: Array<[number, string]>,
+  groups: Map<number, { playerId: string; coordinatorId: string }>,
+) {
+  const harness = await getZoneHarness();
+  const { zoneManager } = harness;
+  await zoneManager.replaceAll(zones.map(([id, name]) => createZoneConfig(id, name)), { spotify: {} });
+  const manager = zoneManager as any;
+  for (const [id] of zones) {
+    const ctx = manager.zoneRepo.get(id);
+    ctx.outputs = [{ type: 'sonos', supportsNativeGrouping: () => true }];
+    ctx.config = { ...ctx.config, state: { controller: 'sonos' } };
+    manager.stateControllers.controllers.set(id, {
+      start: () => {},
+      stop: () => {},
+      handleCommand: () => false,
+      getSpeakerGroup: () => groups.get(id) ?? null,
+    });
+  }
+  return { zoneManager, manager };
+}
+
+test('a zone grouped in the Sonos app shows what its group leader plays (#481)', async () => {
+  // Room A joined room B's group in the Sonos app. A's own connection knows nothing of what the
+  // group plays, so its zone showed the group's name, its own last cover and duration, and stop,
+  // pause and play in turn while the room played B's track.
+  const LEADER = 63;
+  const MEMBER = 64;
+  const groups = new Map([
+    [LEADER, { playerId: 'RINCON_B', coordinatorId: 'RINCON_B' }],
+    [MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_A' }],
+  ]);
+  const { zoneManager, manager } = await setUpSpeakerGroup([[LEADER, 'Room B'], [MEMBER, 'Room A']], groups);
+  const router = manager.externalStateRouter;
+  router.onStatePatch(MEMBER, { mode: 'play', title: 'Not One Of Us', coverurl: 'http://a/old.jpg', duration: 322, volume: 20 });
+  router.onStatePatch(LEADER, { mode: 'play', title: 'Biko', artist: 'Peter Gabriel', coverurl: 'http://b/biko.jpg', duration: 414, time: 241 });
+
+  groups.set(MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_B' });
+  router.onStatePatch(MEMBER, { mode: 'pause', title: 'Sonos Room B + 1', artist: '', audiotype: 0, time: 0, volume: 30 });
+  let member = zoneManager.getState(MEMBER);
+  assert.equal(member?.mode, 'play', 'the member plays with its group');
+  assert.equal(member?.title, 'Biko');
+  assert.equal(member?.artist, 'Peter Gabriel');
+  assert.equal(member?.coverurl, 'http://b/biko.jpg', 'not its own last cover');
+  assert.equal(member?.duration, 414, 'not its own last duration');
+  assert.equal(member?.time, 241);
+  assert.equal(member?.volume, 30, 'its level is its own');
+
+  router.onStatePatch(LEADER, { mode: 'pause' });
+  router.onStatePatch(MEMBER, { mode: 'stop', title: 'Sonos Room B + 1', time: 0 });
+  assert.equal(zoneManager.getState(MEMBER)?.mode, 'pause', "the leader's pause, not the member's own reading");
+
+  groups.set(MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_A' });
+  router.onStatePatch(MEMBER, { mode: 'play', title: 'Solsbury Hill', coverurl: 'http://a/hill.jpg', duration: 260 });
+  member = zoneManager.getState(MEMBER);
+  assert.equal(member?.title, 'Solsbury Hill', 'out of the group it shows its own again');
+  assert.equal(member?.mode, 'play');
+  router.onStatePatch(LEADER, { mode: 'play' });
+  assert.equal(zoneManager.getState(MEMBER)?.title, 'Solsbury Hill', "and the leader's changes stay off it");
 });
 
 test('a zone joining a squeezelite group ends its own session but not its player (#409)', async () => {

@@ -136,12 +136,15 @@ test("ExternalStateRouter keeps a sonos speaker's previous item off the zone whi
 
 test("ExternalStateRouter takes only a group member's level from its own speaker (#481)", () => {
   const { router, fakes } = buildRouter({ controller: 'sonos' });
-  (router as any).deps.playsInLeadersDeviceGroup = (zoneId: number) => zoneId === 1;
+  const synced: string[] = [];
+  (router as any).deps.deviceGroupLeaderOf = (zoneId: number) => (zoneId === 1 ? 2 : null);
+  (router as any).deps.syncMemberToLeader = (member: number, leader: number) => synced.push(`${member}<-${leader}`);
   router.onStatePatch(1, { mode: 'stop', title: 'Kitchen + 1', audiopath: '', volume: 30, muted: false });
   assert.deepEqual(fakes.applied[0]?.patch, { volume: 30, muted: false });
   fakes.applied.length = 0;
   router.onStatePatch(1, { mode: 'stop', title: 'Kitchen + 1' });
   assert.equal(fakes.applied.length, 0);
+  assert.deepEqual(synced, ['1<-2'], "put in step with its leader once, on joining");
 });
 
 test('ExternalStateRouter onStatePatch clears stale session before external authority takes over', () => {

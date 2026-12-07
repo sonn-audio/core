@@ -1,7 +1,7 @@
 import { createLogger } from '@/shared/logging/logger';
 import type { ZoneTransportCapabilities } from '@/application/zones/playback/transportCapabilities';
 import type { ZoneConfig } from '@/domain/config/types';
-import type { ExternalTakeover, ZoneStateController } from '@/application/zones/state/StateController';
+import type { ExternalTakeover, SpeakerGroup, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { InternalStateController } from '@/application/zones/state/InternalStateController';
 import { BeoLinkStateController } from '@/application/zones/state/BeoLinkStateController';
@@ -49,6 +49,29 @@ export class StateControllerManager {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The zone whose speaker leads the group this zone's speaker is a member of on the devices, as
+   * grouped in the speakers' own app; null when it leads or plays alone, or when its leader is no
+   * zone of ours.
+   */
+  public speakerGroupLeaderOf(zoneId: number): number | null {
+    const own = this.speakerGroupOf(zoneId);
+    if (!own || own.coordinatorId === own.playerId) return null;
+    for (const candidate of this.controllers.keys()) {
+      if (candidate !== zoneId && this.speakerGroupOf(candidate)?.playerId === own.coordinatorId) return candidate;
+    }
+    return null;
+  }
+
+  /** The zones whose speakers are members of the group the leader's speaker leads; see `speakerGroupLeaderOf`. */
+  public speakerGroupMembersOf(leaderId: number): number[] {
+    return [...this.controllers.keys()].filter((zoneId) => this.speakerGroupLeaderOf(zoneId) === leaderId);
+  }
+
+  private speakerGroupOf(zoneId: number): SpeakerGroup | null {
+    return this.controllers.get(zoneId)?.getSpeakerGroup?.() ?? null;
   }
 
   public handleCommand(zoneId: number, command: string, payload?: string): boolean {

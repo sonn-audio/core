@@ -32,10 +32,13 @@ export type ExternalStateRouterDeps = {
    */
   forgetPlayContext?: (zoneId: number) => boolean;
   /**
-   * Whether the zone's speaker is in its group leader's group on the devices themselves: the
-   * leader's speaker plays and this one follows it. See `ZoneManager.playsInLeadersDeviceGroup`.
+   * The leader whose group the zone's speaker is in on the devices themselves: the leader's
+   * speaker plays and this one follows it. Null when it plays its own. See
+   * `ZoneManager.deviceGroupLeaderOf`.
    */
-  playsInLeadersDeviceGroup?: (zoneId: number) => boolean;
+  deviceGroupLeaderOf?: (zoneId: number) => number | null;
+  /** Put the leader's state on the member; see `GroupingCoordinator.syncMemberToLeader`. */
+  syncMemberToLeader?: (memberId: number, leaderId: number) => void;
   log: ComponentLogger;
 };
 
@@ -57,6 +60,8 @@ const DESCRIPTIVE_KEYS = ['title', 'artist', 'album', 'coverurl', 'station', 'so
 
 export class ExternalStateRouter {
   private readonly deps: ExternalStateRouterDeps;
+  // The leader each member zone was last put in step with; see `onStatePatch`.
+  private readonly deviceGroupLeaders = new Map<number, number>();
 
   constructor(deps: ExternalStateRouterDeps) {
     this.deps = deps;
@@ -72,17 +77,26 @@ export class ExternalStateRouter {
       this.deps.applyPatch(zoneId, patch);
       return;
     }
-    if (this.deps.playsInLeadersDeviceGroup?.(zoneId)) {
+    const leader = this.deps.deviceGroupLeaderOf?.(zoneId) ?? null;
+    if (leader !== null) {
       // The member's own connection knows nothing of what its group plays: a Sonos member reports
       // an idle player, and each volume step on it put the zone at stop under the group's name
       // while the room played on (#481). What it plays is the group's, mirrored from the leader;
       // only its level is its own.
+      if (this.deviceGroupLeaders.get(zoneId) !== leader) {
+        // Once, on joining: the leader's later changes reach the member through the group mirror,
+        // which carries only what changed. Without it a member grouped in the speakers' own app
+        // went on showing its own last cover and duration under the leader's title (#481).
+        this.deviceGroupLeaders.set(zoneId, leader);
+        this.deps.syncMemberToLeader?.(zoneId, leader);
+      }
       const own: Partial<ZoneState> = {};
       if (patch.volume !== undefined) own.volume = patch.volume;
       if (patch.muted !== undefined) own.muted = patch.muted;
       if (Object.keys(own).length > 0) this.deps.applyPatch(zoneId, own);
       return;
     }
+    this.deviceGroupLeaders.delete(zoneId);
     const hasActiveLocalSession = this.deps.audioManager.hasActiveLocalSession(zoneId);
     if (hasActiveLocalSession) {
       const propagated: Partial<ZoneState> = { ...patch };
