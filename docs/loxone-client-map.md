@@ -73,8 +73,10 @@ Neither wraps the other. Everything in §2–§6 is the modern stack; §7 summar
 - **Read from the Miniserver, not from us:** grouping and per-zone `clientState`
   (`GroupingRepository` at `shared-app.js:22151`; `AudioServerStateContainer` at
   `AppHub.js:60703`), and what a zone can do — equalizer, Bluetooth, center gain, fixed group
-  — from the control's `details` in the structure file (`:75830-75900`). `audio_sync_event` is
-  validated but has no consumer.
+  — from the control's `details` in the structure file (`:75830-75900`). The grouping the
+  Miniserver hands the app is the `audio_sync_event` we send the Miniserver, passed on as is:
+  fixed groups have to be in it as `type: "static"`, or the app offers their players as free
+  (#485). The same event sent straight to the app is validated but has no consumer.
 
 ### Playing an item
 
@@ -250,7 +252,7 @@ stripped. **Shapes differ per key** — the tests pin this.
 |---|---|
 | `audio_event` | array of audio events (below) |
 | `audio_queue_event` | array of `{playerid: coerce number, queuesize: number, restrictions: coerce bool}` |
-| `audio_sync_event` | array of `{group: string, mastervolume: number, type: "dynamic"\|"static", players: [{playerid: number, id: string}]}` — no consumer |
+| `audio_sync_event` | array of `{group: string, mastervolume: number, type: "dynamic"\|"static", players: [{playerid: number, id: string}]}` — no consumer here; the copy relayed by the Miniserver is the grouping (see above) |
 | `hw_event` | array of `{client_id, event_id, value}` numbers — no consumer |
 | `roomfavchanged_event` | array of `{count: number, playerid: number}` |
 | `recentlyplayedchanged_event` | array of `{playerid: number, ts: number}` |
