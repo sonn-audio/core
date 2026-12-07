@@ -8,7 +8,13 @@ import {
   readMiniserverBaseUrlFromConfig,
 } from '@/adapters/http/adminApi/auth/miniserverAuthClient';
 import { MiniserverAuthError } from '@/adapters/http/adminApi/auth/types';
-import { hasAdminUser, rememberLoxoneUser, saveUser, verifyUser } from '@/application/auth/localUsers';
+import {
+  hasAdminUser,
+  isAdminLoginRequired,
+  rememberLoxoneUser,
+  saveUser,
+  verifyUser,
+} from '@/application/auth/localUsers';
 
 /** Same constraint the users API applies — the name travels in URLs/Subsonic queries. */
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -52,6 +58,10 @@ export function buildAuthRoutes(deps: AuthHandlerDeps): Route[] {
 // (see isPublicAdminApiRoute) but self-guarding — it refuses once an admin exists,
 // so it can only ever bootstrap the very first account. Logs the new admin straight
 // in so the welcome screen lands in the shell without a separate login round-trip.
+//
+// A server that asks for a login without having an admin account, because its Loxone users
+// sign in, is not a fresh box either: there the first account is made by someone signed in.
+// Without that check anyone on the network could make themselves admin of a paired server.
 async function handleAuthSetup(
   req: IncomingMessage,
   res: ServerResponse,
@@ -59,6 +69,10 @@ async function handleAuthSetup(
 ): Promise<void> {
   if (hasAdminUser(deps.configPort)) {
     deps.sendJson(res, 409, { error: 'already-set-up' });
+    return;
+  }
+  if (isAdminLoginRequired(deps.configPort) && !deps.sessionStore.getFromRequest(req)) {
+    deps.sendJson(res, 401, { error: 'auth-required' });
     return;
   }
   const body = (await deps.readJsonBody(req, res)) as { username?: string; password?: string } | null;
