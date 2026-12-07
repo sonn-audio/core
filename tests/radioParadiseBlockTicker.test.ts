@@ -73,3 +73,29 @@ test('a next block that cannot be played is passed over for the one after it (#4
   const next = await service.resolveNextBlock(2);
   assert.equal(next?.url, 'https://audio.radioparadise.com/blocks/2.flac');
 });
+
+// `cue` is in milliseconds like every other time in a block. Below 10000 it was read as seconds, so
+// a station picked in the first ten seconds of a block started on that block's last song.
+test('a cue in the first ten seconds of a block is milliseconds too', async () => {
+  const service = serviceFor(zone('radioparadise:0', 'radioparadise:0'));
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        url: 'https://audio.example/blocks/1.flac',
+        length: '600.000',
+        cue: 4200,
+        song: {
+          '0': { elapsed: 0, duration: 300000, artist: 'A', title: 'First' },
+          '1': { elapsed: 300000, duration: 300000, artist: 'B', title: 'Last' },
+        },
+      }),
+    )) as typeof fetch;
+  try {
+    const block = await service.fetchBlock('0');
+    assert.equal(block.cueSec, 4.2);
+    assert.equal(service.trackAtTime(block, block.cueSec).title, 'First');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

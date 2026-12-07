@@ -718,8 +718,9 @@ export class RadioParadiseBlockService {
       const event = typeof data?.event === 'string' ? data.event : undefined;
       const expiresAtMs = this.parseExpiration(data?.expiration);
       const imageBase = this.normalizeImageBase(data?.image_base);
-      const cueRaw = Number(data?.cue ?? 0) || 0;
-      const cueSec = cueRaw > 10000 ? cueRaw / 1000 : cueRaw;
+      // Milliseconds, as the per-song times are. Read as seconds below 10000, a cue in a block's
+      // first ten seconds pointed past its end and the station started on the block's last song.
+      const cueSec = (Number(data?.cue ?? 0) || 0) / 1000;
       const tracks = this.parseTracks(data?.song, lengthSec, imageBase);
       return {
         url: this.appendSrc(rawUrl),
