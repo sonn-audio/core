@@ -104,44 +104,22 @@ COPY --from=builder --chown=node:node /image/ ./
 COPY --from=crelay-builder /usr/local/bin/crelay /usr/local/bin/crelay
 RUN chmod +x /usr/local/bin/crelay \
     && /usr/local/bin/crelay --help >/dev/null || true
-# The Widevine CDM Apple Music and Amazon Music are decrypted with. It comes in as build secrets
-# so it is in neither the repository nor the build context, and it lands beside the code rather
-# than under /app/data, which is a volume and would hide it. Both secrets are optional: a build
-# without them — a fork, a local `docker build` — simply carries no CDM, and the server then asks
-# for an upload as it always did. A set uploaded through the admin screen still wins over this one.
+# The Widevine CDM Apple Music and Amazon Music are decrypted with, and the TIDAL client the device
+# sign-in runs as, come with the package: @sonn-audio/client-files is an optional dependency of it.
+# So the image carries what any installation from npm carries, and the repository carries neither.
+# A build where that package is not there, a fork with its own registry for one, has no CDM, and
+# the server then asks for an upload as it always did.
 #
-# The client id is binary and arrives base64-encoded, because the build tooling reads secret files
-# as text and mangled it into something the library could not open (#490).
 # A set the library will not open fails the build: an image that carries one looks fine until
 # somebody plays Apple Music, and the upload that would have hidden it is exactly what our own
-# servers have.
-RUN --mount=type=secret,id=widevine_private_key \
-    --mount=type=secret,id=widevine_client_id_b64 \
-    if [ -s /run/secrets/widevine_private_key ] && [ -s /run/secrets/widevine_client_id_b64 ]; then \
-        install -d -o node -g node /app/widevine_cdm \
-        && install -o node -g node -m 0644 /run/secrets/widevine_private_key /app/widevine_cdm/private_key.pem \
-        && base64 -d /run/secrets/widevine_client_id_b64 > /app/widevine_cdm/client_id.bin \
-        && chown node:node /app/widevine_cdm/client_id.bin && chmod 0644 /app/widevine_cdm/client_id.bin \
-        && cd /app/node_modules/@sonn-audio/core \
-        && node -e "const fs = require('node:fs'); require('widevine').Widevine.init(fs.readFileSync('/app/widevine_cdm/client_id.bin'), fs.readFileSync('/app/widevine_cdm/private_key.pem'))" \
-        && echo "widevine cdm: bundled"; \
-    else \
-        echo "widevine cdm: not provided, image carries none"; \
-    fi
-# The TIDAL client the device sign-in runs as, the same way: build secrets, beside the code, both
-# optional. It is the last resort — SONN_TIDAL_CLIENT_ID and a client set on the service win.
-RUN --mount=type=secret,id=tidal_client_id \
-    --mount=type=secret,id=tidal_client_secret \
-    if [ -s /run/secrets/tidal_client_id ]; then \
-        install -d -o node -g node /app/tidal_client \
-        && install -o node -g node -m 0644 /run/secrets/tidal_client_id /app/tidal_client/client_id \
-        && if [ -s /run/secrets/tidal_client_secret ]; then \
-               install -o node -g node -m 0644 /run/secrets/tidal_client_secret /app/tidal_client/client_secret; \
-           fi \
-        && echo "tidal client: bundled"; \
-    else \
-        echo "tidal client: not provided, image carries none"; \
-    fi
+# servers have (#490).
+RUN cd /app/node_modules/@sonn-audio/core \
+    && node -e "const fs = require('node:fs'); const path = require('node:path'); \
+        let dir; try { dir = path.dirname(require.resolve('@sonn-audio/client-files/package.json')); } catch { console.log('client files: not installed, image carries none'); process.exit(0); } \
+        const cdm = path.join(dir, 'widevine_cdm'); \
+        require('widevine').Widevine.init(fs.readFileSync(path.join(cdm, 'client_id.bin')), fs.readFileSync(path.join(cdm, 'private_key.pem'))); \
+        if (!fs.readFileSync(path.join(dir, 'tidal_client', 'client_id'), 'utf8').trim()) throw new Error('tidal client id is empty'); \
+        console.log('client files: bundled');"
 RUN mkdir -p /app/data/.cache && chown -R node:node /app/data
 # Start the application
 CMD ["node", "node_modules/@sonn-audio/core/dist/launch.js"]

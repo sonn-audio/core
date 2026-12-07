@@ -100,5 +100,8 @@
     "websocket": "^1.0.35",
     "widevine": "^1.0.3",
     "ws": "^8.21.0"
+  },
+  "optionalDependencies": {
+    "@sonn-audio/client-files": "^1.0.0"
   }
 }

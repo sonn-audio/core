@@ -163,9 +163,10 @@ test('only the device sign-in is left: no callback, no paste-back, no browser mo
 
 test('a device sign-in without any client answers tidal-client-required, and asks Tidal nothing', async () => {
   const { fetchFn, calls } = scriptedFetch([]);
-  // A saved service without a client id, and none in the request or the environment.
+  // A saved service without a client id, and none in the request, the environment or the
+  // installation: a checkout has the client-files package, so that one is said outright.
   const store = memoryStore([{ id: 'bridge-tidal-1', label: 'Tidal', provider: 'tidal' }]);
-  const admin = createTidalAdmin({ store, fetchFn, env: NO_ENV });
+  const admin = createTidalAdmin({ store, fetchFn, env: NO_ENV, bundledClient: null });
   const start = await admin.startLogin({ serviceId: 'bridge-tidal-1' });
   assert.ok(!start.ok);
   assert.equal(start.error, 'client-required');
@@ -365,7 +366,7 @@ test('a session whose client is gone cannot refresh, and says so on the account'
   const t = 1_000_000;
   const service = { ...tidalService({ expiresAt: t }), tidalClientId: undefined };
   const store = memoryStore([service]);
-  const auth = new TidalAuth({ store, fetchFn: (() => assert.fail('no request')) as unknown as FetchFn, now: () => t, env: NO_ENV });
+  const auth = new TidalAuth({ store, fetchFn: (() => assert.fail('no request')) as unknown as FetchFn, now: () => t, env: NO_ENV, bundledClient: null });
   assert.equal(await auth.refresh('bridge-tidal-1'), false);
   assert.match(store.services[0]!.tidal!.refreshError ?? '', /sign in again/);
 });
