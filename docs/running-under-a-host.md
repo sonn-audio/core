@@ -41,9 +41,35 @@ installation means moving the data directory.
 |---|---|
 | `SONN_DATA_DIR` | The data directory. |
 | `SONN_LOG_LEVEL` | The least that is written to the console: `error`, `warn`, `info`, `debug` or `spam`. Without it a fresh installation writes nothing, because the level saved in the configuration starts at `none`. The level chosen in the admin screen still applies when it asks for more. |
+| `SONN_LOXONE_MINISERVER` | The Miniserver this installation belongs to: `host`, `host:port` or `http(s)://host[:port]`. See "A Loxone installation from the first start". |
 | `LOX_RESTART_SUPERVISED` | `1` says the host starts the process again when it ends. Without it, outside a container, an update is installed but the server keeps running the old version until someone restarts it. |
 | `LOX_DEPLOYMENT` | `container` or `host`, when the server's own guess at whether it runs in a container is wrong. |
 | `YTDLP_BIN` | Path of the yt-dlp binary. |
+
+## A Loxone installation from the first start
+
+A server on its own asks two things in its admin screen before anything Loxone happens: make an
+admin account, then connect Loxone. A host that is set up against a Miniserver already knows the
+answers, and gives them by naming that Miniserver in `SONN_LOXONE_MINISERVER`. On an
+installation where nobody has chosen yet:
+
+- Loxone is on from the first start, so the Miniserver can pair without anyone switching it on.
+- There is no first-run step and no local admin account. Local accounts can be made later.
+- The admin screen asks for a login from the first minute, and the Miniserver's users sign in.
+  Only a user with admin rights there gets in. Until a Miniserver has paired the login is
+  checked against the one the host named; after that against the paired one, also when it is
+  another. That case is logged once.
+
+No credentials are passed: the owner types the Loxone user in the server's own login.
+
+What an owner chose wins over the variable. It fills in an installation that has no choice
+saved; once Loxone is switched off in the admin screen it stays off at the next start, and a
+data directory that already has accounts, a pairing or Loxone switched off is left as it is.
+
+With the variable set and no local admin account, the named Miniserver is the only way in until
+one has paired. If it cannot be reached, or the address is wrong, the login says so and nobody
+gets in: correct the variable and start the server again. A value that is not an address is
+ignored, with a warning in the output.
 
 ## Output
 
