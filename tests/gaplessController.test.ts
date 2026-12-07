@@ -3,6 +3,7 @@ import { test } from './testHarness';
 import { GaplessController } from '../src/application/zones/playback/gaplessController';
 import { PlaybackQueueNavigator } from '../src/application/playback/PlaybackQueueNavigator';
 import { ZoneRepository } from '../src/application/zones/ZoneRepository';
+import type { SongStation } from '../src/application/zones/playback/gaplessController';
 import type { QueueItem, QueueState, ZoneContext } from '../src/application/zones/internal/zoneTypes';
 
 // The end of a track stopped its session and started another, with every output told to play a
@@ -23,7 +24,9 @@ const item = (n: number): QueueItem => ({
   user: '',
 });
 
-function harness(options: { crossfadeSec?: number; gapless?: boolean; outputType?: string } = {}) {
+function harness(
+  options: { crossfadeSec?: number; gapless?: boolean; outputType?: string; songStation?: SongStation } = {},
+) {
   const calls: string[] = [];
   const zones = new ZoneRepository();
   const queue: QueueState = { items: [item(1), item(2), item(3)], shuffle: false, repeat: 0, currentIndex: 0, authority: 'local' };
@@ -49,16 +52,21 @@ function harness(options: { crossfadeSec?: number; gapless?: boolean; outputType
     zoneRepo: zones,
     audioManager: {
       getSession: () => session,
-      armGapless: (_zone: number, source: { path: string }) => {
-        calls.push(`arm:${source.path}`);
+      armGapless: (_zone: number, source: { path?: string; url?: string }) => {
+        calls.push(`arm:${source.path ?? source.url}`);
         return new Promise((resolve) => {
           settleJoin = (joined) =>
             resolve(joined ? { frames: 8_820_000, sampleRate: 44100, source, engineSession: engine.id } : null);
         });
       },
-      adoptGaplessNext: (_zone: number, source: { path: string }, _meta: unknown, engineSession: number | null) => {
+      adoptGaplessNext: (
+        _zone: number,
+        source: { path?: string; url?: string },
+        _meta: unknown,
+        engineSession: number | null,
+      ) => {
         if (engineSession !== engine.id) return null;
-        calls.push(`adopt:${source.path}`);
+        calls.push(`adopt:${source.path ?? source.url}`);
         return { ...session, playbackSource: source };
       },
       disarmGapless: () => {
@@ -88,6 +96,7 @@ function harness(options: { crossfadeSec?: number; gapless?: boolean; outputType
     log: { debug: () => {}, info: () => {}, warn: () => {} } as never,
     applyPatch: (_zone, patch) => patches.push(patch as Record<string, unknown>),
     isLocalQueueAuthority: () => true,
+    songStation: options.songStation,
   });
   const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
   return { controller, ctx, calls, patches, navigator, queue, engine, join: (ok: boolean) => settleJoin(ok), tick };
@@ -182,4 +191,61 @@ test('gapless: off by setting, under crossfade, at the last track and on Squeeze
   last.controller.onPosition(1, 195, 200);
   await last.tick();
   assert.deepEqual(last.calls, [], 'nothing follows the last track');
+});
+
+// Radio Paradise is one queue item that plays song after song, each a file of its own. Every song
+// was started as a new session: the speaker let go of the stream and fetched another, seven to
+// thirteen seconds of nothing between two songs (#479).
+
+function stationHarness(next: { url: string; title: string } | null) {
+  const shown: Array<Record<string, unknown>> = [];
+  let committed = 0;
+  const h = harness({
+    songStation: {
+      isStationAudiopath: (audiopath) => audiopath.startsWith('radioparadise:'),
+      peekNextSong: async () =>
+        next && {
+          song: {
+            url: next.url,
+            stationLabel: 'Radio Paradise - Main Mix',
+            track: { title: next.title, artist: 'Artist', album: 'Album', coverurl: 'cover', durationSec: 240 },
+          },
+          commit: () => {
+            committed += 1;
+            return true;
+          },
+        },
+      showSong: (_zone, song) => shown.push(song),
+    },
+  });
+  h.queue.items.splice(0, h.queue.items.length, { ...item(1), audiopath: 'radioparadise:0' });
+  return { ...h, shown, committed: () => committed };
+}
+
+test('gapless: the next song of a station is joined on, and the station moves over when the room gets there', async () => {
+  const h = stationHarness({ url: 'https://audio.example/g/2.flac', title: 'Next song' });
+  h.controller.onPosition(1, 185, 200);
+  await h.tick();
+  assert.equal(h.calls.length, 1);
+  assert.ok(h.calls[0]!.startsWith('arm:') && h.calls[0]!.includes(encodeURIComponent('https://audio.example/g/2.flac')), h.calls[0]);
+  assert.equal(h.committed(), 0, 'lined up is not moved over: a skip may still come');
+
+  h.join(true);
+  await h.tick();
+  assert.equal(await h.controller.takeOver(h.ctx), true);
+  assert.equal(h.committed(), 1);
+  assert.equal(h.navigator.currentIndex(), 0, 'the station is still the queue item that plays');
+  assert.deepEqual(h.shown, [
+    { title: 'Next song', artist: 'Artist', album: 'Album', coverurl: 'cover', duration: 240, controllable: true },
+  ]);
+  assert.equal(h.patches.at(-1)?.time, 0);
+});
+
+test('gapless: a station with no next song to join leaves the end of the song as it was', async () => {
+  const h = stationHarness(null);
+  h.controller.onPosition(1, 185, 200);
+  await h.tick();
+  assert.deepEqual(h.calls, []);
+  assert.equal(await h.controller.takeOver(h.ctx), false);
+  assert.equal(h.committed(), 0);
 });

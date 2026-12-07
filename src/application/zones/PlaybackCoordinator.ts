@@ -248,6 +248,11 @@ export class PlaybackCoordinator {
       log: this.log,
       applyPatch: this.applyPatch,
       isLocalQueueAuthority: this.isLocalQueueAuthority.bind(this),
+      songStation: {
+        isStationAudiopath: (audiopath) => this.radioParadise.isRadioParadiseAudiopath(audiopath),
+        peekNextSong: (zoneId) => this.radioParadise.peekNextSong(zoneId),
+        showSong: (zoneId, song) => this.applyRadioMetadata(zoneId, song),
+      },
     });
     this.playRequest = new PlayRequestService({
       zoneRepo: this.zoneRepo,

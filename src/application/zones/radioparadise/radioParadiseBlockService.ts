@@ -325,6 +325,68 @@ export class RadioParadiseBlockService {
     return this.nextPlayableBlock(zoneId, session);
   }
 
+  /**
+   * The song after the one that plays, without moving to it: for a caller that joins it onto the
+   * stream ahead of time. `commit` moves the session over once the room has got there, and says
+   * false when the session went elsewhere in the meantime. Null when there is no song to join on:
+   * the live stream, a block played as one file, or a next song that cannot be played.
+   */
+  public async peekNextSong(zoneId: number): Promise<{ song: ResolveResult; commit: () => boolean } | null> {
+    const session = this.sessions.get(zoneId);
+    if (!session || session.mode !== 'block' || !session.trackMode) return null;
+    const block = session.current;
+    const fromIndex = session.currentTrackIndex;
+    if (typeof fromIndex !== 'number') return null;
+    const unmoved = (): boolean =>
+      this.sessions.get(zoneId) === session && session.current === block && session.currentTrackIndex === fromIndex;
+    const song = (track: RadioParadiseTrack): ResolveResult => ({
+      url: track.gaplessUrl ?? '',
+      startAtSec: 0,
+      blockDurationSec: track.durationSec,
+      track,
+      stationLabel: this.stationLabel(session.stationId),
+      isRadio: false,
+    });
+
+    const inBlock = await this.findPlayableTrackIndex(block, fromIndex + 1, 1);
+    if (!unmoved()) return null;
+    if (inBlock !== null) {
+      const track = block.tracks[inBlock];
+      if (!track?.gaplessUrl) return null;
+      return {
+        song: song(track),
+        commit: () => {
+          if (!unmoved()) return false;
+          session.currentTrackIndex = inBlock;
+          return true;
+        },
+      };
+    }
+
+    if (!block.endEvent) return null;
+    const nextBlock = this.takeFreshPrefetchedNext(session) ?? (await this.fetchBlock(session.stationId, block.endEvent));
+    if (!nextBlock || !unmoved()) return null;
+    // Kept, so that an ordinary start of the next block finds the same one.
+    session.next = nextBlock;
+    const cueSec =
+      typeof nextBlock.cueSec === 'number' && nextBlock.cueSec >= 0 ? nextBlock.cueSec : nextBlock.tracks[0]?.startSec ?? 0;
+    const picked = await this.findPlayableTrackIndex(nextBlock, this.findTrackIndex(nextBlock.tracks, cueSec), 1);
+    const track = picked !== null ? nextBlock.tracks[picked] : undefined;
+    if (!unmoved() || picked === null || !track?.gaplessUrl) return null;
+    return {
+      song: song(track),
+      commit: () => {
+        if (!unmoved()) return false;
+        session.previous = block;
+        session.current = nextBlock;
+        session.next = undefined;
+        session.currentTrackIndex = picked;
+        this.prefetchNext(zoneId, session).catch(() => undefined);
+        return true;
+      },
+    };
+  }
+
   private async nextPlayableBlock(zoneId: number, session: RadioParadiseSession): Promise<ResolveResult | null> {
 
     if (session.trackMode && typeof session.currentTrackIndex === 'number') {

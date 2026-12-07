@@ -214,3 +214,53 @@ test('there is no position to move to in a whole block or in the live stream', (
   service.sessions.get(2).mode = 'nowPlaying';
   assert.equal(service.resolveSeek(2, 120), null);
 });
+
+// The song after the one that plays, for joining it onto the stream ahead of time. Looking is not
+// moving: the session goes over only when the room has reached the song.
+
+test('the next song is named without moving to it, and moved to on commit', async () => {
+  const service = serviceFor(zone('radioparadise:0', 'radioparadise:0'));
+  songSession(service, 'https://audio.example/g/song.flac');
+  const session = service.sessions.get(2);
+  session.currentTrackIndex = 0;
+  const next = await service.peekNextSong(2);
+  assert.equal(next.song.track.title, 'Second');
+  assert.equal(session.currentTrackIndex, 0);
+  assert.equal(next.commit(), true);
+  assert.equal(session.currentTrackIndex, 1);
+});
+
+test('the next song past the end of a block is the first of the block after it', async () => {
+  const service = serviceFor(zone('radioparadise:0', 'radioparadise:0'));
+  songSession(service, 'https://audio.example/g/song.flac');
+  const session = service.sessions.get(2);
+  const first = session.current;
+  first.endEvent = 'e1';
+  const second = {
+    url: 'https://audio.example/blocks/2.flac',
+    lengthSec: 200,
+    cueSec: 0,
+    endEvent: 'e2',
+    tracks: [{ startSec: 0, durationSec: 200, artist: 'C', title: 'Third', album: 'Three', gaplessUrl: 'https://audio.example/g/3.flac' }],
+  };
+  service.fetchBlock = async (_station: string, event: string) => (event === 'e1' ? second : null);
+  service.prefetchNext = async () => undefined;
+  const next = await service.peekNextSong(2);
+  assert.equal(next.song.url, 'https://audio.example/g/3.flac');
+  assert.equal(session.current, first);
+  assert.equal(next.commit(), true);
+  assert.equal(session.current, second);
+  assert.equal(session.previous, first);
+  assert.equal(session.currentTrackIndex, 0);
+});
+
+test('a next song looked up before a skip is not moved to after it', async () => {
+  const service = serviceFor(zone('radioparadise:0', 'radioparadise:0'));
+  songSession(service, 'https://audio.example/g/song.flac');
+  const session = service.sessions.get(2);
+  session.currentTrackIndex = 0;
+  const next = await service.peekNextSong(2);
+  session.currentTrackIndex = 1;
+  assert.equal(next.commit(), false);
+  assert.equal(session.currentTrackIndex, 1);
+});

@@ -35,6 +35,29 @@ interface GaplessEntry {
   joined: { source: PlaybackSource; engineSession: number | null } | null;
   /** Settles when the engine reports: true for joined, false for not going to happen. */
   outcome: Promise<boolean>;
+  /**
+   * Set for a station that plays song after song as files of its own: the next song is not a queue
+   * item but the station's to name. `commit` moves the station over to it.
+   */
+  station?: { commit: (() => boolean) | null };
+}
+
+/** A station whose songs are files, and that can say which one comes next. */
+export interface SongStation {
+  isStationAudiopath(audiopath: string): boolean;
+  peekNextSong(zoneId: number): Promise<{
+    song: {
+      url: string;
+      stationLabel: string;
+      track?: { title: string; artist: string; album: string; coverurl?: string; durationSec: number };
+    };
+    commit: () => boolean;
+  } | null>;
+  /** Shows the song the zone has gone over to. */
+  showSong(
+    zoneId: number,
+    song: { title: string; artist: string; album?: string; coverurl?: string; duration?: number; controllable?: boolean },
+  ): void;
 }
 
 export interface GaplessControllerDeps {
@@ -47,6 +70,8 @@ export interface GaplessControllerDeps {
   log: ComponentLogger;
   applyPatch: (zoneId: number, patch: Partial<ZoneState>, force?: boolean) => void;
   isLocalQueueAuthority: (authority: QueueAuthority | undefined | null) => boolean;
+  /** Radio Paradise: one queue item, and a new file for every song. */
+  songStation?: SongStation;
 }
 
 /**
@@ -108,6 +133,21 @@ export class GaplessController {
     // transitions of its own.
     if (ctx.outputs.some((output) => output.type === 'squeezelite') || followsLeaderStream(ctx.outputs)) return;
 
+    // A station that plays its songs as files has one queue item and a next song all the same. Every
+    // song used to be a session of its own: seven to thirteen seconds of nothing between two (#479).
+    const currentPath = ctx.queueController.current()?.audiopath ?? '';
+    if (this.deps.songStation?.isStationAudiopath(currentPath)) {
+      this.register(ctx, {
+        nextAudiopath: currentPath,
+        nextQueueIndex: ctx.queueController.currentIndex(),
+        metadata: { title: '', artist: '', album: '', audiopath: currentPath, isRadio: false },
+        joined: null,
+        outcome: Promise.resolve(false),
+        station: { commit: null },
+      });
+      return;
+    }
+
     const nextIndex = ctx.queueController.nextIndex();
     if (nextIndex < 0 || nextIndex === ctx.queueController.currentIndex()) return;
     const next = ctx.queue.items[nextIndex];
@@ -131,13 +171,17 @@ export class GaplessController {
       station: next.station,
       isRadio: false,
     };
-    const entry: GaplessEntry = {
+    this.register(ctx, {
       nextAudiopath: next.audiopath,
       nextQueueIndex: nextIndex,
       metadata,
       joined: null,
       outcome: Promise.resolve(false),
-    };
+    });
+  }
+
+  private register(ctx: ZoneContext, entry: GaplessEntry): void {
+    const zoneId = ctx.id;
     // Registered first: `lineUp` checks that its entry is still the zone's before it goes on.
     this.state.set(zoneId, entry);
     entry.outcome = this.lineUp(ctx, entry).catch(() => false);
@@ -151,8 +195,10 @@ export class GaplessController {
 
   private async lineUp(ctx: ZoneContext, entry: GaplessEntry): Promise<boolean> {
     const zoneId = ctx.id;
-    const owner = this.deps.audioHelpers.providerForAudiopath(entry.nextAudiopath);
-    const source: PlaybackSource | null = owner
+    const owner = entry.station ? null : this.deps.audioHelpers.providerForAudiopath(entry.nextAudiopath);
+    const source: PlaybackSource | null = entry.station
+      ? await this.nextStationSong(zoneId, entry)
+      : owner
       ? (
           await this.deps.contentPort
             .resolvePlaybackSource({ audiopath: entry.nextAudiopath, requester: { kind: 'zone', zoneId } })
@@ -175,6 +221,27 @@ export class GaplessController {
     return true;
   }
 
+  /** The station's next song as a source, with what the zone will show for it noted on the entry. */
+  private async nextStationSong(zoneId: number, entry: GaplessEntry): Promise<PlaybackSource | null> {
+    const next = await this.deps.songStation?.peekNextSong(zoneId).catch(() => null);
+    const track = next?.song.track;
+    if (!next || !track || !entry.station) {
+      return null;
+    }
+    entry.station.commit = next.commit;
+    entry.metadata = {
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      coverurl: track.coverurl,
+      duration: track.durationSec,
+      audiopath: entry.nextAudiopath,
+      station: next.song.stationLabel,
+      isRadio: false,
+    };
+    return resolvePlaybackSource(next.song.url);
+  }
+
   /**
    * The zone clock says the current track is over. True when the next one is already playing on
    * the same stream and everything has been moved over to it; false to let the caller start the
@@ -189,6 +256,9 @@ export class GaplessController {
     // The queue may have been edited since the track was lined up; only the track that would have
     // been next anyway may take over.
     const stillNext = (): boolean => {
+      if (entry.station) {
+        return ctx.queueController.current()?.audiopath === entry.nextAudiopath;
+      }
       const index = ctx.queueController.nextIndex();
       return index === entry.nextQueueIndex && ctx.queue.items[index]?.audiopath === entry.nextAudiopath;
     };
@@ -219,6 +289,22 @@ export class GaplessController {
     );
     if (!session) {
       return false;
+    }
+    if (entry.station) {
+      // The song is playing either way; a station that went elsewhere is about to say so itself.
+      entry.station.commit?.();
+      ctx.player.updateStateForCrossfade(session);
+      this.deps.applyPatch(zoneId, { mode: 'play', clientState: 'on', power: 'on', time: 0 });
+      this.deps.songStation?.showSong(zoneId, {
+        title: entry.metadata.title,
+        artist: entry.metadata.artist,
+        album: entry.metadata.album,
+        coverurl: entry.metadata.coverurl,
+        duration: entry.metadata.duration,
+        controllable: true,
+      });
+      this.deps.log.info('station song changed without a gap', { zoneId, title: entry.metadata.title });
+      return true;
     }
     ctx.queueController.setCurrentIndex(entry.nextQueueIndex);
     ctx.player.updateStateForCrossfade(session);
