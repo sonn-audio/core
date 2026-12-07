@@ -254,6 +254,7 @@ import './loxoneServiceEntries.test';
 import './loxoneClientSchemas.test';
 import './loxoneClientEvents.test';
 import './loxoneHeartbeat.test';
+import './miniserverAlertEvents.test';
 import './loxoneCoverProxy.test';
 import './radioParadiseRecentCover.test';
 import './loxoneDiscovery.test';

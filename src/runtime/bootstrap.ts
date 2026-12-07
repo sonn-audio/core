@@ -108,6 +108,7 @@ import { readBuildVersion } from '@/shared/serverVersion';
 import { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
 import { LoxoneWsNotifier } from '@/adapters/loxone/ws/notifier';
 import { ServerHeartbeat } from '@/adapters/loxone/ws/serverHeartbeat';
+import { MiniserverAlertEvents } from '@/adapters/loxone/ws/miniserverAlertEvents';
 import { BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 import { LoxoneCoverProxy } from '@/adapters/loxone/coverProxy';
 import { LoxoneConfigService } from '@/adapters/loxone/services/loxoneConfigService';
@@ -313,7 +314,9 @@ export function createRuntime(): Runtime {
   const dlnaInputService = new DlnaInputService(configPort, ssdpAdvertiser, dlnaHttpPort);
   const mdnsServices: MdnsLifecycleService[] = [];
   const streamEvents = new StreamEvents();
-  const serverHeartbeat = new ServerHeartbeat();
+  const miniserverConnections = new ConnectionRegistry();
+  const serverHeartbeat = new ServerHeartbeat(miniserverConnections);
+  const miniserverAlertEvents = new MiniserverAlertEvents(miniserverConnections);
   const sendspinHookRegistry = new SendspinHookRegistry();
   const sendspinLineInService = new SendspinLineInService(lineInRegistry, sendspinHookRegistry, configPort);
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);
@@ -463,6 +466,7 @@ export function createRuntime(): Runtime {
   loxoneNotifier.setZoneStateLookup((zoneId) => zoneManager.getState(zoneId));
   loxoneNotifier.setPlayContextLookup((zoneId) => zoneManager.getPlayContext(zoneId));
   loxoneNotifier.setAlertEventLookup((zoneId) => zoneManager.getActiveAlertEvent(zoneId));
+  loxoneNotifier.setAlertEventSink((zoneId, alert) => miniserverAlertEvents.report(zoneId, alert));
   loxoneNotifier.setTransportLookup((zoneId) => zoneManager.getTransportCapabilities(zoneId));
   loxoneNotifier.setCoverProxy(
     new LoxoneCoverProxy({

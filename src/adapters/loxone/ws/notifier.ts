@@ -34,6 +34,7 @@ export class LoxoneWsNotifier {
   private mixedGroupLookup: (() => boolean) | null = null;
   private audiopathToLoxone: ((audiopath: string) => string) | null = null;
   private alertEventLookup: ((zoneId: number) => AudioEventType | null) | null = null;
+  private alertEventSink: ((zoneId: number, alert: AudioEventType | null) => void) | null = null;
   private playContextLookup: ((zoneId: number) => { path: string; name: string } | null) | null = null;
   private serviceAccountsLookup: (() => ReadonlyArray<LoxoneServiceAccount>) | null = null;
   private settingsUrlLookup: (() => string | null) | null = null;
@@ -124,6 +125,13 @@ export class LoxoneWsNotifier {
    */
   public setAlertEventLookup(lookup: ((zoneId: number) => AudioEventType | null) | null): void {
     this.alertEventLookup = lookup;
+  }
+
+  /** Hears which alert a zone plays on every state change, for the Miniserver's `event_event`. */
+  public setAlertEventSink(
+    sink: ((zoneId: number, alert: AudioEventType | null) => void) | null,
+  ): void {
+    this.alertEventSink = sink;
   }
 
   /** Where the audio server's own settings can be opened — the link on a dialog's button. */
@@ -248,6 +256,7 @@ export class LoxoneWsNotifier {
     this.emit({ audio_event: [this.projectForLoxone(state)] }, 'audio_event', {
       zoneId: state.id,
     });
+    this.alertEventSink?.(state.id, this.alertEventLookup?.(state.id) ?? null);
   }
 
   /**

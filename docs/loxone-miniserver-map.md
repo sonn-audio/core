@@ -521,7 +521,7 @@ Names the firmware compares incoming frames against. A frame it does not know is
 | `audio_event` | `OnAudioEvent` | Fields read: `playerid`, `audiotype`, `duration`, `plrepeat`, `plshuffle`, `coverurl`, `audiopath`, `playlistId`, `clientState`, `max_volume`, `default_volume`. Logged as power, mute, source, volume, play state, duration, progress, title, artist, album, cover, station |
 | `audio_sync_event` | `OnAudioSyncEvent` | The group list; the Miniserver re-publishes it |
 | `audio_queue_event` | | |
-| `event_event` | `OnEventEvent` | Per player, an event state (an alert starting or ending) |
+| `event_event` | `OnEventEvent` | Per item `playerid`, `mode` and `type`: which alert the player is playing. See "How an alarm is stopped" below |
 | `roomfav_event`, `roomfavchanged_event` | `OnRoomFavEvent`, `OnRoomFavoritesEvent` | "playing slot" |
 | `mastervolumechanged_event` | `OnMasterVolumeChangedEvent` | `mastervolume` |
 | `equalizerchanged_event` | | `equalizer` |
@@ -538,6 +538,31 @@ Names the firmware compares incoming frames against. A frame it does not know is
 | `searchupnp_event` | | Music Server search results |
 
 `clientState` values the firmware names: `starting`, `rebooting`, `updating`.
+
+### How an alarm is stopped (code flow traced, 2026-12-07; not yet verified on a Miniserver)
+
+Traced in the firmware for #494, the one place in this document where the code was followed:
+`CControlObjectMusicPlayer::HandleCommandInputs`, `StartEvent`, `CheckStateChanges`,
+`CheckStopEvent`, `OnEventEvent`, and `CMultiMediaServer2::OnEventEvent`, `Alarm` and
+`CreateGroupedEventCmd`.
+
+- The Audio Player block's event inputs are alarm, fire alarm, bell and buzzer. A rising edge
+  sends `audio/grouped/<type>/<zone>` and makes that input the block's running event.
+- `event_event` is `{"event_event":[{"playerid":<zone>,"mode":"play","type":"alarm"}]}`. With
+  `mode` `play` the type (`bell`, `alarm`, `firealarm`, `tts`, `buzzer`) is stored for the
+  player; any other mode stores "no event". `HandleReceivedData` parses it and hands it over
+  exactly as it does `audio_event` and `hw_event`, so it has their shape: one item per player.
+- Every cycle the block compares its running event with what the Audioserver reported for the
+  player, and takes the Audioserver's word. A server that reports nothing makes the block
+  forget the event on its next cycle, which any `audio_event` brings about.
+- The stop, `audio/grouped/<type>/off/<zone>`, is only sent by a block that still has a
+  running event: when the input drops, or 8 seconds after the start when the input was only
+  pulsed (shorter than about 0.4 s). It is sent for alarm and fire alarm, and for the buzzer
+  in one of its modes; never for a bell or an announcement, which end by themselves.
+- While a block has a running event it skips its other command inputs, so the end has to be
+  reported too (`mode` other than `play`).
+
+sonn sends `event_event` from `miniserverAlertEvents.ts`, to the Miniserver's connections only.
 
 The Miniserver answers one thing itself: when a zone has no favourites it fabricates
 `getroomfavs_result` with a single slot named "Please Reopen Room Mode".
