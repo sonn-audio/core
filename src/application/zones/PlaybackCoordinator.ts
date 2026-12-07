@@ -209,7 +209,7 @@ export class PlaybackCoordinator {
     this.zoneAudioPrefs = deps.zoneAudioPrefs;
     this.radioParadise = new RadioParadiseBlockService({
       getZone: (zoneId) => this.zoneRepo.get(zoneId),
-      updateRadioMetadata: (zoneId, metadata) => this.updateRadioMetadata(zoneId, metadata),
+      updateRadioMetadata: (zoneId, metadata) => this.applyRadioMetadata(zoneId, metadata),
     });
     this.queueStepDispatcher = new QueueStepDispatcher({
       zoneRepo: this.zoneRepo,
@@ -292,7 +292,7 @@ export class PlaybackCoordinator {
           .prefetchPlaybackSourceForUri(zoneId, normalizeSpotifyAudiopath(audiopath), accountId)
           .catch(() => undefined);
       },
-      updateRadioMetadata: this.updateRadioMetadata.bind(this),
+      updateRadioMetadata: this.applyRadioMetadata.bind(this),
     });
   }
 
@@ -398,7 +398,19 @@ export class PlaybackCoordinator {
     });
   }
 
+  /** A title a station's stream carried, from whatever reads the stream. */
   public updateRadioMetadata(
+    zoneId: number,
+    metadata: { title: string; artist: string; album?: string; coverurl?: string; duration?: number; controllable?: boolean },
+  ): void {
+    // Radio Paradise played live looks up the cover and the album that go with the title.
+    if (this.radioParadise.inbandTitle(zoneId, metadata)) {
+      return;
+    }
+    this.applyRadioMetadata(zoneId, metadata);
+  }
+
+  private applyRadioMetadata(
     zoneId: number,
     metadata: { title: string; artist: string; album?: string; coverurl?: string; duration?: number; controllable?: boolean },
   ): void {
@@ -526,9 +538,8 @@ export class PlaybackCoordinator {
     const radioContextAudiopath = resolvedMetadata?.audiopath ?? audiopath;
     const isRadioAudiopath = this.audioHelpers.isRadioAudiopath(radioContextAudiopath);
     if (isRadioAudiopath) {
-      ctx.metadata.radioControllable = this.radioParadise.isRadioParadiseAudiopath(radioContextAudiopath)
-        ? true
-        : resolvedMetadata?.isRadio === false;
+      // Radio Paradise from its block files is a run of tracks; its live stream is a station.
+      ctx.metadata.radioControllable = resolvedMetadata?.isRadio === false;
     } else if (ctx.metadata.radioControllable) {
       ctx.metadata.radioControllable = false;
     }

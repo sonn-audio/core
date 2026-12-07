@@ -18,8 +18,6 @@ type RadioParadiseTrack = {
   year?: number;
   coverurl?: string;
   gaplessUrl?: string;
-  /** Elapsed seconds into the current song (now_playing API only). */
-  elapsedSec?: number;
 };
 
 type RadioParadiseBlock = {
@@ -40,11 +38,10 @@ type RadioParadiseSession = {
   lastSignature?: string;
   timer?: NodeJS.Timeout;
   mode: 'block' | 'nowPlaying';
-  nowPlayingUrl?: string;
   nowPlayingPending?: boolean;
   lastNowPlayingAt?: number;
-  blockProbePending?: boolean;
-  lastBlockProbeAt?: number;
+  /** The title the live stream itself last carried, as {@link titleKey} makes it. */
+  inband?: string;
   trackMode?: boolean;
   currentTrackIndex?: number;
 };
@@ -63,7 +60,6 @@ export class RadioParadiseBlockService {
   private readonly sessions = new Map<number, RadioParadiseSession>();
   private readonly pollIntervalMs = 5000;
   private readonly timeoutMs = 8000;
-  private readonly blockProbeIntervalMs = 30_000;
 
   constructor(
     private readonly deps: {
@@ -168,14 +164,9 @@ export class RadioParadiseBlockService {
       stationId,
       current: blockFallback,
       mode: 'nowPlaying',
-      nowPlayingUrl: fallback.nowPlayingUrl,
     };
     this.replaceSession(zoneId, session);
     this.ensureTicker(zoneId);
-    if (track) {
-      // Best-effort: now_playing doesn't provide duration, but api/play often does.
-      void this.tryEnrichNowPlayingDuration(zoneId, session, track);
-    }
     return {
       url: blockFallback.url,
       startAtSec: 0,
@@ -451,6 +442,14 @@ export class RadioParadiseBlockService {
     });
   }
 
+  /**
+   * The live stream, played when no block can be: what the station's API says is on.
+   *
+   * The API runs up to half a minute ahead of or behind what is heard, and around a song change it
+   * answers the next song, then the current one, then the next again. Once the stream has carried a
+   * title of its own that title says what plays, and the API only adds the cover and the album to
+   * it: an answer about another song is left for the next round.
+   */
   private async tickNowPlaying(zoneId: number, session: RadioParadiseSession): Promise<void> {
     if (session.nowPlayingPending) return;
     const now = Date.now();
@@ -463,114 +462,78 @@ export class RadioParadiseBlockService {
       const track = await this.fetchNowPlayingTrack(session.stationId);
       // An answer for a station the zone has since left says nothing about what it plays now (#478).
       if (!track || this.sessions.get(zoneId) !== session) return;
-      const signature = `${track.artist}|||${track.title}|||${track.coverurl ?? ''}`;
-      if (signature === session.lastSignature) return;
-      session.lastSignature = signature;
-      session.current.tracks = [track];
-      this.deps.updateRadioMetadata(zoneId, {
-        title: track.title,
-        artist: track.artist,
-        coverurl: track.coverurl,
-        duration: track.durationSec,
-        controllable: true,
-      });
-      void this.tryEnrichNowPlayingDuration(zoneId, session, track);
+      if (session.inband && this.titleKey(track.artist, track.title) !== session.inband) return;
+      this.publishLive(zoneId, session, track);
     } finally {
       session.nowPlayingPending = false;
     }
   }
 
-  private async tryEnrichNowPlayingDuration(
+  /**
+   * A title the live stream carried in-band. True when the zone plays Radio Paradise live and the
+   * title is taken care of here; false for the caller to handle it as any station's.
+   */
+  public inbandTitle(zoneId: number, title: { title: string; artist: string }): boolean {
+    const session = this.sessions.get(zoneId);
+    if (!session || session.mode !== 'nowPlaying') return false;
+    const key = this.titleKey(title.artist, title.title);
+    if (!key || key === session.inband) return true;
+    session.inband = key;
+    void this.completeInbandTitle(zoneId, session, key, title);
+    return true;
+  }
+
+  private async completeInbandTitle(
     zoneId: number,
     session: RadioParadiseSession,
-    track: RadioParadiseTrack,
+    key: string,
+    title: { title: string; artist: string },
   ): Promise<void> {
-    if (session.mode !== 'nowPlaying') return;
-    if (!track?.title || !track?.artist) return;
-    if (track.durationSec > 0) return;
-    if (session.blockProbePending) return;
-    const now = Date.now();
-    if (session.lastBlockProbeAt && now - session.lastBlockProbeAt < this.blockProbeIntervalMs) {
+    const known = session.current.tracks[0];
+    const track =
+      known && this.titleKey(known.artist, known.title) === key
+        ? known
+        : await this.fetchNowPlayingTrack(session.stationId);
+    if (this.sessions.get(zoneId) !== session || session.inband !== key) return;
+    if (track && this.titleKey(track.artist, track.title) === key) {
+      this.publishLive(zoneId, session, track);
       return;
     }
-    session.blockProbePending = true;
-    session.lastBlockProbeAt = now;
-    try {
-      const elapsedSec =
-        typeof track.elapsedSec === 'number' && Number.isFinite(track.elapsedSec) && track.elapsedSec > 0
-          ? track.elapsedSec
-          : undefined;
-      const block = await this.fetchBlock(session.stationId, undefined, elapsedSec);
-      if (!block?.tracks?.length || this.sessions.get(zoneId) !== session) return;
-      // Prefer cue-based selection; exact metadata matching is unreliable (punctuation/featuring/encoding).
-      const cueSec =
-        typeof block.cueSec === 'number' && Number.isFinite(block.cueSec) && block.cueSec >= 0
-          ? block.cueSec
-          : block.tracks[0]?.startSec ?? 0;
-      const cueTrack = this.trackAtTime(block, cueSec);
-      const cueMatches =
-        cueTrack &&
-        this.looseEquals(cueTrack.artist, track.artist) &&
-        this.looseEquals(cueTrack.title, track.title);
-      const match =
-        cueTrack && cueTrack.durationSec > 0 && cueMatches
-          ? cueTrack
-          : this.findTrackByArtistTitle(block.tracks, track.artist, track.title);
-      if (!match || !(match.durationSec > 0)) return;
-      // Update cached track/session and push metadata update with resolved duration.
-      track.durationSec = match.durationSec;
-      session.current.tracks = [track];
-      this.deps.updateRadioMetadata(zoneId, {
-        title: track.title,
-        artist: track.artist,
-        coverurl: track.coverurl,
-        duration: track.durationSec,
-        controllable: true,
-      });
-    } catch {
-      // ignore enrichment errors
-    } finally {
-      session.blockProbePending = false;
-    }
+    // A station break, or an API that is not there yet: the title as the stream gave it. The ticker
+    // adds the rest once the API answers with this song.
+    this.publishLive(zoneId, session, {
+      startSec: 0,
+      durationSec: 0,
+      artist: title.artist.trim(),
+      title: title.title.trim(),
+      album: '',
+    });
   }
 
-  private findTrackByArtistTitle(
-    tracks: RadioParadiseTrack[],
-    artist: string,
-    title: string,
-  ): RadioParadiseTrack | null {
-    const a = this.normalizeLooseText(artist);
-    const t = this.normalizeLooseText(title);
-    if (!a || !t) return null;
-    for (const track of tracks) {
-      if (!track) continue;
-      if (this.normalizeLooseText(track.artist) === a && this.normalizeLooseText(track.title) === t) {
-        return track;
-      }
-    }
-    // Fuzzy fallback: substring match to tolerate "feat." / extra punctuation.
-    for (const track of tracks) {
-      if (!track) continue;
-      const ta = this.normalizeLooseText(track.artist);
-      const tt = this.normalizeLooseText(track.title);
-      if (!ta || !tt) continue;
-      if ((ta.includes(a) || a.includes(ta)) && (tt.includes(t) || t.includes(tt))) {
-        return track;
-      }
-    }
-    return null;
+  /** What the live stream plays, to the zone: a station, so no length and nothing to skip. */
+  private publishLive(zoneId: number, session: RadioParadiseSession, track: RadioParadiseTrack): void {
+    const signature = `${track.artist}|||${track.title}|||${track.coverurl ?? ''}`;
+    if (signature === session.lastSignature) return;
+    session.lastSignature = signature;
+    session.current.tracks = [track];
+    this.deps.updateRadioMetadata(zoneId, {
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      coverurl: track.coverurl,
+      controllable: false,
+    });
   }
 
-  private looseEquals(a: string | undefined, b: string | undefined): boolean {
-    const na = this.normalizeLooseText(a);
-    const nb = this.normalizeLooseText(b);
-    return Boolean(na && nb && na === nb);
+  /** Artist and title as one key, so the stream's "Artist - Title" and the API's fields compare. */
+  private titleKey(artist: string | undefined, title: string | undefined): string {
+    return this.normalizeLooseText([artist, title].filter((part) => part?.trim()).join(' - '));
   }
 
   private normalizeLooseText(value: string | undefined): string {
     const raw = typeof value === 'string' ? value.trim() : '';
     if (!raw) return '';
-    // Normalize diacritics and common separators so now_playing and api/play can be compared.
+    // Normalize diacritics and common separators so the stream's title and the API's can be compared.
     const deaccented = raw.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
     return deaccented
       .toLowerCase()
@@ -762,7 +725,6 @@ export class RadioParadiseBlockService {
         return null;
       }
       const data = (await res.json()) as {
-        time?: number;
         artist?: string;
         title?: string;
         album?: string;
@@ -779,8 +741,6 @@ export class RadioParadiseBlockService {
       const coverCandidate = data?.cover ?? data?.cover_med ?? data?.cover_small ?? '';
       const coverRaw = typeof coverCandidate === 'string' ? coverCandidate.trim() : '';
       const coverurl = coverRaw ? (coverRaw.startsWith('http') ? coverRaw : `${COVER_BASE_URL}${coverRaw}`) : '';
-      const elapsedRaw = typeof data?.time === 'number' && Number.isFinite(data.time) ? data.time : 0;
-      const elapsedSec = elapsedRaw > 0 ? Math.max(0, Math.round(elapsedRaw)) : undefined;
       return {
         startSec: 0,
         durationSec: 0,
@@ -789,7 +749,6 @@ export class RadioParadiseBlockService {
         album,
         year,
         coverurl: coverurl || undefined,
-        elapsedSec,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

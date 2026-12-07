@@ -126,3 +126,52 @@ test('a song reached inside a block brings its album', () => {
   service.tick(2);
   assert.deepEqual(updates.map((u) => [u.title, u.album]), [['Second', 'Two']]);
 });
+
+// The live stream, played when no block can be. The station's API runs ahead of and behind what
+// is heard, and around a song change it answered the next song, the current one and the next again:
+// title and cover flipped back and forth. The title the stream itself carries says what plays.
+
+function liveService(nowPlaying: () => { artist: string; title: string; album: string; coverurl?: string } | null) {
+  const ctx = zone('radioparadise:0', 'radioparadise:0');
+  ctx.state.mode = 'play';
+  const updates: Array<Record<string, unknown>> = [];
+  const service = new RadioParadiseBlockService({
+    getZone: () => ctx as any,
+    updateRadioMetadata: (_zoneId, metadata) => updates.push(metadata),
+  }) as any;
+  service.sessions.set(2, { stationId: '0', current: { url: 'u', lengthSec: 0, tracks: [] }, mode: 'nowPlaying' });
+  service.fetchNowPlayingTrack = async () => {
+    const track = nowPlaying();
+    return track ? { startSec: 0, durationSec: 0, ...track } : null;
+  };
+  return { service, updates };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('the live stream shows the title the stream carries, with the cover the API has for it', async () => {
+  const { service, updates } = liveService(() => ({ artist: 'Beck', title: 'Loser', album: 'Mellow Gold', coverurl: 'c1' }));
+  assert.equal(service.inbandTitle(2, { artist: 'Beck', title: 'Loser' }), true);
+  await settle();
+  assert.deepEqual(updates, [{ title: 'Loser', artist: 'Beck', album: 'Mellow Gold', coverurl: 'c1', controllable: false }]);
+});
+
+test('an API answer about another song than the stream plays is left alone', async () => {
+  let api = { artist: 'Air', title: 'La Femme d\'Argent', album: 'Moon Safari', coverurl: 'next' };
+  const { service, updates } = liveService(() => api);
+  service.inbandTitle(2, { artist: 'Beck', title: 'Loser' });
+  await settle();
+  assert.deepEqual(updates.map((u) => [u.title, u.coverurl]), [['Loser', undefined]], 'the title as the stream gave it');
+  await service.tickNowPlaying(2, service.sessions.get(2));
+  assert.equal(updates.length, 1, 'the song the API is ahead with is not shown');
+  api = { artist: 'Beck', title: 'Loser', album: 'Mellow Gold', coverurl: 'c1' };
+  service.sessions.get(2).lastNowPlayingAt = 0;
+  await service.tickNowPlaying(2, service.sessions.get(2));
+  assert.deepEqual(updates.map((u) => [u.title, u.coverurl]), [['Loser', undefined], ['Loser', 'c1']]);
+});
+
+test('a stream title is not Radio Paradise\'s to handle while a block plays', () => {
+  const service = serviceFor(zone('radioparadise:0', 'radioparadise:0'));
+  assert.equal(service.inbandTitle(2, { artist: 'Beck', title: 'Loser' }), false);
+  assert.equal(service.inbandTitle(9, { artist: 'Beck', title: 'Loser' }), false);
+});
