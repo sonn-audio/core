@@ -12,6 +12,7 @@ import './sessionKey.test';
 import './buildChannel.test';
 import './installAndDataDirs.test';
 import './coreUpdate.test';
+import './hostLogLevel.test';
 import './somaFmProvider.test';
 import './startWithTimeout.test';
 import './loxoneServiceFolders.test';

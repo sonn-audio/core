@@ -32,7 +32,7 @@ import {
   type CoreUpdateResult,
 } from '@/adapters/http/adminApi/misc/coreUpdate';
 import type { ComponentLogger } from '@/shared/logging/logger';
-import { logManager } from '@/shared/logging/logger';
+import { effectiveLogLevel, logManager } from '@/shared/logging/logger';
 import { logBuffer } from '@/shared/logging/logBuffer';
 import type { LogLevel } from '@/types/logLevel';
 import type { ConfigPort } from '@/ports/ConfigPort';
@@ -675,7 +675,7 @@ async function handleLogLevelUpdate(
         cfg.system.logging.consoleLevel = level;
       }
     });
-    logManager.configure({ level });
+    logManager.configure({ level: effectiveLogLevel(level) });
     deps.sendJson(res, 204, {});
   } catch (err) {
     deps.log.warn('log level update failed', { err });

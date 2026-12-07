@@ -2,7 +2,7 @@ import path from 'node:path';
 import { loadConfig } from '@/config';
 import { moveLegacyAlertFiles } from '@/application/alerts/legacyAlertFiles';
 import { loadEnvironment } from '@/config/environment';
-import { createLogger, logManager } from '@/shared/logging/logger';
+import { createLogger, effectiveLogLevel, logManager } from '@/shared/logging/logger';
 import { createContentManager } from '@/adapters/content/contentManager';
 import { createContentAdapter } from '@/adapters/content/ContentAdapter';
 import { toLoxoneAudiopath } from '@/domain/zones/bridgeIdentity';
@@ -575,7 +575,7 @@ export function createRuntime(): Runtime {
     const storedConfig = await configPort.load();
     const config = loadConfig(storedConfig.system?.audioserver?.macId);
     const logLevel = storedConfig.system?.logging?.consoleLevel ?? config.env.logLevel;
-    logManager.configure({ level: logLevel });
+    logManager.configure({ level: effectiveLogLevel(logLevel) });
     const log = createLogger('Server');
     await moveLegacyAlertFiles(createLogger('Alerts', 'Files'));
 

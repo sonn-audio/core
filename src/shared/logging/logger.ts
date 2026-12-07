@@ -16,6 +16,27 @@ const WEIGHTS: Record<LogLevel, number> = {
   none: 100,
 };
 
+/**
+ * The least a host wants on the console, whatever the saved setting says.
+ *
+ * The saved level starts at `none`: on a fresh installation nothing is written, which suits
+ * someone who looks in the admin screen and not a program that runs this one and has only its
+ * output to go by. That program sets this variable. The saved level still applies when it asks
+ * for more than this; it cannot ask for less.
+ */
+export const LOG_LEVEL_ENV = 'SONN_LOG_LEVEL';
+
+export function hostLogLevel(): LogLevel | null {
+  const value = (process.env[LOG_LEVEL_ENV] ?? '').trim().toLowerCase();
+  return value in WEIGHTS ? (value as LogLevel) : null;
+}
+
+/** The level to log at for a saved or chosen level: that one, or the host's when it asks for more. */
+export function effectiveLogLevel(level: LogLevel): LogLevel {
+  const floor = hostLogLevel();
+  return floor && WEIGHTS[floor] < WEIGHTS[level] ? floor : level;
+}
+
 interface LoggerConfig {
   level: LogLevel;
   json: boolean;
