@@ -16,6 +16,7 @@ import {
   type HashAlgorithm,
 } from '@/adapters/http/adminApi/auth/types';
 import type { AudioServerConfig } from '@/domain/config/types';
+import { hostMiniserverUrl } from '@/shared/hostMiniserver';
 
 type Salts = { oneTimeSalt: string; salt: string; hashAlg: HashAlgorithm };
 
@@ -31,6 +32,14 @@ export function readMiniserverBaseUrlFromConfig(cfg: AudioServerConfig): string 
   const protocol = cfg.system?.miniserver?.protocol === 'https' ? 'https' : 'http';
   const includePort = (protocol === 'https' && port !== 443) || (protocol === 'http' && port !== 80);
   return includePort ? `${protocol}://${host}:${port}` : `${protocol}://${host}`;
+}
+
+/**
+ * The Miniserver a login is checked against: the paired one, and before any has paired the one
+ * the host named. The paired one always wins, also when it is not the one the host named.
+ */
+export function miniserverBaseUrlForLogin(cfg: AudioServerConfig): string {
+  return readMiniserverBaseUrlFromConfig(cfg) || hostMiniserverUrl() || '';
 }
 
 export class MiniserverAuthClient {

@@ -14,6 +14,7 @@ import './installAndDataDirs.test';
 import './coreUpdate.test';
 import './hostLogLevel.test';
 import './authSetup.test';
+import './hostMiniserver.test';
 import './somaFmProvider.test';
 import './startWithTimeout.test';
 import './loxoneServiceFolders.test';

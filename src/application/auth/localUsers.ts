@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { UserAccount } from '@/domain/config/types';
 import { decryptSecret, encryptSecret, isEncrypted } from '@/application/auth/secretStore';
+import { hostMiniserverUrl } from '@/shared/hostMiniserver';
 
 /**
  * The server's own account store.
@@ -60,11 +61,16 @@ export function hasAdminUser(config: ConfigPort): boolean {
  * connected to a Miniserver asks too, before any account exists: its Loxone users log in with
  * their Miniserver credentials. Without that, a paired server with no admin account stood open
  * to anyone on the network (#443).
+ *
+ * "Connected" is paired, or told by its host which Miniserver it belongs to: then there is a
+ * Miniserver to check a login against before the pairing, and the server is never open in
+ * between.
  */
 export function isAdminLoginRequired(config: ConfigPort): boolean {
   if (hasAdminUser(config)) return true;
   const audioserver = config.getConfig().system?.audioserver;
-  return audioserver?.paired === true && audioserver?.loxoneEnabled === true;
+  if (audioserver?.loxoneEnabled !== true) return false;
+  return audioserver.paired === true || hostMiniserverUrl() !== null;
 }
 
 function toPublic(user: UserAccount): PublicUser {

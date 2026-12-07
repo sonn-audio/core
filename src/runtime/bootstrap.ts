@@ -3,6 +3,11 @@ import { loadConfig } from '@/config';
 import { moveLegacyAlertFiles } from '@/application/alerts/legacyAlertFiles';
 import { loadEnvironment } from '@/config/environment';
 import { createLogger, effectiveLogLevel, logManager } from '@/shared/logging/logger';
+import {
+  HOST_MINISERVER_ENV,
+  hostMiniserverIsUnreadable,
+  hostMiniserverUrl,
+} from '@/shared/hostMiniserver';
 import { createContentManager } from '@/adapters/content/contentManager';
 import { createContentAdapter } from '@/adapters/content/ContentAdapter';
 import { toLoxoneAudiopath } from '@/domain/zones/bridgeIdentity';
@@ -597,6 +602,13 @@ export function createRuntime(): Runtime {
       env: config.env.nodeEnv,
       loxoneEnabled,
     });
+    if (hostMiniserverIsUnreadable()) {
+      log.warn(`${HOST_MINISERVER_ENV} is not an address and is ignored`, {
+        value: process.env[HOST_MINISERVER_ENV],
+      });
+    } else if (hostMiniserverUrl()) {
+      log.info('the host named a Miniserver', { miniserver: hostMiniserverUrl(), loxoneEnabled });
+    }
 
     await zoneManager.initialize();
     await contentManager.reinitialize();

@@ -1,4 +1,5 @@
 import { dataDir } from '@/shared/paths';
+import { hostMiniserverUrl } from '@/shared/hostMiniserver';
 import type { StoragePort } from '@/ports/StoragePort';
 import { defaultMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
@@ -479,14 +480,21 @@ function normalizeSystem(config: AudioServerConfig): boolean {
   // did. An already-paired or explicitly-Loxone box stays on Loxone bit-identical;
   // a chosen-standalone box stays standalone. `setupComplete` mirrors "the user has
   // gotten past first run" so those installs never see the welcome again.
+  //
+  // A host that named a Miniserver has answered both questions for an installation where
+  // nobody has yet: it is a Loxone one, and there is no first run to walk through. That only
+  // fills in what was never chosen. Once the flags are saved they are the owner's, so Loxone
+  // switched off in the admin screen stays off at the next start, variable or not.
   const as = config.system.audioserver;
   const wasPaired = as.paired === true;
+  const hostSaysLoxone = as.mode === undefined && hostMiniserverUrl() !== null;
   if (as.loxoneEnabled === undefined) {
-    as.loxoneEnabled = as.mode === 'loxone' || wasPaired;
+    as.loxoneEnabled = as.mode === 'loxone' || wasPaired || hostSaysLoxone;
     changed = true;
   }
   if (as.setupComplete === undefined) {
-    as.setupComplete = as.mode === 'loxone' || as.mode === 'standalone' || wasPaired;
+    as.setupComplete =
+      as.mode === 'loxone' || as.mode === 'standalone' || wasPaired || hostSaysLoxone;
     changed = true;
   }
   return changed;

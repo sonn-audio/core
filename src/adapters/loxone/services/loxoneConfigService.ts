@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { asyncCrc32 } from '@/shared/utils/crc32';
 import { createLogger } from '@/shared/logging/logger';
+import { hostMiniserverUrl } from '@/shared/hostMiniserver';
 import type { AudioServerConfig } from '@/domain/config/types';
 import { extractZonesFromLoxoneConfig, buildZoneConfigs, type ZonePushChanges } from '@/adapters/loxone/services/loxoneZoneExtractor';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
@@ -370,6 +371,15 @@ export class LoxoneConfigService {
     }
 
     if (hostIp) {
+      // Said once, when the address is new: the paired Miniserver is the one that counts from
+      // here on, also for logins, and the host that named another one should hear about it.
+      const named = hostMiniserverUrl();
+      if (named && cfg.system.miniserver.ip !== hostIp && new URL(named).hostname !== hostIp) {
+        this.log.warn('paired with another Miniserver than the host named; logins go to the paired one', {
+          paired: hostIp,
+          named,
+        });
+      }
       cfg.system.miniserver.ip = hostIp;
       const previousPort = cfg.system.miniserver.port;
       if (hostPort !== undefined) {

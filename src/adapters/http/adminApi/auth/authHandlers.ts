@@ -5,7 +5,7 @@ import type { Route } from '@/adapters/http/adminApi/routeTypes';
 import type { AdminSessionStore } from '@/adapters/http/adminApi/auth/adminSessionStore';
 import {
   MiniserverAuthClient,
-  readMiniserverBaseUrlFromConfig,
+  miniserverBaseUrlForLogin,
 } from '@/adapters/http/adminApi/auth/miniserverAuthClient';
 import { MiniserverAuthError } from '@/adapters/http/adminApi/auth/types';
 import {
@@ -155,7 +155,7 @@ async function handleAuthLogin(
     deps.sendJson(res, 401, { error: 'invalid-credentials' });
     return;
   }
-  const miniserverBaseUrl = readMiniserverBaseUrlFromConfig(cfg);
+  const miniserverBaseUrl = miniserverBaseUrlForLogin(cfg);
   if (!miniserverBaseUrl) {
     deps.sendJson(res, 409, { error: 'miniserver-not-configured' });
     return;
