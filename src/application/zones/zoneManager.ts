@@ -1,5 +1,5 @@
 import type { ZonePlayContext } from '@/domain/zones/playContext';
-import { readPlayContext } from '@/application/zones/playback/playContext';
+import { forgetPlayContext, readPlayContext } from '@/application/zones/playback/playContext';
 import {
   zoneTransportCapabilities,
   type ZoneTransportCapabilities,
@@ -281,6 +281,13 @@ export class ZoneManager {
         return true;
       },
       forgetRadioStation: (zoneId) => this.stateStore.forgetRadioStation(zoneId),
+      forgetPlayContext: (zoneId) => {
+        const ctx = this.zoneRepo.get(zoneId);
+        if (!ctx) return false;
+        const shown = readPlayContext(ctx) !== null;
+        forgetPlayContext(ctx);
+        return shown;
+      },
       playsInLeadersDeviceGroup: (zoneId) => this.playsInLeadersDeviceGroup(zoneId),
       log: this.log,
     });

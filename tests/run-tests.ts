@@ -1752,6 +1752,47 @@ test("a sonos group member keeps the group's state, and play on it is the group'
   }
 });
 
+test('a track picked in the sonos app does not keep the album sonn played from (#491)', async () => {
+  // Loxone shows the album or playlist a queue was started from in place of the album, so a track
+  // without an album, picked in the Sonos app, was shown under the last queue's playlist name.
+  const ZONE = 64;
+  const harness = await getZoneHarness();
+  const { zoneManager } = harness;
+  await zoneManager.replaceAll([createZoneConfig(ZONE, 'Kinderzimmer')], { spotify: {} });
+  const manager = zoneManager as any;
+  const ctx = manager.zoneRepo.get(ZONE);
+  ctx.config = { ...ctx.config, state: { controller: 'sonos' } };
+  ctx.inputMode = 'queue';
+  ctx.activeInput = 'queue';
+  ctx.metadata.playContext = { path: 'applemusic:p0gngd:playlist:b64_SGVy', name: 'Herzbeben', inputMode: 'queue' };
+  zoneManager.applyPatch(ZONE, { mode: 'play', title: 'Atemlos', artist: 'Helene Fischer', album: 'Herzbeben' });
+  const realNotify = manager.notifier.notifyZoneStateChanged.bind(manager.notifier);
+  const announced: Array<{ title: string; context: unknown }> = [];
+  manager.notifier.notifyZoneStateChanged = (state: ZoneState) => {
+    if (state.id === ZONE) announced.push({ title: state.title, context: zoneManager.getPlayContext(ZONE) });
+    return realNotify(state);
+  };
+  try {
+    // A position from the speaker says nothing about what it plays.
+    manager.externalStateRouter.onStatePatch(ZONE, { time: 40 });
+    assert.equal(zoneManager.getPlayContext(ZONE)?.name, 'Herzbeben');
+
+    manager.externalStateRouter.onStatePatch(ZONE, {
+      audiopath: '',
+      mode: 'play',
+      title: 'High',
+      artist: 'Lighthouse Family',
+      album: '',
+      time: 0,
+    });
+    assert.equal(zoneManager.getState(ZONE)?.album, '');
+    assert.equal(zoneManager.getPlayContext(ZONE), null, 'the playlist is not shown in place of the album');
+    assert.deepEqual(announced.at(-1), { title: 'High', context: null });
+  } finally {
+    manager.notifier.notifyZoneStateChanged = realNotify;
+  }
+});
+
 test('a zone joining a squeezelite group ends its own session but not its player (#409)', async () => {
   // A room that had another Spotify account on, paused on its own Connect device, kept
   // that session after it joined. Minutes later Soloist picked it up again and played it

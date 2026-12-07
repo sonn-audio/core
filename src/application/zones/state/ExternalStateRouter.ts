@@ -27,6 +27,11 @@ export type ExternalStateRouterDeps = {
    */
   forgetRadioStation?: (zoneId: number) => boolean;
   /**
+   * Drop the album or playlist the zone's queue was started from; true when the zone was showing
+   * it. See `forgetPlayContext`.
+   */
+  forgetPlayContext?: (zoneId: number) => boolean;
+  /**
    * Whether the zone's speaker is in its group leader's group on the devices themselves: the
    * leader's speaker plays and this one follows it. See `ZoneManager.playsInLeadersDeviceGroup`.
    */
@@ -125,6 +130,20 @@ export class ExternalStateRouter {
         zoneId,
         controller: controllerId,
       });
+    }
+    // The container sonn's queue was started from is kept for as long as the zone's input stays
+    // what it was, and the speaker going to a source of its own does not always change that input.
+    // Loxone shows the container's name in place of the album, so the album or playlist of the
+    // last queue stayed under a track picked in the Sonos app (#491). A controller that reports
+    // its takeovers never names our own stream, so a report that names an item, with no session
+    // of ours left, is the speaker's own source and the zone no longer plays from that container.
+    const forgotContext =
+      stateControllerReportsItsTakeovers(controllerId) &&
+      'title' in patch &&
+      this.deps.forgetPlayContext?.(zoneId) === true;
+    if (forgotContext) {
+      this.deps.applyPatch(zoneId, patch, true);
+      return;
     }
     // A controller whose player names its own sources (BluOS) says what plays with an explicit
     // station line, empty for none. sonn's own radio name, kept for its own radio, would otherwise
