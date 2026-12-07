@@ -1311,6 +1311,18 @@ export class SoloistPlaybackService {
       const current = runner.currentTrack ?? track;
       this.log.info('the spotify app took this zone over', { zoneId, uri: current.uri });
       this.controller?.startPlayback(zoneId, 'spotify-connect', source, this.metadataFor(current));
+      // Taken over without knowing the track: the app picked the room with a `device_changed`
+      // that named none. Soloist does not always say it again once the device is active, and a
+      // room waiting for that showed its own name with no artist, cover or length until the next
+      // track, minutes later (#487). The answer is a `playing` state for a track this room does
+      // not know, which takes the path any track the app moves to takes: the labels, the length
+      // and the queue.
+      //
+      // Asked only now that the room is the app's. Before that, the answer could be a `paused`
+      // that pauses whatever the zone is still playing.
+      if (!current.uri) {
+        runner.ws.requestState();
+      }
       // Reported with the takeover, before the zone was the app's; only now can it be told.
       if (event.options) {
         this.onModesReported(zoneId, runner, event.options);

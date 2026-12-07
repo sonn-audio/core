@@ -383,6 +383,16 @@ export class SoloistWsClient extends EventEmitter {
     return this.query('get_queue');
   }
 
+  /**
+   * Ask what is playing, answered with a `playback_state` that names the track.
+   *
+   * For a takeover that was announced without one: the device that has just become active is not
+   * told again what it plays until the track changes.
+   */
+  public requestState(): boolean {
+    return this.query('get_state');
+  }
+
   /** Move through the queue Soloist owns. Only meaningful while it is the one holding the list. */
   public skipNext(): boolean {
     return this.send('skip_next');

@@ -549,10 +549,11 @@ test('a takeover announced four times opens one stream', async () => {
 });
 
 /** A takeover whose stream opens only when the test says so, as Soloist's does once it plays. */
-function withLateStream(): {
+function withLateStream(ws: Record<string, unknown> = {}): {
   runner: { owner: string; currentTrack: unknown; stream: unknown };
   waits: number[];
   started: Array<{ title?: string; audiopath?: string }>;
+  published: Array<{ title?: string; artist?: string; duration?: number; audiopath?: string }>;
   fire: (event: Record<string, unknown>) => void;
   openStream: () => Promise<void>;
 } {
@@ -570,11 +571,12 @@ function withLateStream(): {
     queue: { previous: [], upcoming: [] },
     volume: null,
     volumeLatch: null,
-    ws: { isActive: true, isLoggedIn: true, requestQueue: () => undefined },
+    ws: { isActive: true, isLoggedIn: true, requestQueue: () => undefined, ...ws },
   };
   (service as unknown as { runners: Map<number, unknown> }).runners.set(1, runner);
   const waits: number[] = [];
   const started: Array<{ title?: string; audiopath?: string }> = [];
+  const published: Array<{ title?: string; artist?: string; duration?: number; audiopath?: string }> = [];
   let release = (): void => undefined;
   const spec = new Promise<void>((resolve) => {
     release = resolve;
@@ -596,13 +598,14 @@ function withLateStream(): {
     startPlayback: (_id: number, _label: string, _source: unknown, metadata: { title?: string; audiopath?: string }) =>
       started.push(metadata),
     updateQueue: () => undefined,
-    updateMetadata: () => undefined,
+    updateMetadata: (_id: number, metadata: { title?: string; audiopath?: string }) => published.push(metadata),
     updateTiming: () => undefined,
   };
   return {
     runner,
     waits,
     started,
+    published,
     fire: (event) => internals.onEvent(1, event),
     openStream: async () => {
       release();
@@ -631,6 +634,59 @@ test('a room that stopped being the app\'s while its stream was awaited is left 
   await openStream();
   assert.equal(started.length, 0);
   assert.equal(runner.stream, null);
+});
+
+test('a takeover announced without a track asks soloist what it plays (#487)', async () => {
+  // The app picked the room with a `device_changed` that named no track, and Soloist said nothing
+  // more about it once the device was active: the room showed its own name, with no artist, cover
+  // or length, until the next track came minutes later. Asked, Soloist answers with its state.
+  let answer: (event: Record<string, unknown>) => void = () => undefined;
+  const asked: string[] = [];
+  const late = withLateStream({
+    requestState: () => {
+      asked.push('get_state');
+      setImmediate(() =>
+        answer({
+          type: 'playback_state',
+          status: 'playing',
+          is_active: true,
+          item: {
+            uri: 'spotify:track:dai-dai',
+            decorations: {
+              identity: { name: 'Dai Dai' },
+              creators: [{ entity: { decorations: { identity: { name: 'Shakira' } } } }],
+              playback: { duration_ms: 223_000 },
+            },
+          },
+        }),
+      );
+      return true;
+    },
+  });
+  answer = late.fire;
+  late.fire({ type: 'device_changed', is_active: true });
+  await late.openStream();
+  assert.equal(late.started.length, 1);
+  assert.equal(late.started[0]?.audiopath, undefined, 'nothing named the track at the takeover');
+  assert.deepEqual(asked, ['get_state']);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  const shown = late.published.at(-1);
+  assert.equal(shown?.audiopath, 'spotify:track:dai-dai');
+  assert.equal(shown?.title, 'Dai Dai');
+  assert.equal(shown?.artist, 'Shakira');
+  assert.equal(shown?.duration, 223);
+});
+
+test('a takeover that names its track does not ask for it again', async () => {
+  const asked: string[] = [];
+  const { started, fire, openStream } = withLateStream({
+    requestState: () => asked.push('get_state') > 0,
+  });
+  fire({ type: 'device_changed', is_active: true, item: { uri: 'spotify:track:first' } });
+  await openStream();
+  assert.equal(started[0]?.audiopath, 'spotify:track:first');
+  assert.deepEqual(asked, []);
 });
 
 test('a room the app paused carries on when the app resumes it', () => {
