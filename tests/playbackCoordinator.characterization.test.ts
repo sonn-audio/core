@@ -1584,6 +1584,22 @@ test('a pause while the queue for a pick is still being built has the track come
   assert.equal(ctx.state.mode, 'pause');
 });
 
+test('a stop while the queue for a pick is still being built starts nothing (#486)', async () => {
+  const { coordinator, ctx } = spotifyStartHarness();
+  ctx.state.mode = 'stop';
+  const tracks = [makeQueueItem({ title: 'Three', audiopath: 'spotify:track:three', unique_id: 'id-3' })];
+  ((coordinator as any).queueController as FakeQueueController).buildQueueForUri = async () => {
+    // What zoneManager does with a stop before it reaches the coordinator.
+    ctx.stopCount = (ctx.stopCount ?? 0) + 1;
+    coordinator.handleCommand(ctx.id, 'stop');
+    return tracks;
+  };
+  await coordinator.playContent(ctx.id, 'spotify:playlist:p', 'playlist', { title: 'P', artist: '', album: '' });
+  await settle();
+  assert.equal(ctx.player.getSession(), null, 'the track is not started after the stop');
+  assert.equal(ctx.state.mode, 'stop');
+});
+
 test('a play after the pause, while the track is still starting, has it play (#486)', async () => {
   const { coordinator, ctx } = spotifyStartHarness((fromOutside) => {
     fromOutside('pause');

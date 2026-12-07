@@ -17,6 +17,8 @@ export type ExecutePlaybackPlanArgs = {
   log: ComponentLogger;
   zoneAudioPrefs: ZoneAudioPreferences;
   startAtSec?: number;
+  /** The zone's stop count when the start was asked for; now when not given. */
+  stopsAtStart?: number;
 };
 
 export async function executePlaybackPlan(args: ExecutePlaybackPlanArgs): Promise<PlaybackSession | null> {
@@ -24,7 +26,7 @@ export async function executePlaybackPlan(args: ExecutePlaybackPlanArgs): Promis
   // Resolving a source can take seconds. A zone that gave its speaker up to a source of its own
   // in the meantime must not take it back with what comes in late (#452).
   const yieldsAtStart = ctx.yieldCount ?? 0;
-  const stopsAtStart = ctx.stopCount ?? 0;
+  const stopsAtStart = args.stopsAtStart ?? ctx.stopCount ?? 0;
   const speakerGivenUp = (label: string | null): boolean => {
     if ((ctx.stopCount ?? 0) !== stopsAtStart) {
       // Stopped while the source was resolving: what comes in late is not wanted any more (#483).

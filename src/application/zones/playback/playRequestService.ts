@@ -50,7 +50,7 @@ export interface PlayRequestServiceDeps {
     ctx: ZoneContext,
     audiopath: string,
     metadata?: PlaybackMetadata,
-    options?: { skipExternalStop?: boolean; startAtSec?: number; pausesAtStart?: number },
+    options?: { skipExternalStop?: boolean; startAtSec?: number; pausesAtStart?: number; stopsAtStart?: number },
   ) => Promise<PlaybackSession | null>;
   /** Stops other input sessions when switching active input. */
   stopExternalInputSessions: (zoneId: number, prevInput: InputMode | null, nextInput: InputMode | null) => void;
@@ -95,6 +95,9 @@ export class PlayRequestService {
     // A pause from here on is about this request, also while its queue is still being built: the
     // start that comes of it comes up paused (#486).
     const pausesAtStart = ctx.pauseCount ?? 0;
+    // So is a stop, which ends it: one while the queue was still being built was only counted from
+    // when the track started, and the track played after the zone had been stopped.
+    const stopsAtStart = ctx.stopCount ?? 0;
     const req = resolvePlayRequest({
       uri,
       type,
@@ -157,7 +160,7 @@ export class PlayRequestService {
       hasParentContext: req.hasParentContext,
     });
 
-    if (await this.trySeekExistingQueue(ctx, req, metadata, options?.startAtSec, pausesAtStart)) {
+    if (await this.trySeekExistingQueue(ctx, req, metadata, options?.startAtSec, pausesAtStart, stopsAtStart)) {
       return;
     }
 
@@ -170,6 +173,7 @@ export class PlayRequestService {
       metadata,
       options?.startAtSec,
       pausesAtStart,
+      stopsAtStart,
     );
     if (fastStarted) {
       return;
@@ -181,7 +185,15 @@ export class PlayRequestService {
         this.deps.log.debug('queue build skipped; request superseded', { zoneId: ctx.id, uri: req.uri });
         return;
       }
-      await this.startFromCurrentQueueItem(ctx, req, queueBuild, options?.startAtSec, pausesAtStart);
+      if ((ctx.stopCount ?? 0) !== stopsAtStart) {
+        this.deps.log.info('playback start dropped; the zone was stopped while its queue was built', {
+          zoneId: ctx.id,
+          uri: req.uri,
+        });
+        this.deps.audioManager.clearPlayRequest(ctx.id);
+        return;
+      }
+      await this.startFromCurrentQueueItem(ctx, req, queueBuild, options?.startAtSec, pausesAtStart, stopsAtStart);
     } catch (error) {
       // A service that turned the account away is not a track that failed: say which it was,
       // so a client can point the listener at the account. The error still travels on — what
@@ -236,6 +248,7 @@ export class PlayRequestService {
     _metadata?: PlaybackMetadata,
     startAtSec?: number,
     pausesAtStart?: number,
+    stopsAtStart?: number,
   ): Promise<boolean> {
     if (req.hasParentContext || ctx.state.mode === 'stop') {
       return false;
@@ -273,7 +286,7 @@ export class PlayRequestService {
         stationIndex: ctx.queueController.currentIndex(),
         isRadio: this.deps.audioHelpers.isRadioAudiopath(current.audiopath, current.audiotype),
       },
-      { skipExternalStop: true, startAtSec, pausesAtStart },
+      { skipExternalStop: true, startAtSec, pausesAtStart, stopsAtStart },
     );
     if (session) {
       void this.deps.recentsManager.record(ctx.id, current);
@@ -414,6 +427,7 @@ export class PlayRequestService {
     metadata?: PlaybackMetadata,
     startAtSec?: number,
     pausesAtStart?: number,
+    stopsAtStart?: number,
   ): Promise<boolean> {
     if (requestType === 'linein' || req.isRadio) {
       return false;
@@ -451,7 +465,7 @@ export class PlayRequestService {
         station: req.stationValue,
         isRadio: false,
       },
-      { skipExternalStop: true, startAtSec, pausesAtStart },
+      { skipExternalStop: true, startAtSec, pausesAtStart, stopsAtStart },
     );
     if (!session) {
       return false;
@@ -528,6 +542,7 @@ export class PlayRequestService {
     buildResult: QueueBuildResult,
     startAtSec?: number,
     pausesAtStart?: number,
+    stopsAtRequest?: number,
   ): Promise<void> {
     let current = ctx.queueController.current();
     if (!current) {
@@ -543,7 +558,7 @@ export class PlayRequestService {
     const canAutoAdvance = this.deps.queueController.isLocalQueueAuthority(ctx.queue.authority);
     const visited = new Set<number>();
     let firstAttempt = true;
-    const stopsAtStart = ctx.stopCount ?? 0;
+    const stopsAtStart = stopsAtRequest ?? ctx.stopCount ?? 0;
     let failedInARow = 0;
 
     for (;;) {
@@ -569,7 +584,7 @@ export class PlayRequestService {
           stationIndex: ctx.queueController.currentIndex(),
           isRadio: req.isRadio,
         },
-        { skipExternalStop: true, startAtSec: firstAttempt ? startAtSec : undefined, pausesAtStart },
+        { skipExternalStop: true, startAtSec: firstAttempt ? startAtSec : undefined, pausesAtStart, stopsAtStart },
       );
       if (session) {
         void this.deps.recentsManager.record(ctx.id, current);

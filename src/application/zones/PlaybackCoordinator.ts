@@ -499,7 +499,7 @@ export class PlaybackCoordinator {
     ctx: ZoneContext,
     audiopath: string,
     metadata?: PlaybackMetadata,
-    options?: { skipExternalStop?: boolean; startAtSec?: number; pausesAtStart?: number },
+    options?: { skipExternalStop?: boolean; startAtSec?: number; pausesAtStart?: number; stopsAtStart?: number },
   ): Promise<PlaybackSession | null> {
     // A pause after this is one the start has to honour. A play request passes the count from when
     // it came in, as its queue may have taken a while to build before it got here.
@@ -618,6 +618,7 @@ export class PlaybackCoordinator {
       log: this.log,
       zoneAudioPrefs: this.zoneAudioPrefs,
       startAtSec,
+      stopsAtStart: options?.stopsAtStart,
     });
     if (!session) {
       this.audioManager.clearPlayRequest(ctx.id);
