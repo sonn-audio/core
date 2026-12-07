@@ -161,6 +161,20 @@ const GROUP_LEADER_COMMANDS: ReadonlySet<string> = new Set([
   'repeat',
 ]);
 
+/**
+ * Commands besides play that a member whose speaker is in its leader's group on the devices hands
+ * to that leader (#481): its own speaker cannot act on the group.
+ */
+const DEVICE_GROUP_LEADER_COMMANDS: ReadonlySet<string> = new Set([
+  'pause',
+  'stop',
+  'next',
+  'previous',
+  'queueplus',
+  'queueminus',
+  'position',
+]);
+
 export type ZoneQueueOps = Pick<
   ZoneQueueController,
   | 'setShuffle'
@@ -919,7 +933,7 @@ export class ZoneManager {
       if (this.forwardToFollowedLeader(ctx, command, payload, context?.groupedTargets)) {
         return;
       }
-      if (this.routeDeviceGroupMemberPlay(ctx, command, context?.groupedTargets)) {
+      if (this.routeDeviceGroupMemberTransport(ctx, command, payload, context?.groupedTargets)) {
         return;
       }
       const controllerId = resolveZoneStateControllerId(ctx.config);
@@ -975,31 +989,37 @@ export class ZoneManager {
   }
 
   /**
-   * Play on a member whose speaker is in its leader's group on the devices is the group's play.
+   * Transport on a member whose speaker is in its leader's group on the devices is the group's.
    *
-   * Its own speaker controller has nothing to resume, it said so and the zone went on to its own
-   * queue, which was empty (#481). So it is settled as for a member that follows the leader's
-   * stream and is not held (`routeGroupMemberTransport`): a grouped play reaches the leader by
-   * itself, a playing leader has the member playing already, and otherwise the leader is played.
-   * Only for a zone with a speaker controller of its own: without one, the zone's own play is
-   * what starts the group's stream. Pause, stop and next stay with the member.
+   * Its own speaker controller cannot act on the group: play had nothing to resume, it said so and
+   * the zone went on to its own queue, which was empty, and a pause was refused by the speaker
+   * (`groupCoordinatorChanged`), again after a reconnect, while the group played on (#481). So it
+   * goes to the leader, as the Sonos app does for a room in a group. Play is settled as for a
+   * member that follows the leader's stream and is not held (`routeGroupMemberTransport`): a
+   * playing leader has the member playing already, and otherwise the leader is played. Pause,
+   * stop, next, previous and a seek act on the whole group. A grouped command that reaches the
+   * leader by itself is not sent to it again. Only for a zone with a speaker controller of its
+   * own: without one, the zone's own play is what starts the group's stream. Volume and mute, and
+   * turning the zone off, stay with the room.
    */
-  private routeDeviceGroupMemberPlay(
+  private routeDeviceGroupMemberTransport(
     ctx: ZoneContext,
     command: string,
+    payload: string | undefined,
     groupedTargets?: readonly number[],
   ): boolean {
-    if (command !== 'play' && command !== 'resume') return false;
+    const isPlay = command === 'play' || command === 'resume';
+    if (!isPlay && !DEVICE_GROUP_LEADER_COMMANDS.has(command)) return false;
     if (resolveZoneStateControllerId(ctx.config) === 'internal') return false;
-    if (!this.playsInLeadersDeviceGroup(ctx.id)) return false;
-    const leader = getGroupByZone(ctx.id)!.leader;
+    const leader = this.deviceGroupLeaderOf(ctx.id);
+    if (leader === null) return false;
     if (groupedTargets?.includes(leader)) return true;
-    if (this.getState(leader)?.mode === 'play') {
+    if (isPlay && this.getState(leader)?.mode === 'play') {
       this.applyPatch(ctx.id, { mode: 'play', clientState: 'on', power: 'on' });
       return true;
     }
-    this.log.debug('play on a group member goes to its leader', { zoneId: ctx.id, leader, command });
-    this.handleCommand(leader, command);
+    this.log.debug('group member command goes to its leader', { zoneId: ctx.id, leader, command });
+    this.handleCommand(leader, command, payload);
     return true;
   }
 

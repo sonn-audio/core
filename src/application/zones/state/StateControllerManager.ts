@@ -60,7 +60,11 @@ export class StateControllerManager {
     const own = this.speakerGroupOf(zoneId);
     if (!own || own.coordinatorId === own.playerId) return null;
     for (const candidate of this.controllers.keys()) {
-      if (candidate !== zoneId && this.speakerGroupOf(candidate)?.playerId === own.coordinatorId) return candidate;
+      const leader = candidate !== zoneId ? this.speakerGroupOf(candidate) : null;
+      // Only a speaker that says it leads: while Sonos regroups, each connection learns of it in
+      // its own time, and two speakers can each name the other as leader for a moment. A command
+      // handed to the leader would then go round between the two.
+      if (leader?.playerId === own.coordinatorId && leader.coordinatorId === leader.playerId) return candidate;
     }
     return null;
   }

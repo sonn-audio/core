@@ -1823,6 +1823,8 @@ async function setUpSpeakerGroup(
   const { zoneManager } = harness;
   await zoneManager.replaceAll(zones.map(([id, name]) => createZoneConfig(id, name)), { spotify: {} });
   const manager = zoneManager as any;
+  // What reaches each zone's speaker controller.
+  const commands: string[] = [];
   for (const [id] of zones) {
     const ctx = manager.zoneRepo.get(id);
     ctx.outputs = [{ type: 'sonos', supportsNativeGrouping: () => true }];
@@ -1830,11 +1832,14 @@ async function setUpSpeakerGroup(
     manager.stateControllers.controllers.set(id, {
       start: () => {},
       stop: () => {},
-      handleCommand: () => false,
+      handleCommand: (command: string, payload?: string) => {
+        commands.push(`${id}:${command}${payload !== undefined ? `(${payload})` : ''}`);
+        return true;
+      },
       getSpeakerGroup: () => groups.get(id) ?? null,
     });
   }
-  return { zoneManager, manager };
+  return { zoneManager, manager, commands };
 }
 
 test('a zone grouped in the Sonos app shows what its group leader plays (#481)', async () => {
@@ -1874,6 +1879,46 @@ test('a zone grouped in the Sonos app shows what its group leader plays (#481)',
   assert.equal(member?.mode, 'play');
   router.onStatePatch(LEADER, { mode: 'play' });
   assert.equal(zoneManager.getState(MEMBER)?.title, 'Solsbury Hill', "and the leader's changes stay off it");
+});
+
+test('transport on a zone grouped in the Sonos app acts on its group, through its leader (#481)', async () => {
+  // A pause on the member went to its own speaker, which refused it with groupCoordinatorChanged,
+  // again after a reconnect, while the group played on.
+  const LEADER = 65;
+  const MEMBER = 66;
+  const groups = new Map([
+    [LEADER, { playerId: 'RINCON_B', coordinatorId: 'RINCON_B' }],
+    [MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_B' }],
+  ]);
+  const { zoneManager, manager, commands } = await setUpSpeakerGroup([[LEADER, 'Room B'], [MEMBER, 'Room A']], groups);
+  manager.externalStateRouter.onStatePatch(LEADER, { mode: 'play', title: 'Biko' });
+
+  for (const [command, payload] of [['pause'], ['stop'], ['next'], ['previous'], ['position', '120']] as const) {
+    zoneManager.handleCommand(MEMBER, command, payload);
+  }
+  assert.deepEqual(commands, [
+    `${LEADER}:pause`,
+    `${LEADER}:stop`,
+    `${LEADER}:next`,
+    `${LEADER}:previous`,
+    `${LEADER}:position(120)`,
+  ]);
+
+  commands.length = 0;
+  zoneManager.handleCommand(MEMBER, 'play');
+  assert.deepEqual(commands, [], 'a playing group has the member playing already');
+  manager.externalStateRouter.onStatePatch(LEADER, { mode: 'pause' });
+  zoneManager.handleCommand(MEMBER, 'play');
+  assert.deepEqual(commands, [`${LEADER}:play`], 'a paused group is played through its leader');
+
+  commands.length = 0;
+  zoneManager.handleCommand(MEMBER, 'pause', undefined, { groupedTargets: [MEMBER, LEADER] });
+  assert.deepEqual(commands, [], 'a grouped pause reaches the leader by itself');
+
+  // While Sonos regroups, each speaker can name the other as its leader for a moment.
+  groups.set(LEADER, { playerId: 'RINCON_B', coordinatorId: 'RINCON_A' });
+  zoneManager.handleCommand(MEMBER, 'pause');
+  assert.deepEqual(commands, [`${MEMBER}:pause`], 'a leader that does not lead is not handed the command');
 });
 
 test('a zone joining a squeezelite group ends its own session but not its player (#409)', async () => {
