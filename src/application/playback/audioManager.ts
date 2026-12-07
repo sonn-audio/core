@@ -63,6 +63,11 @@ type OutputNotifier = {
 /** How many sources' rates are remembered; the least recently learned goes first. */
 const LEARNED_SOURCE_RATES_MAX = 500;
 
+/** Whether the source repeats until it is stopped, so that no length read off it is its own. */
+function sourceLoops(source: PlaybackSource | null | undefined): boolean {
+  return source?.kind === 'file' && source.loop === true;
+}
+
 export class AudioManager {
   private readonly log = createLogger('Audio', 'Manager');
   private readonly sessions = new Map<number, PlaybackSession>();
@@ -674,6 +679,11 @@ export class AudioManager {
     if (session.metadata?.isRadio || (kind !== 'file' && kind !== 'url')) {
       return;
     }
+    // A looped clip plays until it is stopped. What ffmpeg reads off it is the length of one pass,
+    // and a zone given that ended its alarm after the first one (#494).
+    if (sourceLoops(session.playbackSource)) {
+      return;
+    }
     const startedAt = Date.now();
     const timer = setInterval(() => {
       const current = this.sessions.get(zoneId);
@@ -763,7 +773,7 @@ export class AudioManager {
   private adoptSourceDuration(zoneId: number, durationSec: number, via: string): void {
     this.clearDurationWatch(zoneId);
     const session = this.sessions.get(zoneId);
-    if (!session || (session.duration ?? 0) > 0) {
+    if (!session || (session.duration ?? 0) > 0 || sourceLoops(session.playbackSource)) {
       return;
     }
     session.duration = durationSec;

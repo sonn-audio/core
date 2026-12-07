@@ -146,6 +146,25 @@ test('a live source is left with no length all the way through the manager', asy
   assert.equal(learned.length, 0, 'radio has no end, and pretending otherwise is what broke #350');
 });
 
+test('a looped alarm is not given the length of one pass of its clip', async () => {
+  const { manager, engine, learned } = buildManager();
+
+  // #494: the alarm clip is four seconds long and loops until the alarm is switched off. ffmpeg
+  // reads those four seconds off the file, and a zone told so ended the alarm after one pass.
+  manager.startExternalPlayback(
+    1,
+    'alert',
+    { kind: 'file', path: '/data/alerts/alarm.mp3', loop: true },
+    { title: 'alarm', artist: '', album: '', isAlert: true },
+    true,
+  );
+  engine.sourceDurationSec = 4;
+  await afterAPoll();
+
+  assert.equal(manager.getSession(1)?.duration, 0, 'a loop has no length');
+  assert.equal(learned.length, 0, 'so the zone clock is given none to end it on');
+});
+
 test('a length the provider already stated is passed to the engine so it keeps ffmpeg quiet', () => {
   const { manager, engine } = buildManager();
 
