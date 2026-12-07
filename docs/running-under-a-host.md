@@ -94,6 +94,8 @@ what runs from then on, and a version chosen on top of the old one is dropped.
   They cannot be changed, and the playback protocols open ports of their own.
 - **Network.** Discovery uses mDNS on 5353/udp and expects to be on the same network as the
   players. The image uses host networking for that reason.
-- **Identity.** What a Miniserver sees as this Audioserver is derived from the network interface
-  unless the configuration holds one. A move to another machine or network namespace can change
-  it.
+- **Identity.** What a Miniserver sees as this Audioserver is chosen once, at the first start,
+  from the hardware address of a network interface, and saved in the data directory. From then on
+  it does not change: not with the network, not with the machine, and not when the configuration
+  is cleared. So moving the data directory moves the identity, and two installations must never
+  be started from copies of one data directory. It can be set in the admin screen.
