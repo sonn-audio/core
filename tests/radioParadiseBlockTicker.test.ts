@@ -175,3 +175,42 @@ test('a stream title is not Radio Paradise\'s to handle while a block plays', ()
   assert.equal(service.inbandTitle(2, { artist: 'Beck', title: 'Loser' }), false);
   assert.equal(service.inbandTitle(9, { artist: 'Beck', title: 'Loser' }), false);
 });
+
+// The zone shows a Radio Paradise song as a track, with a position bar. A position on it was taken
+// and then ignored, and the bar went back to where it was (#488).
+
+function songSession(service: any, gaplessUrl?: string) {
+  service.sessions.set(2, {
+    stationId: '0',
+    mode: 'block',
+    trackMode: Boolean(gaplessUrl),
+    currentTrackIndex: 1,
+    current: {
+      url: 'https://audio.example/blocks/1.flac',
+      lengthSec: 600,
+      tracks: [
+        { startSec: 0, durationSec: 300, artist: 'A', title: 'First', album: 'One', gaplessUrl },
+        { startSec: 300, durationSec: 240, artist: 'B', title: 'Second', album: 'Two', gaplessUrl },
+      ],
+    },
+  });
+}
+
+test('a position in a radio paradise song starts that song there (#488)', () => {
+  const service = serviceFor(zone('radioparadise:0', 'radioparadise:0'));
+  songSession(service, 'https://audio.example/g/2.flac');
+  const seek = service.resolveSeek(2, 120);
+  assert.equal(seek.url, 'https://audio.example/g/2.flac');
+  assert.equal(seek.startAtSec, 120);
+  assert.equal(seek.track.title, 'Second');
+  assert.equal(service.resolveSeek(2, 900).startAtSec, 239, 'not past the end of the song');
+  assert.equal(service.sessions.get(2).currentTrackIndex, 1, 'the song stays the one that plays');
+});
+
+test('there is no position to move to in a whole block or in the live stream', () => {
+  const service = serviceFor(zone('radioparadise:0', 'radioparadise:0'));
+  songSession(service);
+  assert.equal(service.resolveSeek(2, 120), null);
+  service.sessions.get(2).mode = 'nowPlaying';
+  assert.equal(service.resolveSeek(2, 120), null);
+});

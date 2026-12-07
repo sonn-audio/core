@@ -289,6 +289,27 @@ export class RadioParadiseBlockService {
     };
   }
 
+  /**
+   * The song that plays, from another position in it. Null when there is nothing to move within:
+   * the live stream, or a block played as one file, where a position is not a place in the song.
+   */
+  public resolveSeek(zoneId: number, positionSec: number): ResolveResult | null {
+    const session = this.sessions.get(zoneId);
+    if (!session || session.mode !== 'block' || !session.trackMode) return null;
+    const track = typeof session.currentTrackIndex === 'number' ? session.current.tracks[session.currentTrackIndex] : undefined;
+    if (!track?.gaplessUrl || !Number.isFinite(positionSec)) return null;
+    // Short of the end: a start at the very end is a song that is over before it is heard.
+    const lastSec = track.durationSec > 1 ? track.durationSec - 1 : 0;
+    return {
+      url: track.gaplessUrl,
+      startAtSec: Math.max(0, lastSec > 0 ? Math.min(positionSec, lastSec) : positionSec),
+      blockDurationSec: track.durationSec || session.current.lengthSec,
+      track,
+      stationLabel: this.stationLabel(session.stationId),
+      isRadio: false,
+    };
+  }
+
   public async resolveNextBlock(zoneId: number): Promise<ResolveResult | null> {
     const session = this.sessions.get(zoneId);
     if (!session || session.mode !== 'block') return null;

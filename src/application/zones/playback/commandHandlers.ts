@@ -50,6 +50,11 @@ type CommandCoordinator = {
   seekSpotifyTrack: (zoneId: number, positionMs: number) => boolean;
   /** Whether a run still holds the Spotify track the zone plays; false once it let go. */
   holdsSpotifyTrack: (zoneId: number) => boolean;
+  /**
+   * Moves within the Radio Paradise song a zone plays; false when the zone plays none that can be
+   * moved within.
+   */
+  seekRadioParadise: (ctx: ZoneContext, positionSec: number) => boolean;
 };
 
 export function handleZoneCommand(args: {
@@ -298,6 +303,12 @@ function handlePosition(
   }
   const current = ctx.queueController.current();
   const audiopath = current?.audiopath ?? ctx.state.audiopath ?? '';
+  // Radio Paradise is a station by its path and a run of songs by what plays: each song is a file,
+  // and the position bar the zone shows for it was taken and then ignored (#488).
+  if (coordinator.seekRadioParadise(ctx, posSeconds)) {
+    coordinator.log.debug('position seek requested in the radio paradise song', { zoneId, requestedSeconds: posSeconds });
+    return;
+  }
   if (!audiopath || coordinator.audioHelpers.isRadioAudiopath(audiopath, current?.audiotype ?? ctx.state.audiotype)) {
     return;
   }

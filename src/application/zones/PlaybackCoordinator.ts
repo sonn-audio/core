@@ -843,6 +843,10 @@ export class PlaybackCoordinator {
         stopSpotifySession: (id, reason) => this.inputsPort.stopSpotifySession(id, reason),
         seekSpotifyTrack: (id, positionMs) => this.inputsPort.seekSpotifyTrack(id, positionMs),
         holdsSpotifyTrack: (id) => this.inputsPort.holdsSpotifyTrack(id),
+        seekRadioParadise: (zone, positionSec) => {
+          const path = zone.queueController.current()?.audiopath ?? zone.state.audiopath ?? '';
+          return this.radioParadise.isRadioParadiseAudiopath(path) && this.queueAdvance.radioParadiseSeek(zone, positionSec);
+        },
       },
       ctx,
       zoneId,

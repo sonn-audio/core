@@ -143,6 +143,27 @@ export class QueueAdvanceController {
     }
   }
 
+  /**
+   * A position within the Radio Paradise song that plays. False when there is none to move to, for
+   * the caller to treat the station as any other.
+   */
+  public radioParadiseSeek(ctx: ZoneContext, positionSec: number): boolean {
+    const resolved = this.deps.radioParadise.resolveSeek(ctx.id, positionSec);
+    if (!resolved) {
+      return false;
+    }
+    const metadata = this.buildRadioParadiseMetadata(ctx, resolved);
+    void this.deps
+      .startQueuePlayback(ctx, resolved.url, metadata, { startAtSec: resolved.startAtSec, skipExternalStop: true })
+      .catch((error) => {
+        this.deps.log.warn('radio paradise seek failed', {
+          zoneId: ctx.id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    return true;
+  }
+
   public prefetchNext(ctx: ZoneContext): void {
     if (!this.deps.isLocalQueueAuthority(ctx.queue.authority)) {
       return;
