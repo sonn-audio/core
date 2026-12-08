@@ -34,7 +34,7 @@ function makeFolder(items: ContentFolderItem[]): ContentFolder {
   return { id: 'f', name: 'F', start: 0, totalitems: items.length, items };
 }
 
-function makeQueueController(resolve: (folderId: string) => ContentFolder | null) {
+function makeQueueController(resolve: (folderId: string, offset: number) => ContentFolder | null) {
   const calls: string[] = [];
   const contentPort = {
     getDefaultSpotifyAccountId: () => null,
@@ -42,9 +42,9 @@ function makeQueueController(resolve: (folderId: string) => ContentFolder | null
     getServiceTrack: async () => null,
     getMediaFolder: async () => null,
     resolveMetadata: async () => null,
-    getServiceFolder: async (_service: string, _user: string, folderId: string) => {
+    getServiceFolder: async (_service: string, _user: string, folderId: string, offset: number) => {
       calls.push(folderId);
-      return resolve(folderId);
+      return resolve(folderId, offset);
     },
   };
   const deps = {
@@ -232,4 +232,27 @@ test('an album listing that ends with an entry into its similar albums queues on
   const queue = await qc.buildQueueForUri(albumPath, 'Zone', undefined, albumPath);
 
   assert.deepEqual(queue.map((item) => item.audiopath), ['tidal:track:t.1', 'tidal:track:t.2']);
+});
+
+// A long playlist is read fifty at a time. When the service turns one of the later pages down,
+// the pages before it are still a playlist to play; when it turns down the first, there is
+// nothing to play and the refusal is what says why.
+test('a playlist whose later page is refused plays what came before it', async () => {
+  const playlistPath = `${PROVIDER}:library-playlist:p.1`;
+  const { qc } = makeQueueController((_folderId, offset) => {
+    if (offset >= 50) throw Object.assign(new Error('applemusic did not answer (error, 502)'), { name: 'ProviderUnavailableError' });
+    const items = Array.from({ length: 50 }, (_, i) => trackItem(`t.${offset + i}`, 'Mix'));
+    return { id: 'f', name: 'F', start: offset, totalitems: 120, items };
+  });
+  const queue = await qc.buildQueueForUri(playlistPath, 'Zone', undefined, playlistPath);
+  assert.equal(queue.length, 50);
+});
+
+test('a playlist whose first page is refused says so', async () => {
+  const playlistPath = `${PROVIDER}:library-playlist:p.1`;
+  const refused = Object.assign(new Error('applemusic did not answer (auth, 401)'), { name: 'ProviderUnavailableError' });
+  const { qc } = makeQueueController(() => {
+    throw refused;
+  });
+  await assert.rejects(qc.buildQueueForUri(playlistPath, 'Zone', undefined, playlistPath), refused);
 });

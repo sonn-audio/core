@@ -16,6 +16,7 @@ import {
   pickAlbumShelf,
 } from './appleMusicParsers';
 import { getShippedDeveloperToken, buildBaseHeaders, scrapeBearerToken, describeFetchError } from './appleMusicAuth';
+import { ProviderUnavailableError, unavailableReasonFor } from '@/adapters/content/providerUnavailable';
 import { collageKey, collageCachedUrl, ensureCollage } from '@/shared/playlistCollage';
 import type { ContentProvider, ProviderSearchCategories, ProviderSearchResult } from '@/adapters/content/ContentProvider';
 
@@ -26,6 +27,8 @@ const BEARER_TOKEN_TTL_MS = 30 * 60 * 1000;
 const APPLE_MAX_PAGE = 100;
 /** How long a failed storefront lookup is left alone before it is tried again. */
 const STOREFRONT_RETRY_MS = 60_000;
+/** How often a page past the start that came back empty is asked for again before it is believed. */
+const EMPTY_PAGE_RETRIES = 2;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -543,7 +546,40 @@ export class AppleMusicProvider implements ContentProvider {
   /* Apple Music fetch helpers                                                */
   /* ------------------------------------------------------------------------ */
 
-  private async fetchJson<T>(url: string, retryAuth = true): Promise<T | null> {
+  private async fetchJson<T>(url: string): Promise<T | null> {
+    return (await this.requestJson<T>(url)).data;
+  }
+
+  /**
+   * One page of a listing: the account's library, or an album, artist or playlist in the catalog.
+   *
+   * A page Apple would not serve throws instead of reading as empty. Taken for empty, it ended the
+   * listing where it failed, and the cache kept the short list for five minutes: a 504 halfway
+   * through a library of three thousand songs browsed as a library of fifteen hundred.
+   *
+   * Apple answers a page with nothing on it with a 404. On the first page that is an empty list.
+   * Further on it is also how a page Apple failed to put together comes back, so it is asked for
+   * again before it is believed.
+   */
+  private async fetchListPage(url: string, offset: number): Promise<any> {
+    for (let attempt = 0; ; attempt += 1) {
+      const { data, status } = await this.requestJson<any>(url);
+      if (data) {
+        return data;
+      }
+      if (status === 404) {
+        if (offset === 0 || attempt >= EMPTY_PAGE_RETRIES) {
+          return {};
+        }
+        this.log.debug('apple music page came back empty past the start; asking again', { url, offset });
+        continue;
+      }
+      throw new ProviderUnavailableError(this.providerId, unavailableReasonFor(status), status || undefined);
+    }
+  }
+
+  /** The answer, and the status it came with: 0 when Apple did not answer at all. */
+  private async requestJson<T>(url: string): Promise<{ data: T | null; status: number }> {
     const requestUrl = this.withMotionArtwork(url);
     const maxAttempts = 3;
     let lastStatus = 0;
@@ -551,13 +587,13 @@ export class AppleMusicProvider implements ContentProvider {
       try {
         const headers = await this.buildAuthHeaders();
         let res = await fetch(requestUrl, { headers, signal: AbortSignal.timeout(15_000) });
-        if ((res.status === 401 || res.status === 403) && retryAuth && attempt === 0) {
+        if ((res.status === 401 || res.status === 403) && attempt === 0) {
           await this.refreshBearerToken();
           const retryHeaders = await this.buildAuthHeaders();
           res = await fetch(requestUrl, { headers: retryHeaders, signal: AbortSignal.timeout(15_000) });
         }
         if (res.ok) {
-          return (await res.json()) as T;
+          return { data: (await res.json()) as T, status: res.status };
         }
         lastStatus = res.status;
         // Transient: rate-limited (429), gateway/overload (500/503/504) → back off and retry.
@@ -567,7 +603,10 @@ export class AppleMusicProvider implements ContentProvider {
           await sleep(waitMs);
           continue;
         }
-        return null;
+        if (this.isTransientStatus(res.status)) {
+          this.log.warn('apple music request gave up after retries', { url: requestUrl, status: res.status });
+        }
+        return { data: null, status: res.status };
       } catch (err) {
         // Network/timeout errors are usually transient; retry with backoff until the last attempt.
         if (attempt < maxAttempts - 1) {
@@ -575,13 +614,10 @@ export class AppleMusicProvider implements ContentProvider {
           continue;
         }
         this.log.warn('apple music request failed', { url: requestUrl, message: describeFetchError(err) });
-        return null;
+        return { data: null, status: 0 };
       }
     }
-    if (lastStatus) {
-      this.log.warn('apple music request gave up after retries', { url: requestUrl, status: lastStatus });
-    }
-    return null;
+    return { data: null, status: lastStatus };
   }
 
   /** Apple keeps motion artwork behind an extended attribute on every resource type. */
@@ -630,7 +666,7 @@ export class AppleMusicProvider implements ContentProvider {
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const storefront = await this.ensureStorefront();
     const url = `${APPLE_MUSIC_API_BASE}/catalog/${storefront}/albums/${encodeURIComponent(albumId)}/tracks?limit=${limit}&offset=${offset}`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((t: any) => mapTrack(this.audiopathPrefix, t)),
@@ -645,7 +681,7 @@ export class AppleMusicProvider implements ContentProvider {
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const storefront = await this.ensureStorefront();
     const url = `${APPLE_MUSIC_API_BASE}/catalog/${storefront}/artists/${encodeURIComponent(artistId)}/view/top-songs?limit=${limit}&offset=${offset}`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((t: any) => mapTrack(this.audiopathPrefix, t)),
@@ -660,7 +696,7 @@ export class AppleMusicProvider implements ContentProvider {
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const storefront = await this.ensureStorefront();
     const url = `${APPLE_MUSIC_API_BASE}/catalog/${storefront}/playlists/${encodeURIComponent(playlistId)}/tracks?limit=${limit}&offset=${offset}`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((t: any) => mapTrack(this.audiopathPrefix, t)),
@@ -711,7 +747,7 @@ export class AppleMusicProvider implements ContentProvider {
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/albums?limit=${limit}&offset=${offset}&include=catalog`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((entry: any) => mapLibraryAlbum(this.audiopathPrefix, entry)),
@@ -725,7 +761,7 @@ export class AppleMusicProvider implements ContentProvider {
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     // Request catalog relationship so we can reuse catalog artwork without extra calls.
     const url = `${APPLE_MUSIC_API_BASE}/me/library/artists?limit=${limit}&offset=${offset}&include=catalog`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     const mapped: ContentFolderItem[] = items.map((entry: any) => mapLibraryArtist(this.audiopathPrefix, entry));
     return {
@@ -739,7 +775,7 @@ export class AppleMusicProvider implements ContentProvider {
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/playlists?limit=${limit}&offset=${offset}`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const raw: any[] = Array.isArray(data?.data) ? data.data : [];
     const items: ContentFolderItem[] = raw.map((entry: any) => mapLibraryPlaylist(this.audiopathPrefix, entry));
     // Apple exposes no artwork for many user playlists — the app builds a mosaic
@@ -783,7 +819,7 @@ export class AppleMusicProvider implements ContentProvider {
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/songs?limit=${limit}&offset=${offset}&include=catalog`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((entry: any) => mapLibraryTrack(this.audiopathPrefix, entry)),
@@ -796,7 +832,7 @@ export class AppleMusicProvider implements ContentProvider {
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/albums?limit=${limit}&offset=${offset}&sort=-dateAdded&include=catalog`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((entry: any) => mapLibraryAlbum(this.audiopathPrefix, entry)),
@@ -810,7 +846,7 @@ export class AppleMusicProvider implements ContentProvider {
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/albums/${encodeURIComponent(albumId)}/tracks?limit=${limit}&offset=${offset}&include=catalog`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((t: any) => mapLibraryTrack(this.audiopathPrefix, t)),
@@ -824,7 +860,7 @@ export class AppleMusicProvider implements ContentProvider {
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/playlists/${encodeURIComponent(playlistId)}/tracks?limit=${limit}&offset=${offset}&include=catalog`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((t: any) => mapLibraryTrack(this.audiopathPrefix, t)),
@@ -838,7 +874,7 @@ export class AppleMusicProvider implements ContentProvider {
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/artists/${encodeURIComponent(artistId)}/albums?limit=${limit}&offset=${offset}&include=catalog`;
-    const data = await this.fetchJson<any>(url);
+    const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
       items: items.map((entry: any) => mapLibraryAlbum(this.audiopathPrefix, entry)),

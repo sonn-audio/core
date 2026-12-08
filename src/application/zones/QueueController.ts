@@ -446,7 +446,23 @@ export class QueueController {
     let offset = 0;
     let total = Number.MAX_SAFE_INTEGER;
     while (offset < total) {
-      const folder = await this.contentPort.getServiceFolder(providerId, user, folderId, offset, pageSize);
+      let folder: Awaited<ReturnType<ContentPort['getServiceFolder']>>;
+      try {
+        folder = await this.contentPort.getServiceFolder(providerId, user, folderId, offset, pageSize);
+      } catch (error) {
+        // A service that refuses the first page has nothing to play, and says why. One that
+        // refuses a later page has already given a queue's worth: play that.
+        if (!allItems.length) {
+          throw error;
+        }
+        this.log.warn('service folder page failed; playing what came before it', {
+          providerId,
+          folderId,
+          offset,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        break;
+      }
       const items = folder?.items ?? [];
       if (items.length === 0) {
         break;
