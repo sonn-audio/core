@@ -144,6 +144,17 @@ export class SoloistTrackRun {
     });
 
     const ws = new SoloistWsClient(zoneId, wsPort);
+    // Everything the engine says is kept from the first frame until the run listens for itself.
+    // On a warm store the engine can be playing before the control channel's retry gets through,
+    // and then it greets the socket with its sign-in and a snapshot saying it plays in one go: both
+    // are handed on before whatever waited for the sign-in can start listening for the other. That
+    // snapshot is the only "playing" a run already sounding will send; missed, the start waited out
+    // its whole budget for a track that was playing, and the room's output never came on (#495).
+    const early: SoloistStateEvent[] = [];
+    const keep = (event: SoloistStateEvent): void => {
+      early.push(event);
+    };
+    ws.on('event', keep);
     /**
      * Give up on this run, and do not leave its store locked behind.
      *
@@ -187,7 +198,8 @@ export class SoloistTrackRun {
     }
 
     const run = new SoloistTrackRun(zoneId, uri, accountId, handle, ws, params.onEnd);
-    if (!(await Promise.race([run.waitForPlaying(), givenUp]))) {
+    ws.off('event', keep);
+    if (!(await Promise.race([run.waitForPlaying(early), givenUp]))) {
       return fail('no_start');
     }
     if (seekPositionMs > 0 && !(await run.coldSeek(seekPositionMs))) {
@@ -271,9 +283,10 @@ export class SoloistTrackRun {
    * Wait until the engine reports it is playing the track it was given.
    *
    * A `playing` without a URI is taken as ours: the engine sends its status and its item on
-   * separate reports, and in single-track mode there is nothing else it could be playing.
+   * separate reports, and in single-track mode there is nothing else it could be playing. What it
+   * said before anything was listening comes first, in `seen`, read the same way.
    */
-  private waitForPlaying(): Promise<boolean> {
+  private waitForPlaying(seen: SoloistStateEvent[]): Promise<boolean> {
     return new Promise((resolve) => {
       let settled = false;
       const finish = (ok: boolean): void => {
@@ -312,6 +325,12 @@ export class SoloistTrackRun {
       const onExit = (): void => finish(false);
       void this.handle.done.then(onExit, () => undefined);
       const timer = setTimeout(() => finish(false), START_TIMEOUT_MS);
+      for (const event of seen) {
+        onEvent(event);
+        if (settled) {
+          return;
+        }
+      }
       this.ws.on('event', onEvent);
     });
   }
