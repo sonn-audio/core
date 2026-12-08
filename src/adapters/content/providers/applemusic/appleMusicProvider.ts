@@ -24,6 +24,8 @@ const BEARER_TOKEN_TTL_MS = 30 * 60 * 1000;
 
 /** The largest page Apple's API accepts. Beyond it the request is rejected, not truncated. */
 const APPLE_MAX_PAGE = 100;
+/** How long a failed storefront lookup is left alone before it is tried again. */
+const STOREFRONT_RETRY_MS = 60_000;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -67,6 +69,7 @@ export class AppleMusicProvider implements ContentProvider {
   private bearerTokenPromise: Promise<string | null> | null = null;
   private storefrontResolved = false;
   private storefrontPromise: Promise<string> | null = null;
+  private storefrontRetryAt = 0;
 
   constructor(options: AppleMusicProviderOptions) {
     this.providerId = options.providerId;
@@ -981,8 +984,14 @@ export class AppleMusicProvider implements ContentProvider {
     await this.ensureBearerToken();
   }
 
+  /**
+   * The account's own storefront. Only an answer settles it: a lookup that failed leaves the
+   * configured one in use for a minute and then asks again. Settling on a failure kept every
+   * catalog request on the fallback storefront until a restart, so a Dutch account searched the
+   * US catalog over one timeout at startup.
+   */
   private async ensureStorefront(): Promise<string> {
-    if (this.storefrontResolved) {
+    if (this.storefrontResolved || Date.now() < this.storefrontRetryAt) {
       return this.storefront;
     }
     if (this.storefrontPromise) {
@@ -997,8 +1006,13 @@ export class AppleMusicProvider implements ContentProvider {
       const storefront = account?.meta?.subscription?.storefront;
       if (storefront) {
         this.storefront = String(storefront).toLowerCase();
+        this.storefrontResolved = true;
+      } else {
+        this.storefrontRetryAt = Date.now() + STOREFRONT_RETRY_MS;
+        this.log.warn('apple music storefront lookup failed; using the configured one for now', {
+          storefront: this.storefront,
+        });
       }
-      this.storefrontResolved = true;
       return this.storefront;
     })();
     try {

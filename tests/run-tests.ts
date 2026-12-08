@@ -24,6 +24,7 @@ import './loxoneMediaFolder.test';
 import './serviceNativeIdentity.test';
 import './trackIdentity.test';
 import './appleMusicNewReleases.test';
+import './appleMusicProvider.test';
 import './serviceNativeBoundary.test';
 import './spotifyAccountRouting.test';
 import './streamingServicesMigration.test';
