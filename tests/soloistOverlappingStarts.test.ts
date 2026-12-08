@@ -96,3 +96,21 @@ test('a room stopped while its track is starting does not get that run afterward
     h.restore();
   }
 });
+
+test('starts that a later one overtook while waiting their turn start no engine (#457)', async () => {
+  const h = harness();
+  try {
+    const first = h.play('spotify:track:one');
+    await sleep(5);
+    const later = ['two', 'three', 'four'].map((uri) => h.play(`spotify:track:${uri}`));
+    const results = await Promise.all([first, ...later]);
+    assert.equal(h.startedAt.length, 2, 'the one under way and the latest; the two between are skipped');
+    assert.deepEqual(
+      results.map((r) => Boolean(r)),
+      [false, false, false, true],
+      'only the latest plays',
+    );
+  } finally {
+    h.restore();
+  }
+});

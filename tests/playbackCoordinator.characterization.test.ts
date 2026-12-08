@@ -1411,6 +1411,51 @@ test('playContent rebuild path starts playback and records recents', async () =>
   assert.equal(notifierTracker.queueUpdated.length, 1);
 });
 
+test('the same play request while the first is still starting starts nothing more (#457)', async () => {
+  // A slow Spotify start, and the same pick tapped again meanwhile: each tap started the track over,
+  // and eight in line held a playlist for 105 s.
+  const { coordinator, ctx } = createHarness();
+  ctx.state.mode = 'stop';
+  let starts = 0;
+  let finish!: () => void;
+  (coordinator as any).startQueuePlayback = async () => {
+    starts += 1;
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return {} as PlaybackSession;
+  };
+  const meta = { title: 'One', artist: '', album: '' };
+  const first = coordinator.playContent(ctx.id, 'library://track/one', 'track', meta);
+  await new Promise((resolve) => setImmediate(resolve));
+  await coordinator.playContent(ctx.id, 'library://track/one', 'track', meta);
+  await coordinator.playContent(ctx.id, 'library://track/one', 'track', meta);
+  finish();
+  await first;
+  assert.equal(starts, 1);
+});
+
+test('the same play request after a pause during its start is a new one', async () => {
+  const { coordinator, ctx } = createHarness();
+  ctx.state.mode = 'stop';
+  let starts = 0;
+  const finishes: Array<() => void> = [];
+  (coordinator as any).startQueuePlayback = async () => {
+    starts += 1;
+    await new Promise<void>((resolve) => finishes.push(resolve));
+    return {} as PlaybackSession;
+  };
+  const meta = { title: 'One', artist: '', album: '' };
+  const first = coordinator.playContent(ctx.id, 'library://track/one', 'track', meta);
+  await new Promise((resolve) => setImmediate(resolve));
+  ctx.pauseCount = (ctx.pauseCount ?? 0) + 1;
+  const second = coordinator.playContent(ctx.id, 'library://track/one', 'track', meta);
+  await new Promise((resolve) => setImmediate(resolve));
+  finishes.forEach((finish) => finish());
+  await Promise.all([first, second]);
+  assert.equal(starts, 2);
+});
+
 test('playContent rebuild keeps the zone\'s repeat mode', async () => {
   // #371: repeat-one looked broken because the queue rebuild cleared it without telling the
   // client, so switching repeat on and then picking the track to repeat turned it off again.

@@ -334,6 +334,8 @@ export class SoloistPlaybackService {
    * start puts down the earlier one the way a skip does.
    */
   private readonly startTurns = new Map<string, Promise<void>>();
+  /** How many track starts each room has asked for, so a start can tell it was overtaken. */
+  private readonly startsAsked = new Map<number, number>();
   private readonly starting = new Map<number, Promise<ZoneRunner | null>>();
   /** Rooms with a track of their own queue on its way, before its run is the room's. */
   private readonly queueStarts = new Map<number, number>();
@@ -1530,8 +1532,18 @@ export class SoloistPlaybackService {
     }
 
     this.queueStarts.set(zoneId, (this.queueStarts.get(zoneId) ?? 0) + 1);
+    const asked = (this.startsAsked.get(zoneId) ?? 0) + 1;
+    this.startsAsked.set(zoneId, asked);
     try {
       const endTurn = await this.takeStartTurn(account);
+      if (this.startsAsked.get(zoneId) !== asked) {
+        // A later start for this room is waiting behind this one and would put it down the moment
+        // it played. With a slow engine each start waited out the one before it, only to be
+        // replaced: eight in a row held a playlist for 105 s (#457).
+        endTurn();
+        this.log.debug('spotify track start skipped; a later one for this room is waiting', { zoneId, uri });
+        return null;
+      }
       try {
         return await this.startTrack(zoneId, uri, seekPositionMs, account, willRetry, endTurn);
       } finally {

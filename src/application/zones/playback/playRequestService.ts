@@ -78,6 +78,8 @@ export interface PlayRequestServiceDeps {
  */
 export class PlayRequestService {
   private readonly queueBuildTokens = new Map<number, string>();
+  /** The request each zone is starting, until its start is through. */
+  private readonly starting = new Map<number, { request: string; pauses: number; stops: number }>();
 
   constructor(private readonly deps: PlayRequestServiceDeps) {}
 
@@ -98,6 +100,37 @@ export class PlayRequestService {
     // So is a stop, which ends it: one while the queue was still being built was only counted from
     // when the track started, and the track played after the zone had been stopped.
     const stopsAtStart = ctx.stopCount ?? 0;
+    // The same request again while the first is still starting is the same tap twice, not a new
+    // pick. Each one used to start the track over: with a slow Spotify start, eight of them stood
+    // in line and the playlist took 105 s to sound (#457). After a stop or a pause it is a new
+    // request, as the start under way no longer ends up playing.
+    const request = `${type}|${uri}|${options?.startAtSec ?? ''}`;
+    const under = this.starting.get(zoneId);
+    if (under && under.request === request && under.pauses === pausesAtStart && under.stops === stopsAtStart) {
+      this.deps.log.info('playContent ignored; the same request is still starting', { zoneId, uri });
+      return;
+    }
+    const mine = { request, pauses: pausesAtStart, stops: stopsAtStart };
+    this.starting.set(zoneId, mine);
+    try {
+      await this.startRequest(ctx, uri, type, pausesAtStart, stopsAtStart, metadata, options);
+    } finally {
+      if (this.starting.get(zoneId) === mine) {
+        this.starting.delete(zoneId);
+      }
+    }
+  }
+
+  private async startRequest(
+    ctx: ZoneContext,
+    uri: string,
+    type: string,
+    pausesAtStart: number,
+    stopsAtStart: number,
+    metadata?: PlaybackMetadata,
+    options?: { startAtSec?: number },
+  ): Promise<void> {
+    const zoneId = ctx.id;
     const req = resolvePlayRequest({
       uri,
       type,
