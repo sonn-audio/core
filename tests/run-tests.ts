@@ -2085,6 +2085,59 @@ test('a zone whose speaker went to another source ends its session but leaves th
   }
 });
 
+test("a stop the speaker's controller takes ends the zone's own spotify run (#457)", async () => {
+  // The zone's session was gone, cleared as stale once the Sonos stopped reading our stream, so a
+  // stop from Loxone went to the speaker alone. The Spotify run of the zone's own queue stayed, and
+  // a pick of the room in the Spotify app was ignored because the room still played that queue.
+  const ZONE = 457;
+  const harness = await getZoneHarness();
+  const { zoneManager } = harness;
+  await zoneManager.replaceAll([createZoneConfig(ZONE, 'Room A')], { spotify: {} });
+  const manager = zoneManager as any;
+  const ctx = manager.zoneRepo.get(ZONE);
+  ctx.config = { ...ctx.config, state: { controller: 'sonos' } };
+  const speaker: string[] = [];
+  manager.stateControllers.controllers.set(ZONE, {
+    start: () => {},
+    stop: () => {},
+    handleCommand: (command: string) => {
+      speaker.push(command);
+      return true;
+    },
+    getSpeakerGroup: () => null,
+  });
+  const inputs = manager.inputsPort;
+  const real = { stop: inputs.stopSpotifySession, holds: inputs.holdsSpotifyTrack };
+  let holdsRun = true;
+  const spotifyStops: string[] = [];
+  inputs.holdsSpotifyTrack = (zoneId: number) => zoneId === ZONE && holdsRun;
+  inputs.stopSpotifySession = (zoneId: number, reason: string) => {
+    spotifyStops.push(`${zoneId}:${reason}`);
+    holdsRun = false;
+  };
+  try {
+    zoneManager.applyPatch(ZONE, { mode: 'pause', audiopath: 'spotify:track:abc', title: 'Song', time: 142 });
+
+    zoneManager.handleCommand(ZONE, 'stop');
+    assert.deepEqual(speaker, ['stop'], 'the stop goes to the speaker');
+    assert.deepEqual(spotifyStops, [`${ZONE}:zone_stopped`], 'and the run of the zone is let go of');
+
+    speaker.length = 0;
+    spotifyStops.length = 0;
+    zoneManager.handleCommand(ZONE, 'off');
+    assert.deepEqual(speaker, ['off']);
+    assert.deepEqual(spotifyStops, [], 'with no run left there is nothing to let go of');
+
+    holdsRun = true;
+    zoneManager.handleCommand(ZONE, 'pause');
+    assert.deepEqual(spotifyStops, [], 'a pause keeps the run, to be resumed');
+  } finally {
+    inputs.stopSpotifySession = real.stop;
+    inputs.holdsSpotifyTrack = real.holds;
+    manager.stateControllers.controllers.delete(ZONE);
+  }
+});
+
 test("a squeezelite member's own playback does not reach the speaker that follows its leader (#409)", async () => {
   // A member held out of the group was audible again minutes later: Soloist brought back
   // a Spotify session of the room's own, and its play went to the member's player, which

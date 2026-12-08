@@ -950,6 +950,7 @@ export class ZoneManager {
         command,
       );
       if (shouldUseExternalController && this.stateControllers.handleCommand(zoneId, command, payload)) {
+        if (transport === 'stop' || transport === 'off') this.releaseSpotifyRunOnStop(zoneId);
         return;
       }
       if (this.routeGroupMemberTransport(ctx, command, context?.groupedTargets)) {
@@ -957,6 +958,20 @@ export class ZoneManager {
       }
     }
     this.playbackCoordinator.handleCommand(zoneId, command, payload);
+  }
+
+  /**
+   * End the Spotify run of the zone's own queue along with a stop its speaker's controller took.
+   *
+   * The controller takes the stop once the zone has no session of its own left, as when the
+   * session was cleared as stale after the speaker stopped reading our stream. The Spotify run
+   * that fed the session plays on regardless, because only the zone's own stop lets go of it. So
+   * a stop from Loxone reached the speaker and nothing of ours: the room kept its run, and a pick
+   * of the room in the Spotify app was ignored, since the room still played its own queue (#457).
+   */
+  private releaseSpotifyRunOnStop(zoneId: number): void {
+    if (!this.inputsPort.holdsSpotifyTrack(zoneId)) return;
+    this.inputsPort.stopSpotifySession(zoneId, 'zone_stopped');
   }
 
   /**
