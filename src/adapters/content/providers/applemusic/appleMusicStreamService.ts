@@ -120,6 +120,13 @@ type AppleMusicDrmKeyCacheEntry = {
 type OutputErrorHandler = (zoneId: number, reason?: string) => void;
 
 const DRM_KEY_TTL_MS = 60 * 60 * 1000;
+/**
+ * How long one request to Apple may take before a play stops waiting for it. Without a limit a
+ * webPlayback or license request that stalled held the start for as long as the socket lived,
+ * minutes, with nothing in the log to say where it was.
+ */
+const APPLE_REQUEST_TIMEOUT_MS = 15_000;
+const LICENSE_TIMEOUT_MS = 20_000;
 const WIDEVINE_MISSING_REASON = 'widevine missing';
 
 type DrmKeyResult = {
@@ -354,7 +361,12 @@ export class AppleMusicStreamService {
     const maxAttempts = 2;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
-        const res = await fetch(WEBPLAYBACK_URL, { method: 'POST', headers, body });
+        const res = await fetch(WEBPLAYBACK_URL, {
+          method: 'POST',
+          headers,
+          body,
+          signal: AbortSignal.timeout(APPLE_REQUEST_TIMEOUT_MS),
+        });
 
         if (!res.ok) {
           const text = await safeReadText(res, '', {
@@ -632,6 +644,7 @@ export class AppleMusicStreamService {
         method: 'POST',
         headers: licenseHeaders,
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(LICENSE_TIMEOUT_MS),
       });
 
       if (!licenseRes.ok) {
@@ -1243,7 +1256,7 @@ export class AppleMusicStreamService {
   private async fetchResilient(url: string, init?: RequestInit, maxAttempts = 2): Promise<Response | null> {
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
-        const res = await fetch(url, init);
+        const res = await fetch(url, { ...init, signal: AbortSignal.timeout(APPLE_REQUEST_TIMEOUT_MS) });
         if (res.ok) return res;
         if ((res.status === 429 || res.status >= 500) && attempt < maxAttempts - 1) {
           await sleep(500 * 2 ** attempt);
