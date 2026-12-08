@@ -1,8 +1,10 @@
 import type { SoloistBinaryStatus } from '@/ports/SoloistAdminPort';
 import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import tls from 'node:tls';
 import { createLogger } from '@/shared/logging/logger';
 import { resolveDataDir } from '@/shared/utils/file';
 
@@ -26,6 +28,62 @@ export function reserveWsPort(): Promise<number> {
       probe.close(() => (port > 0 ? resolve(port) : reject(new Error('no free port'))));
     });
   });
+}
+
+/** Where Linux distributions keep the CA bundle; the first that has one is what Soloist finds too. */
+const SYSTEM_CA_BUNDLES = [
+  '/etc/ssl/certs/ca-certificates.crt',
+  '/etc/pki/tls/certs/ca-bundle.crt',
+  '/etc/ssl/ca-bundle.pem',
+  '/etc/ssl/cert.pem',
+];
+
+let caBundleEnv: Record<string, string> | null = null;
+
+/**
+ * The CA certificates Soloist checks Spotify's servers against, where the system has none.
+ *
+ * Soloist reads the system's bundle, and a host without one fails every request with curl error
+ * 77. It says "login failed: make sure the API key is valid" about that, so pairing and every play
+ * failed under a key that was fine. A slim Debian image without `ca-certificates` is such a host;
+ * Node carries roots of its own, which is why everything else there still worked. Those roots are
+ * handed to Soloist then, through `SSL_CERT_FILE`, which it honours.
+ */
+export function soloistTlsEnv(): Record<string, string> {
+  caBundleEnv ??= caBundleEnvFor(SYSTEM_CA_BUNDLES, resolveDataDir('soloist', 'ca-certificates.pem'), process.env);
+  return caBundleEnv;
+}
+
+/** {@link soloistTlsEnv}, for the given places and the file it would write. */
+export function caBundleEnvFor(
+  systemBundles: string[],
+  file: string,
+  env: NodeJS.ProcessEnv,
+): Record<string, string> {
+  if (env.SSL_CERT_FILE || systemBundles.some(usableFile)) {
+    return {};
+  }
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${tls.rootCertificates.join('\n')}\n`);
+  } catch (error) {
+    log.warn("the system has no CA certificates, and node's own could not be written for soloist", {
+      file,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return {};
+  }
+  log.info('the system has no CA certificates; soloist uses the ones node carries', { file });
+  return { SSL_CERT_FILE: file };
+}
+
+function usableFile(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.R_OK);
+    return fs.statSync(file).size > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Where the user's own Soloist build lives. Never shipped — Spotify forbids redistributing it. */
@@ -389,7 +447,7 @@ async function runToCompletion(
     let text = '';
     let child: ChildProcess;
     try {
-      child = spawn(binary, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(binary, args, { env: { ...process.env, ...soloistTlsEnv(), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       resolve({ code: null, text: error instanceof Error ? error.message : String(error) });
       return;
@@ -626,7 +684,7 @@ function runTracked(
   const done = new Promise<number | null>((resolve) => {
     try {
       child = spawn(binary, args, {
-        env: { ...process.env, ...env },
+        env: { ...process.env, ...soloistTlsEnv(), ...env },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (error) {

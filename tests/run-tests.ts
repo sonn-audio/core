@@ -181,6 +181,7 @@ import './soloistTrackRunStart.test';
 import './loxoneConnectZoneSnapshot.test';
 import './soloistRefusedTrack.test';
 import './soloistOverlappingStarts.test';
+import './soloistTlsEnv.test';
 import './radioParadiseBlockTicker.test';
 import './urlForLog.test';
 import './sendspinStartWhileStarting.test';
