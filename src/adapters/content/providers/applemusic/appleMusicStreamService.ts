@@ -12,6 +12,7 @@ import {
   buildLicenseHeaders,
   buildStreamHeaders,
   extractStreamUrl,
+  licenseRefusalReason,
   normalizeLicenseUrl,
   normalizeSalableAdamId,
   pickCatalogMatch,
@@ -656,22 +657,21 @@ export class AppleMusicStreamService {
           context: { status: licenseRes.status },
         });
         this.log.warn('License request failed', { status: licenseRes.status, body: text.slice(0, 300) });
-        return { key: null };
+        return { key: null, errorReason: `apple music license request failed (HTTP ${licenseRes.status})` };
       }
 
-      const licenseJson = (await licenseRes.json()) as { license?: string; failureType?: string; message?: string };
-      if (licenseJson.failureType || licenseJson.message) {
-        this.log.warn('License response indicates failure', {
-          failureType: licenseJson.failureType,
-          message: licenseJson.message,
+      const licenseJson = (await licenseRes.json()) as { license?: string } & Record<string, unknown>;
+      const refused = licenseRefusalReason(licenseJson);
+      if (refused) {
+        this.log.warn('apple music license refused', {
+          trackId,
+          isLibrary,
+          reason: refused,
+          keys: Object.keys(licenseJson ?? {}),
         });
-        return { key: null };
+        return { key: null, errorReason: refused };
       }
-      const licenseBase64 = licenseJson.license;
-      if (!licenseBase64) {
-        this.log.warn('No license in response', { trackId, isLibrary, keys: Object.keys(licenseJson ?? {}) });
-        return { key: null };
-      }
+      const licenseBase64 = licenseJson.license as string;
 
       let license = Buffer.from(normalizeBase64(licenseBase64), 'base64');
       if (license.length >= 2 && license[0] === 0x1f && license[1] === 0x8b) {

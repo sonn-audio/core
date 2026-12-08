@@ -240,3 +240,28 @@ export function webPlaybackRefusalReason(refusal: WebPlaybackRefusal): string {
     ? `apple music webPlayback missing songList (${details.join(' | ')})`
     : 'apple music webPlayback missing songList';
 }
+
+/**
+ * Why Apple's license server turned a request down, or null when its answer carries a license.
+ *
+ * A refusal comes back as a 200 with no license and a non-zero `status`, with `errorCode` beside
+ * it: `{"status": -1003}` for an id Apple will not license. Neither field was read, so every
+ * refusal reached the listener as "drm unavailable" and reached the log as "No license in
+ * response", which leaves nothing to go on when a listener reports it.
+ */
+export function licenseRefusalReason(answer: unknown): string | null {
+  const record = answer && typeof answer === 'object' ? (answer as Record<string, unknown>) : {};
+  const status = record.status;
+  const refusedByStatus = status !== undefined && status !== null && status !== 0 && status !== '0';
+  const saysFailure = Boolean(record.failureType) || Boolean(record.message);
+  if (typeof record.license === 'string' && record.license && !refusedByStatus && !saysFailure) {
+    return null;
+  }
+  const details = [
+    refusedByStatus ? `status ${String(status)}` : undefined,
+    record.errorCode !== undefined && record.errorCode !== null ? `error ${String(record.errorCode)}` : undefined,
+    typeof record.failureType === 'string' && record.failureType ? `failure ${record.failureType}` : undefined,
+    typeof record.message === 'string' && record.message ? record.message : undefined,
+  ].filter(Boolean);
+  return details.length ? `apple music license refused (${details.join(', ')})` : 'apple music license refused';
+}

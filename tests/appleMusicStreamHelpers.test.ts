@@ -6,6 +6,7 @@ import {
   buildLicenseHeaders,
   buildStreamHeaders,
   extractStreamUrl,
+  licenseRefusalReason,
   normalizeLicenseUrl,
   normalizeSalableAdamId,
   pickCatalogMatch,
@@ -280,4 +281,28 @@ test('only a refusal of the account rules out looking for another release', () =
   // A song that is gone from the catalog may well be there under a reissue's id.
   assert.equal(refusesTheAccount({ failureType: '3076' }), false);
   assert.equal(refusesTheAccount(undefined), false);
+});
+
+// ── a license Apple will not hand out ───────────────────────────────────────────
+
+test('a license answer with a license and a zero status is no refusal', () => {
+  assert.equal(licenseRefusalReason({ license: 'Q0FJU0FB', status: 0 }), null);
+  assert.equal(licenseRefusalReason({ license: 'Q0FJU0FB' }), null);
+});
+
+test('a refused license says what Apple answered', () => {
+  // What the log said for this was "No license in response", and the listener "drm unavailable".
+  assert.equal(licenseRefusalReason({ status: -1003 }), 'apple music license refused (status -1003)');
+  assert.equal(
+    licenseRefusalReason({ status: -1021, errorCode: 1002 }),
+    'apple music license refused (status -1021, error 1002)',
+  );
+  // The status decides, not whether a license field came along with it.
+  assert.equal(licenseRefusalReason({ license: 'Q0FJU0FB', status: -1 }), 'apple music license refused (status -1)');
+  assert.equal(
+    licenseRefusalReason({ failureType: '3001', message: 'Not allowed' }),
+    'apple music license refused (failure 3001, Not allowed)',
+  );
+  assert.equal(licenseRefusalReason({}), 'apple music license refused');
+  assert.match(explainPlaybackFailure(licenseRefusalReason({ status: -1003 }) ?? ''), /^The service refused/);
 });
