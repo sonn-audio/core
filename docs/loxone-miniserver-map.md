@@ -539,7 +539,7 @@ Names the firmware compares incoming frames against. A frame it does not know is
 
 `clientState` values the firmware names: `starting`, `rebooting`, `updating`.
 
-### How an alarm is stopped (code flow traced, 2026-12-07; not yet verified on a Miniserver)
+### How an alarm is stopped (code flow traced and measured on a Miniserver, 2026-12-07)
 
 Traced in the firmware for #494, the one place in this document where the code was followed:
 `CControlObjectMusicPlayer::HandleCommandInputs`, `StartEvent`, `CheckStateChanges`,
@@ -563,6 +563,18 @@ Traced in the firmware for #494, the one place in this document where the code w
   reported too (`mode` other than `play`).
 
 sonn sends `event_event` from `miniserverAlertEvents.ts`, to the Miniserver's connections only.
+
+Measured on a Miniserver Gen1 with firmware 17.3.11.12, one build with the sending of
+`event_event` switched on and off, alarm on zone 1:
+
+| Started by | Without `event_event` | With `event_event` |
+| --- | --- | --- |
+| The `Alarm` input of the Audio Player block, held for 10 s | no stop, the alarm kept looping | `audio/grouped/alarm/off/1` when the input dropped |
+| The Burglar Alarm block with the zone in its own audio settings | `audio/grouped/alarm/off/1` on acknowledge | the same |
+
+The alarm block sends start and stop itself (`CControlObjectAlarm::SetCentralAlarm`, through
+`CControlObjectMusicServer::SetGroupEvent`) and does not depend on what the player reports.
+Only the Audio Player block's own event inputs do.
 
 The Miniserver answers one thing itself: when a zone has no favourites it fabricates
 `getroomfavs_result` with a single slot named "Please Reopen Room Mode".
