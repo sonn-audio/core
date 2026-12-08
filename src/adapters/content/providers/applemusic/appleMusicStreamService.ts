@@ -132,6 +132,9 @@ const APPLE_REQUEST_TIMEOUT_MS = 15_000;
 const LICENSE_TIMEOUT_MS = 20_000;
 const WIDEVINE_MISSING_REASON = 'widevine missing';
 
+/** Which of the ids a library track points at turned out to be its catalog song. */
+type CatalogVia = 'songId' | 'playParams' | 'relationship' | 'purchase' | 'search';
+
 type DrmKeyResult = {
   key: string | null;
   errorReason?: string;
@@ -256,9 +259,15 @@ export class AppleMusicStreamService {
         streamUrl = resolved.streamUrl;
         drmTrackId = resolved.catalogId;
         drmIsLibrary = false;
+      } else if (librarySongId) {
+        // No catalog stream, so the library asset it is. Apple licenses that under the song's own
+        // adam id, which webPlayback gives as songId; asked for under the library id, the license
+        // server answers status -1003 and nothing plays.
+        drmTrackId = librarySongId;
+        drmIsLibrary = false;
       }
       // If resolve failed but the library webPlayback yielded an HLS streamUrl, we keep it and let
-      // the DRM path below try the library asset (unchanged). If there is no streamUrl at all, the
+      // the DRM path below try the library asset. If there is no streamUrl at all, the
       // !streamUrl block below reports the underlying webPlayback error (e.g. 3076 unavailable).
     }
 
@@ -1308,13 +1317,13 @@ export class AppleMusicStreamService {
     bridge: StreamingServiceConfig,
     libraryTrackId: string,
     songId?: string,
-  ): Promise<{ catalogId: string; webPlayback: any; streamUrl: string; via: 'songId' | 'playParams' | 'relationship' | 'search' } | null> {
+  ): Promise<{ catalogId: string; webPlayback: any; streamUrl: string; via: CatalogVia } | null> {
     const info = await this.fetchLibraryTrackCatalogInfo(headers, libraryTrackId);
     if (!info) return null;
 
     const tryCatalog = async (
       catalogId: string,
-      via: 'songId' | 'playParams' | 'relationship' | 'search',
+      via: CatalogVia,
     ): Promise<{ catalogId: string; webPlayback: any; streamUrl: string; via: typeof via } | null> => {
       const playback = await this.fetchWebPlayback(headers, catalogId, false);
       const streamUrl = extractStreamUrl(playback);
@@ -1324,11 +1333,14 @@ export class AppleMusicStreamService {
 
     // Catalog ids Apple already associates with the library track, in priority order: the webPlayback
     // songId (Apple's live mapping), then the stored playParams id, then the catalog relationship
-    // (often the current id after Apple replaces a deprecated album version).
-    const sources: Array<['songId' | 'playParams' | 'relationship', string | undefined]> = [
+    // (often the current id after Apple replaces a deprecated album version), then the id of the
+    // purchase: a song bought in the iTunes Store has no catalogId, but its purchasedId is the
+    // song's catalog id, and Apple still plays it that way for as long as it still sells it.
+    const sources: Array<[Exclude<CatalogVia, 'search'>, string | undefined]> = [
       ['songId', songId],
       ['playParams', info.playParamsCatalogId],
       ['relationship', info.relationshipCatalogId],
+      ['purchase', info.purchasedId],
     ];
     const seen = new Set<string>();
     for (const [via, id] of sources) {
@@ -1359,7 +1371,7 @@ export class AppleMusicStreamService {
   private async fetchLibraryTrackCatalogInfo(
     headers: Record<string, string>,
     trackId: string,
-  ): Promise<({ playParamsCatalogId?: string; relationshipCatalogId?: string } & CatalogMatchWanted) | null> {
+  ): Promise<({ playParamsCatalogId?: string; relationshipCatalogId?: string; purchasedId?: string } & CatalogMatchWanted) | null> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/songs/${encodeURIComponent(trackId)}?include=catalog`;
     const data = await this.fetchJson<any>(url, headers);
     const item = data?.data?.[0];
@@ -1372,6 +1384,7 @@ export class AppleMusicStreamService {
     return {
       playParamsCatalogId: asStr(playParamsCatalogId),
       relationshipCatalogId: asStr(relationshipCatalogId),
+      purchasedId: asStr(attrs.playParams?.purchasedId),
       name: typeof attrs.name === 'string' ? attrs.name : undefined,
       artistName: typeof attrs.artistName === 'string' ? attrs.artistName : undefined,
       albumName: typeof attrs.albumName === 'string' ? attrs.albumName : undefined,
