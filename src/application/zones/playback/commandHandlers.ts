@@ -55,6 +55,13 @@ type CommandCoordinator = {
    * moved within.
    */
   seekRadioParadise: (ctx: ZoneContext, positionSec: number) => boolean;
+  /** Whether the zone plays a Radio Paradise song it can go back into after a pause. */
+  inRadioParadiseSong: (ctx: ZoneContext) => boolean;
+  /**
+   * Plays the paused Radio Paradise song again from `positionSec`; false when there is none to go
+   * back into. `onFail` runs when its start does not come through.
+   */
+  resumeRadioParadise: (ctx: ZoneContext, positionSec: number, onFail: () => void) => boolean;
 };
 
 export function handleZoneCommand(args: {
@@ -158,45 +165,61 @@ function handlePlayResume(
     const current = ctx.queueController.current();
     const fallbackAudiopath = current?.audiopath ?? ctx.state.audiopath ?? '';
     if (fallbackAudiopath) {
-      const isRadio = current
-        ? coordinator.audioHelpers.isRadioAudiopath(current.audiopath, current.audiotype)
-        : coordinator.audioHelpers.isRadioAudiopath(fallbackAudiopath, ctx.state.audiotype);
-      const rawStartAt = Number.isFinite(ctx.state.time) ? Math.max(0, ctx.state.time) : 0;
-      const duration = current?.duration ?? ctx.state.duration ?? 0;
-      const boundedStartAt = duration > 0 ? Math.min(rawStartAt, Math.max(0, duration - 1)) : rawStartAt;
-      const resumeStartAt = !isRadio && boundedStartAt > 0 ? boundedStartAt : undefined;
-      const metadata: PlaybackMetadata = current
-        ? {
-            title: current.title,
-            artist: current.artist,
-            album: current.album,
-            coverurl: current.coverurl,
-            audiopath: current.audiopath,
-            duration: current.duration,
-            station: current.station,
-            isRadio,
+      const pausedAt = Number.isFinite(ctx.state.time) ? Math.max(0, ctx.state.time) : 0;
+      const restartFromQueue = (): void => {
+        const isRadio = current
+          ? coordinator.audioHelpers.isRadioAudiopath(current.audiopath, current.audiotype)
+          : coordinator.audioHelpers.isRadioAudiopath(fallbackAudiopath, ctx.state.audiotype);
+        const rawStartAt = Number.isFinite(ctx.state.time) ? Math.max(0, ctx.state.time) : 0;
+        const duration = current?.duration ?? ctx.state.duration ?? 0;
+        const boundedStartAt = duration > 0 ? Math.min(rawStartAt, Math.max(0, duration - 1)) : rawStartAt;
+        const resumeStartAt = !isRadio && boundedStartAt > 0 ? boundedStartAt : undefined;
+        const metadata: PlaybackMetadata = current
+          ? {
+              title: current.title,
+              artist: current.artist,
+              album: current.album,
+              coverurl: current.coverurl,
+              audiopath: current.audiopath,
+              duration: current.duration,
+              station: current.station,
+              isRadio,
+            }
+          : {
+              title: ctx.state.title,
+              artist: ctx.state.artist,
+              album: ctx.state.album,
+              coverurl: ctx.state.coverurl,
+              audiopath: fallbackAudiopath,
+              duration: ctx.state.duration,
+              station: ctx.state.station,
+              isRadio,
+            };
+        void (async () => {
+          const restored = await coordinator.startQueuePlayback(ctx, fallbackAudiopath, metadata, {
+            startAtSec: resumeStartAt,
+          });
+          if (!restored) {
+            coordinator.log.debug('resume fallback failed', { zoneId, audiopath: fallbackAudiopath });
+            if (current) {
+              coordinator.dropUnplayableQueueItem(ctx, current.audiopath);
+            }
           }
-        : {
-            title: ctx.state.title,
-            artist: ctx.state.artist,
-            album: ctx.state.album,
-            coverurl: ctx.state.coverurl,
-            audiopath: fallbackAudiopath,
-            duration: ctx.state.duration,
-            station: ctx.state.station,
-            isRadio,
-          };
-      void (async () => {
-        const restored = await coordinator.startQueuePlayback(ctx, fallbackAudiopath, metadata, {
-          startAtSec: resumeStartAt,
-        });
-        if (!restored) {
-          coordinator.log.debug('resume fallback failed', { zoneId, audiopath: fallbackAudiopath });
-          if (current) {
-            coordinator.dropUnplayableQueueItem(ctx, current.audiopath);
-          }
-        }
-      })();
+        })();
+      };
+      // A Radio Paradise song from a block is a file: play goes back into it where it was paused,
+      // and the station starts live only when that song can no longer be had (#479).
+      // Only while nothing else came of the zone in the meantime: a stop, or another pick.
+      const stopsAtResume = ctx.stopCount ?? 0;
+      const fallBackToStation = (): void => {
+        const still = (ctx.queueController.current()?.audiopath ?? '') === (current?.audiopath ?? '');
+        if (still && (ctx.stopCount ?? 0) === stopsAtResume) restartFromQueue();
+      };
+      if (ctx.state.mode === 'pause' && coordinator.resumeRadioParadise(ctx, pausedAt, fallBackToStation)) {
+        coordinator.log.debug('radio paradise resumes the paused song', { zoneId, positionSec: pausedAt });
+        return;
+      }
+      restartFromQueue();
     }
     // Don't synchronously set mode='play' here: onPlayerStarted relies on
     // ctx.state.mode === 'stop' to detect a fresh start and apply the
@@ -247,9 +270,16 @@ function handlePause(
     // Stop the engine and tear down the output (RTSP), but keep the input + queue so
     // play can restart the station. Report 'pause' to the client so the play/pause
     // toggle keeps working normally.
+    //
+    // A Radio Paradise song from a block keeps its place: play goes back into it, so the app keeps
+    // the song's progress bar instead of a live station's (#479). Read before the stop zeroes it.
+    const songPlace =
+      coordinator.inRadioParadiseSong(ctx) && (ctx.state.duration ?? 0) > 0
+        ? { time: Math.max(0, ctx.state.time ?? 0), duration: ctx.state.duration }
+        : {};
     const stopped = ctx.player.stop('command_stop');
     coordinator.dispatchOutputs(ctx, ctx.outputs, 'stop', stopped ?? ctx.player.getSession());
-    coordinator.applyPatch(zoneId, { mode: 'pause', clientState: 'on', power: 'on' });
+    coordinator.applyPatch(zoneId, { mode: 'pause', clientState: 'on', power: 'on', ...songPlace });
     return;
   }
   holdSpotify(coordinator, ctx, true);

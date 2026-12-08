@@ -884,6 +884,17 @@ export class PlaybackCoordinator {
           const path = zone.queueController.current()?.audiopath ?? zone.state.audiopath ?? '';
           return this.radioParadise.isRadioParadiseAudiopath(path) && this.queueAdvance.radioParadiseSeek(zone, positionSec);
         },
+        inRadioParadiseSong: (zone) => {
+          const path = zone.queueController.current()?.audiopath ?? zone.state.audiopath ?? '';
+          return this.radioParadise.isRadioParadiseAudiopath(path) && this.radioParadise.resolveSeek(zone.id, 0) !== null;
+        },
+        resumeRadioParadise: (zone, positionSec, onFail) => {
+          const path = zone.queueController.current()?.audiopath ?? zone.state.audiopath ?? '';
+          return (
+            this.radioParadise.isRadioParadiseAudiopath(path) &&
+            this.queueAdvance.radioParadiseResume(zone, positionSec, onFail)
+          );
+        },
       },
       ctx,
       zoneId,

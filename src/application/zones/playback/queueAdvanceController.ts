@@ -164,6 +164,32 @@ export class QueueAdvanceController {
     return true;
   }
 
+  /**
+   * Play the paused Radio Paradise song again from where it was paused (#479). False when there is
+   * no song to go back into; `onFail` runs when its start does not come through, so the room is not
+   * left silent on a song that could no longer be had.
+   */
+  public radioParadiseResume(ctx: ZoneContext, positionSec: number, onFail: () => void): boolean {
+    const resolved = this.deps.radioParadise.resolveSeek(ctx.id, positionSec);
+    if (!resolved) {
+      return false;
+    }
+    const metadata = this.buildRadioParadiseMetadata(ctx, resolved);
+    void this.deps
+      .startQueuePlayback(ctx, resolved.url, metadata, { startAtSec: resolved.startAtSec, skipExternalStop: true })
+      .then((session) => {
+        if (!session) onFail();
+      })
+      .catch((error) => {
+        this.deps.log.warn('radio paradise resume failed', {
+          zoneId: ctx.id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+        onFail();
+      });
+    return true;
+  }
+
   public prefetchNext(ctx: ZoneContext): void {
     if (!this.deps.isLocalQueueAuthority(ctx.queue.authority)) {
       return;

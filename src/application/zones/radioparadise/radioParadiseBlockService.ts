@@ -296,6 +296,8 @@ export class RadioParadiseBlockService {
   public resolveSeek(zoneId: number, positionSec: number): ResolveResult | null {
     const session = this.sessions.get(zoneId);
     if (!session || session.mode !== 'block' || !session.trackMode) return null;
+    // A paused song is gone back into later, and its file is only there until the block expires.
+    if (this.isBlockExpired(session.current)) return null;
     const track = typeof session.currentTrackIndex === 'number' ? session.current.tracks[session.currentTrackIndex] : undefined;
     if (!track?.gaplessUrl || !Number.isFinite(positionSec)) return null;
     // Short of the end: a start at the very end is a song that is over before it is heard.

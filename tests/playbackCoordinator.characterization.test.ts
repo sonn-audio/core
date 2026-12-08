@@ -2185,3 +2185,83 @@ test('a row that can fail for reasons that pass is never dropped (#417)', () => 
   }
   assert.equal(ctx.queue.items.length, paths.length);
 });
+
+// Radio Paradise played from its blocks is a run of song files. A pause stopped the stream as for a
+// live station, and play started the station at its current point: the paused song was gone, while
+// the app still showed it (#479).
+function radioParadiseSongHarness(expiresAtMs?: number) {
+  const harness = createHarness();
+  const { ctx, playbackQueue, coordinator } = harness;
+  ctx.inputMode = 'queue';
+  playbackQueue.setItems(
+    [makeQueueItem({ title: 'Station', audiopath: 'radioparadise:0', audiotype: 1, unique_id: 'rp' })],
+    0,
+  );
+  ctx.state.audiopath = 'radioparadise:0';
+  ctx.state.mode = 'play';
+  ctx.state.time = 95;
+  ctx.state.duration = 240;
+  ctx.metadata.radioControllable = true;
+  (coordinator as any).radioParadise.sessions.set(ctx.id, {
+    stationId: '0',
+    mode: 'block',
+    trackMode: true,
+    currentTrackIndex: 0,
+    current: {
+      url: 'https://audio.example/blocks/1.flac',
+      lengthSec: 600,
+      expiresAtMs,
+      tracks: [{ startSec: 0, durationSec: 240, artist: 'B', title: 'Song', album: 'A', gaplessUrl: 'https://audio.example/g/1.flac' }],
+    },
+  });
+  const starts: Array<{ audiopath: string; startAtSec?: number }> = [];
+  let answer: PlaybackSession | null = {} as PlaybackSession;
+  (coordinator as any).startQueuePlayback = async (
+    _ctx: ZoneContext,
+    audiopath: string,
+    _metadata: PlaybackMetadata,
+    options?: { startAtSec?: number },
+  ) => {
+    starts.push({ audiopath, startAtSec: options?.startAtSec });
+    const result = answer;
+    answer = {} as PlaybackSession;
+    return result;
+  };
+  (ctx.player as any).resume = () => null;
+  return { ...harness, starts, failNextStart: () => (answer = null) };
+}
+
+test('a pause in a radio paradise song keeps its place, and play goes back into it (#479)', async () => {
+  const { coordinator, ctx, patches, starts } = radioParadiseSongHarness();
+  coordinator.handleCommand(ctx.id, 'pause');
+  const paused = patches[patches.length - 1]?.patch as any;
+  assert.equal(paused.mode, 'pause');
+  assert.equal(paused.time, 95, 'the progress bar stays where the song was');
+  assert.equal(paused.duration, 240);
+  ctx.state.mode = 'pause';
+  ctx.state.time = 95;
+  coordinator.handleCommand(ctx.id, 'play');
+  await flushAsync();
+  assert.deepEqual(starts, [{ audiopath: 'https://audio.example/g/1.flac', startAtSec: 95 }]);
+});
+
+test('play after a radio paradise pause starts the station when the song can no longer be had', async () => {
+  const { coordinator, ctx, starts, failNextStart } = radioParadiseSongHarness();
+  ctx.state.mode = 'pause';
+  failNextStart();
+  coordinator.handleCommand(ctx.id, 'play');
+  await flushAsync();
+  await flushAsync();
+  assert.deepEqual(
+    starts.map((s) => s.audiopath),
+    ['https://audio.example/g/1.flac', 'radioparadise:0'],
+  );
+});
+
+test('play after a radio paradise pause starts the station once the song\'s block has expired', async () => {
+  const { coordinator, ctx, starts } = radioParadiseSongHarness(Date.now() - 1000);
+  ctx.state.mode = 'pause';
+  coordinator.handleCommand(ctx.id, 'play');
+  await flushAsync();
+  assert.deepEqual(starts.map((s) => s.audiopath), ['radioparadise:0']);
+});
