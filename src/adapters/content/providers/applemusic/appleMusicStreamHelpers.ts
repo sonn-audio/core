@@ -135,3 +135,70 @@ export function asId(value: unknown): string | undefined {
   const s = String(value).trim();
   return s.length ? s : undefined;
 }
+
+/** What a library track says about itself, as far as finding it in the catalog goes. */
+export interface CatalogMatchWanted {
+  name?: string;
+  artistName?: string;
+  albumName?: string;
+  durationMs?: number;
+}
+
+const FEAT = String.raw`(?:feat\.?|ft\.?|featuring)`;
+const FEAT_IN_BRACKETS = new RegExp(String.raw`\s*[([]\s*${FEAT}\s[^)\]]*[)\]]`, 'gi');
+const FEAT_TRAILING = new RegExp(String.raw`\s+${FEAT}\s.*$`, 'i');
+const ARTIST_SEPARATOR = new RegExp(String.raw`\s*(?:,|&|\s${FEAT}\s|\sand\s|\sx\s)\s*`, 'i');
+/** How far two releases of one recording may differ in length and still be taken for it. */
+const SAME_RECORDING_MS = 3000;
+
+const norm = (value?: string): string => (value ?? '').normalize('NFC').trim().toLowerCase();
+/** A title or album without its guest credits: "Angels (feat. Norah Jones)" is "angels". */
+const withoutGuests = (value?: string): string =>
+  norm(value).replace(FEAT_IN_BRACKETS, '').replace(FEAT_TRAILING, '').trim();
+const artistsOf = (value?: string): string[] =>
+  norm(value)
+    .split(ARTIST_SEPARATOR)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+/**
+ * The catalog song that is the library track, out of what a catalog search returned.
+ *
+ * Name, artist and album to the letter first. Apple reissues an album under a new catalog id and
+ * moves the guests around while doing so: "Angels (feat. Norah Jones)" by "Wax Poetic" comes back
+ * as "Angels" by "Wax Poetic, İlhan Erşahin & Norah Jones". So the second look leaves the guest
+ * credits out of title and album, wants every artist of one side named on the other, and holds the
+ * two to the same length where both state one. A remix, a live take or the same song on another album stays a miss:
+ * playing nothing is better than playing the wrong song.
+ */
+export function pickCatalogMatch(wanted: CatalogMatchWanted, songs: unknown[]): string | null {
+  if (!wanted.name || !wanted.artistName) return null;
+  const candidates = songs
+    .map((song: any) => ({ id: asId(song?.id), attrs: song?.attributes ?? {} }))
+    .filter((song) => song.id);
+  const wantAlbum = norm(wanted.albumName);
+  const exact = candidates.find(
+    ({ attrs }) =>
+      norm(attrs.name) === norm(wanted.name) &&
+      norm(attrs.artistName) === norm(wanted.artistName) &&
+      (!wantAlbum || norm(attrs.albumName) === wantAlbum),
+  );
+  if (exact) return exact.id ?? null;
+
+  // Without the album there is too little to go by: another session of the same song by the same
+  // people can be within seconds of this one.
+  if (!wantAlbum) return null;
+  const wantArtists = artistsOf(wanted.artistName);
+  const sameRecording = candidates.find(({ attrs }) => {
+    if (withoutGuests(attrs.name) !== withoutGuests(wanted.name)) return false;
+    if (withoutGuests(attrs.albumName) !== withoutGuests(wanted.albumName)) return false;
+    const artists = artistsOf(attrs.artistName);
+    if (!artists.length || !wantArtists.length) return false;
+    const [fewer, more] = artists.length < wantArtists.length ? [artists, wantArtists] : [wantArtists, artists];
+    if (!fewer.every((artist) => more.includes(artist))) return false;
+    const length = Number(attrs.durationInMillis);
+    if (!wanted.durationMs || !Number.isFinite(length)) return true;
+    return Math.abs(length - wanted.durationMs) <= SAME_RECORDING_MS;
+  });
+  return sameRecording?.id ?? null;
+}

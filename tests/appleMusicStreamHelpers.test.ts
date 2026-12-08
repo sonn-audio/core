@@ -8,6 +8,7 @@ import {
   extractStreamUrl,
   normalizeLicenseUrl,
   normalizeSalableAdamId,
+  pickCatalogMatch,
   resolvePaceInput,
   sanitizeProxyHeaders,
 } from '../src/adapters/content/providers/applemusic/appleMusicStreamHelpers';
@@ -193,4 +194,55 @@ test('input pacing is off unless a bridge says otherwise in so many words', () =
     false,
     'a string is not a boolean, and guessing here would pace a stream nobody asked to pace',
   );
+});
+
+// ── a library track whose catalog version is gone ──────────────────────────────
+
+const song = (id: string, name: string, artistName: string, albumName: string, durationInMillis = 243427) => ({
+  id,
+  attributes: { name, artistName, albumName, durationInMillis },
+});
+
+// What the catalog holds for a track the library still calls "Angels (feat. Norah Jones)" by
+// "Wax Poetic": the album was reissued and the guests moved from the title to the artist.
+const ANGELS = [
+  song('109351484', 'Angels', 'Norah Jones & Wax Poetic', 'The Heights (Original Soundtrack)', 282400),
+  song('6800489915', 'Angels (feat. Norah Jones)', 'Wax Poetic & İlhan Erşahin', 'Nublu Sessions', 240440),
+  song('6817901048', 'Angels', 'Wax Poetic, İlhan Erşahin & Norah Jones', 'Wax Poetic'),
+  song('285487438', 'Don Juan (Canto I)', 'Tyrone Power', "The World's Greatest Poetry, Vol. 6"),
+];
+const ANGELS_IN_LIBRARY = {
+  name: 'Angels (feat. Norah Jones)',
+  artistName: 'Wax Poetic',
+  albumName: 'Wax Poetic (feat. İlhan Erşahin)',
+  durationMs: 243000,
+};
+
+test('a reissue that moved the guests from the title to the artist is still the track', () => {
+  assert.equal(pickCatalogMatch(ANGELS_IN_LIBRARY, ANGELS), '6817901048');
+});
+
+test('a hit that matches to the letter wins over one that only matches without its guests', () => {
+  const songs = [
+    song('1', 'Angels', 'Wax Poetic, İlhan Erşahin & Norah Jones', 'Wax Poetic'),
+    song('2', 'Angels (feat. Norah Jones)', 'Wax Poetic', 'Wax Poetic (feat. İlhan Erşahin)'),
+  ];
+  assert.equal(pickCatalogMatch(ANGELS_IN_LIBRARY, songs), '2');
+});
+
+test('the same song on another album, by someone else, or in another take is not the track', () => {
+  const others = [
+    song('1', 'Angels', 'Norah Jones & Wax Poetic', 'The Heights (Original Soundtrack)'),
+    song('2', 'Angels', 'Robbie Williams', 'Wax Poetic'),
+    song('3', 'Angels (Live)', 'Wax Poetic & Norah Jones', 'Wax Poetic'),
+    song('4', 'Angels', 'Wax Poetic & Norah Jones', 'Wax Poetic', 341000),
+  ];
+  assert.equal(pickCatalogMatch(ANGELS_IN_LIBRARY, others), null);
+});
+
+test('without an album to go by, only a hit to the letter counts', () => {
+  // The Nublu Sessions take is by the same people and within three seconds of this one.
+  const { albumName: _album, ...noAlbum } = ANGELS_IN_LIBRARY;
+  assert.equal(pickCatalogMatch(noAlbum, ANGELS), null);
+  assert.equal(pickCatalogMatch(noAlbum, [song('9', 'Angels (feat. Norah Jones)', 'Wax Poetic', 'Anything')]), '9');
 });

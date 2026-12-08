@@ -14,8 +14,10 @@ import {
   extractStreamUrl,
   normalizeLicenseUrl,
   normalizeSalableAdamId,
+  pickCatalogMatch,
   resolvePaceInput,
   sanitizeProxyHeaders,
+  type CatalogMatchWanted,
 } from '@/adapters/content/providers/applemusic/appleMusicStreamHelpers';
 import { LicenseType as WvLicenseType, Widevine } from 'widevine';
 import {
@@ -653,7 +655,7 @@ export class AppleMusicStreamService {
       }
       const licenseBase64 = licenseJson.license;
       if (!licenseBase64) {
-        this.log.warn('No license in response');
+        this.log.warn('No license in response', { trackId, isLibrary, keys: Object.keys(licenseJson ?? {}) });
         return { key: null };
       }
 
@@ -1343,7 +1345,7 @@ export class AppleMusicStreamService {
   private async fetchLibraryTrackCatalogInfo(
     headers: Record<string, string>,
     trackId: string,
-  ): Promise<{ playParamsCatalogId?: string; relationshipCatalogId?: string; name?: string; artistName?: string; albumName?: string } | null> {
+  ): Promise<({ playParamsCatalogId?: string; relationshipCatalogId?: string } & CatalogMatchWanted) | null> {
     const url = `${APPLE_MUSIC_API_BASE}/me/library/songs/${encodeURIComponent(trackId)}?include=catalog`;
     const data = await this.fetchJson<any>(url, headers);
     const item = data?.data?.[0];
@@ -1359,18 +1361,18 @@ export class AppleMusicStreamService {
       name: typeof attrs.name === 'string' ? attrs.name : undefined,
       artistName: typeof attrs.artistName === 'string' ? attrs.artistName : undefined,
       albumName: typeof attrs.albumName === 'string' ? attrs.albumName : undefined,
+      durationMs: typeof attrs.durationInMillis === 'number' ? attrs.durationInMillis : undefined,
     };
   }
 
   /**
    * Find the current catalog id for a track whose stored catalog version is gone, by searching the
-   * catalog and requiring an exact name + artist (+ album, when known) match — conservative on
-   * purpose so we never silently swap in the wrong song.
+   * catalog. Which hit counts as the track is pickCatalogMatch's call.
    */
   private async findReplacementCatalogId(
     headers: Record<string, string>,
     bridge: StreamingServiceConfig,
-    info: { name?: string; artistName?: string; albumName?: string },
+    info: CatalogMatchWanted,
   ): Promise<string | null> {
     if (!info.name || !info.artistName) return null;
     const storefront = await this.ensureStorefront(headers, bridge);
@@ -1387,7 +1389,6 @@ export class AppleMusicStreamService {
     url.searchParams.set('types', 'songs');
     url.searchParams.set('limit', '25');
     const data = await this.fetchJson<any>(url.toString(), headers);
-    const norm = (s?: string): string => (s ?? '').normalize('NFC').trim().toLowerCase();
     // Distinguish a failed request (fetchJson null) from a genuine empty result set — they need
     // very different follow-up, and conflating them hid whether search even works for this account.
     if (data === null) {
@@ -1399,22 +1400,13 @@ export class AppleMusicStreamService {
       this.log.debug('apple music replacement search: zero hits', { storefront, term });
       return null;
     }
-    const wantName = norm(info.name);
-    const wantArtist = norm(info.artistName);
-    const wantAlbum = norm(info.albumName);
-    const match = songs.find((s: any) => {
-      const a = s?.attributes ?? {};
-      if (norm(a.name) !== wantName) return false;
-      if (norm(a.artistName) !== wantArtist) return false;
-      if (wantAlbum && norm(a.albumName) !== wantAlbum) return false;
-      return true;
-    });
+    const matched = pickCatalogMatch(info, songs);
     this.log.debug('apple music replacement search', {
       term,
       candidates: songs.length,
-      matched: match ? String(match.id) : null,
+      matched,
     });
-    return match?.id ? String(match.id) : null;
+    return matched;
   }
 
   /** Coerce an Apple id (number or string) to a non-empty string, or undefined. */
