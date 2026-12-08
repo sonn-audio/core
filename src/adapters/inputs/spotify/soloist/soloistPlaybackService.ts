@@ -1209,11 +1209,20 @@ export class SoloistPlaybackService {
    * only Spotify device the room has. When it becomes the active one, somebody picked this room in
    * the app. Read as the queue's, that pick was ignored for good: the app showed the room playing
    * at 0:05 while nothing took its stream (#457).
+   *
+   * A paused run gives way too. Loxone, Sonos and the Spotify app only have play and pause, so a
+   * paused queue that kept the room left the listener no way to hand it to the app (#457).
    */
   private pickedAfterQueue(zoneId: number, runner: ZoneRunner, event: SoloistStateEvent): boolean {
     if (event.type !== 'device_changed' || !runner.ws.isActive) return false;
-    if (runner.track || this.queueStarts.has(zoneId)) return false;
-    this.log.info('the spotify app picked this room after its own queue let go', { zoneId });
+    if (this.queueStarts.has(zoneId)) return false;
+    if (runner.track) {
+      if (!runner.track.isPaused) return false;
+      this.log.info('the spotify app picked this room over its paused queue', { zoneId });
+      this.finishTrack(zoneId);
+    } else {
+      this.log.info('the spotify app picked this room after its own queue let go', { zoneId });
+    }
     runner.owner = 'idle';
     // The stream of the run that ended belongs to the queue's session, and the takeover opens its own.
     runner.stream = null;

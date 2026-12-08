@@ -223,6 +223,11 @@ export class SoloistTrackRun {
     this.ws.resume();
   }
 
+  /** Whether the room has this run on pause. */
+  public get isPaused(): boolean {
+    return this.paused;
+  }
+
   /** Whether the run is still there to take a resume. */
   public get alive(): boolean {
     return !this.ended;

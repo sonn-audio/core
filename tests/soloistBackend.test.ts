@@ -316,6 +316,28 @@ test('a room playing a run of its own queue does not hear its daemon', () => {
   assert.equal(runner.owner, 'queue');
 });
 
+test('a room whose own queue is paused is taken over when the app picks it (#457)', () => {
+  // Loxone has only play and pause, so a paused queue that kept the room could never be handed to
+  // the app from there.
+  const { adopted, runner, fire } = withConnectRunner({ currentUri: null, stream: null });
+  let stopped = false;
+  runner.owner = 'queue';
+  runner.track = {
+    uri: 'spotify:track:queue',
+    accountId: 'a',
+    isPaused: true,
+    stop: () => {
+      stopped = true;
+      return Promise.resolve();
+    },
+  };
+  fire({ type: 'device_changed', is_active: true, item: { uri: 'spotify:track:picked' } });
+  assert.equal(stopped, true);
+  assert.equal(runner.track, null);
+  assert.deepEqual(adopted, ['spotify:track:picked']);
+  assert.equal(runner.owner, 'idle');
+});
+
 test('a room starting a track of its own queue does not hear its daemon', () => {
   const { service, adopted, runner, fire } = withConnectRunner({ currentUri: null, stream: null });
   runner.owner = 'queue';
