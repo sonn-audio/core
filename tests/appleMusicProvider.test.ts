@@ -106,3 +106,36 @@ test('a 404 further into a list is asked for again before it is believed', async
     stub.restore();
   }
 });
+
+// ── an account Apple no longer lets in ──────────────────────────────────────────
+
+test('an account Apple turns away is signed out, not an empty library', async () => {
+  let signedIn = false;
+  const stub = stubApple((url) => {
+    if (url.hostname !== 'amp-api.music.apple.com') return { status: 404 };
+    if (url.pathname.startsWith('/v1/me/') && !signedIn) return { status: 403 };
+    return { status: 200, body: { data: songs(0, 2), meta: { total: 2 } } };
+  });
+  try {
+    const apple = provider();
+    // A 403 on the account's own endpoints is the sign-in, whatever the status reads as elsewhere.
+    await assert.rejects(apple.getFolder('songs', 0, 50), { name: 'ProviderUnavailableError', reason: 'auth', status: 403 });
+    assert.equal(apple.hasAuthError, true);
+    signedIn = true;
+    await apple.getFolder('songs', 0, 50);
+    assert.equal(apple.hasAuthError, false);
+  } finally {
+    stub.restore();
+  }
+});
+
+test('a catalog request turned away says nothing about the account', async () => {
+  const stub = stubApple((url) => (url.pathname.includes('/catalog/') ? { status: 403 } : { status: 404 }));
+  try {
+    const apple = new AppleMusicProvider({ providerId: 'applemusic', storefront: 'nl', developerToken: 'dev' });
+    await assert.rejects(apple.getFolder('applemusic:album:1440857781', 0, 50), { reason: 'denied' });
+    assert.equal(apple.hasAuthError, false);
+  } finally {
+    stub.restore();
+  }
+});

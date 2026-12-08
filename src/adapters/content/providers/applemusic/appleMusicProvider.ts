@@ -32,6 +32,11 @@ const EMPTY_PAGE_RETRIES = 2;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** The account's own endpoints, which answer to the media user token rather than the bearer. */
+const isAccountUrl = (url: string): boolean => url.startsWith(`${APPLE_MUSIC_API_BASE}/me/`);
+const isAccountRefusal = (url: string, status: number): boolean =>
+  isAccountUrl(url) && (status === 401 || status === 403);
+
 function appleLocalizedText(value: unknown): string {
   if (typeof value === 'string') return value.trim();
   if (!value || typeof value !== 'object') return '';
@@ -73,6 +78,7 @@ export class AppleMusicProvider implements ContentProvider {
   private storefrontResolved = false;
   private storefrontPromise: Promise<string> | null = null;
   private storefrontRetryAt = 0;
+  private accountRefused = false;
 
   constructor(options: AppleMusicProviderOptions) {
     this.providerId = options.providerId;
@@ -90,6 +96,15 @@ export class AppleMusicProvider implements ContentProvider {
 
   public get displayLabel(): string {
     return this.label;
+  }
+
+  /**
+   * Whether Apple last turned the account itself away: a 401 or 403 on one of its own endpoints
+   * after a fresh bearer. That is the account's sign-in, which has expired or was withdrawn, and
+   * only signing in again puts it right. The account list shows it as a configuration error.
+   */
+  public get hasAuthError(): boolean {
+    return this.accountRefused;
   }
 
   public getServiceAccount(): ContentServiceAccount {
@@ -574,7 +589,22 @@ export class AppleMusicProvider implements ContentProvider {
         this.log.debug('apple music page came back empty past the start; asking again', { url, offset });
         continue;
       }
-      throw new ProviderUnavailableError(this.providerId, unavailableReasonFor(status), status || undefined);
+      // On the account's own endpoints either status is the sign-in, not a rule about the request.
+      const reason = isAccountRefusal(url, status) ? 'auth' : unavailableReasonFor(status);
+      throw new ProviderUnavailableError(this.providerId, reason, status || undefined);
+    }
+  }
+
+  /** Keep {@link hasAuthError} to what the account's own endpoints last said. */
+  private noteAccountAnswer(url: string, status: number): void {
+    if (!isAccountUrl(url)) return;
+    if (status >= 200 && status < 300) {
+      this.accountRefused = false;
+      return;
+    }
+    if (isAccountRefusal(url, status) && !this.accountRefused) {
+      this.accountRefused = true;
+      this.log.warn('apple music turned the account away; it has to be signed in again', { status });
     }
   }
 
@@ -592,6 +622,7 @@ export class AppleMusicProvider implements ContentProvider {
           const retryHeaders = await this.buildAuthHeaders();
           res = await fetch(requestUrl, { headers: retryHeaders, signal: AbortSignal.timeout(15_000) });
         }
+        this.noteAccountAnswer(requestUrl, res.status);
         if (res.ok) {
           return { data: (await res.json()) as T, status: res.status };
         }
