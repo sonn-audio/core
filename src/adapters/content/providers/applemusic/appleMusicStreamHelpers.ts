@@ -202,3 +202,41 @@ export function pickCatalogMatch(wanted: CatalogMatchWanted, songs: unknown[]): 
   });
   return sameRecording?.id ?? null;
 }
+
+/** What Apple's webPlayback says when it will not hand out a song. */
+export interface WebPlaybackRefusal {
+  failureType?: string;
+  customerMessage?: string;
+}
+
+/** The failure type of an explicit song on an account that is set to clean music only. */
+export const EXPLICIT_RESTRICTED = '3082';
+
+/**
+ * Whether a refusal is about the account rather than the song: asking for another release of
+ * the same song gets the same answer, so there is no point looking for one.
+ */
+export function refusesTheAccount(refusal: WebPlaybackRefusal | undefined): boolean {
+  return refusal?.failureType === EXPLICIT_RESTRICTED;
+}
+
+/**
+ * Why a song would not play, in words that reach the listener.
+ *
+ * Apple's own message for an explicit song on a clean-only account sends people to iTunes or a
+ * phone's settings. What clears it is the setting on music.apple.com, set to Explicit even when
+ * Content Restrictions already reads Off.
+ */
+export function webPlaybackRefusalReason(refusal: WebPlaybackRefusal): string {
+  if (refusal.failureType === EXPLICIT_RESTRICTED) {
+    return (
+      `apple music refused an explicit song (${EXPLICIT_RESTRICTED}): this Apple account only allows clean music. ` +
+      'To allow explicit songs, open Settings on music.apple.com, turn Content Restrictions on and set Music to ' +
+      'Explicit, also when the switch already reads Off.'
+    );
+  }
+  const details = [refusal.failureType, refusal.customerMessage].filter(Boolean);
+  return details.length
+    ? `apple music webPlayback missing songList (${details.join(' | ')})`
+    : 'apple music webPlayback missing songList';
+}

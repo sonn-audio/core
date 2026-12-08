@@ -9,9 +9,12 @@ import {
   normalizeLicenseUrl,
   normalizeSalableAdamId,
   pickCatalogMatch,
+  refusesTheAccount,
   resolvePaceInput,
   sanitizeProxyHeaders,
+  webPlaybackRefusalReason,
 } from '../src/adapters/content/providers/applemusic/appleMusicStreamHelpers';
+import { explainPlaybackFailure } from '../src/adapters/loxone/ws/dialogs';
 import type { StreamingServiceConfig } from '../src/domain/config/types';
 
 // These were private methods inside a 1608-line class whose every entry point talks to amp-api,
@@ -245,4 +248,36 @@ test('without an album to go by, only a hit to the letter counts', () => {
   const { albumName: _album, ...noAlbum } = ANGELS_IN_LIBRARY;
   assert.equal(pickCatalogMatch(noAlbum, ANGELS), null);
   assert.equal(pickCatalogMatch(noAlbum, [song('9', 'Angels (feat. Norah Jones)', 'Wax Poetic', 'Anything')]), '9');
+});
+
+// ── a song Apple will not hand out ──────────────────────────────────────────────
+
+const EXPLICIT_REFUSAL = {
+  failureType: '3082',
+  customerMessage:
+    'To play this item, go to iTunes or your mobile device settings and remove the explicit content restriction for Apple Music.',
+};
+
+test('an explicit song on a clean-only account names the setting that allows it', () => {
+  const reason = webPlaybackRefusalReason(EXPLICIT_REFUSAL);
+  // Apple's own message points at iTunes and a phone, where nothing changes it for this account.
+  assert.doesNotMatch(reason, /iTunes/);
+  assert.match(reason, /music\.apple\.com/);
+  assert.match(reason, /set Music to Explicit/);
+  assert.match(explainPlaybackFailure(reason), /^The service refused to play it for this account\./);
+});
+
+test('any other refusal keeps Apple\'s failure type and message', () => {
+  assert.equal(
+    webPlaybackRefusalReason({ failureType: '3076', customerMessage: 'This item is not available.' }),
+    'apple music webPlayback missing songList (3076 | This item is not available.)',
+  );
+  assert.equal(webPlaybackRefusalReason({}), 'apple music webPlayback missing songList');
+});
+
+test('only a refusal of the account rules out looking for another release', () => {
+  assert.equal(refusesTheAccount(EXPLICIT_REFUSAL), true);
+  // A song that is gone from the catalog may well be there under a reissue's id.
+  assert.equal(refusesTheAccount({ failureType: '3076' }), false);
+  assert.equal(refusesTheAccount(undefined), false);
 });

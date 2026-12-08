@@ -15,8 +15,10 @@ import {
   normalizeLicenseUrl,
   normalizeSalableAdamId,
   pickCatalogMatch,
+  refusesTheAccount,
   resolvePaceInput,
   sanitizeProxyHeaders,
+  webPlaybackRefusalReason,
   type CatalogMatchWanted,
 } from '@/adapters/content/providers/applemusic/appleMusicStreamHelpers';
 import { LicenseType as WvLicenseType, Widevine } from 'widevine';
@@ -232,7 +234,10 @@ export class AppleMusicStreamService {
       return { playbackSource: await this.buildStreamPlaybackSource(streamUrl, headers, request.bridge) };
     }
 
-    if (request.isLibrary) {
+    // A refusal of the account is the same for every release of the song: looking for another
+    // one only delays saying so.
+    const accountRefused = refusesTheAccount(webPlayback?.__error);
+    if (request.isLibrary && !accountRefused) {
       // Prefer a catalog stream for library tracks: catalog assets get DRM licenses where the
       // library asset often does not. resolvePlayableCatalog walks the stored catalogId, the live
       // catalog relationship, and finally an exact metadata search (music-assistant #4109) so a
@@ -264,13 +269,7 @@ export class AppleMusicStreamService {
         failureReason = `apple music auth rejected (${webPlaybackError.authStatus})`;
       }
       if (!failureReason && webPlaybackError) {
-        const details = [
-          webPlaybackError.failureType,
-          webPlaybackError.customerMessage,
-        ].filter(Boolean);
-        failureReason = details.length
-          ? `apple music webPlayback missing songList (${details.join(' | ')})`
-          : 'apple music webPlayback missing songList';
+        failureReason = webPlaybackRefusalReason(webPlaybackError);
       }
       this.log.warn('apple music stream url unavailable', {
         zoneId,
@@ -404,7 +403,9 @@ export class AppleMusicStreamService {
           });
           return {
             __error: {
-              failureType: typeof failureType === 'string' ? failureType : undefined,
+              // Apple has sent it as a number as well as a string; either is the same refusal.
+              failureType:
+                typeof failureType === 'string' || typeof failureType === 'number' ? String(failureType) : undefined,
               customerMessage: typeof customerMessage === 'string' ? customerMessage : undefined,
               keys,
             },
