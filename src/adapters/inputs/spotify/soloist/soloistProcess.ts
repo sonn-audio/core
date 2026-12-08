@@ -86,6 +86,39 @@ function usableFile(file: string): boolean {
   }
 }
 
+/** Every Soloist this server started that is still running. */
+const running = new Set<Pick<ChildProcess, 'kill' | 'once'>>();
+let killOnExitInstalled = false;
+
+/**
+ * Keep a Soloist from outliving this server.
+ *
+ * An update ends the server with `process.exit`, and its Soloists went on running. Where something
+ * other than this server is the container's first process, they were handed to it and lived on:
+ * every room's daemon held its store, the next server's daemons were all refused with "another
+ * session is running", and the rooms were gone from the Spotify app until the container restarted.
+ */
+export function endWithServer(child: Pick<ChildProcess, 'kill' | 'once'>): void {
+  running.add(child);
+  child.once('exit', () => running.delete(child));
+  if (!killOnExitInstalled) {
+    killOnExitInstalled = true;
+    process.once('exit', killRunningSoloists);
+  }
+}
+
+/** Put down every Soloist still running; on the way out, so without waiting for any of them. */
+export function killRunningSoloists(): void {
+  for (const child of running) {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // Already gone.
+    }
+  }
+  running.clear();
+}
+
 /** Where the user's own Soloist build lives. Never shipped — Spotify forbids redistributing it. */
 export function soloistBinaryPath(): string {
   return resolveDataDir('soloist', 'soloist');
@@ -448,6 +481,7 @@ async function runToCompletion(
     let child: ChildProcess;
     try {
       child = spawn(binary, args, { env: { ...process.env, ...soloistTlsEnv(), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      endWithServer(child);
     } catch (error) {
       resolve({ code: null, text: error instanceof Error ? error.message : String(error) });
       return;
@@ -687,6 +721,7 @@ function runTracked(
         env: { ...process.env, ...soloistTlsEnv(), ...env },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+      endWithServer(child);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log.warn('soloist could not be started', { zoneId, what, message });
