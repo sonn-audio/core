@@ -312,19 +312,24 @@ export class GaplessController {
       return false;
     }
     if (entry.station) {
-      // The song is playing either way; a station that went elsewhere is about to say so itself.
-      entry.station.commit?.();
-      ctx.player.updateStateForCrossfade(session);
-      this.deps.applyPatch(zoneId, { mode: 'play', clientState: 'on', power: 'on', time: 0 });
-      this.deps.songStation?.showSong(zoneId, {
+      // What the zone is to show is read off the entry before the clock is reset. The session has
+      // taken the entry's metadata as its own, and a patch of the clock writes the length the zone
+      // still shows into it: the previous song's. Read after that, every joined song was shown,
+      // and had its successor lined up, by the length of the song before it (#496).
+      const song = {
         title: entry.metadata.title,
         artist: entry.metadata.artist,
         album: entry.metadata.album,
         coverurl: entry.metadata.coverurl,
         duration: entry.metadata.duration,
         controllable: true,
-      });
-      this.deps.log.info('station song changed without a gap', { zoneId, title: entry.metadata.title });
+      };
+      // The song is playing either way; a station that went elsewhere is about to say so itself.
+      entry.station.commit?.();
+      ctx.player.updateStateForCrossfade(session);
+      this.deps.applyPatch(zoneId, { mode: 'play', clientState: 'on', power: 'on', time: 0 });
+      this.deps.songStation?.showSong(zoneId, song);
+      this.deps.log.info('station song changed without a gap', { zoneId, title: song.title });
       return true;
     }
     ctx.queueController.setCurrentIndex(entry.nextQueueIndex);

@@ -24,14 +24,28 @@ const item = (n: number): QueueItem => ({
   user: '',
 });
 
+type FakeSession = {
+  state: string;
+  playbackSource: { kind: string; path?: string; url?: string };
+  metadata: { isRadio: boolean; duration?: number; audiopath?: string };
+  duration?: number;
+};
+
 function harness(
-  options: { crossfadeSec?: number; gapless?: boolean; outputType?: string; songStation?: SongStation } = {},
+  options: {
+    crossfadeSec?: number;
+    gapless?: boolean;
+    outputType?: string;
+    songStation?: SongStation;
+    /** What the zone's state store does to the session on a patch. */
+    onPatch?: (patch: Record<string, unknown>, session: FakeSession) => void;
+  } = {},
 ) {
   const calls: string[] = [];
   const zones = new ZoneRepository();
   const queue: QueueState = { items: [item(1), item(2), item(3)], shuffle: false, repeat: 0, currentIndex: 0, authority: 'local' };
   const navigator = new PlaybackQueueNavigator(queue);
-  const session = { state: 'playing', playbackSource: { kind: 'file', path: '/m/1.flac' }, metadata: { isRadio: false } };
+  const session: FakeSession = { state: 'playing', playbackSource: { kind: 'file', path: '/m/1.flac' }, metadata: { isRadio: false } };
   const engine = { id: 100 as number | null };
   /** Resolves the engine's report of the join; left pending until the test settles it. */
   let settleJoin: (joined: boolean) => void = () => undefined;
@@ -62,11 +76,14 @@ function harness(
       adoptGaplessNext: (
         _zone: number,
         source: { path?: string; url?: string },
-        _meta: unknown,
+        meta: FakeSession['metadata'],
         engineSession: number | null,
       ) => {
         if (engineSession !== engine.id) return null;
         calls.push(`adopt:${source.path ?? source.url}`);
+        // As the audio manager does: the session takes the metadata it is handed as its own.
+        session.metadata = meta;
+        session.duration = meta.duration ?? 0;
         return { ...session, playbackSource: source };
       },
       disarmGapless: () => {
@@ -94,7 +111,10 @@ function harness(
     } as never,
     recentsManager: { record: async () => undefined } as never,
     log: { debug: () => {}, info: () => {}, warn: () => {} } as never,
-    applyPatch: (_zone, patch) => patches.push(patch as Record<string, unknown>),
+    applyPatch: (_zone, patch) => {
+      patches.push(patch as Record<string, unknown>);
+      options.onPatch?.(patch as Record<string, unknown>, session);
+    },
     isLocalQueueAuthority: () => true,
     songStation: options.songStation,
   });
@@ -197,10 +217,14 @@ test('gapless: off by setting, under crossfade, at the last track and on Squeeze
 // was started as a new session: the speaker let go of the stream and fetched another, seven to
 // thirteen seconds of nothing between two songs (#479).
 
-function stationHarness(next: { url: string; title: string; durationSec?: number } | null) {
+function stationHarness(
+  next: { url: string; title: string; durationSec?: number } | null,
+  options: { onPatch?: (patch: Record<string, unknown>, session: FakeSession) => void } = {},
+) {
   const shown: Array<Record<string, unknown>> = [];
   let committed = 0;
   const h = harness({
+    onPatch: options.onPatch,
     songStation: {
       isStationAudiopath: (audiopath) => audiopath.startsWith('radioparadise:'),
       peekNextSong: async () =>
@@ -277,4 +301,30 @@ test('gapless: a station song is lined up by the length its session has', async 
   h.controller.onPosition(1, 185, 0);
   await h.tick();
   assert.equal(h.calls.length, 1, 'lined up near the end of the song');
+});
+
+// A joined song takes the session over with its own length, and the patch that sets the clock back
+// to 0 has the zone's state store write the length the zone still shows, the previous song's, into
+// the session's metadata. Read from there, every joined song was shown by the length of the song
+// before it: 199 for a song of almost seven minutes (#496).
+test('gapless: a joined station song is shown with its own length, not the one before it', async () => {
+  const shownLengthSec = 199;
+  const h = stationHarness(
+    { url: 'https://audio.example/g/2.flac', title: 'Going Down', durationSec: 406.76 },
+    {
+      onPatch: (patch, session) => {
+        if ('time' in patch) {
+          session.metadata.duration = shownLengthSec;
+          session.duration = shownLengthSec;
+        }
+      },
+    },
+  );
+  h.controller.onPosition(1, 185, 200);
+  await h.tick();
+  h.join(true);
+  await h.tick();
+  assert.equal(await h.controller.takeOver(h.ctx), true);
+  assert.equal(h.shown.length, 1);
+  assert.equal(h.shown[0]?.duration, 406.76);
 });
