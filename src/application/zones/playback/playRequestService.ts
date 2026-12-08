@@ -594,10 +594,13 @@ export class PlayRequestService {
         return;
       }
 
-      if (ctx.queueController.current() !== current) {
+      if (ctx.queueController.current()?.audiopath !== current.audiopath) {
         // Something else was picked while this item was starting, and the queue is that one's now.
         // Its failure is not the zone's: reporting it showed "could not be played" and stopped the
         // speaker under the station that had just started (#479).
+        // By what the item plays, not by the item itself: the rest of a long playlist arrives while
+        // its first track is starting and puts new items in the queue, the same track among them.
+        // Taken for another pick, a first track that would not start left the playlist silent.
         this.deps.log.debug('start given up; the zone went on to something else', {
           zoneId: ctx.id,
           audiopath: current.audiopath,

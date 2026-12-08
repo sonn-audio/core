@@ -1479,6 +1479,23 @@ test('a queue walk gives up after three tracks in a row that would not start (#4
   assert.equal(outputRouter.outputCalls.at(-1)?.action, 'stop', 'and says nothing would play');
 });
 
+test('a queue walk goes on past a first track that would not start when the rest of the playlist came in meanwhile', async () => {
+  // A long playlist starts on its first page and gets the rest while the first track is starting.
+  // The queue then holds new items for the same tracks, and the walk took that for another pick.
+  const { coordinator, ctx, tried, playbackQueue } = playlistHarness(4);
+  (coordinator as any).startQueuePlayback = async (_ctx: ZoneContext, audiopath: string) => {
+    tried.push(audiopath);
+    if (tried.length > 1) return {} as PlaybackSession;
+    playbackQueue.setItems(
+      ctx.queue.items.map((item) => ({ ...item })),
+      ctx.queueController.currentIndex(),
+    );
+    return null;
+  };
+  await coordinator.playContent(ctx.id, 'spotify:playlist:p', 'playlist', { title: 'P', artist: '', album: '' });
+  assert.deepEqual(tried, ['spotify:track:t0', 'spotify:track:t1']);
+});
+
 test('a stop ends a queue walk past tracks that would not start (#483)', async () => {
   const { coordinator, ctx, tried, outputRouter } = playlistHarness(8);
   const zoneManagerStop = () => {
