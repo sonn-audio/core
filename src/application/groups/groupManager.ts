@@ -433,6 +433,37 @@ export class GroupManager {
     }
   }
 
+  /**
+   * Take a member out of the group made in sonn it is in, as the app does when it drops one room
+   * from the group: the rest of the group keeps playing, and a group left with one zone is
+   * dissolved. True when the zone is out.
+   *
+   * A fixed group, and a player of one that a group made in sonn holds, stay as they are: only a
+   * new config from the Miniserver changes a fixed group, and its players always play together.
+   */
+  public removeMember(zoneId: number): boolean {
+    const record = getGroupByZone(zoneId);
+    if (!record || record.source === 'fixed' || record.leader === zoneId) {
+      return false;
+    }
+    if (this.fixedDefinitions.some((definition) => definition.members.includes(zoneId))) {
+      return false;
+    }
+    const members = record.members.filter((memberId) => memberId !== zoneId);
+    if (members.length < 2) {
+      this.removeGroup(record.leader);
+    } else {
+      this.upsert({
+        leader: record.leader,
+        members,
+        backend: record.backend,
+        externalId: record.externalId,
+        source: record.source,
+      });
+    }
+    return !getGroupByZone(zoneId);
+  }
+
   public getAllGroups(): ReadonlyArray<GroupRecord> {
     return getAllGroups();
   }

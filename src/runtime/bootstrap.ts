@@ -507,6 +507,7 @@ export function createRuntime(): Runtime {
   zoneManager.setContentStartHook((zoneId) => {
     groupManager.leadFixedGroup(zoneId, { endPreviousLeader: true });
   });
+  zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
   mixedGroupController.initOnce({ zoneManager });
   favoritesManager.initOnce({ zoneManager });
   alertsManager.initOnce({ zoneManager, configPort });

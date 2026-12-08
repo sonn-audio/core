@@ -163,11 +163,11 @@ const GROUP_LEADER_COMMANDS: ReadonlySet<string> = new Set([
 
 /**
  * Commands besides play that a member whose speaker is in its leader's group on the devices hands
- * to that leader (#481): its own speaker cannot act on the group.
+ * to that leader (#481): its own speaker cannot act on the group. Stop is not one of them: it takes
+ * the room out of the group instead (`routeDeviceGroupMemberStop`).
  */
 const DEVICE_GROUP_LEADER_COMMANDS: ReadonlySet<string> = new Set([
   'pause',
-  'stop',
   'next',
   'previous',
   'queueplus',
@@ -202,6 +202,8 @@ export class ZoneManager {
   private readonly log = createLogger('Zones', 'Manager');
   /** Told first whenever content is started on a zone; see `setContentStartHook`. */
   private contentStartHook: ((zoneId: number) => void) | null = null;
+  /** Takes a zone out of the group made in sonn it is in; see `setGroupLeaveHook`. */
+  private groupLeaveHook: ((zoneId: number) => boolean) | null = null;
   private readonly zoneRepo = new ZoneRepository();
   private readonly stateStore: ZoneStateStore;
   private readonly queueController: ZoneQueueController;
@@ -754,6 +756,15 @@ export class ZoneManager {
     this.contentStartHook = hook;
   }
 
+  /**
+   * Takes a member out of the group made in sonn it is in, the rest of the group as it was, and
+   * says whether it is out. The group manager does it, as for a room dropped from the group in the
+   * app; a stop on a member uses it (`routeDeviceGroupMemberStop`).
+   */
+  public setGroupLeaveHook(hook: ((zoneId: number) => boolean) | null): void {
+    this.groupLeaveHook = hook;
+  }
+
   public async playContent(
     zoneId: number,
     uri: string,
@@ -1012,10 +1023,10 @@ export class ZoneManager {
    * goes to the leader, as the Sonos app does for a room in a group. Play is settled as for a
    * member that follows the leader's stream and is not held (`routeGroupMemberTransport`): a
    * playing leader has the member playing already, and otherwise the leader is played. Pause,
-   * stop, next, previous and a seek act on the whole group. A grouped command that reaches the
-   * leader by itself is not sent to it again. Only for a zone with a speaker controller of its
-   * own: without one, the zone's own play is what starts the group's stream. Volume and mute, and
-   * turning the zone off, stay with the room.
+   * next, previous and a seek act on the whole group; stop and off take the room out of it
+   * (`routeDeviceGroupMemberStop`). A grouped command that reaches the leader by itself is not
+   * sent to it again. Only for a zone with a speaker controller of its own: without one, the
+   * zone's own play is what starts the group's stream. Volume and mute stay with the room.
    */
   private routeDeviceGroupMemberTransport(
     ctx: ZoneContext,
@@ -1024,10 +1035,12 @@ export class ZoneManager {
     groupedTargets?: readonly number[],
   ): boolean {
     const isPlay = command === 'play' || command === 'resume';
-    if (!isPlay && !DEVICE_GROUP_LEADER_COMMANDS.has(command)) return false;
+    const isStop = command === 'stop' || command === 'off';
+    if (!isPlay && !isStop && !DEVICE_GROUP_LEADER_COMMANDS.has(command)) return false;
     if (resolveZoneStateControllerId(ctx.config) === 'internal') return false;
     const leader = this.deviceGroupLeaderOf(ctx.id);
     if (leader === null) return false;
+    if (isStop) return this.routeDeviceGroupMemberStop(ctx, command, leader, groupedTargets);
     if (groupedTargets?.includes(leader)) return true;
     if (isPlay && this.getState(leader)?.mode === 'play') {
       this.applyPatch(ctx.id, { mode: 'play', clientState: 'on', power: 'on' });
@@ -1035,6 +1048,66 @@ export class ZoneManager {
     }
     this.log.debug('group member command goes to its leader', { zoneId: ctx.id, leader, command });
     this.handleCommand(leader, command, payload);
+    return true;
+  }
+
+  /**
+   * Stop or off on a member whose speaker is in its leader's group on the devices takes that room
+   * out of the group: it goes quiet and the rest of the group plays on. Loxone automations work
+   * per room, as a stop when nobody is left in the kitchen, and handed to the leader such a stop
+   * silenced every room of the group (#481).
+   *
+   * A group made in sonn loses the member through the group manager, as when the room is dropped
+   * from the group in the app: its speaker leaves the group on the devices, and the zone is
+   * stopped and shows its own queue again. A member grouped in the Sonos app has no group of
+   * sonn's to leave, so its own speaker is taken out of the group here; once out, it reports its
+   * own state again (`ExternalStateRouter`). A room just dropped from a group made in sonn comes
+   * that way too, with the stop the group manager gives it while its speaker still follows the
+   * leader: the speaker is then asked to leave from here and by the Sonos group controller alike,
+   * both of the group it is in, and is out once either is done.
+   *
+   * A player of a Loxone fixed group cannot leave it from here: only a new config from the
+   * Miniserver changes it (#434), and its players always play the same source. So a stop on one
+   * still stops the whole group through its leader, and off stays with the room, as before. The
+   * same goes for a room the group manager cannot take out, such as one of a fixed group a group
+   * made in sonn holds. A grouped stop that reaches the leader stops the whole group by itself,
+   * and a grouped off goes on to the room's own, as before.
+   */
+  private routeDeviceGroupMemberStop(
+    ctx: ZoneContext,
+    command: string,
+    leader: number,
+    groupedTargets?: readonly number[],
+  ): boolean {
+    const isOff = command === 'off';
+    if (groupedTargets?.includes(leader)) return !isOff;
+    const group = getGroupByZone(ctx.id);
+    if (group?.leader === leader) {
+      if (group.source !== 'fixed' && this.groupLeaveHook?.(ctx.id)) {
+        this.log.debug('stop on a group member takes it out of the group', { zoneId: ctx.id, leader, command });
+        // Whatever the group manager's stop made of a zone with nothing of its own playing, the
+        // room is quiet once its speaker is out of the group, so it is shown stopped.
+        this.applyPatch(ctx.id, { mode: 'stop' });
+        return true;
+      }
+      if (isOff) return false;
+      this.log.debug('stop on a group member it cannot leave goes to its leader', { zoneId: ctx.id, leader });
+      this.handleCommand(leader, command);
+      return true;
+    }
+    const output = ctx.outputs.find((candidate) => candidate.leaveGroup !== undefined);
+    if (!output?.leaveGroup) {
+      // Nothing here can take the speaker out. Handing the stop to the leader would silence the
+      // whole group, so the room's own stop runs as usual.
+      return false;
+    }
+    this.log.debug('stop on a speaker group member takes it out of the group', { zoneId: ctx.id, leader, command });
+    const leave = output.leaveGroup.bind(output);
+    void this.runMemberTransport(ctx.id, leave);
+    this.releaseSpotifyRunOnStop(ctx.id);
+    // Until its speaker says it is out, the zone still shows the group's music; it is quiet now.
+    this.applyPatch(ctx.id, { mode: 'stop' });
+    this.showOwnQueueAfterGroup(ctx.id);
     return true;
   }
 

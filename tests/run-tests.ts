@@ -532,6 +532,7 @@ async function createZoneHarness(): Promise<ZoneHarness> {
     });
     const groupTracker = require('../src/application/groups/groupTracker') as typeof import('../src/application/groups/groupTracker');
     groupManager.initOnce({ zoneManager });
+    zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
     zoneManagerRef = zoneManager;
     outputHandlers = zoneManager.getOutputHandlers();
     const updateQueueFromOutput = outputHandlers.onQueueUpdate;
@@ -1893,12 +1894,11 @@ test('transport on a zone grouped in the Sonos app acts on its group, through it
   const { zoneManager, manager, commands } = await setUpSpeakerGroup([[LEADER, 'Room B'], [MEMBER, 'Room A']], groups);
   manager.externalStateRouter.onStatePatch(LEADER, { mode: 'play', title: 'Biko' });
 
-  for (const [command, payload] of [['pause'], ['stop'], ['next'], ['previous'], ['position', '120']] as const) {
+  for (const [command, payload] of [['pause'], ['next'], ['previous'], ['position', '120']] as const) {
     zoneManager.handleCommand(MEMBER, command, payload);
   }
   assert.deepEqual(commands, [
     `${LEADER}:pause`,
-    `${LEADER}:stop`,
     `${LEADER}:next`,
     `${LEADER}:previous`,
     `${LEADER}:position(120)`,
@@ -1919,6 +1919,106 @@ test('transport on a zone grouped in the Sonos app acts on its group, through it
   groups.set(LEADER, { playerId: 'RINCON_B', coordinatorId: 'RINCON_A' });
   zoneManager.handleCommand(MEMBER, 'pause');
   assert.deepEqual(commands, [`${MEMBER}:pause`], 'a leader that does not lead is not handed the command');
+});
+
+test('stop on a zone grouped in the Sonos app takes only that room out of the group (#481)', async () => {
+  // Loxone automations work per room ("nobody in the kitchen, stop"); handed to the leader, a stop
+  // on one room silenced the whole group.
+  const LEADER = 67;
+  const MEMBER = 68;
+  const groups = new Map([
+    [LEADER, { playerId: 'RINCON_B', coordinatorId: 'RINCON_B' }],
+    [MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_B' }],
+  ]);
+  const { zoneManager, manager, commands } = await setUpSpeakerGroup([[LEADER, 'Room B'], [MEMBER, 'Room A']], groups);
+  let leaves = 0;
+  manager.zoneRepo.get(MEMBER).outputs[0].leaveGroup = async () => {
+    leaves += 1;
+  };
+  manager.externalStateRouter.onStatePatch(LEADER, { mode: 'play', title: 'Biko' });
+  manager.externalStateRouter.onStatePatch(MEMBER, { volume: 20 });
+  assert.equal(zoneManager.getState(MEMBER)?.title, 'Biko');
+
+  zoneManager.handleCommand(MEMBER, 'stop');
+  assert.equal(leaves, 1, "the member's speaker leaves its group");
+  assert.deepEqual(commands, [], 'nothing goes to the leader');
+  assert.equal(zoneManager.getState(MEMBER)?.mode, 'stop');
+  assert.equal(zoneManager.getState(MEMBER)?.title, '', "it no longer shows the group's music");
+  assert.equal(zoneManager.getState(LEADER)?.mode, 'play', 'the rest of the group plays on');
+
+  zoneManager.handleCommand(MEMBER, 'off');
+  assert.equal(leaves, 2, 'off takes the room out as stop does');
+  assert.deepEqual(commands, []);
+
+  zoneManager.handleCommand(MEMBER, 'stop', undefined, { groupedTargets: [LEADER, MEMBER] });
+  assert.equal(leaves, 2, 'a grouped stop over the whole group stops it together');
+});
+
+/**
+ * A Sonos leader playing and its members, in a group of sonn's of the `source` given. The members'
+ * own speakers report nothing of the group, as a speaker without its S2 connection.
+ */
+async function setUpSonnSonosGroup(leader: number, members: number[], source: 'manual' | 'fixed') {
+  const harness = await getZoneHarness();
+  const { zoneManager, groupTracker } = harness;
+  const zones = [leader, ...members];
+  await zoneManager.replaceAll(zones.map((id) => createZoneConfig(id, `Room ${id}`)), { spotify: {} });
+  const manager = zoneManager as any;
+  for (const id of zones) {
+    const ctx = manager.zoneRepo.get(id);
+    ctx.outputs = [{ type: 'sonos', supportsNativeGrouping: () => true }];
+    ctx.config = { ...ctx.config, state: { controller: 'sonos' } };
+  }
+  groupTracker.upsertGroup({ leader, members: zones, backend: 'internal', externalId: `group-${leader}`, source });
+  zoneManager.applyPatch(leader, { mode: 'play', title: 'Song' });
+  zoneManager.syncGroupMembersToLeader(leader);
+  return { zoneManager, groupTracker, spy: spyZonePlayback(zoneManager) };
+}
+
+test('stop on a member of a sonos group made in sonn takes only that room out of it (#481)', async () => {
+  const LEADER = 69;
+  const KITCHEN = 70;
+  const DINING = 71;
+  const { zoneManager, groupTracker, spy } = await setUpSonnSonosGroup(LEADER, [KITCHEN, DINING], 'manual');
+  try {
+    assert.equal(zoneManager.getState(KITCHEN)?.title, 'Song');
+    zoneManager.handleCommand(KITCHEN, 'pause');
+    assert.deepEqual(spy.calls, [`${LEADER}:pause`], 'pause on a member still pauses the group');
+
+    spy.calls.length = 0;
+    zoneManager.handleCommand(KITCHEN, 'stop');
+    assert.deepEqual(groupTracker.getGroupByLeader(LEADER)?.members, [LEADER, DINING], 'the rest stay grouped');
+    assert.equal(groupTracker.getGroupByZone(KITCHEN), undefined);
+    assert.ok(!spy.calls.includes(`${LEADER}:stop`), 'nothing stops the leader');
+    assert.equal(zoneManager.getState(LEADER)?.mode, 'play', 'the leader keeps playing');
+    assert.equal(zoneManager.getState(KITCHEN)?.mode, 'stop');
+    assert.equal(zoneManager.getState(KITCHEN)?.title, '', "it no longer shows the group's music");
+
+    spy.calls.length = 0;
+    zoneManager.handleCommand(DINING, 'off');
+    assert.equal(groupTracker.getGroupByLeader(LEADER), undefined, 'a group left with one zone is dissolved');
+    assert.ok(!spy.calls.some((call) => call.startsWith(`${LEADER}:`)), 'off leaves the leader alone too');
+    assert.equal(zoneManager.getState(LEADER)?.mode, 'play');
+    assert.equal(zoneManager.getState(DINING)?.mode, 'stop');
+  } finally {
+    spy.restore();
+    groupTracker.removeGroupByLeader(LEADER);
+  }
+});
+
+test('stop on a player of a Loxone fixed group of sonos speakers still stops the group (#481)', async () => {
+  // A fixed group changes only with the Miniserver's config, and its players always play together.
+  const LEADER = 72;
+  const MEMBER = 73;
+  const { zoneManager, groupTracker, spy } = await setUpSonnSonosGroup(LEADER, [MEMBER], 'fixed');
+  try {
+    zoneManager.handleCommand(MEMBER, 'stop');
+    assert.deepEqual(spy.calls, [`${LEADER}:stop`], 'the stop goes to the leader');
+    assert.deepEqual(groupTracker.getGroupByLeader(LEADER)?.members, [LEADER, MEMBER], 'the group stays');
+  } finally {
+    spy.restore();
+    groupTracker.removeGroupByLeader(LEADER);
+  }
 });
 
 test('a zone joining a squeezelite group ends its own session but not its player (#409)', async () => {

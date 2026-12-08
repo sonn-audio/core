@@ -233,6 +233,12 @@ export interface ZoneOutput {
    */
   memberPause?(): MemberPauseControl | null;
   /**
+   * Take this zone's speaker out of the group it is in on the devices themselves, so it plays
+   * alone again and the rest of the group plays on. Only for a protocol whose speakers group by
+   * themselves (Sonos).
+   */
+  leaveGroup?(): Promise<void>;
+  /**
    * Optional timing relationship with the device, for outputs that have one to report.
    *
    * Only protocols that schedule audio against a shared clock can answer this — Sendspin
