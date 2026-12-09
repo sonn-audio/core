@@ -322,11 +322,10 @@ export class SonosOutput implements ZoneOutput {
     if (!session?.playbackSource) {
       return;
     }
-    // The S2 stop only releases our playback session, so the next playStreamUrl opens a fresh
-    // one. It cannot be trusted to silence the speaker: node-sonos sends nothing when the group
-    // holds no session of ours (play fell back to SOAP), and swallows a refused suspend, and
-    // reports success either way. The speaker then played on through every pause (#501).
-    // AVTransport Stop stops whatever the speaker plays, so that is the command that has to go.
+    // The S2 stop ends our playback session. AVTransport Stop follows it all the same: it stops
+    // whatever the speaker plays, however it was started, and node-sonos before 0.3.3 reported
+    // an S2 stop as done when nothing reached the speaker, which played on through every pause
+    // (#501).
     await this.tryS2Group('stop', (group) => group.stop(), this.commandTimeoutMs);
     if (!(await this.ensureEndpoints())) {
       return;
