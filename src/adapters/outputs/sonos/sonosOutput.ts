@@ -900,10 +900,14 @@ export class SonosOutput implements ZoneOutput {
    */
   private buildS2Container(session: PlaybackSession): SonosContainer {
     const title = session.metadata?.title || this.zoneName;
+    // The artwork the speaker shows for the stream. Without it a Sonos showed none at all for
+    // anything sonn played over S2; the SOAP path always sent it (#499).
+    const cover = this.resolveCoverArt(session);
     return {
       _objectType: 'container',
       name: title,
       type: 'trackList',
+      ...(isHttpUrl(cover) ? { imageUrl: cover } : {}),
       id: {
         _objectType: 'id',
         objectId: `${SONOS_OWN_CONTAINER_SERVICE_ID}:${this.zoneId}:${session.stream.id}`,

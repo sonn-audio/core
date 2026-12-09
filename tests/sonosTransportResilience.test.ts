@@ -465,3 +465,25 @@ test('sonos state controller asks the speaker about a group that was never set u
   assert.deepEqual(patches, [{ mode: 'play' }]);
   assert.equal(reconnects, 1, 'the connection is rebuilt, which sets the group up');
 });
+
+test('a stream played over S2 carries its artwork (#499)', () => {
+  // The speaker showed no artwork for anything played over S2: the container sent with the stream
+  // had a name and nothing else.
+  const { output } = createOutput(async () => undefined);
+  const withCover = output.buildS2Container({
+    zoneId: 5,
+    playbackSource: 'library://track.mp3',
+    stream: { id: 'stream-1', url: '/streams/5/current.mp3', coverUrl: '' },
+    metadata: { title: 'Song', coverurl: 'https://i.scdn.co/image/abc' },
+  });
+  assert.equal(withCover.name, 'Song');
+  assert.equal(withCover.imageUrl, 'https://i.scdn.co/image/abc');
+
+  const without = output.buildS2Container({
+    zoneId: 5,
+    playbackSource: 'library://track.mp3',
+    stream: { id: 'stream-1', url: '/streams/5/current.mp3', coverUrl: '' },
+    metadata: { title: 'Song' },
+  });
+  assert.equal('imageUrl' in without, false);
+});
