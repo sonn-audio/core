@@ -239,11 +239,19 @@ export class InputSourceConfigurator {
         if (!ctx || ctx.activeInput !== 'spotify') {
           return;
         }
-        // Clear track metadata before the player stops so the zone resets cleanly
-        // instead of showing the last track's title/artist/cover in stopped state.
-        applyPatch(zoneId, { title: '', artist: '', album: '', coverurl: '' });
         ctx.queue.authority = 'local';
         playback.setInputMode(ctx, null);
+        // Moved to the speaker itself: with no session of the zone's own left, a zone at `play` is
+        // showing what the speaker reports it plays. Spotify says it moved on a moment after the
+        // speaker has said what it now plays, and clearing the zone here left it stopped with no
+        // title while the music played, which Loxone shows as no music selected (#500).
+        if (!ctx.player.getSession() && ctx.state.mode === 'play') {
+          applyPatch(zoneId, { queueAuthority: 'local' });
+          return;
+        }
+        // Clear track metadata before the player stops so the zone resets cleanly
+        // instead of showing the last track's title/artist/cover in stopped state.
+        applyPatch(zoneId, { title: '', artist: '', album: '', coverurl: '', queueAuthority: 'local' });
         ctx.spotifyAdapter.stop();
       },
       // Pressed on the phone, meant for this room: the same instruction the zone's own buttons

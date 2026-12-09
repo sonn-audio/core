@@ -24,7 +24,9 @@ type ConfiguratorFakes = {
   airplayStops: Array<{ zoneId: number; reason?: string }>;
 };
 
-function buildConfigurator(opts: { activeInput?: ZoneContext['activeInput'] } = {}): {
+function buildConfigurator(
+  opts: { activeInput?: ZoneContext['activeInput']; mode?: string; session?: unknown } = {},
+): {
   configurator: InputSourceConfigurator;
   fakes: ConfiguratorFakes;
 } {
@@ -38,7 +40,8 @@ function buildConfigurator(opts: { activeInput?: ZoneContext['activeInput'] } = 
       id: 1,
       activeInput: opts.activeInput ?? null,
       queue: { authority: 'local' } as never,
-      state: { volume: 30 } as never,
+      state: { volume: 30, mode: opts.mode ?? 'play' } as never,
+      player: { getSession: () => (opts.session === undefined ? { id: 'own' } : opts.session) } as never,
       config: { id: 1, volumes: { default: 25, min: 0, max: 100 } } as never,
       outputs: [{ type: 'squeezelite' }] as never,
       spotifyAdapter: {
@@ -230,8 +233,30 @@ test('Spotify Connect stopPlayback clears track metadata and resets queue author
   configurator.configure();
   fakes.spotify!.stopPlayback(1);
   assert.equal(fakes.applyPatchCalls.length, 1);
-  assert.deepEqual(fakes.applyPatchCalls[0]?.patch, { title: '', artist: '', album: '', coverurl: '' });
+  assert.deepEqual(fakes.applyPatchCalls[0]?.patch, {
+    title: '',
+    artist: '',
+    album: '',
+    coverurl: '',
+    queueAuthority: 'local',
+  });
   assert.equal(fakes.ctx.queue.authority, 'local');
   assert.ok(fakes.playbackCalls.includes('setInputMode:null'));
   assert.deepEqual(fakes.spotifyAdapterEvents, ['stop']);
+});
+
+test('Spotify moving to the speaker itself leaves the zone showing what the speaker plays (#500)', () => {
+  // The Sonos reported the native Spotify track a second before Soloist said it was no longer the
+  // active device. The zone has no session of its own left; clearing it left Loxone showing "no
+  // music selected" over music that played.
+  const { configurator, fakes } = buildConfigurator({ activeInput: 'spotify', mode: 'play', session: null });
+  configurator.configure();
+  fakes.spotify!.stopPlayback(1);
+  assert.deepEqual(
+    fakes.applyPatchCalls.map((call) => call.patch),
+    [{ queueAuthority: 'local' }],
+  );
+  assert.equal(fakes.ctx.queue.authority, 'local');
+  assert.ok(fakes.playbackCalls.includes('setInputMode:null'));
+  assert.deepEqual(fakes.spotifyAdapterEvents, []);
 });
