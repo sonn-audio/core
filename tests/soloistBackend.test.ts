@@ -576,6 +576,7 @@ function withLateStream(ws: Record<string, unknown> = {}): {
   waits: number[];
   started: Array<{ title?: string; audiopath?: string }>;
   published: Array<{ title?: string; artist?: string; duration?: number; audiopath?: string }>;
+  timings: Array<[number, number]>;
   fire: (event: Record<string, unknown>) => void;
   openStream: () => Promise<void>;
 } {
@@ -599,6 +600,7 @@ function withLateStream(ws: Record<string, unknown> = {}): {
   const waits: number[] = [];
   const started: Array<{ title?: string; audiopath?: string }> = [];
   const published: Array<{ title?: string; artist?: string; duration?: number; audiopath?: string }> = [];
+  const timings: Array<[number, number]> = [];
   let release = (): void => undefined;
   const spec = new Promise<void>((resolve) => {
     release = resolve;
@@ -621,13 +623,14 @@ function withLateStream(ws: Record<string, unknown> = {}): {
       started.push(metadata),
     updateQueue: () => undefined,
     updateMetadata: (_id: number, metadata: { title?: string; audiopath?: string }) => published.push(metadata),
-    updateTiming: () => undefined,
+    updateTiming: (_id: number, elapsed: number, duration: number) => timings.push([elapsed, duration]),
   };
   return {
     runner,
     waits,
     started,
     published,
+    timings,
     fire: (event) => internals.onEvent(1, event),
     openStream: async () => {
       release();
@@ -709,6 +712,36 @@ test('a takeover that names its track does not ask for it again', async () => {
   await openStream();
   assert.equal(started[0]?.audiopath, 'spotify:track:first');
   assert.deepEqual(asked, []);
+});
+
+test('a track moved over from another device keeps its position in the room (#497)', async () => {
+  // Transferred 28 s in: the speaker played on from there, the zone's clock started at zero and
+  // stayed 28 s behind for the rest of the track.
+  const { timings, fire, openStream } = withLateStream();
+  fire({
+    type: 'playback_state',
+    status: 'playing',
+    is_active: true,
+    position: { position_ms: 28_000 },
+    item: { uri: 'spotify:track:rondo', decorations: { playback: { duration_ms: 409_000 } } },
+  });
+  await openStream();
+  assert.deepEqual(timings.at(-1), [28, 409]);
+});
+
+test('a takeover of a track that just started leaves the clock at zero', async () => {
+  const { timings, fire, openStream } = withLateStream();
+  fire({ type: 'playback_state', status: 'playing', is_active: true, position: { position_ms: 0 }, item: { uri: 'spotify:track:new' } });
+  await openStream();
+  assert.deepEqual(timings, []);
+});
+
+test('a position reported for another track is not carried into a takeover', async () => {
+  const { timings, fire, openStream } = withLateStream();
+  fire({ type: 'device_changed', status: 'paused', is_active: true, position: { position_ms: 90_000 }, item: { uri: 'spotify:track:old' } });
+  fire({ type: 'track_changed', item: { uri: 'spotify:track:next' } });
+  await openStream();
+  assert.deepEqual(timings, []);
 });
 
 test('a room the app paused carries on when the app resumes it', () => {

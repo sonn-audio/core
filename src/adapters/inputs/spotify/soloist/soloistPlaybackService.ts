@@ -179,6 +179,12 @@ type ZoneRunner = {
    */
   modes: { shuffle: boolean; repeat: SoloistRepeat } | null;
   modesPublished: boolean;
+  /**
+   * Where Soloist last said the track was, and when, so a takeover can start the zone's clock
+   * there rather than at zero. The report that comes with the takeover arrives before the zone is
+   * the app's, and nothing says it again until somebody seeks (#497).
+   */
+  lastPosition?: { uri: string | null; ms: number; at: number; playing: boolean } | null;
 };
 
 /**
@@ -922,6 +928,7 @@ export class SoloistPlaybackService {
       heldVolume: null,
       modes: null,
       modesPublished: false,
+      lastPosition: null,
     };
     ws.on('event', (event: SoloistStateEvent) => this.onEvent(zoneId, event));
     // If the process dies the control channel goes with it; drop the runner so the next play
@@ -976,6 +983,9 @@ export class SoloistPlaybackService {
     }
     const track = readTrack(event.item);
     const uri = track.uri;
+    if (runner.ws.isActive) {
+      this.notePosition(runner, event, uri);
+    }
 
     // Nothing an inactive device reports is about this room, and everything below would act on it.
     //
@@ -1322,6 +1332,7 @@ export class SoloistPlaybackService {
       const current = runner.currentTrack ?? track;
       this.log.info('the spotify app took this zone over', { zoneId, uri: current.uri });
       this.controller?.startPlayback(zoneId, 'spotify-connect', source, this.metadataFor(current));
+      this.seedTakeoverPosition(zoneId, runner, current);
       // Taken over without knowing the track: the app picked the room with a `device_changed`
       // that named none. Soloist does not always say it again once the device is active, and a
       // room waiting for that showed its own name with no artist, cover or length until the next
@@ -1342,6 +1353,47 @@ export class SoloistPlaybackService {
       return;
     }
     this.publishTrack(zoneId, track);
+  }
+
+  private notePosition(runner: ZoneRunner, event: SoloistStateEvent, uri: string | undefined): void {
+    const playing = event.status ? event.status === 'playing' : (runner.lastPosition?.playing ?? false);
+    const ms = event.position?.position_ms;
+    if (typeof ms !== 'number') {
+      if (runner.lastPosition && event.status) {
+        runner.lastPosition = { ...this.positionNow(runner.lastPosition), playing };
+      }
+      return;
+    }
+    runner.lastPosition = { uri: uri ?? runner.currentUri, ms, at: Date.now(), playing };
+  }
+
+  /** A position report carried forward to now, counting the time it kept playing since. */
+  private positionNow(report: NonNullable<ZoneRunner['lastPosition']>): NonNullable<ZoneRunner['lastPosition']> {
+    const now = Date.now();
+    return { ...report, ms: report.ms + (report.playing ? now - report.at : 0), at: now };
+  }
+
+  /**
+   * Start the zone's clock where the track already is.
+   *
+   * A track moved over from another device keeps playing where it was, but the zone starts its
+   * clock at zero when playback starts, and the position Soloist reported with the takeover came
+   * before that. The room's progress bar stayed behind by however far the track had got, for the
+   * rest of it (#497).
+   */
+  private seedTakeoverPosition(
+    zoneId: number,
+    runner: ZoneRunner,
+    track: { uri?: string | null; durationSec?: number },
+  ): void {
+    const report = runner.lastPosition;
+    if (!report || (track.uri && report.uri && report.uri !== track.uri)) {
+      return;
+    }
+    const elapsed = Math.round(this.positionNow(report).ms / 1000);
+    if (elapsed > 0) {
+      this.controller?.updateTiming(zoneId, elapsed, track.durationSec ?? this.durations.get(zoneId) ?? 0);
+    }
   }
 
   /** Hand the app's queue over to the zone, so a room shows the album someone put on. */

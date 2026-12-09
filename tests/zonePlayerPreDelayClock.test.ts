@@ -137,3 +137,31 @@ test('stopping playback cancels a clock that is still waiting on the silence', a
     timers.restore();
   }
 });
+
+test('a position the input reports before the first audio is not reset to the start (#497)', async () => {
+  // A Spotify track moved over from another device carries on 28 s in, and the input says so
+  // right after starting. The first chunk used to put the clock back to zero.
+  const session = buildSession();
+  session.duration = 409;
+  let firstChunk: (ready: boolean) => void = () => undefined;
+  const audioManager = {
+    startExternalPlayback: () => session,
+    waitForFirstChunk: () =>
+      new Promise<boolean>((resolve) => {
+        firstChunk = resolve;
+      }),
+    getSession: () => session,
+  } as any;
+  const player = new ZonePlayer(audioManager, 1, 'Zone', '00:00:00:00:00:00', true);
+
+  const timers = captureTimers();
+  try {
+    player.playExternal('spotify-connect', { kind: 'pipe' } as any, { title: 'Rondo', duration: 409 } as any);
+    player.updateTiming(28, 409);
+    firstChunk(true);
+    await timers.settle();
+    assert.equal(player.getState().time, 28);
+  } finally {
+    timers.restore();
+  }
+});

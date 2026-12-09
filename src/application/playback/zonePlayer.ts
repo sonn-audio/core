@@ -23,6 +23,8 @@ export class ZonePlayer {
   /** Pending start of the ticker while the engine's wake-up silence still plays out. */
   private tickStartTimer?: NodeJS.Timeout;
   private lastTickAt = 0;
+  /** Set when the position was reported after the current start, before its audio arrived. */
+  private timingSinceStart = false;
   private endedEmitted = false;
   private tickerToken = 0;
   private endGuardSec = 0;
@@ -150,6 +152,7 @@ export class ZonePlayer {
   }
 
   public updateTiming(elapsed: number, duration: number): void {
+    this.timingSinceStart = true;
     this.state.time = elapsed;
     this.state.duration = duration;
     this.lastTickAt = Date.now();
@@ -268,6 +271,7 @@ export class ZonePlayer {
 
   private startTickerWhenReady(session: PlaybackSession | null, startAtSec = 0): void {
     this.stopTicker();
+    this.timingSinceStart = false;
     const token = ++this.tickerToken;
     if (!session?.playbackSource) {
       return;
@@ -282,7 +286,12 @@ export class ZonePlayer {
       if (ready) {
         session.firstAudioReadyAt = Date.now();
       }
-      this.state.time = startAtSec;
+      // A position reported while the audio was on its way is where the track really is: a
+      // Spotify track moved over from another device carries on part-way in. Resetting the clock
+      // to the start offset here put the room's progress bar behind by that much (#497).
+      if (!this.timingSinceStart) {
+        this.state.time = startAtSec;
+      }
       this.emit('position', this.state.time, this.state.duration);
       if (session.playRequestAt && session.playRequestAt !== this.lastPlayRequestAtLogged) {
         const now = Date.now();
