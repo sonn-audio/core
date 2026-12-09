@@ -41,6 +41,7 @@ import './engine/ffmpegArgs.test';
 import './engine/ffmpegBinary.test';
 import './engine/audioSessionRestart.test';
 import './engine/audioSessionLateSubscriber.test';
+import './engine/audioSessionExitDrain.test';
 import './engine/pcmDsp.test';
 import './engine/engineDspSession.test';
 import './bitPerfectPlayback.test';

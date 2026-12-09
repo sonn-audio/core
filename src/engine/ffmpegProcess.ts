@@ -224,6 +224,32 @@ export class FfmpegProcess {
     this.proc.stdout.resume();
   }
 
+  /**
+   * Call back once stdout has been read dry, or after `timeoutMs` if it never is.
+   *
+   * The process exits before its stdout ends: what it wrote last still sits in the pipe, and in
+   * stdout's own buffer when the reader is paused. This reads on until the end.
+   */
+  public whenStdoutDrained(callback: () => void, timeoutMs: number): void {
+    const stdout = this.proc.stdout;
+    if (stdout.readableEnded || stdout.destroyed) {
+      callback();
+      return;
+    }
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      callback();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    timer.unref?.();
+    stdout.once('end', finish);
+    stdout.once('close', finish);
+    stdout.resume();
+  }
+
   /** SIGTERM, then SIGKILL after killTimeoutMs if still alive. */
   public terminate(): void {
     this.proc.kill('SIGTERM');

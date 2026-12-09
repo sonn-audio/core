@@ -53,6 +53,9 @@ const RESTART_BACKOFF_MAX_MS = 500;
  */
 const LATE_SUBSCRIBER_GRACE_MS = 5000;
 
+/** How long an exited encoder's output may take to be read to the end before the session stops waiting. */
+const STDOUT_DRAIN_TIMEOUT_MS = 5000;
+
 /** How long a session may produce audio with no subscriber before the log says so. */
 const UNHEARD_WARN_MS = 60_000;
 
@@ -234,6 +237,8 @@ export class AudioSession {
   /** Set while the producer is done but the buffer is being held for an output that has yet to ask. */
   private awaitingLateSubscriber: NodeJS.Timeout | null = null;
   /** @internal */ public stdoutPaused = false;
+  /** Set while the encoder has exited and what it wrote last is still being read; see spawnFfmpeg. */
+  private drainingAfterExit = false;
   private readonly pacer: OutputPacer;
   // When streaming raw PCM, ensure we only emit full audio frames.
   // Otherwise, a subscriber that attaches mid-stream can start at an arbitrary byte offset,
@@ -604,6 +609,44 @@ export class AudioSession {
   }
 
 
+  /** What follows an encoder's exit once everything it wrote has been read. */
+  private finishEncoderExit(code: number | null, signal: NodeJS.Signals | null, restartOnFailure: boolean): void {
+    const shouldRestartForEq = this.restartingForEq && !this.ending;
+    const wantsRestart =
+      !shouldRestartForEq && restartOnFailure && !this.ending && code !== 0;
+    const restartBudgetExhausted = this.restartAttempts >= MAX_RESTART_ATTEMPTS;
+    const shouldRestart = wantsRestart && !restartBudgetExhausted;
+    if (!shouldRestart && !shouldRestartForEq && this.shouldHoldForLateSubscriber(code, signal)) {
+      this.holdForLateSubscriber();
+      return;
+    }
+    // When we give up (budget exhausted), suppressTermination=false so cleanup
+    // fully tears the session down instead of leaving it in limbo.
+    this.cleanup({ suppressTermination: shouldRestart || shouldRestartForEq });
+    if (shouldRestartForEq) {
+      this.restartingForEq = false;
+      setTimeout(() => this.start(), 0);
+      return;
+    }
+    if (shouldRestart) {
+      this.restartAttempts += 1;
+      this.totalRestarts += 1;
+      const delayMs = Math.min(
+        RESTART_BACKOFF_MAX_MS,
+        RESTART_BACKOFF_STEP_MS * this.restartAttempts,
+      );
+      setTimeout(() => this.start(), delayMs);
+      return;
+    }
+    if (wantsRestart && restartBudgetExhausted) {
+      this.log.error('ffmpeg restart budget exhausted; giving up', {
+        zoneId: this.zoneId,
+        profile: this.profile,
+        attempts: this.restartAttempts,
+      });
+    }
+  }
+
   /** @internal */ public spawnFfmpeg(
     args: string[],
     options: {
@@ -652,40 +695,22 @@ export class AudioSession {
             earlyExit,
           });
           options.onExit?.();
-          const shouldRestartForEq = this.restartingForEq && !this.ending;
-          const wantsRestart =
-            !shouldRestartForEq && options.restartOnFailure === true && !this.ending && code !== 0;
-          const restartBudgetExhausted = this.restartAttempts >= MAX_RESTART_ATTEMPTS;
-          const shouldRestart = wantsRestart && !restartBudgetExhausted;
-          if (!shouldRestart && !shouldRestartForEq && this.shouldHoldForLateSubscriber(code, signal)) {
-            this.holdForLateSubscriber();
+          if (code === 0 && !signal && !this.ending && !this.restartingForEq && this.process === proc) {
+            // The encoder exits before its stdout ends, and with the pacer holding the reader back
+            // what it wrote last can still be unread. Tearing down on the exit threw that away: a
+            // 4.7 s station promo reached the speaker as 1.1 s, and a song lost its last seconds
+            // (#479). Read on to the end first, at the pace of the outputs rather than the clock:
+            // the clock is what the pacer kept a running encoder to, and this one has finished.
+            this.drainingAfterExit = true;
+            this.pacer.reset();
+            proc.whenStdoutDrained(() => {
+              if (this.process !== proc) return;
+              this.drainingAfterExit = false;
+              this.finishEncoderExit(code, signal, options.restartOnFailure === true);
+            }, STDOUT_DRAIN_TIMEOUT_MS);
             return;
           }
-          // When we give up (budget exhausted), suppressTermination=false so cleanup
-          // fully tears the session down instead of leaving it in limbo.
-          this.cleanup({ suppressTermination: shouldRestart || shouldRestartForEq });
-          if (shouldRestartForEq) {
-            this.restartingForEq = false;
-            setTimeout(() => this.start(), 0);
-            return;
-          }
-          if (shouldRestart) {
-            this.restartAttempts += 1;
-            this.totalRestarts += 1;
-            const delayMs = Math.min(
-              RESTART_BACKOFF_MAX_MS,
-              RESTART_BACKOFF_STEP_MS * this.restartAttempts,
-            );
-            setTimeout(() => this.start(), delayMs);
-            return;
-          }
-          if (wantsRestart && restartBudgetExhausted) {
-            this.log.error('ffmpeg restart budget exhausted; giving up', {
-              zoneId: this.zoneId,
-              profile: this.profile,
-              attempts: this.restartAttempts,
-            });
-          }
+          this.finishEncoderExit(code, signal, options.restartOnFailure === true);
         },
         onError: (error: NodeJS.ErrnoException) => {
           if (error.code === 'ENOENT') {
@@ -750,7 +775,7 @@ export class AudioSession {
   private pauseStdout(): void {
     // Never pause the encoder during an active PCM crossfade blend — the blend loop
     // writes directly to encoderInput and must not be blocked by subscriber backpressure.
-    if (this.crossfadeActive) {
+    if (this.crossfadeActive || this.drainingAfterExit) {
       return;
     }
     if (this.stdoutPaused) {
@@ -835,9 +860,10 @@ export class AudioSession {
     this.gapless.disarm();
     // In two-stage mode also kill the decoder; the encoder (this.process) is killed below.
     this.pipeline.terminateDecoder();
-    if (this.process) {
+    if (this.process && !this.drainingAfterExit) {
       this.process.terminate();
     } else {
+      // A process still being read after its exit will not exit again.
       this.cleanup();
     }
   }
@@ -1222,6 +1248,7 @@ export class AudioSession {
       this.process.detach();
       this.process = undefined;
     }
+    this.drainingAfterExit = false;
     this.fanout.clearAllBackpressure();
     this.stdoutPaused = false;
     // When suppressTermination is true, ffmpeg is restarting internally (restartOnFailure).
