@@ -203,6 +203,25 @@ test('ExternalStateRouter onStatePatch drops mode-only echoes for a paused sessi
   assert.equal(fakes.applied.length, 0, 'nothing is left to apply, so no broadcast');
 });
 
+test('ExternalStateRouter keeps a playing session through a position report while the speaker reconnects (#479)', () => {
+  // The Sonos dropped our stream before a song change and asked for it again eight seconds later,
+  // playing out its buffer in between. Its position tick in that gap cleared the session, and it
+  // came back to no stream.
+  const { router, fakes } = buildRouter({ controller: 'sonos' });
+  fakes.sessions.set(1, { state: 'playing', playbackSource: { kind: 'url' } } as PlaybackSession);
+  router.onStatePatch(1, { time: 305 });
+  router.onStatePatch(1, { volume: 50 });
+  assert.deepEqual(fakes.stopCalls, []);
+  assert.deepEqual(fakes.applied.map((entry) => entry.patch), [{ volume: 50 }]);
+});
+
+test('ExternalStateRouter still clears a playing session the speaker says has stopped', () => {
+  const { router, fakes } = buildRouter({ controller: 'sonos' });
+  fakes.sessions.set(1, { state: 'playing', playbackSource: { kind: 'url' } } as PlaybackSession);
+  router.onStatePatch(1, { mode: 'stop', time: 0 });
+  assert.deepEqual(fakes.stopCalls, [1]);
+});
+
 test('ExternalStateRouter onStatePatch applies fully when no local session and no stale session', () => {
   const { router, fakes } = buildRouter({ controller: 'beolink' });
   router.onStatePatch(1, { volume: 70, mode: 'play' });

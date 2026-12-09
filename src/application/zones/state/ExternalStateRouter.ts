@@ -138,6 +138,19 @@ export class ExternalStateRouter {
         this.deps.applyPatch(zoneId, propagated);
         return;
       }
+      if (session.state === 'playing' && session.playbackSource && !namesWhatPlays(patch)) {
+        // A report with no mode and no item says nothing about whose stream plays: a Sonos sends
+        // its position every few seconds, and only while it is playing. One that came in while the
+        // speaker played out its buffer, between dropping our stream before a song change and
+        // asking for it again eight seconds later, cleared the session, and the speaker came back
+        // to no stream and stopped (#479). Only a report that says what plays can end it.
+        const propagated: Partial<ZoneState> = { ...patch };
+        delete propagated.time;
+        delete propagated.duration;
+        if (Object.keys(propagated).length === 0) return;
+        this.deps.applyPatch(zoneId, propagated);
+        return;
+      }
       // Session object can outlive real output playback; drop it before accepting external authority.
       this.deps.audioManager.stopPlayback(zoneId);
       this.deps.log.info('cleared stale local session before external state patch', {
@@ -217,6 +230,11 @@ export class ExternalStateRouter {
     }
     this.deps.notifyQueueUpdated(zoneId, items.length);
   }
+}
+
+/** Whether a report says what the player plays, or whether it plays, rather than only where or how loud. */
+function namesWhatPlays(patch: Partial<ZoneState>): boolean {
+  return 'mode' in patch || 'audiopath' in patch || DESCRIPTIVE_KEYS.some((key) => key in patch);
 }
 
 /**
