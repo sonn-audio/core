@@ -143,7 +143,9 @@ function handlePlayResume(
   if (mode === 'musicassistant') {
     void coordinator.playerCommand(zoneId, 'play');
     const session = ctx.player.resume();
-    coordinator.dispatchOutputs(ctx, ctx.outputs, 'resume', session ?? ctx.player.getSession());
+    if (!session) {
+      coordinator.dispatchOutputs(ctx, ctx.outputs, 'resume', ctx.player.getSession());
+    }
     coordinator.applyPatch(zoneId, { mode: 'play', clientState: 'on', power: 'on' });
     return;
   }
@@ -227,7 +229,11 @@ function handlePlayResume(
     // runs buildStartedPatch which sets mode='play' itself.
     return;
   }
-  coordinator.dispatchOutputs(ctx, ctx.outputs, 'resume', session ?? ctx.player.getSession());
+  // A session that resumed has told its outputs already: the player's `resumed` event dispatches
+  // to them. Sending it again here played the stream to a Sonos twice at once (#501).
+  if (!session) {
+    coordinator.dispatchOutputs(ctx, ctx.outputs, 'resume', ctx.player.getSession());
+  }
   coordinator.applyPatch(zoneId, { mode: 'play', clientState: 'on', power: 'on' });
 }
 
@@ -248,7 +254,9 @@ function handlePause(
   if (mode === 'musicassistant') {
     void coordinator.playerCommand(zoneId, 'pause');
     const session = ctx.player.pause();
-    coordinator.dispatchOutputs(ctx, ctx.outputs, 'pause', session ?? ctx.player.getSession());
+    if (!session) {
+      coordinator.dispatchOutputs(ctx, ctx.outputs, 'pause', ctx.player.getSession());
+    }
     coordinator.applyPatch(zoneId, { mode: 'pause', clientState: 'on', power: 'on' });
     return;
   }
@@ -284,7 +292,11 @@ function handlePause(
   }
   holdSpotify(coordinator, ctx, true);
   const session = ctx.player.pause();
-  coordinator.dispatchOutputs(ctx, ctx.outputs, 'pause', session ?? ctx.player.getSession());
+  // As with resume: a session that paused has told its outputs through the player's `paused`
+  // event. A second pause sent two Stops to a Sonos at once, each waiting out its timeout (#457).
+  if (!session) {
+    coordinator.dispatchOutputs(ctx, ctx.outputs, 'pause', ctx.player.getSession());
+  }
   coordinator.applyPatch(zoneId, { mode: 'pause', clientState: 'on', power: 'on' });
 }
 

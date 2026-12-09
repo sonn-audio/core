@@ -404,6 +404,8 @@ class FakePlayer extends EventEmitter {
   public pause(): PlaybackSession | null {
     if (this.session) {
       this.session.state = 'paused';
+      // As ZonePlayer does: the event is what tells the outputs.
+      this.emit('paused', this.session);
     }
     this.state.mode = 'paused';
     return this.session;
@@ -412,6 +414,7 @@ class FakePlayer extends EventEmitter {
   public resume(): PlaybackSession | null {
     if (this.session) {
       this.session.state = 'playing';
+      this.emit('resumed', this.session);
     }
     this.state.mode = 'playing';
     return this.session;
@@ -1099,6 +1102,25 @@ test('stop command for music assistant stops output and session', () => {
   assert.equal(outputRouter.outputCalls.length, 1);
   assert.equal(outputRouter.outputCalls[0]?.action, 'stop');
   assert.equal(ctx.inputMode, null);
+});
+
+test('a pause and a play each reach the outputs once (#457, #501)', () => {
+  // The player's own events dispatch to the outputs. The command handlers sent the same pause and
+  // resume a second time, so a Sonos got two Stops at once, each waiting out its timeout, and two
+  // plays of the same stream.
+  const { coordinator, ctx, outputRouter } = createHarness();
+  ctx.inputMode = 'queue';
+  ctx.activeInput = 'queue';
+  (ctx.player as any).playUri('library://local/track.mp3', { title: 'Track' });
+  ctx.state.mode = 'play';
+  outputRouter.outputCalls.length = 0;
+
+  coordinator.handleCommand(ctx.id, 'pause');
+  assert.deepEqual(outputRouter.outputCalls.map((call) => call.action), ['pause']);
+
+  outputRouter.outputCalls.length = 0;
+  coordinator.handleCommand(ctx.id, 'play');
+  assert.deepEqual(outputRouter.outputCalls.map((call) => call.action), ['resume']);
 });
 
 test('metadata update patches cover/title/artist/album/duration/audiopath', () => {

@@ -52,6 +52,8 @@ function harness(overrides: Partial<ZoneState> = {}): Harness {
       },
       resume: () => {
         resumes += 1;
+        // The real player's `resumed` event is what tells the outputs.
+        dispatched.push('resume');
         return { id: 'session-1' };
       },
       getSession: () => ({ id: 'session-1' }),
