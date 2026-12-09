@@ -73,7 +73,7 @@ test('sonos pause stops the speaker instead of pausing our own stream', async ()
   await output.pause(session);
 
   assert.deepEqual(calls, ['stop']);
-  assert.deepEqual(soapActions, []);
+  assert.deepEqual(soapActions, ['Stop']);
 });
 
 test('sonos stop and resume survive a stale websocket too', async () => {
@@ -90,17 +90,28 @@ test('sonos stop and resume survive a stale websocket too', async () => {
   assert.deepEqual(resume.soapActions, ['Play']);
 });
 
-test('sonos pause keeps a healthy websocket client and skips SOAP', async () => {
+test('sonos pause keeps a healthy websocket client', async () => {
   const calls: string[] = [];
-  const { output, soapActions } = createOutput(async () => {
+  const { output } = createOutput(async () => {
     calls.push('s2');
   });
 
   await output.pause(session);
 
   assert.deepEqual(calls, ['s2']);
-  assert.deepEqual(soapActions, []);
   assert.notEqual(output.s2Client, null);
+});
+
+test('sonos pause stops the speaker even when the S2 stop reports success without effect', async () => {
+  // Issue #501: node-sonos resolves group.stop() without sending anything when the group holds
+  // no session of ours (play had fallen back to SOAP), and swallows a refused suspend. Trusting
+  // that success skipped the SOAP Stop, so the speaker played on through every pause.
+  const { output, soapActions } = createOutput(async () => undefined);
+
+  await output.pause(session);
+  await output.stop(session);
+
+  assert.deepEqual(soapActions, ['Stop', 'Stop']);
 });
 
 test('sonos keeps the client on a refused command; only connection loss drops it', async () => {
