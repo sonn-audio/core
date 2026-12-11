@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '@/shared/logging/logger';
 import { safeReadText } from '@/shared/bestEffort';
 import type { PlaybackSession } from '@/ports/types/playback';
+import { zoneSessionKey } from '@/ports/types/SessionKey';
 import type {
   HttpPreferences,
   NativeAlertRequest,
@@ -134,6 +135,10 @@ function isS2ConnectionLost(err: unknown): boolean {
 }
 
 /** Identity we stamp on the containers we hand to Sonos; see buildS2Container. */
+/** How long a play waits for the stream's first audio before telling the speaker anyway. */
+const FIRST_AUDIO_WAIT_MS = 30_000;
+/** A wait for the first audio worth a line in the log. */
+const SLOW_FIRST_AUDIO_MS = 2000;
 const SONOS_CONTAINER_SERVICE_NAME = 'Sonn';
 
 export class SonosOutput implements ZoneOutput {
@@ -177,6 +182,8 @@ export class SonosOutput implements ZoneOutput {
   // URI — briefly blasting the old source at the new volume (issue #279). play() calls
   // applyPendingVolume() after Play succeeds, so the stashed value lands on the new source.
   private playInProgress = false;
+  /** Bumped by every play and stop, so a play still waiting for its audio knows it was overtaken. */
+  private playGeneration = 0;
 
   constructor(
     private readonly zoneId: number,
@@ -266,6 +273,12 @@ export class SonosOutput implements ZoneOutput {
         return;
       }
       const httpStreamUri = this.withPrimeToken(this.normalizeStreamUri(uri), session);
+      const generation = ++this.playGeneration;
+      await this.waitForFirstAudio(session);
+      if (generation !== this.playGeneration) {
+        this.log.debug('play overtaken while waiting for its audio', { zoneId: this.zoneId });
+        return;
+      }
       const s2Played = await this.playViaS2(httpStreamUri, session);
       if (s2Played) {
         this.playInProgress = false;
@@ -290,6 +303,33 @@ export class SonosOutput implements ZoneOutput {
       this.playInProgress = false;
     }
     void this.applyPendingVolume('play-soap');
+  }
+
+  /**
+   * Hold a play until the stream has audio, for a source that comes in over the network.
+   *
+   * A Sonos fetches the stream as soon as it is told to play, and gives up for good when nothing
+   * arrives for 7.5 s. A station's file that took 15 to 20 s to come in left the room silent while
+   * the zone said it was playing, until the next song (#479, #508). Waiting costs nothing: the
+   * speaker would have waited for the same audio, and a paced source holds its output until the
+   * speaker is there to take it.
+   */
+  private async waitForFirstAudio(session: PlaybackSession): Promise<void> {
+    if (session.playbackSource?.kind !== 'url') {
+      return;
+    }
+    const profile = session.profiles?.find((p) => p === 'mp3' || p === 'aac') ?? 'mp3';
+    const key = zoneSessionKey(this.zoneId);
+    const startedAt = Date.now();
+    const ready = await this.ports.engine.waitForFirstChunk(key, profile, FIRST_AUDIO_WAIT_MS);
+    const waitedMs = Date.now() - startedAt;
+    if (waitedMs >= SLOW_FIRST_AUDIO_MS) {
+      this.log.info('waited for the stream\'s first audio before starting the speaker', {
+        zoneId: this.zoneId,
+        waitedMs,
+        ready,
+      });
+    }
   }
 
   public async pause(session: PlaybackSession | null): Promise<void> {
@@ -319,6 +359,7 @@ export class SonosOutput implements ZoneOutput {
   }
 
   public async stop(session: PlaybackSession | null): Promise<void> {
+    this.playGeneration += 1;
     if (!session?.playbackSource) {
       return;
     }

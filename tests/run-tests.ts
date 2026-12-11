@@ -167,6 +167,7 @@ import './bluosAdmin.test';
 import './sonosEndpointResolution.test';
 import './sonosDiscovery.test';
 import './sonosTransportResilience.test';
+import './sonosFirstAudio.test';
 import './externalStateRouter.test';
 import './storageMountOptions.test';
 import './sonosExternalTakeover.test';
