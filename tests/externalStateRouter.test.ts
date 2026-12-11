@@ -13,6 +13,7 @@ type RouterFakes = {
   notifiedQueue: Array<{ zoneId: number; queueSize: number }>;
   sessions: Map<number, PlaybackSession>;
   activeLocal: Set<number>;
+  notYetTaken: Set<number>;
   stopCalls: number[];
   setItems: Array<{ zoneId: number; items: unknown[]; index: number }>;
 };
@@ -25,6 +26,7 @@ function buildRouter(opts: { controller?: string; forgetRadioStation?: (zoneId: 
     notifiedQueue: [],
     sessions: new Map(),
     activeLocal: new Set(),
+    notYetTaken: new Set(),
     stopCalls: [],
     setItems: [],
   };
@@ -42,6 +44,7 @@ function buildRouter(opts: { controller?: string; forgetRadioStation?: (zoneId: 
     zones,
     audioManager: {
       hasActiveLocalSession: (zoneId) => fakes.activeLocal.has(zoneId),
+      outputHasTakenStream: (zoneId) => !fakes.notYetTaken.has(zoneId),
       getSession: (zoneId) => fakes.sessions.get(zoneId) ?? null,
       stopPlayback: (zoneId) => {
         fakes.stopCalls.push(zoneId);
@@ -61,6 +64,21 @@ function buildRouter(opts: { controller?: string; forgetRadioStation?: (zoneId: 
   });
   return { router, fakes };
 }
+
+test("a speaker's stop before it has taken the new stream does not reach the zone (#512)", () => {
+  // A Sonos ends the previous stream's session when handed the next one, and reported stop for a
+  // moment between two tracks; Loxone showed playback as failed.
+  const { router, fakes } = buildRouter({ controller: 'sonos' });
+  fakes.activeLocal.add(1);
+  fakes.notYetTaken.add(1);
+  router.onStatePatch(1, { mode: 'stop', volume: 30 });
+  assert.deepEqual(fakes.applied.map((entry) => entry.patch), [{ volume: 30 }]);
+
+  fakes.applied.length = 0;
+  fakes.notYetTaken.delete(1);
+  router.onStatePatch(1, { mode: 'stop' });
+  assert.deepEqual(fakes.applied.map((entry) => entry.patch), [{ mode: 'stop' }], 'once it has the stream, a stop is a stop');
+});
 
 test('ExternalStateRouter onStatePatch ignores unknown zones', () => {
   const { router, fakes } = buildRouter();

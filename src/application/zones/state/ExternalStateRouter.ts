@@ -13,7 +13,8 @@ import type { ExternalTakeover } from '@/application/zones/state/StateController
 
 export type ExternalStateRouterDeps = {
   zones: ZoneRepository;
-  audioManager: Pick<AudioManager, 'hasActiveLocalSession' | 'getSession' | 'stopPlayback'>;
+  audioManager: Pick<AudioManager, 'hasActiveLocalSession' | 'getSession' | 'stopPlayback'> &
+    Partial<Pick<AudioManager, 'outputHasTakenStream'>>;
   applyPatch: (zoneId: number, patch: Partial<ZoneState>, force?: boolean) => void;
   notifyQueueUpdated: (zoneId: number, queueSize: number) => void;
   /**
@@ -108,6 +109,13 @@ export class ExternalStateRouter {
       // A speaker that really went elsewhere ends the session first (onExternalTakeover).
       if (propagated.audiopath === '') {
         delete propagated.audiopath;
+      }
+      if ('mode' in propagated && this.deps.audioManager.outputHasTakenStream?.(zoneId) === false) {
+        // The speaker has not connected to this stream yet, so what it says plays is what it played
+        // before. A Sonos ends the previous stream's session when it is handed the next one, and
+        // its stop in that moment went to Loxone, whose app showed playback as failed between two
+        // tracks (#512).
+        delete propagated.mode;
       }
       if (stateControllerReportsItsTakeovers(controllerId)) {
         // A speaker that went elsewhere has ended the session by now, so this is our stream, or

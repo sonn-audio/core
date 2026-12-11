@@ -585,6 +585,21 @@ export class AudioManager {
    * Returns true when this zone still has an actively-driving local playback session.
    * Used by external state controllers to avoid being blocked by stale session objects.
    */
+  /**
+   * Whether an output has taken the zone's current stream: is reading it now, or has read it and
+   * let go. False only while nothing has connected to it yet; true when it cannot be told.
+   */
+  public outputHasTakenStream(zoneId: number): boolean {
+    if (!this.playbackService.hasSession(zoneSessionKey(zoneId))) {
+      return true;
+    }
+    const stats = this.playbackService.getSessionStats(zoneSessionKey(zoneId));
+    if (!stats.length) {
+      return true;
+    }
+    return stats.some((stat) => (Number(stat.subscribers) || 0) > 0 || (stat.lastEmptiedAt ?? 0) > 0);
+  }
+
   public hasActiveLocalSession(zoneId: number): boolean {
     const session = this.sessions.get(zoneId);
     if (!session) {
