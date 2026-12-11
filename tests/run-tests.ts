@@ -1888,6 +1888,28 @@ test('a zone grouped in the Sonos app shows what its group leader plays (#481)',
   assert.equal(zoneManager.getState(MEMBER)?.title, 'Solsbury Hill', "and the leader's changes stay off it");
 });
 
+test("a zone grouped in the Sonos app offers its leader's controls (#481)", async () => {
+  // The member's own speaker cannot read the group it is in, and its empty answer left the member
+  // with play and pause only, while its next, previous and seek go to the leader.
+  const LEADER = 67;
+  const MEMBER = 68;
+  const groups = new Map([
+    [LEADER, { playerId: 'RINCON_B', coordinatorId: 'RINCON_B' }],
+    [MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_B' }],
+  ]);
+  const { zoneManager, manager } = await setUpSpeakerGroup([[LEADER, 'Room B'], [MEMBER, 'Room A']], groups);
+  const leaderCaps = { skip: true, seek: true, shuffle: false, repeat: false };
+  const ownCaps = { skip: false, seek: false, shuffle: false, repeat: false };
+  manager.stateControllers.controllers.get(LEADER).getTransportCapabilities = () => leaderCaps;
+  manager.stateControllers.controllers.get(MEMBER).getTransportCapabilities = () => ownCaps;
+
+  assert.deepEqual(zoneManager.getTransportCapabilities(MEMBER), leaderCaps);
+  assert.deepEqual(zoneManager.getTransportCapabilities(LEADER), leaderCaps);
+
+  groups.set(MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_A' });
+  assert.deepEqual(zoneManager.getTransportCapabilities(MEMBER), ownCaps, 'out of the group it offers its own again');
+});
+
 test('transport on a zone grouped in the Sonos app acts on its group, through its leader (#481)', async () => {
   // A pause on the member went to its own speaker, which refused it with groupCoordinatorChanged,
   // again after a reconnect, while the group played on.

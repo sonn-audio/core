@@ -1474,6 +1474,14 @@ export class ZoneManager {
     const ownSession =
       this.audioManager.hasActiveLocalSession(zoneId) || this.audioManager.hasLocalEngineSession(zoneId);
     if (!ownSession && resolveZoneStateControllerId(ctx.config) !== 'internal') {
+      // A member's next, previous and seek go to its leader (`routeDeviceGroupMemberTransport`),
+      // so the leader's speaker says what they do. The member's own speaker cannot read the group
+      // it is in, and its empty answer left the member with play and pause only (#481).
+      const leader = this.deviceGroupLeaderOf(zoneId);
+      if (leader !== null && leader !== zoneId) {
+        const leaders = this.stateControllers.getTransportCapabilities(leader);
+        if (leaders) return leaders;
+      }
       const external = this.stateControllers.getTransportCapabilities(zoneId);
       if (external) return external;
     }
