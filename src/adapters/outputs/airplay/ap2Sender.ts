@@ -429,7 +429,6 @@ export class Ap2Sender implements AirplaySender {
       );
       this.sender.start(this.groupStartUnixMs ?? undefined);
       this.startSendLoop();
-      this.startStats();
       this.log.info('AirPlay 2 sender started', {
         ...this.context,
         host: this.config.host,
@@ -474,6 +473,8 @@ export class Ap2Sender implements AirplaySender {
     }
     this.clock.restart();
     this.sendTimer = setInterval(() => this.pump(), SEND_TICK_MS);
+    // With the send loop, as the pause that stops it stops this too.
+    this.startStats();
   }
 
   /** Once a second: what the sender is actually doing, rather than inferred. */

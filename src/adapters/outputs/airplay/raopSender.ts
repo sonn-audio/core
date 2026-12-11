@@ -319,7 +319,6 @@ export class RaopSender implements AirplaySender {
       this.streamer.start(startNtp);
       await this.setVolume(this.currentVolume);
       this.startSendLoop();
-      this.startStats();
       this.log.info('RAOP sender started', {
         ...this.context,
         host: this.config.host,
@@ -348,6 +347,8 @@ export class RaopSender implements AirplaySender {
     }
     this.clock.restart();
     this.sendTimer = setInterval(() => this.pump(), SEND_TICK_MS);
+    // With the send loop, as the pause that stops it stops this too.
+    this.startStats();
   }
 
   private startStats(): void {
