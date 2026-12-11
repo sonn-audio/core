@@ -17,8 +17,8 @@ import { createLogger } from '@/shared/logging/logger';
 import { collapseRepeats } from '@/shared/logging/collapseRepeats';
 import type { AirplaySender } from '@/adapters/outputs/airplay/airplaySender';
 import { PcmRing } from '@/adapters/outputs/airplay/pcmRing';
+import { PacketClock } from '@/adapters/outputs/airplay/packetClock';
 
-const SAMPLE_RATE = 44_100;
 const BYTES_PER_FRAME = 4; // s16le stereo
 const BYTES_PER_PACKET = FRAMES_PER_PACKET * BYTES_PER_FRAME;
 /**
@@ -143,8 +143,7 @@ export class Ap2Sender implements AirplaySender {
 
   private sendTimer: NodeJS.Timeout | null = null;
   private statsTimer: NodeJS.Timeout | null = null;
-  private startedAt = 0;
-  private packetsDue = 0;
+  private readonly clock = new PacketClock(FRAMES_PER_PACKET, BYTES_PER_PACKET);
   private currentVolume = 30;
   private starting = false;
   private paused = false;
@@ -473,8 +472,7 @@ export class Ap2Sender implements AirplaySender {
     if (this.sendTimer) {
       return;
     }
-    this.startedAt = Date.now();
-    this.packetsDue = 0;
+    this.clock.restart();
     this.sendTimer = setInterval(() => this.pump(), SEND_TICK_MS);
   }
 
@@ -516,23 +514,15 @@ export class Ap2Sender implements AirplaySender {
    * and wrong for a live source. On a live input the sender at the other end is
    * the clock: every inserted packet of silence pushes us permanently ahead of
    * it, the backlog grows by exactly that much, and the ring ends up against
-   * its gate for good. So on an empty ring we simply wait.
+   * its gate for good. So on an empty ring we simply wait. On the NTP lane the
+   * stream is the receiver's timeline, and the clock waits with us (see {@link PacketClock}).
    */
   private pump(): void {
     const sender = this.sender;
     if (!sender || this.paused) {
       return;
     }
-    const elapsedFrames = ((Date.now() - this.startedAt) / 1000) * SAMPLE_RATE;
-    const dueFrames = elapsedFrames + (LEAD_MS / 1000) * SAMPLE_RATE;
-    while (this.packetsDue * FRAMES_PER_PACKET < dueFrames) {
-      const pcm = this.ring.take(BYTES_PER_PACKET);
-      if (!pcm) {
-        return; // nothing to send yet; the clock will catch us up
-      }
-      sender.sendPacket(pcm);
-      this.packetsDue++;
-    }
+    this.clock.pump(this.ring, (pcm) => sender.sendPacket(pcm), LEAD_MS, this.timing === 'ntp');
   }
 }
 

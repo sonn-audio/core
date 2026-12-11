@@ -12,6 +12,7 @@ import { createLogger } from '@/shared/logging/logger';
 import { collapseRepeats } from '@/shared/logging/collapseRepeats';
 import type { AirplaySender } from '@/adapters/outputs/airplay/airplaySender';
 import { PcmRing } from '@/adapters/outputs/airplay/pcmRing';
+import { PacketClock } from '@/adapters/outputs/airplay/packetClock';
 
 const SAMPLE_RATE = 44_100;
 const BYTES_PER_FRAME = 4; // s16le stereo
@@ -67,8 +68,7 @@ export class RaopSender implements AirplaySender {
 
   private sendTimer: NodeJS.Timeout | null = null;
   private statsTimer: NodeJS.Timeout | null = null;
-  private startedAt = 0;
-  private packetsDue = 0;
+  private readonly clock = new PacketClock(RAOP_FRAMES_PER_PACKET, BYTES_PER_PACKET);
   private currentVolume = 30;
   private starting = false;
   private paused = false;
@@ -346,8 +346,7 @@ export class RaopSender implements AirplaySender {
     if (this.sendTimer) {
       return;
     }
-    this.startedAt = Date.now();
-    this.packetsDue = 0;
+    this.clock.restart();
     this.sendTimer = setInterval(() => this.pump(), SEND_TICK_MS);
   }
 
@@ -379,26 +378,15 @@ export class RaopSender implements AirplaySender {
   }
 
   /**
-   * Send what the source has given us, never more than the device's read-ahead
-   * beyond realtime. The wall clock is a CEILING here, not a metronome: on an
-   * empty ring we wait rather than insert silence, or a live source would push
-   * us permanently ahead of the sender feeding it (see {@link Ap2Sender.pump}).
+   * Send what the source has given us, never more than the device's read-ahead beyond realtime.
+   * The frame counter is the timeline here, so an empty ring holds the clock (see {@link PacketClock}).
    */
   private pump(): void {
     const streamer = this.streamer;
     if (!streamer || this.paused) {
       return;
     }
-    const elapsedFrames = ((Date.now() - this.startedAt) / 1000) * SAMPLE_RATE;
-    const dueFrames = elapsedFrames + (this.getLatencyMs() / 1000) * SAMPLE_RATE;
-    while (this.packetsDue * RAOP_FRAMES_PER_PACKET < dueFrames) {
-      const pcm = this.ring.take(BYTES_PER_PACKET);
-      if (!pcm) {
-        return; // nothing to send yet; the clock will catch us up
-      }
-      streamer.sendPacket(pcm);
-      this.packetsDue++;
-    }
+    this.clock.pump(this.ring, (pcm) => streamer.sendPacket(pcm), this.getLatencyMs(), true);
   }
 }
 
