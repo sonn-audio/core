@@ -9,6 +9,7 @@ import {
 } from '@/adapters/inputs/spotify/soloist/soloistProcess';
 import {
   SoloistWsClient,
+  readTrack,
   type SoloistStateEvent,
 } from '@/adapters/inputs/spotify/soloist/soloistWsClient';
 
@@ -20,6 +21,14 @@ const START_TIMEOUT_MS = 30_000;
 const SEEK_CONFIRM_TIMEOUT_MS = 15_000;
 /** How long to wait for Spotify to allow seeking on a track that has only just started. */
 const SEEK_ALLOWED_TIMEOUT_MS = 10_000;
+/**
+ * How far from its end a track can be when the engine moves on and it still counts as finished.
+ *
+ * The engine moves to a track of its own in the moment before a run exits. Further from the end
+ * than this, the move was somebody's choice in a Spotify app, which can see the run while it holds
+ * the account.
+ */
+const NATURAL_END_MARGIN_MS = 15_000;
 /** How close a position report has to come to count as having arrived at the target. */
 const SEEK_GRACE_MS = 3000;
 /** How long a stopped run gets to actually let go of its store before the next track gives up. */
@@ -73,6 +82,11 @@ export class SoloistTrackRun {
   private ended = false;
   private paused = false;
   private position = 0;
+  /** When `position` was reported, and whether the engine was playing on from it. */
+  private positionAt = 0;
+  private enginePlaying = false;
+  /** The track's length as the engine reports it; null until it has. */
+  private durationMs: number | null = null;
   /**
    * Whether the engine has been seen holding the account at all.
    *
@@ -244,6 +258,43 @@ export class SoloistTrackRun {
     return this.ws.seek(positionMs);
   }
 
+  /** Take the position, the length and whether it plays from a report about this track. */
+  private noteState(event: SoloistStateEvent): void {
+    const uri = event.item?.uri;
+    if (uri && uri !== this.uri) {
+      return;
+    }
+    const durationSec = readTrack(event.item).durationSec;
+    if (typeof durationSec === 'number' && durationSec > 0) {
+      this.durationMs = durationSec * 1000;
+    }
+    const positionMs = event.position?.position_ms;
+    if (typeof positionMs === 'number') {
+      this.position = positionMs;
+      this.positionAt = Date.now();
+    } else if (event.status) {
+      // A change of status without a position: carry the position on to now, then from there.
+      this.position = this.positionNowMs();
+      this.positionAt = Date.now();
+    }
+    if (event.status) {
+      this.enginePlaying = event.status === 'playing';
+    }
+  }
+
+  /** Where the engine is now: its last report, carried on for as long as it has been playing. */
+  private positionNowMs(): number {
+    if (!this.enginePlaying || this.paused || this.positionAt === 0) {
+      return this.position;
+    }
+    return this.position + (Date.now() - this.positionAt);
+  }
+
+  /** How much of the track is left, or null when its length is not known. */
+  private remainingMs(): number | null {
+    return this.durationMs === null ? null : this.durationMs - this.positionNowMs();
+  }
+
   /** Where the engine last reported itself, for a caller that has to answer for the room. */
   public get positionMs(): number {
     return this.position;
@@ -318,9 +369,7 @@ export class SoloistTrackRun {
           finish(false);
           return;
         }
-        if (typeof event.position?.position_ms === 'number') {
-          this.position = event.position.position_ms;
-        }
+        this.noteState(event);
         if (event.status === 'playing') {
           finish(true);
         }
@@ -412,7 +461,7 @@ export class SoloistTrackRun {
         if (typeof positionMs !== 'number') {
           return;
         }
-        this.position = positionMs;
+        this.noteState(event);
         if (positionMs >= atLeastMs) {
           finish(true);
         }
@@ -460,11 +509,22 @@ export class SoloistTrackRun {
         return;
       }
       this.readActions(event);
-      if (typeof event.position?.position_ms === 'number') {
-        this.position = event.position.position_ms;
-      }
       const uri = event.item?.uri;
       if (uri && uri !== this.uri) {
+        const remainingMs = this.remainingMs();
+        if (remainingMs !== null && remainingMs > NATURAL_END_MARGIN_MS) {
+          // Mid-track, the move was somebody pressing play on something else in a Spotify app. Read
+          // as the track's end, the room went on playing out its buffer, over and over, until the
+          // clock said the track was done, and then took the account back for the next one (#507).
+          log.info('spotify was given another track mid-track; this track stops', {
+            zoneId: this.zoneId,
+            uri: this.uri,
+            wentTo: uri,
+            remainingMs: Math.round(remainingMs),
+          });
+          void this.stop('taken');
+          return;
+        }
         log.debug('the engine wandered off; this track is over', {
           zoneId: this.zoneId,
           uri: this.uri,
@@ -473,6 +533,7 @@ export class SoloistTrackRun {
         void this.stop('ended');
         return;
       }
+      this.noteState(event);
       if (event.is_active === true) {
         this.wasActive = true;
         return;
