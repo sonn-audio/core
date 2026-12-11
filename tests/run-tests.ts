@@ -181,6 +181,7 @@ import './snapcastStartRace.test';
 import './spotifyAccountProvider.track.test';
 import './soloistTrackRunStart.test';
 import './soloistTrackRunTakeover.test';
+import './queueStepUnplayable.test';
 import './loxoneConnectZoneSnapshot.test';
 import './soloistRefusedTrack.test';
 import './soloistOverlappingStarts.test';

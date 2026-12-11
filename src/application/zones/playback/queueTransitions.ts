@@ -27,6 +27,9 @@ type QueueTransitionCoordinator = {
   audioHelpers: ZoneAudioHelpers;
 };
 
+/** How many queue items in a row may fail to start before a walk gives up (#483). */
+export const MAX_UNPLAYABLE_IN_A_ROW = 3;
+
 export async function stepQueueAsync(args: {
   coordinator: QueueTransitionCoordinator;
   zoneId: number;
@@ -42,37 +45,57 @@ export async function stepQueueAsync(args: {
   }
   ctx.queueHeld = false;
 
-  const nextIndex = ctx.queueController.step(delta);
-  if (nextIndex < 0) {
+  if (ctx.queueController.step(delta) < 0) {
     return;
   }
 
-  const item = ctx.queueController.current();
-  if (!item) {
-    return;
-  }
-  coordinator.prefetchPlaybackSource?.(ctx, item.audiopath);
-  const session = await coordinator.startQueuePlayback(ctx, item.audiopath, {
-    title: item.title,
-    artist: item.artist,
-    album: item.album,
-    coverurl: item.coverurl,
-    audiopath: item.audiopath,
-    duration: item.duration,
-    station: item.station,
-    isRadio: coordinator.audioHelpers.isRadioAudiopath(item.audiopath, item.audiotype),
-  });
-  if (session) {
-    const basePatch = buildQueueItemPlaybackPatch(ctx, item, nextIndex, coordinator.audioHelpers);
-    coordinator.applyPatch(zoneId, {
-      ...basePatch,
-      mode: 'play',
-      clientState: 'on',
-      power: 'on',
-      duration: typeof item.duration === 'number' ? Math.max(0, Math.round(item.duration)) : undefined,
-      queueAuthority: ctx.queue.authority,
-      time: 0,
+  // A track that will not start (one Apple has pulled from the storefront) is stepped past in the
+  // direction pressed, as the end of a track already does, instead of leaving the zone stopped on
+  // it (#503). Bounded like the walk of a fresh pick: three in a row says more about the source.
+  const stopsAtStart = ctx.stopCount ?? 0;
+  let failedInARow = 0;
+  for (;;) {
+    const item = ctx.queueController.current();
+    if (!item) {
+      return;
+    }
+    coordinator.prefetchPlaybackSource?.(ctx, item.audiopath);
+    const session = await coordinator.startQueuePlayback(ctx, item.audiopath, {
+      title: item.title,
+      artist: item.artist,
+      album: item.album,
+      coverurl: item.coverurl,
+      audiopath: item.audiopath,
+      duration: item.duration,
+      station: item.station,
+      isRadio: coordinator.audioHelpers.isRadioAudiopath(item.audiopath, item.audiotype),
     });
+    if (session) {
+      const basePatch = buildQueueItemPlaybackPatch(
+        ctx,
+        item,
+        ctx.queueController.currentIndex(),
+        coordinator.audioHelpers,
+      );
+      coordinator.applyPatch(zoneId, {
+        ...basePatch,
+        mode: 'play',
+        clientState: 'on',
+        power: 'on',
+        duration: typeof item.duration === 'number' ? Math.max(0, Math.round(item.duration)) : undefined,
+        queueAuthority: ctx.queue.authority,
+        time: 0,
+      });
+      return;
+    }
+    // Not when the zone went on to something else while this one was starting, or was stopped.
+    if (ctx.queueController.current()?.audiopath !== item.audiopath || (ctx.stopCount ?? 0) !== stopsAtStart) {
+      return;
+    }
+    failedInARow += 1;
+    if (failedInARow >= MAX_UNPLAYABLE_IN_A_ROW || ctx.queueController.step(delta) < 0) {
+      return;
+    }
   }
 }
 

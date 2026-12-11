@@ -28,10 +28,8 @@ import { recentPlaybackErrorReason, serviceRefusalOf } from '@/application/zones
 import type { ResolvedPlayRequest } from '@/application/zones/playback/types';
 import { isSameAudiopath } from '@/application/zones/playback/targetResolution';
 import { buildQueueItemPlaybackPatch } from '@/application/zones/playback/patchBuilder';
+import { MAX_UNPLAYABLE_IN_A_ROW } from '@/application/zones/playback/queueTransitions';
 import { selectQueuePlaybackMetadata } from '@/application/zones/playback/nowPlayingMetadata';
-
-/** How many queue items in a row may fail to start before a walk gives up (#483). */
-const MAX_UNPLAYABLE_IN_A_ROW = 3;
 
 type InputMode = ZoneContext['inputMode'];
 
