@@ -703,6 +703,13 @@ export class LocalLibraryStore {
     }
   }
 
+  /** The track for a file, by its `rel_path` alone: that already carries the storage prefix. */
+  public findByRelPath(relPath: string): StoredTrack | null {
+    const db = this.requireDb();
+    const row = db.prepare('SELECT * FROM tracks WHERE rel_path = ? LIMIT 1').get(relPath) as StoredTrack | undefined;
+    return row ?? null;
+  }
+
   public findByStoragePath(storageId: string, relPath: string): StoredTrack | null {
     const db = this.requireDb();
     const row = db

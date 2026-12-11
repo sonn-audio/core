@@ -106,3 +106,37 @@ test('local library resolveItem fills artist/album container metadata', async ()
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('local library resolveItem finds a track by its file path, as a recent plays it (#510)', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lox-resolveitem-'));
+  try {
+    const store = new LocalLibraryStore({ dbPath: path.join(tempDir, 'library.db') });
+    await store.init();
+    const relPath = 'local/Tycho/Dive/02 - Horizon.flac';
+    const uri = `library://${relPath.split('/').map(encodeURIComponent).join('/')}`;
+    store.insertTrack({
+      storageId: 'local',
+      relPath,
+      title: 'Horizon',
+      album: 'Dive',
+      artist: 'Tycho',
+      audiopath: `library:local:track:b64_${Buffer.from(uri).toString('base64')}`,
+      cover: 'cover.jpg',
+      mtime: undefined,
+      size: undefined,
+      duration: 312,
+    });
+    const provider = new LocalLibraryProvider(makeNotifierFake(), configPort);
+    (provider as unknown as { store: LocalLibraryStore }).store = store;
+
+    for (const raw of [uri, `library://${relPath}`]) {
+      const meta = provider.resolveItem(raw);
+      assert.equal(meta?.title, 'Horizon', raw);
+      assert.equal(meta?.artist, 'Tycho', raw);
+      assert.equal(meta?.duration, 312, raw);
+    }
+    assert.equal(provider.resolveItem('library://local/Tycho/Dive/03 - Other.flac'), null);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});

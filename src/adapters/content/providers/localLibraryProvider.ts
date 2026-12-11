@@ -2230,6 +2230,23 @@ export class LocalLibraryProvider {
     };
   }
 
+  /**
+   * A track named by its file (`library://local/<path>`) rather than by its id.
+   *
+   * That is the shape a single track reaches the queue in once its audiopath has been decoded, as
+   * a play from "Recently played" does. The index stores the id, so looking only that up left the
+   * track without a title or length (#510). The path is matched as the playback path reads it, each
+   * segment URI-decoded, and as written for a path stored without encoding.
+   */
+  private findByRawPath(raw: string): StoredTrack | null {
+    if (!raw.startsWith('library://')) {
+      return null;
+    }
+    const written = raw.slice('library://'.length).replace(/\/+$/, '');
+    const decoded = written.split('/').map(decodePathSegment).join('/');
+    return this.store.findByRelPath(decoded) ?? (decoded !== written ? this.store.findByRelPath(written) : null);
+  }
+
   public resolveItem(audiopath: string): ContentItemMetadata | null {
     const raw = String(audiopath || '').trim();
     // Album container: name + album-artist + cover, taken from its first track.
@@ -2267,7 +2284,7 @@ export class LocalLibraryProvider {
         coverurl,
       };
     }
-    const track = this.store.findByAudiopath(audiopath);
+    const track = this.store.findByAudiopath(audiopath) ?? this.findByRawPath(raw);
     if (!track) {
       return null;
     }
@@ -2279,6 +2296,14 @@ export class LocalLibraryProvider {
       coverurl: this.buildCoverUrl(normalized),
       duration: normalized.duration,
     };
+  }
+}
+
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
   }
 }
 
