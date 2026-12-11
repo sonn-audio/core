@@ -1222,35 +1222,32 @@ export class SonosOutput implements ZoneOutput {
       : 'object.item.audioItem.musicTrack';
     const durationAttr = duration ? ` duration="${duration}"` : '';
 
-    if (options.minimal) {
-      const art = cover ? `<upnp:albumArtURI>${escapeXmlMetadata(cover)}</upnp:albumArtURI>` : '';
-      return `<?xml version="1.0"?>
-<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"
-           xmlns:dc="http://purl.org/dc/elements/1.1/"
-           xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
-  <item id="0" parentID="0" restricted="1">
-    <dc:title>${escapeXmlMetadata(title)}</dc:title>
-    ${art}
-    <upnp:class>${mediaClass}</upnp:class>
-    <res${durationAttr} protocolInfo="${protocolInfo}">${escapeXmlMetadata(uri)}</res>
-  </item>
-</DIDL-Lite>`;
-    }
-
-    return `<?xml version="1.0"?>
-<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"
-           xmlns:dc="http://purl.org/dc/elements/1.1/"
-           xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
-  <item id="0" parentID="0" restricted="1">
-    <dc:title>${escapeXmlMetadata(title)}</dc:title>
-    <dc:creator>${escapeXmlMetadata(artist)}</dc:creator>
-    <upnp:artist>${escapeXmlMetadata(artist)}</upnp:artist>
-    <upnp:album>${escapeXmlMetadata(album)}</upnp:album>
-    <upnp:albumArtURI>${escapeXmlMetadata(cover)}</upnp:albumArtURI>
-    <upnp:class>${mediaClass}</upnp:class>
-    <res${durationAttr} protocolInfo="${protocolInfo}">${escapeXmlMetadata(uri)}</res>
-  </item>
-</DIDL-Lite>`;
+    // No XML declaration and no whitespace between elements, as the Sonos app sends it. The speaker
+    // hands the metadata back as it got it, and a client that only reads it as DIDL when it starts
+    // with `<DIDL-Lite` took the declared form for plain text: Home Assistant answered every state
+    // request with a 500 until the speaker played something else (#505).
+    const item = options.minimal
+      ? [
+          `<dc:title>${escapeXmlMetadata(title)}</dc:title>`,
+          cover ? `<upnp:albumArtURI>${escapeXmlMetadata(cover)}</upnp:albumArtURI>` : '',
+        ]
+      : [
+          `<dc:title>${escapeXmlMetadata(title)}</dc:title>`,
+          `<dc:creator>${escapeXmlMetadata(artist)}</dc:creator>`,
+          `<upnp:artist>${escapeXmlMetadata(artist)}</upnp:artist>`,
+          `<upnp:album>${escapeXmlMetadata(album)}</upnp:album>`,
+          `<upnp:albumArtURI>${escapeXmlMetadata(cover)}</upnp:albumArtURI>`,
+        ];
+    return [
+      '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"',
+      ' xmlns:dc="http://purl.org/dc/elements/1.1/"',
+      ' xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">',
+      '<item id="0" parentID="0" restricted="1">',
+      ...item,
+      `<upnp:class>${mediaClass}</upnp:class>`,
+      `<res${durationAttr} protocolInfo="${protocolInfo}">${escapeXmlMetadata(uri)}</res>`,
+      '</item></DIDL-Lite>',
+    ].join('');
   }
 
   private resolveCoverArt(session: PlaybackSession): string {

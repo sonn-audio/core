@@ -487,3 +487,16 @@ test('a stream played over S2 carries its artwork (#499)', () => {
   });
   assert.equal('imageUrl' in without, false);
 });
+
+test('sonos stream metadata is plain DIDL-Lite, as the Sonos app sends it (#505)', () => {
+  const { output } = createOutput(async () => undefined);
+  const uri = 'http://sonn.local:7090/streams/5/current.mp3';
+  for (const minimal of [false, true]) {
+    const didl: string = output.buildDidlMetadata(uri, { ...session, metadata: { title: 'Radio & Co' } }, { minimal });
+    // A client that reads it as DIDL only when it starts with `<DIDL-Lite` took the declared form for text.
+    assert.ok(didl.startsWith('<DIDL-Lite '), `starts with <DIDL-Lite (minimal=${minimal})`);
+    assert.doesNotMatch(didl, />\s+</, 'no whitespace between elements');
+    assert.match(didl, /<dc:title>Radio &amp; Co<\/dc:title>/);
+    assert.match(didl, /<\/item><\/DIDL-Lite>$/);
+  }
+});
