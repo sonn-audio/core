@@ -168,6 +168,17 @@ const noopSendspinConnector: OutputPorts['sendspinConnector'] = {
   notePairingRequired: () => {},
 } as any;
 
+export const noopAirplayRemote: OutputPorts['airplayRemote'] = {
+  createRemote: () => ({
+    dacpId: '0000000000000000',
+    activeRemote: '0',
+    headers: {},
+    release: () => {
+      /* noop */
+    },
+  }),
+};
+
 const noopZoneManager: OutputPorts['zoneManager'] = {
   getZoneState: () => null,
   handleCommand: () => {
@@ -299,6 +310,7 @@ export function makeOutputPortsFake(
     zoneAudioPrefs: noopZoneAudioPrefs,
     outputStreamEvents: noopOutputStreamEventsPort,
     airplayGroup: noopAirplayGroupController,
+    airplayRemote: noopAirplayRemote,
     snapcastCore: noopSnapcastCorePort,
     snapcastGroup: noopSnapcastGroupController,
     sendspinGroup: noopSendspinGroupController,

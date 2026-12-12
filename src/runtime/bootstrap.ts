@@ -75,6 +75,7 @@ import { LmsCliServer } from '@/adapters/outputs/squeezelite/lmsCliServer';
 import { NetworkService } from '@/adapters/network';
 import { MdnsService } from '@/adapters/discovery';
 import { SonnCoreMdnsService } from '@/adapters/discovery/sonnCoreMdnsService';
+import { AirplayRemoteControl } from '@/adapters/outputs/airplay/airplayRemoteControl';
 import { SonnCorePeerRegistry } from '@/adapters/discovery/sonnCorePeerRegistry';
 import { SnapcastMdnsService } from '@/adapters/outputs/snapcast/snapcastMdnsService';
 import { SendspinServerAdvertiser } from '@/adapters/outputs/sendspin/sendspinServerAdvertiser';
@@ -303,6 +304,7 @@ export function createRuntime(): Runtime {
   const sonnCorePeers = new SonnCorePeerRegistry(mdnsService);
   sonnCorePeers.start();
   const sendspinConnector = new SendspinClientConnector(mdnsService);
+  const airplayRemote = new AirplayRemoteControl(mdnsService);
   let sendspinServerAdvertiser: SendspinServerAdvertiser | null = null;
   let sonnCoreMdnsService: SonnCoreMdnsService | null = null;
   let snapcastMdnsService: SnapcastMdnsService | null = null;
@@ -434,6 +436,7 @@ export function createRuntime(): Runtime {
     },
     outputStreamEvents: streamEvents,
     airplayGroup: airplayGroupController,
+    airplayRemote,
     snapcastCore,
     snapcastGroup: snapcastGroupController,
     sonosGroup: sonosGroupController,
@@ -943,7 +946,7 @@ export function createRuntime(): Runtime {
     );
 
     mdnsServices.length = 0;
-    mdnsServices.push(sendspinServerAdvertiser, sonnCoreMdnsService, snapcastMdnsService);
+    mdnsServices.push(sendspinServerAdvertiser, sonnCoreMdnsService, snapcastMdnsService, airplayRemote);
     mdnsServices.forEach((service) => service.start());
     // Bring the Loxone subsystem up if it's connected. Same path a runtime connect
     // uses; persist=false because the flag is already set. A plain server skips it.

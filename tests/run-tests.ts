@@ -107,6 +107,7 @@ import './sendspinCapacity.test';
 import './outputFactory.streamFormat.test';
 import './airplayPcmStream.test';
 import './airplayVolumeAssert.test';
+import './airplayReceiverVolume.test';
 import './airplayStreamSession.test';
 import './airplayHardwareAddress.test';
 import './airplayInputPcm.test';

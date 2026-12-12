@@ -1,4 +1,5 @@
 import type { AirplayGroupCoordinator } from '@/application/outputs/airplayGroupController';
+import type { AirplayRemotePort } from '@/adapters/outputs/airplay/airplayRemoteControl';
 import type { OutputStreamEventsPort } from '@/ports/OutputStreamEventsPort';
 import type { SnapcastCorePort } from '@/ports/SnapcastCorePort';
 import type { SnapcastGroupCoordinator } from '@/application/outputs/snapcastGroupController';
@@ -59,6 +60,8 @@ export type OutputPorts = {
   zoneAudioPrefs: ZoneAudioPrefsHandle;
   outputStreamEvents: OutputStreamEventsPort;
   airplayGroup: AirplayGroupCoordinator;
+  /** Where AirPlay receivers report changes made on the receiver itself (#504). */
+  airplayRemote: AirplayRemotePort;
   snapcastCore: SnapcastCorePort;
   snapcastGroup: SnapcastGroupCoordinator;
   sendspinGroup: SendspinGroupCoordinator;

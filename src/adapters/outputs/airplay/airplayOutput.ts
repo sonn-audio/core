@@ -1,3 +1,4 @@
+import type { DacpCommand, DacpRemote } from '@sonn-audio/node-airplay';
 import { createLogger } from '@/shared/logging/logger';
 import type { PassThrough } from 'node:stream';
 import type { PlaybackSession } from '@/ports/types/playback';
@@ -9,6 +10,9 @@ import type { AirplaySender } from '@/adapters/outputs/airplay/airplaySender';
 import { AirplayStreamSession } from '@/adapters/outputs/airplay/airplayStreamSession';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import { waitForReadableStream } from '@/shared/audio/streamReadiness';
+
+/** How long a level we sent counts as ours when the receiver reports it back. */
+const VOLUME_ECHO_WINDOW_MS = 3000;
 
 export interface AirPlayOutputConfig {
   host: string;
@@ -134,6 +138,10 @@ export class AirPlayOutput implements ZoneOutput {
   private readonly volumeAssertDelayMs = 1500;
   private readonly pcmStartTimeoutMs = 8000;
   private readonly pcmPipeTimeoutMs = 20000;
+  /** Our remote-control identity; the receiver reports its own volume under it (#504). */
+  private readonly remote: DacpRemote;
+  /** Levels we sent the receiver lately, to know its echo of them for what it is. */
+  private readonly recentOutboundVolumes: Array<{ volume: number; at: number }> = [];
   /** Whether the receiver asked for progress (mDNS TXT `md` has a 2); true when unknown. */
   private readonly progressWanted: boolean;
 
@@ -144,6 +152,7 @@ export class AirPlayOutput implements ZoneOutput {
     private readonly ports: OutputPorts,
     initialVolume?: number,
   ) {
+    this.remote = this.ports.airplayRemote.createRemote((command) => this.onReceiverCommand(command));
     this.progressWanted = config.md === undefined || config.md.split(',').map((v) => v.trim()).includes('2');
     this.sender = new AirplayLaneSender(
       {
@@ -156,6 +165,7 @@ export class AirPlayOutput implements ZoneOutput {
         ...(config.model ? { model: config.model } : {}),
         ...(Number.isFinite(config.bufferMs) ? { bufferMs: config.bufferMs } : {}),
         name: zoneName,
+        dacp: { dacpId: this.remote.dacpId, activeRemote: this.remote.activeRemote },
         onUnavailable: (reason: string) => this.handleSenderUnavailable(reason),
       },
       { zoneId, zoneName },
@@ -388,6 +398,7 @@ export class AirPlayOutput implements ZoneOutput {
   public async dispose(): Promise<void> {
     await this.stop(null);
     this.ports.airplayGroup.unregister(this.zoneId);
+    this.remote.release();
   }
 
   public async setVolume(level: number): Promise<void> {
@@ -397,7 +408,71 @@ export class AirPlayOutput implements ZoneOutput {
       return;
     }
     this.currentVolume = clamped;
+    this.noteOutboundVolume(clamped);
     await this.sender.setVolume(this.currentVolume);
+  }
+
+  /**
+   * A call from the receiver over DACP (#504): someone changed something on the
+   * receiver itself, its knob, its remote or its own app.
+   *
+   * Its volume is adopted by the zone the way DLNA and Cast do it. The report
+   * of a level we just sent is our own echo, and the level we already hold is
+   * no change; both stay unanswered. A genuine change becomes the zone's level,
+   * and is taken as ours first so the zone's answering dispatch has nothing to
+   * send back. -144 dB is the receiver's mute, which the zone takes as its own
+   * mute so the level survives it (#358).
+   */
+  private onReceiverCommand(command: DacpCommand): void {
+    if (command.type !== 'volume') {
+      this.log.debug('AirPlay receiver command, not acted on', { zoneId: this.zoneId, command });
+      return;
+    }
+    const muted = command.db <= -144;
+    const level = muted ? 0 : command.volume;
+    const zoneMuted = this.ports.zoneManager.getZoneState(this.zoneId)?.muted === true;
+    const decision =
+      muted && zoneMuted
+        ? 'unchanged'
+        : !muted && level === this.currentVolume && !zoneMuted
+          ? 'unchanged'
+          : this.isRecentOutboundVolume(level)
+            ? 'echo'
+            : muted
+              ? 'mute'
+              : 'volume';
+    this.log.debug('AirPlay receiver volume', {
+      zoneId: this.zoneId,
+      db: command.db,
+      level,
+      decision,
+    });
+    if (decision === 'mute') {
+      this.ports.zoneManager.handleCommand(this.zoneId, 'mute', 'on');
+    } else if (decision === 'volume') {
+      if (zoneMuted) {
+        this.ports.zoneManager.handleCommand(this.zoneId, 'mute', 'off');
+      }
+      this.currentVolume = level;
+      this.ports.zoneManager.handleCommand(this.zoneId, 'volume_set', String(level));
+    }
+  }
+
+  private noteOutboundVolume(volume: number): void {
+    this.recentOutboundVolumes.push({ volume, at: Date.now() });
+    if (this.recentOutboundVolumes.length > 16) {
+      this.recentOutboundVolumes.shift();
+    }
+  }
+
+  /** True when this level matches one we sent recently: the echo of our own write. */
+  private isRecentOutboundVolume(level: number): boolean {
+    const cutoff = Date.now() - VOLUME_ECHO_WINDOW_MS;
+    while (this.recentOutboundVolumes[0] !== undefined && this.recentOutboundVolumes[0].at < cutoff) {
+      this.recentOutboundVolumes.shift();
+    }
+    // ±1 absorbs the rounding of the trip through dB and back.
+    return this.recentOutboundVolumes.some((entry) => Math.abs(entry.volume - level) <= 1);
   }
 
   /**
@@ -435,6 +510,7 @@ export class AirPlayOutput implements ZoneOutput {
       volume: this.currentVolume,
       reason,
     });
+    this.noteOutboundVolume(this.currentVolume);
     void this.sender.setVolume(this.currentVolume);
   }
 

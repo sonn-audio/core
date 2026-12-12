@@ -125,6 +125,11 @@ export interface Ap2SenderConfig {
   password?: string;
   /** Name the receiver shows for the session. */
   name?: string;
+  /**
+   * The output's remote-control identity (#504), sent on every request so the
+   * receiver can report its own volume changes back to us.
+   */
+  dacp?: { dacpId: string; activeRemote: string };
   onUnavailable?: (reason: string) => void;
 }
 
@@ -372,6 +377,7 @@ export class Ap2Sender implements AirplaySender {
         ...(this.config.password !== undefined ? { password: this.config.password } : {}),
         identity: identity.bytes,
         onEvent: (event) => this.handleSessionEvent(event),
+        ...(this.config.dacp ? { dacp: this.config.dacp } : {}),
       });
       this.connection = connection;
       let session = await connection.setupSession(this.config.name ?? 'sonn');
@@ -397,6 +403,7 @@ export class Ap2Sender implements AirplaySender {
           ...(this.config.password !== undefined ? { password: this.config.password } : {}),
           identity: identity.bytes,
           onEvent: (event) => this.handleSessionEvent(event),
+          ...(this.config.dacp ? { dacp: this.config.dacp } : {}),
         });
         this.connection = ntpConnection;
         // Everything past here talks to the receiver, and the connection it was

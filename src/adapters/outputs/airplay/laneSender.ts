@@ -18,6 +18,11 @@ export interface LaneSenderConfig {
   /** mDNS TXT `model`/`am`, as advertised. */
   model?: string;
   bufferMs?: number;
+  /**
+   * The output's remote-control identity (#504), sent on every request so the
+   * receiver can report its own volume changes back to us.
+   */
+  dacp?: { dacpId: string; activeRemote: string };
   onUnavailable?: (reason: string) => void;
 }
 
@@ -76,6 +81,7 @@ export class AirplayLaneSender implements AirplaySender {
               ...(config.port !== undefined ? { port: config.port } : {}),
               ...(config.password !== undefined ? { password: config.password } : {}),
               ...(config.name !== undefined ? { name: config.name } : {}),
+              ...(config.dacp ? { dacp: config.dacp } : {}),
               ...(config.onUnavailable ? { onUnavailable: config.onUnavailable } : {}),
             },
             context,
@@ -86,6 +92,7 @@ export class AirplayLaneSender implements AirplaySender {
         ...(config.port !== undefined ? { port: config.port } : {}),
         ...(config.et !== undefined ? { et: config.et } : {}),
         ...(config.bufferMs !== undefined ? { bufferMs: config.bufferMs } : {}),
+        ...(config.dacp ? { dacp: config.dacp } : {}),
       },
       context,
     );

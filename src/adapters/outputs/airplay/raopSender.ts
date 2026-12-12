@@ -47,6 +47,11 @@ export interface RaopSenderConfig {
   et?: string;
   /** Total device read-ahead in ms; default {@link DEFAULT_BUFFER_MS}. */
   bufferMs?: number;
+  /**
+   * The output's remote-control identity (#504), sent on every request so the
+   * receiver can report its own volume changes back to us.
+   */
+  dacp?: { dacpId: string; activeRemote: string };
 }
 
 /**
@@ -325,6 +330,7 @@ export class RaopSender implements AirplaySender {
         ...(this.config.et !== undefined ? { et: this.config.et } : {}),
         latencyFrames: this.latencyFrames,
         onLog: (message) => this.log.debug('raop', { ...this.context, message }),
+        ...(this.config.dacp ? { dacp: this.config.dacp } : {}),
       });
       this.session = session;
       this.streamer = new RaopStreamer({
