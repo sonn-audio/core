@@ -115,6 +115,26 @@ test('an output that plays 24 bits carries a 24-bit source at 24 and anything el
   assert.equal('bitDepths' in prefs.getEffectiveOutputSettings(1), false);
 });
 
+// Spotify reaches the engine as a 24-bit pipe, and a player that takes 24 bits got it cut to 16 (#509).
+test('a pipe states its depth in the format it is opened with', () => {
+  assert.equal(declaredSourceDepth({ kind: 'pipe', path: 'p', format: 's24le', sampleRate: 44100, channels: 2 } as never), 24);
+  assert.equal(declaredSourceDepth({ kind: 'pipe', path: 'p', format: 's16le', sampleRate: 44100, channels: 2 } as never), 16);
+  assert.equal(declaredSourceDepth({ kind: 'pipe', path: 'p', sampleRate: 44100 } as never), null);
+});
+
+test('a 24-bit pipe reaches an output that plays 24 bits at 24, and one that plays 16 at 16', () => {
+  const pipe = { kind: 'pipe', path: 'soloist-1', format: 's24le', sampleRate: 44100, channels: 2 } as never;
+  const hiRes = zoneWithOutput({ profile: 'flac', sampleRate: 44100, sampleRates: BASE, bitDepths: [16, 24], channels: 2 });
+  hiRes.matchSourceDepth(1, declaredSourceDepth(pipe));
+  assert.equal(hiRes.getEffectiveOutputSettings(1).pcmBitDepth, 24);
+  const base = zoneWithOutput({ profile: 'flac', sampleRate: 44100, sampleRates: BASE, channels: 2 });
+  base.matchSourceDepth(1, declaredSourceDepth(pipe));
+  assert.equal(base.getEffectiveOutputSettings(1).pcmBitDepth, 16);
+  // A float pipe is as deep as the output goes.
+  hiRes.matchSourceDepth(1, declaredSourceDepth({ kind: 'pipe', path: 'p', format: 'f32le', sampleRate: 44100, channels: 2 } as never));
+  assert.equal(hiRes.getEffectiveOutputSettings(1).pcmBitDepth, 24);
+});
+
 test('playable rates stop at what the device says is its highest', () => {
   assert.deepEqual(playableRatesUpTo(96000), [44100, 48000, 88200, 96000]);
   assert.deepEqual(playableRatesUpTo(48000), [44100, 48000]);

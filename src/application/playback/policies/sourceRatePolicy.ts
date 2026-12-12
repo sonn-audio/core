@@ -1,5 +1,5 @@
 import type { PlaybackSource } from '@/ports/EngineTypes';
-import type { PcmBitDepth } from '@/ports/types/audioFormat';
+import { pcmBitDepthFromFormat, type PcmBitDepth } from '@/ports/types/audioFormat';
 
 /**
  * The rate to run a session at, given what the source is and what the output plays as it comes.
@@ -58,10 +58,19 @@ export function pickSessionDepth(sourceDepth: number, playable: readonly PcmBitD
   return (fitting.length ? fitting[0] : depths.at(-1)) ?? null;
 }
 
-/** The depth a lossless source states for itself; null for lossy sources, which have none to keep. */
+/**
+ * The depth a lossless source states for itself; null for lossy sources, which have none to keep.
+ *
+ * A pipe states it in the format it is opened with: raw PCM arrives as it is, so `s24le` is 24 bits
+ * of samples, as the engine already reports it. Leaving pipes out cut Spotify's 24-bit feed to 16
+ * bits, with dither, on a player that had said it takes 24 (#509).
+ */
 export function declaredSourceDepth(source: PlaybackSource | null): number | null {
-  if (!source || source.kind === 'pipe') {
+  if (!source) {
     return null;
+  }
+  if (source.kind === 'pipe') {
+    return source.format ? pcmBitDepthFromFormat(source.format) : null;
   }
   const native = source.nativeFormat;
   return native?.lossless && typeof native.bitDepth === 'number' ? native.bitDepth : null;
