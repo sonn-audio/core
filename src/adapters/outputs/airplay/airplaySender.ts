@@ -28,6 +28,11 @@ export interface AirplaySender {
 
   pause(): void;
   resume(source: NodeJS.ReadableStream): void;
+  /**
+   * Whether the receiver knows playback is paused. Right after a pause it may
+   * not yet, and then its own play/pause key still asks to pause.
+   */
+  receiverKnowsPaused(): boolean;
 
   /** Volume as 0-100; the implementation maps it onto the protocol's scale. */
   setVolume(volume: number): Promise<void>;

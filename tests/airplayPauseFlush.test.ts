@@ -24,20 +24,35 @@ function prepare(): { sender: Ap2Sender; requests: Array<[string, Record<string,
     markDiscontinuity: () => calls.push('markDiscontinuity'),
     stop: () => undefined,
   };
-  // No real send loop in a test.
+  // No real send loop in a test, and a short wait before the receiver is told.
   internals.startSendLoop = () => calls.push('send');
+  internals.pauseFlushDelayMs = 10;
   return { sender, requests, calls };
 }
 
-const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('a pause is passed on to the receiver as a flush at the next packet', async () => {
+test('a pause that lasts is passed on to the receiver as a flush at the next packet', async () => {
   const { sender, requests } = prepare();
 
   sender.pause();
-  await settle();
+  assert.deepEqual(requests, []);
+  assert.equal(sender.receiverKnowsPaused(), false);
+  await sleep(30);
 
   assert.deepEqual(requests, [['FLUSH', { 'RTP-Info': 'seq=41168;rtptime=550880' }]]);
+  assert.equal(sender.receiverKnowsPaused(), true);
+});
+
+test('a quick pause and play never reaches the receiver, and resumes as it was', async () => {
+  const { sender, requests, calls } = prepare();
+
+  sender.pause();
+  sender.resume(new PassThrough());
+  await sleep(30);
+
+  assert.deepEqual(requests, []);
+  assert.deepEqual(calls, ['send']);
 });
 
 test('a second pause sends no second flush', async () => {
@@ -45,15 +60,16 @@ test('a second pause sends no second flush', async () => {
 
   sender.pause();
   sender.pause();
-  await settle();
+  await sleep(30);
 
   assert.equal(requests.length, 1);
 });
 
-test('the audio after a flushed pause starts afresh', () => {
+test('the audio after a flushed pause starts afresh', async () => {
   const { sender, calls } = prepare();
 
   sender.pause();
+  await sleep(30);
   sender.resume(new PassThrough());
 
   assert.deepEqual(calls, ['markDiscontinuity', 'send']);

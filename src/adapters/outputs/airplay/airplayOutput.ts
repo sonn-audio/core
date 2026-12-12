@@ -475,13 +475,16 @@ export class AirPlayOutput implements ZoneOutput {
 
   /**
    * A transport key on the receiver or its remote, as the zone's own command.
-   * A play/pause toggle goes by the zone's state, not the receiver's. Volume
-   * steps are left out: the receiver reports the level they lead to anyway.
+   * A play/pause toggle goes by the zone's state, not the receiver's. So does a
+   * pause for a zone that is paused already while the receiver has not heard
+   * of it yet: its key still asks to pause, and the listener means play.
+   * Volume steps are left out: the receiver reports the level they lead to.
    */
   private onReceiverTransport(command: DacpTransportCommand): void {
     const playing = this.ports.zoneManager.getZoneState(this.zoneId)?.mode === 'play';
+    const unawareOfPause = !playing && this.paused && !this.sender.receiverKnowsPaused();
     const zoneCommand =
-      command === 'play'
+      command === 'play' || (command === 'pause' && unawareOfPause)
         ? 'play'
         : command === 'pause' || command === 'stop'
           ? 'pause'

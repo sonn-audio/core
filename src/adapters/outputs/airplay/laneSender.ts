@@ -135,6 +135,10 @@ export class AirplayLaneSender implements AirplaySender {
     this.active?.resume(source);
   }
 
+  public receiverKnowsPaused(): boolean {
+    return this.active?.receiverKnowsPaused() ?? true;
+  }
+
   public rebind(source: NodeJS.ReadableStream): void {
     this.active?.rebind(source);
   }

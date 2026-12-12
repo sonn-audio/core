@@ -23,7 +23,9 @@ function makeConfigPortStub(): ConfigPort {
  * An output at level 25 whose receiver can call it back. `receiver` plays the
  * receiver's DACP calls; `commands` is what reached the zone.
  */
-function prepare(options: { zoneMuted?: boolean; mode?: 'play' | 'pause' | 'stop' } = {}): {
+function prepare(
+  options: { zoneMuted?: boolean; mode?: 'play' | 'pause' | 'stop'; receiverKnowsPaused?: boolean } = {},
+): {
   output: AirPlayOutput;
   receiver: (command: DacpCommand) => void;
   commands: Array<[string, string | undefined]>;
@@ -66,7 +68,9 @@ function prepare(options: { zoneMuted?: boolean; mode?: 'play' | 'pause' | 'stop
     },
     stop: () => undefined,
     pause: () => undefined,
+    receiverKnowsPaused: () => options.receiverKnowsPaused ?? true,
   };
+  internals.paused = options.mode === 'pause';
   assert.ok(onCommand, 'the output asked for a remote');
   return {
     output,
@@ -164,6 +168,16 @@ test('a play/pause toggle on the receiver goes by the zone’s state', () => {
   const paused = prepare({ mode: 'pause' });
   paused.receiver({ type: 'transport', command: 'playpause' });
   assert.deepEqual(paused.commands, [['play', undefined]]);
+});
+
+test('a pause key from a receiver that has not heard of the pause yet plays the zone', () => {
+  const unaware = prepare({ mode: 'pause', receiverKnowsPaused: false });
+  unaware.receiver({ type: 'transport', command: 'pause' });
+  assert.deepEqual(unaware.commands, [['play', undefined]]);
+
+  const aware = prepare({ mode: 'pause', receiverKnowsPaused: true });
+  aware.receiver({ type: 'transport', command: 'pause' });
+  assert.deepEqual(aware.commands, [['pause', undefined]]);
 });
 
 test('volume steps from the receiver are left to the level it reports', () => {

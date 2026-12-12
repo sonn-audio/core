@@ -46,6 +46,13 @@ const LEAD_MS = 500;
  */
 const PRIME_MS = 400;
 const SEND_TICK_MS = 4;
+/**
+ * How long a pause lasts before the receiver is told of it. Telling it costs
+ * the restart: a BeoSound Shape took clearly longer to sound again after a
+ * FLUSH than after a pause it never heard of. A quick pause and play stays as
+ * fast as it was; a longer one shows as paused on the receiver and in its app.
+ */
+const PAUSE_FLUSH_DELAY_MS = 5000;
 
 /**
  * One PTP grandmaster for the whole process.
@@ -161,6 +168,8 @@ export class Ap2Sender implements AirplaySender {
   private timing: 'ptp' | 'ntp' = 'ptp';
   /** The receiver was told of the pause, so the audio that follows starts afresh. */
   private flushed = false;
+  private flushTimer: NodeJS.Timeout | null = null;
+  private readonly pauseFlushDelayMs = PAUSE_FLUSH_DELAY_MS;
 
   constructor(
     private readonly config: Ap2SenderConfig,
@@ -238,18 +247,49 @@ export class Ap2Sender implements AirplaySender {
   }
 
   /**
-   * Stop sending, and tell the receiver. A stream that only goes quiet leaves
-   * the receiver playing as far as it knows: its app shows play, and its own
-   * play/pause key sends pause again instead of play. A FLUSH is what it takes
-   * as a pause, and drops what it still holds so the pause is heard at once.
+   * Stop sending, and once the pause has lasted, tell the receiver. A stream
+   * that only goes quiet leaves the receiver playing as far as it knows: its
+   * app shows play, and its own play/pause key sends pause again instead of
+   * play. A FLUSH is what it takes as a pause; see {@link PAUSE_FLUSH_DELAY_MS}
+   * for why it waits.
    */
   public pause(): void {
     const wasPaused = this.paused;
     this.paused = true;
     this.stopSendLoop();
+    if (wasPaused || !this.sender) {
+      return;
+    }
+    this.clearFlushTimer();
+    const timer = setTimeout(() => {
+      this.flushTimer = null;
+      this.flushReceiver();
+    }, this.pauseFlushDelayMs);
+    timer.unref?.();
+    this.flushTimer = timer;
+  }
+
+  public receiverKnowsPaused(): boolean {
+    return this.flushed;
+  }
+
+  public resume(source: NodeJS.ReadableStream): void {
+    this.paused = false;
+    this.clearFlushTimer();
+    this.ring.attach(source);
+    if (this.sender) {
+      if (this.flushed) {
+        this.sender.markDiscontinuity();
+        this.flushed = false;
+      }
+      this.startSendLoop();
+    }
+  }
+
+  private flushReceiver(): void {
     const connection = this.connection;
     const sender = this.sender;
-    if (wasPaused || !connection || !sender) {
+    if (!this.paused || !connection || !sender) {
       return;
     }
     this.flushed = true;
@@ -261,15 +301,10 @@ export class Ap2Sender implements AirplaySender {
     );
   }
 
-  public resume(source: NodeJS.ReadableStream): void {
-    this.paused = false;
-    this.ring.attach(source);
-    if (this.sender) {
-      if (this.flushed) {
-        this.sender.markDiscontinuity();
-        this.flushed = false;
-      }
-      this.startSendLoop();
+  private clearFlushTimer(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
     }
   }
 
@@ -384,6 +419,7 @@ export class Ap2Sender implements AirplaySender {
     this.ntpResponder = null;
     this.timing = 'ptp';
     this.flushed = false;
+    this.clearFlushTimer();
     this.log.info('AirPlay 2 sender stopped', this.context);
   }
 

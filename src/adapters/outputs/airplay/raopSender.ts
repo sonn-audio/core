@@ -186,6 +186,11 @@ export class RaopSender implements AirplaySender {
     this.closeSession('pause');
   }
 
+  /** The AirPlay 1 lane ends its session on pause, which the receiver cannot miss. */
+  public receiverKnowsPaused(): boolean {
+    return true;
+  }
+
   public resume(source: NodeJS.ReadableStream): void {
     this.paused = false;
     this.ring.attach(source);
