@@ -47,12 +47,11 @@ const LEAD_MS = 500;
 const PRIME_MS = 400;
 const SEND_TICK_MS = 4;
 /**
- * How long a pause lasts before the receiver is told of it. Telling it costs
- * the restart: a BeoSound Shape took clearly longer to sound again after a
- * FLUSH than after a pause it never heard of. A quick pause and play stays as
- * fast as it was; a longer one shows as paused on the receiver and in its app.
+ * How long a pause lasts before the receiver is told of it. Zero: the receiver
+ * and its app show the pause at once; a wait of five seconds showed it too
+ * late to be of use.
  */
-const PAUSE_FLUSH_DELAY_MS = 5000;
+const PAUSE_FLUSH_DELAY_MS = 0;
 
 /**
  * One PTP grandmaster for the whole process.
@@ -273,15 +272,17 @@ export class Ap2Sender implements AirplaySender {
     return this.flushed;
   }
 
+  /**
+   * Carry on from where the pause cut: after a FLUSH the audio goes on from the
+   * point it named, not marked as a fresh start. Marked, play on a BeoSound
+   * Shape took clearly longer than before the FLUSH was sent at all.
+   */
   public resume(source: NodeJS.ReadableStream): void {
     this.paused = false;
     this.clearFlushTimer();
+    this.flushed = false;
     this.ring.attach(source);
     if (this.sender) {
-      if (this.flushed) {
-        this.sender.markDiscontinuity();
-        this.flushed = false;
-      }
       this.startSendLoop();
     }
   }
