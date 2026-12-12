@@ -11,8 +11,12 @@ import { AirplayStreamSession } from '@/adapters/outputs/airplay/airplayStreamSe
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import { waitForReadableStream } from '@/shared/audio/streamReadiness';
 
-/** How long a level we sent counts as ours when the receiver reports it back. */
-const VOLUME_ECHO_WINDOW_MS = 3000;
+/**
+ * How long a level we sent counts as ours when the receiver reports it back. A
+ * BeoSound Shape reports a drag of the zone's slider back up to four seconds
+ * late, and not in order.
+ */
+const VOLUME_ECHO_WINDOW_MS = 6000;
 
 export interface AirPlayOutputConfig {
   host: string;
