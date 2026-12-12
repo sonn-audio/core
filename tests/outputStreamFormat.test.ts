@@ -142,6 +142,56 @@ test('a renderer that only lists MP3 keeps MP3', async () => {
   assert.equal(output.getPreferredOutput().profile, 'mp3', 'LPCM is lossless but not what we send');
 });
 
+type ProbeInternals = {
+  cp: { getSinkContentTypes: () => Promise<string[] | null> };
+  losslessSupported?: boolean | null;
+  capabilityProbe?: Promise<void>;
+  capabilityProbes: number;
+  probeCapabilities: () => void;
+};
+
+async function probe(internals: ProbeInternals): Promise<void> {
+  internals.probeCapabilities();
+  await internals.capabilityProbe;
+}
+
+// A renderer configured by control URL has no ConnectionManager address until its description is
+// read, which happens after the first question. That first "no answer" was kept for good, so a
+// BeoSound Shape that lists FLAC got MP3 on every track.
+test('a DLNA renderer that could not answer yet is asked again on the next play', async () => {
+  const output = new DlnaOutput(1, 'Zone', { host: '192.168.1.52' }, outputPortsStub);
+  const internals = output as unknown as ProbeInternals;
+  await internals.capabilityProbe;
+  let answer: string[] | null = null;
+  internals.cp.getSinkContentTypes = async () => answer;
+  internals.losslessSupported = undefined;
+  internals.capabilityProbes = 0;
+
+  await probe(internals);
+  assert.equal(output.getPreferredOutput().profile, 'mp3', 'no answer yet: MP3');
+  answer = ['audio/mpeg', 'audio/x-flac'];
+  await probe(internals);
+  assert.equal(output.getPreferredOutput().profile, 'flac', 'the next play asks again and gets the answer');
+});
+
+test('a DLNA renderer that never answers is not asked on every track', async () => {
+  const output = new DlnaOutput(1, 'Zone', { host: '192.168.1.53' }, outputPortsStub);
+  const internals = output as unknown as ProbeInternals;
+  await internals.capabilityProbe;
+  let asked = 0;
+  internals.cp.getSinkContentTypes = async () => {
+    asked += 1;
+    return null;
+  };
+  internals.losslessSupported = undefined;
+  internals.capabilityProbes = 0;
+  for (let play = 0; play < 10; play += 1) {
+    await probe(internals);
+  }
+  assert.equal(asked, 5);
+  assert.equal(output.getPreferredOutput().profile, 'mp3');
+});
+
 test('Sonos gets the same escape hatch', () => {
   const auto = new SonosOutput(1, 'Zone', { host: '192.168.1.60' }, outputPortsStub);
   assert.equal(auto.getPreferredOutput().profile, 'mp3');

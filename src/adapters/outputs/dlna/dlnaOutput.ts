@@ -27,6 +27,13 @@ import {
 const LOSSLESS_SINK_TYPES = new Set(['audio/flac', 'audio/x-flac']);
 
 /**
+ * How often an unanswered capability question is asked again, one try per play. A renderer
+ * configured by control URL has no ConnectionManager address until its description is read, which
+ * happens after the first question; one that never answers should not be asked on every track.
+ */
+const MAX_CAPABILITY_PROBES = 5;
+
+/**
  * How long a renderer gets, after being handed a URI and told to Play, to actually fetch the
  * stream before we conclude it is not playing and re-arm it. Generous on purpose: a renderer that
  * is going to pull does so within a second, and the cost of being wrong is an audible restart.
@@ -182,6 +189,7 @@ export class DlnaOutput implements ZoneOutput {
    */
   private losslessSupported?: boolean | null;
   private capabilityProbe?: Promise<void>;
+  private capabilityProbes = 0;
 
   constructor(
     private readonly zoneId: number,
@@ -518,13 +526,21 @@ export class DlnaOutput implements ZoneOutput {
   }
 
   /**
-   * Ask the renderer once what it accepts. Best-effort and fire-and-forget: playback never waits on it,
+   * Ask the renderer what it accepts. Best-effort and fire-and-forget: playback never waits on it,
    * and a device that stays silent keeps the MP3 default.
+   *
+   * An answer is kept; no answer is asked again on the next play, up to `MAX_CAPABILITY_PROBES`. The
+   * first question for a renderer configured by control URL comes before its description is read, so
+   * it has no ConnectionManager address yet, and keeping that as final left it on MP3 for good.
    */
   private probeCapabilities(): void {
-    if (this.capabilityProbe || this.losslessSupported !== undefined) {
+    if (this.capabilityProbe || typeof this.losslessSupported === 'boolean') {
       return;
     }
+    if (this.capabilityProbes >= MAX_CAPABILITY_PROBES) {
+      return;
+    }
+    this.capabilityProbes += 1;
     this.capabilityProbe = (async () => {
       const types = await this.cp.getSinkContentTypes();
       if (!types) {
@@ -540,9 +556,13 @@ export class DlnaOutput implements ZoneOutput {
         streamFormat: this.streamFormat,
         using: this.streamProfile(),
       });
-    })().catch(() => {
-      this.losslessSupported = null;
-    });
+    })()
+      .catch(() => {
+        this.losslessSupported = null;
+      })
+      .finally(() => {
+        this.capabilityProbe = undefined;
+      });
   }
 
   /** Start the GENA event subscription once, so device-side volume flows into zone state. */
