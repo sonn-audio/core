@@ -84,7 +84,7 @@
     "@sonn-audio/node-slimproto": "0.1.5",
     "@sonn-audio/node-snapcast": "^0.2.2",
     "@sonn-audio/node-sonos": "^0.3.3",
-    "@sonn-audio/node-upnp": "^0.4.2",
+    "@sonn-audio/node-upnp": "^0.4.3",
     "better-sqlite3": "^13.0.3",
     "bonjour-service": "^1.3.0",
     "crc": "^4.3.2",
