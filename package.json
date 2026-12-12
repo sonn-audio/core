@@ -78,7 +78,7 @@
     "zod": "^4.6.6"
   },
   "dependencies": {
-    "@sonn-audio/node-airplay": "^0.1.4",
+    "@sonn-audio/node-airplay": "^0.1.5",
     "@sonn-audio/node-googlecast": "^0.1.2",
     "@sonn-audio/node-sendspin": "^0.8.0",
     "@sonn-audio/node-slimproto": "0.1.5",

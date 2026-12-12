@@ -23,7 +23,7 @@ function makeConfigPortStub(): ConfigPort {
  * An output at level 25 whose receiver can call it back. `receiver` plays the
  * receiver's DACP calls; `commands` is what reached the zone.
  */
-function prepare(options: { zoneMuted?: boolean } = {}): {
+function prepare(options: { zoneMuted?: boolean; mode?: 'play' | 'pause' | 'stop' } = {}): {
   output: AirPlayOutput;
   receiver: (command: DacpCommand) => void;
   commands: Array<[string, string | undefined]>;
@@ -50,7 +50,7 @@ function prepare(options: { zoneMuted?: boolean } = {}): {
   const commands: Array<[string, string | undefined]> = [];
   ports.zoneManager = {
     ...ports.zoneManager,
-    getZoneState: () => ({ muted: options.zoneMuted === true }) as never,
+    getZoneState: () => ({ muted: options.zoneMuted === true, mode: options.mode ?? 'play' }) as never,
     handleCommand: (_zoneId: number, command: string, payload?: string) => {
       commands.push([command, payload]);
     },
@@ -140,10 +140,36 @@ test('a level on the receiver of a muted zone unmutes it at that level', () => {
   ]);
 });
 
-test('a transport key from the receiver is not acted on', () => {
+test('the receiver’s pause and play keys pause and play the zone', () => {
   const { receiver, commands } = prepare();
 
   receiver({ type: 'transport', command: 'pause' });
+  receiver({ type: 'transport', command: 'play' });
+  receiver({ type: 'transport', command: 'next' });
+  receiver({ type: 'transport', command: 'previous' });
+
+  assert.deepEqual(commands, [
+    ['pause', undefined],
+    ['play', undefined],
+    ['next', undefined],
+    ['previous', undefined],
+  ]);
+});
+
+test('a play/pause toggle on the receiver goes by the zone’s state', () => {
+  const playing = prepare({ mode: 'play' });
+  playing.receiver({ type: 'transport', command: 'playpause' });
+  assert.deepEqual(playing.commands, [['pause', undefined]]);
+
+  const paused = prepare({ mode: 'pause' });
+  paused.receiver({ type: 'transport', command: 'playpause' });
+  assert.deepEqual(paused.commands, [['play', undefined]]);
+});
+
+test('volume steps from the receiver are left to the level it reports', () => {
+  const { receiver, commands } = prepare();
+
+  receiver({ type: 'transport', command: 'volumeup' });
 
   assert.deepEqual(commands, []);
 });

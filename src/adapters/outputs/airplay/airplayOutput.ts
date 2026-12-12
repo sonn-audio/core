@@ -1,4 +1,4 @@
-import type { DacpCommand, DacpRemote } from '@sonn-audio/node-airplay';
+import type { DacpCommand, DacpRemote, DacpTransportCommand } from '@sonn-audio/node-airplay';
 import { createLogger } from '@/shared/logging/logger';
 import type { PassThrough } from 'node:stream';
 import type { PlaybackSession } from '@/ports/types/playback';
@@ -428,6 +428,10 @@ export class AirPlayOutput implements ZoneOutput {
    * mute so the level survives it (#358).
    */
   private onReceiverCommand(command: DacpCommand): void {
+    if (command.type === 'transport') {
+      this.onReceiverTransport(command.command);
+      return;
+    }
     if (command.type !== 'volume') {
       this.log.debug('AirPlay receiver command, not acted on', { zoneId: this.zoneId, command });
       return;
@@ -459,6 +463,33 @@ export class AirPlayOutput implements ZoneOutput {
       }
       this.currentVolume = level;
       this.ports.zoneManager.handleCommand(this.zoneId, 'volume_set', String(level));
+    }
+  }
+
+  /**
+   * A transport key on the receiver or its remote, as the zone's own command.
+   * A play/pause toggle goes by the zone's state, not the receiver's. Volume
+   * steps are left out: the receiver reports the level they lead to anyway.
+   */
+  private onReceiverTransport(command: DacpTransportCommand): void {
+    const playing = this.ports.zoneManager.getZoneState(this.zoneId)?.mode === 'play';
+    const zoneCommand =
+      command === 'play'
+        ? 'play'
+        : command === 'pause' || command === 'stop'
+          ? 'pause'
+          : command === 'playpause'
+            ? playing
+              ? 'pause'
+              : 'play'
+            : command === 'next' || command === 'previous'
+              ? command
+              : command === 'mutetoggle'
+                ? 'mute'
+                : null;
+    this.log.debug('AirPlay receiver key', { zoneId: this.zoneId, command, zoneCommand });
+    if (zoneCommand) {
+      this.ports.zoneManager.handleCommand(this.zoneId, zoneCommand);
     }
   }
 
