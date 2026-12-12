@@ -297,6 +297,7 @@ import './squeezeliteMixedGroup.test';
 import './squeezeliteMemberPause.test';
 import './squeezelitePlaybackStart.test';
 import './squeezeliteAlertSync.test';
+import './squeezeliteMaxRate.test';
 import './mixedGroupFanout.test';
 import './loxoneZoneProjection.test';
 import './loxoneConnectGroupSnapshot.test';
