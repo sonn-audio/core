@@ -8,6 +8,8 @@ import {
   setVolume as sendVolume,
   setMetadata as sendMetadata,
   setArtwork as sendArtwork,
+  setProgress as sendProgress,
+  progressPoints,
   setupRealtimeStream,
   FRAMES_PER_PACKET,
   type SenderIdentity,
@@ -290,7 +292,12 @@ export class Ap2Sender implements AirplaySender {
     void sendMetadata(
       connection.rtsp,
       connection.sessionUrl,
-      { title: payload.title, artist: payload.artist, album: payload.album },
+      {
+        title: payload.title,
+        artist: payload.artist,
+        album: payload.album,
+        ...(payload.durationMs !== undefined ? { durationMs: payload.durationMs } : {}),
+      },
       position,
     ).catch((err: unknown) => this.logMetadataFailure('metadata', err));
 
@@ -305,9 +312,22 @@ export class Ap2Sender implements AirplaySender {
     }
   }
 
-  /** Carried inside the metadata blob; there is no separate progress verb here. */
-  public setProgress(_elapsedMs: number, _durationMs: number): void {
-    /* no-op */
+  /**
+   * Where playback is in the track, for the receiver's progress bar. Measured at
+   * the frame heard now, which is the lead behind the frame being sent.
+   */
+  public setProgress(elapsedMs: number, durationMs: number): void {
+    const connection = this.connection;
+    const sender = this.sender;
+    if (!connection || !sender || !(durationMs > 0)) {
+      return;
+    }
+    const heard = sender.rtpPosition - Math.round((LEAD_MS / 1000) * 44_100);
+    void sendProgress(
+      connection.rtsp,
+      connection.sessionUrl,
+      progressPoints(heard, elapsedMs, durationMs),
+    ).catch((err: unknown) => this.logMetadataFailure('progress', err));
   }
 
   private logMetadataFailure(what: string, err: unknown): void {

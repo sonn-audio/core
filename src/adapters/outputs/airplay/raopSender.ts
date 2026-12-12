@@ -6,6 +6,8 @@ import {
   setVolume as sendVolume,
   setMetadata as sendMetadata,
   setArtwork as sendArtwork,
+  setProgress as sendProgress,
+  progressPoints,
   type RaopSession,
 } from '@sonn-audio/node-airplay';
 import { createLogger } from '@/shared/logging/logger';
@@ -236,7 +238,12 @@ export class RaopSender implements AirplaySender {
     void sendMetadata(
       session.rtsp,
       session.sessionUrl,
-      { title: payload.title, artist: payload.artist, album: payload.album },
+      {
+        title: payload.title,
+        artist: payload.artist,
+        album: payload.album,
+        ...(payload.durationMs !== undefined ? { durationMs: payload.durationMs } : {}),
+      },
       position,
     ).catch((err: unknown) => this.logMetadataFailure('metadata', err));
 
@@ -251,9 +258,23 @@ export class RaopSender implements AirplaySender {
     }
   }
 
-  /** Carried inside the metadata blob; there is no separate progress verb here. */
-  public setProgress(_elapsedMs: number, _durationMs: number): void {
-    /* no-op */
+  /**
+   * Where playback is in the track, for the receiver's progress bar. Measured at
+   * the frame heard now: the frame being sent, less what the device holds.
+   */
+  public setProgress(elapsedMs: number, durationMs: number): void {
+    const session = this.session;
+    const streamer = this.streamer;
+    if (!session || !streamer || !(durationMs > 0)) {
+      return;
+    }
+    const sent = this.anchorFrames + BigInt(streamer.packetsSent * RAOP_FRAMES_PER_PACKET);
+    const heard = Number((sent - BigInt(session.latencyFrames)) & 0xffff_ffffn);
+    void sendProgress(
+      session.rtsp,
+      session.sessionUrl,
+      progressPoints(heard, elapsedMs, durationMs),
+    ).catch((err: unknown) => this.logMetadataFailure('progress', err));
   }
 
   private logMetadataFailure(what: string, err: unknown): void {

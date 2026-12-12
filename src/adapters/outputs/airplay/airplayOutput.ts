@@ -134,6 +134,8 @@ export class AirPlayOutput implements ZoneOutput {
   private readonly volumeAssertDelayMs = 1500;
   private readonly pcmStartTimeoutMs = 8000;
   private readonly pcmPipeTimeoutMs = 20000;
+  /** Whether the receiver asked for progress (mDNS TXT `md` has a 2); true when unknown. */
+  private readonly progressWanted: boolean;
 
   constructor(
     private readonly zoneId: number,
@@ -142,6 +144,7 @@ export class AirPlayOutput implements ZoneOutput {
     private readonly ports: OutputPorts,
     initialVolume?: number,
   ) {
+    this.progressWanted = config.md === undefined || config.md.split(',').map((v) => v.trim()).includes('2');
     this.sender = new AirplayLaneSender(
       {
         host: config.host.trim(),
@@ -604,6 +607,9 @@ export class AirPlayOutput implements ZoneOutput {
   /** Push playback progress to the device periodically so its UI stays in sync. */
   private startProgressTimer(): void {
     this.stopProgressTimer();
+    if (!this.progressWanted) {
+      return;
+    }
     this.progressTimer = setInterval(() => {
       const session = this.ports.audioManager.getSession(this.zoneId);
       if (!session || !Number.isFinite(session.duration) || session.duration <= 0) {
