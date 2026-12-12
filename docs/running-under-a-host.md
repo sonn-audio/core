@@ -11,7 +11,7 @@ settings the image uses, and a server started without any of them behaves as it 
 
 ```sh
 npm install @sonn-audio/core
-SONN_DATA_DIR=/var/lib/sonn SONN_LOG_LEVEL=info LOX_RESTART_SUPERVISED=1 npx sonn-core
+SONN_DATA_DIR=/var/lib/sonn SONN_LOG_LEVEL=info npx sonn-core
 ```
 
 Node 24 or newer. The package brings its own locked dependencies.
@@ -22,7 +22,13 @@ Node 24 or newer. The package brings its own locked dependencies.
 - **yt-dlp.** Does not come with the package. It is found on `PATH` or through `YTDLP_BIN`.
 
 Run it as a process, not as a module: it installs its own signal handlers and ends the process
-when it is told to stop or when an update has to be applied.
+when it is told to stop.
+
+`sonn-core` (and `npm start`) is the launcher. It runs the server as a child process and starts it
+again when an update has been installed, so the host does not have to. SIGINT, SIGTERM and SIGHUP
+are passed on to the server, and the launcher ends with the server's exit status, so a host sees
+the same ends it would see from the server itself. Killing the launcher with SIGKILL ends the
+server too.
 
 ## The three directories
 
@@ -42,7 +48,7 @@ installation means moving the data directory.
 | `SONN_DATA_DIR` | The data directory. |
 | `SONN_LOG_LEVEL` | The least that is written to the console: `error`, `warn`, `info`, `debug` or `spam`. Without it a fresh installation writes nothing, because the level saved in the configuration starts at `none`. The level chosen in the admin screen still applies when it asks for more. |
 | `SONN_LOXONE_MINISERVER` | The Miniserver this installation belongs to: `host`, `host:port` or `http(s)://host[:port]`. See "A Loxone installation from the first start". |
-| `LOX_RESTART_SUPERVISED` | `1` says the host starts the process again when it ends. Without it, outside a container, an update is installed but the server keeps running the old version until someone restarts it. |
+| `LOX_RESTART_SUPERVISED` | Only for a host that starts `dist/server.js` itself instead of `sonn-core`: `1` says the host starts the process again when it ends (exit code 0 after an update). Without it, and outside a container, an installed update waits for someone to restart the process. |
 | `LOX_DEPLOYMENT` | `container` or `host`, when the server's own guess at whether it runs in a container is wrong. |
 | `YTDLP_BIN` | Path of the yt-dlp binary. |
 

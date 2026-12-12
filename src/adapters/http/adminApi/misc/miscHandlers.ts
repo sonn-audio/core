@@ -24,6 +24,7 @@ import {
   type WebBundleName,
 } from '@/shared/bundleManifest';
 import { readBaseVersion, readFailedCoreVersion } from '@/shared/coreVersions';
+import { RESTART_EXIT_CODE, startedByLauncher } from '@/shared/coreLauncher';
 import {
   listCoreVersions,
   readCoreOffer,
@@ -277,9 +278,7 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
           return;
         }
         const release = typeof body?.release === 'string' ? body.release.trim() : '';
-        // Containerized deployments are brought back by the restart policy; native
-        // installs only auto-restart when a supervisor (systemd/pm2) is signalled.
-        const willRestart = containerized || isRestartSupervised();
+        const willRestart = restartWillFollow(containerized);
         const task = performCoreUpdate(release || undefined, willRestart, coreUpdateDeps(deps));
         serverUpdateInFlight = task;
         try {
@@ -507,7 +506,7 @@ function handleInfo(
       containerized,
       // Whether a server-core update will auto-restart, so the UI can either
       // promise a reboot or tell the user to restart the service manually.
-      restartSupervised: containerized || isRestartSupervised(),
+      restartSupervised: restartWillFollow(containerized),
       // What the in-app update works from: the version the installation was built as, and a
       // version that was chosen but did not start, so the UI can say why it is not running.
       coreBase: readBaseVersion(),
@@ -1034,18 +1033,26 @@ async function performWebBundleUpdate(
 }
 
 
-/** True when a native (non-container) deployment runs under a supervisor that
- *  restarts the process on exit (systemd `Restart=`, pm2, …). Set explicitly so
- *  we never kill a bare `npm start` that would not come back. */
+/** True when a host that starts the server without the launcher says it restarts the process
+ *  on exit (systemd `Restart=`, pm2, Mimic). Set explicitly so a server nobody would start again
+ *  is never ended. */
 function isRestartSupervised(): boolean {
   const v = (process.env.LOX_RESTART_SUPERVISED ?? '').trim().toLowerCase();
   return v === '1' || v === 'true' || v === 'yes';
 }
 
-/** Exit shortly after the response has flushed so the supervisor/restart policy
- *  starts a fresh process against the freshly-swapped dist. */
+/** Whether ending the process brings it back: the launcher does that for `npm start` and the
+ *  image, a container's restart policy and a declared host do it otherwise. */
+function restartWillFollow(containerized: boolean): boolean {
+  return startedByLauncher() || containerized || isRestartSupervised();
+}
+
+/** Exit shortly after the response has flushed so the process is started again on the version
+ *  just installed. The launcher is asked with its own code; any other supervisor sees the plain
+ *  exit it always saw, which Mimic, for one, reads as "start again at once". */
 function scheduleRestart(): void {
-  setTimeout(() => process.exit(0), 500).unref();
+  const code = startedByLauncher() ? RESTART_EXIT_CODE : 0;
+  setTimeout(() => process.exit(code), 500).unref();
 }
 
 /** Determines the release channel from the running version: a SemVer prerelease

@@ -3,6 +3,7 @@ import { createLogger } from '@/shared/logging/logger';
 import { createRuntime } from '@/runtime/bootstrap';
 import { registerShutdownHandlers } from '@/runtime/shutdown';
 import { confirmRunningCore } from '@/shared/coreVersions';
+import { startedByLauncher } from '@/shared/coreLauncher';
 
 assertSupportedNodeVersion();
 
@@ -18,6 +19,14 @@ const runtime = createRuntime();
 // failed start went on running, with nothing listening and `docker stop` waiting out its timeout
 // (#472).
 const shutdown = registerShutdownHandlers(runtime);
+
+// A launcher that is gone can no longer stop this server or start it again, and a server left
+// running holds the ports the next start needs. A launcher killed with SIGKILL passes nothing on;
+// the channel closing is the one thing that says so.
+if (startedByLauncher()) {
+  process.channel?.unref();
+  process.once('disconnect', () => void shutdown());
+}
 
 runtime
   .start()

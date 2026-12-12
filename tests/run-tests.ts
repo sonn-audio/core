@@ -12,6 +12,7 @@ import './sessionKey.test';
 import './buildChannel.test';
 import './installAndDataDirs.test';
 import './coreUpdate.test';
+import './coreLauncher.test';
 import './hostLogLevel.test';
 import './authSetup.test';
 import './hostMiniserver.test';
