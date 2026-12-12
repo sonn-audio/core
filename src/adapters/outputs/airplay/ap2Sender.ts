@@ -10,6 +10,7 @@ import {
   setArtwork as sendArtwork,
   setProgress as sendProgress,
   progressPoints,
+  flush,
   setupRealtimeStream,
   FRAMES_PER_PACKET,
   type SenderIdentity,
@@ -158,6 +159,8 @@ export class Ap2Sender implements AirplaySender {
   private groupStartUnixMs: number | null = null;
   private ntpResponder: NtpTimingResponder | null = null;
   private timing: 'ptp' | 'ntp' = 'ptp';
+  /** The receiver was told of the pause, so the audio that follows starts afresh. */
+  private flushed = false;
 
   constructor(
     private readonly config: Ap2SenderConfig,
@@ -234,15 +237,38 @@ export class Ap2Sender implements AirplaySender {
     }
   }
 
+  /**
+   * Stop sending, and tell the receiver. A stream that only goes quiet leaves
+   * the receiver playing as far as it knows: its app shows play, and its own
+   * play/pause key sends pause again instead of play. A FLUSH is what it takes
+   * as a pause, and drops what it still holds so the pause is heard at once.
+   */
   public pause(): void {
+    const wasPaused = this.paused;
     this.paused = true;
     this.stopSendLoop();
+    const connection = this.connection;
+    const sender = this.sender;
+    if (wasPaused || !connection || !sender) {
+      return;
+    }
+    this.flushed = true;
+    void flush(connection.rtsp, connection.sessionUrl, sender.flushPoint).catch((err: unknown) =>
+      this.log.debug('pause not passed on to the receiver', {
+        ...this.context,
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 
   public resume(source: NodeJS.ReadableStream): void {
     this.paused = false;
     this.ring.attach(source);
     if (this.sender) {
+      if (this.flushed) {
+        this.sender.markDiscontinuity();
+        this.flushed = false;
+      }
       this.startSendLoop();
     }
   }
@@ -357,6 +383,7 @@ export class Ap2Sender implements AirplaySender {
     this.ntpResponder?.stop();
     this.ntpResponder = null;
     this.timing = 'ptp';
+    this.flushed = false;
     this.log.info('AirPlay 2 sender stopped', this.context);
   }
 
