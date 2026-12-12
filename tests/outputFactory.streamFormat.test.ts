@@ -44,6 +44,16 @@ test('a DLNA renderer pinned to MP3 stays on MP3, and lossless reaches the outpu
   assert.equal(profileOf({ id: 'dlna', host: '192.168.1.50', streamFormat: '   ' }), 'mp3');
 });
 
+test('a DLNA zone set to hi-res reaches the output with its 24 bits and rates', () => {
+  const prefOf = (output: Record<string, unknown>) =>
+    buildZoneOutputs(zoneWith(output), ports)[0]?.getPreferredOutput?.();
+  const hiRes = prefOf({ id: 'dlna', host: '192.168.1.50', streamFormat: 'lossless', hiRes: '192' });
+  assert.deepEqual(hiRes?.bitDepths, [16, 24]);
+  assert.equal(Math.max(...(hiRes?.sampleRates ?? [])), 192000);
+  const off = prefOf({ id: 'dlna', host: '192.168.1.50', streamFormat: 'lossless' });
+  assert.equal(off?.bitDepths, undefined);
+});
+
 test('Sonos, Music Assistant and Cast honour a pinned quality too', () => {
   // These default to lossless (MA) or negotiate (Sonos/Cast), so `mp3` is the telling direction:
   // it can only come from the configured value having arrived.

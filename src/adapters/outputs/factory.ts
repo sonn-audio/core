@@ -209,6 +209,7 @@ function createDlnaOutput(
       autoDiscover,
       deviceName: deviceName || undefined,
       streamFormat: readStreamFormat(config),
+      hiRes: typeof raw.hiRes === 'string' || typeof raw.hiRes === 'number' ? String(raw.hiRes) : undefined,
     },
     ports,
   );
