@@ -35,6 +35,14 @@ const FILE_ARM_AHEAD_SHARE = 0.11;
 const STATION_JOIN_MIN_SEC = 60;
 /** How long the end of a track waits for a join that is under way but not yet reported. */
 const JOIN_WAIT_MS = 3000;
+/**
+ * How long the end of a Spotify track waits for the next one to come on.
+ *
+ * Its run only starts once the track before it has played out, and an engine that is slow to sign
+ * in has been measured at thirteen seconds. The room is silent either way; starting the track again
+ * from scratch would only make that longer. Soloist gives up on a start well within this.
+ */
+const SPOTIFY_JOIN_WAIT_MS = 60_000;
 
 interface GaplessEntry {
   nextAudiopath: string;
@@ -49,6 +57,11 @@ interface GaplessEntry {
    * item but the station's to name. `commit` moves the station over to it.
    */
   station?: { commit: (() => boolean) | null };
+  /**
+   * Set for a Spotify track, which follows on in the zone's sound card rather than in the engine:
+   * the account it plays from, and once it plays, how long the stream went without audio first.
+   */
+  spotify?: { user?: string; gapMs: number | null };
 }
 
 /** A station whose songs are files, and that can say which one comes next. */
@@ -81,6 +94,10 @@ export interface GaplessControllerDeps {
   isLocalQueueAuthority: (authority: QueueAuthority | undefined | null) => boolean;
   /** Radio Paradise: one queue item, and a new file for every song. */
   songStation?: SongStation;
+  /** Play the next Spotify track on in the zone's stream once the current one has played out. */
+  lineUpSpotify?: (zoneId: number, audiopath: string, user?: string) => Promise<{ gapMs: number } | null>;
+  /** Forget a Spotify line-up that is no longer wanted. */
+  dropSpotifyLineUp?: (zoneId: number) => void;
 }
 
 /**
@@ -110,7 +127,14 @@ export class GaplessController {
 
   /** Drop whatever is lined up for a zone: something else is about to decide what plays next. */
   public clear(zoneId: number): void {
-    if (this.state.delete(zoneId)) {
+    const entry = this.state.get(zoneId);
+    if (!entry) {
+      return;
+    }
+    this.state.delete(zoneId);
+    if (entry.spotify) {
+      this.deps.dropSpotifyLineUp?.(zoneId);
+    } else {
       this.deps.audioManager.disarmGapless(zoneId);
     }
   }
@@ -142,7 +166,9 @@ export class GaplessController {
     if (remaining <= 0) return;
     const kind = session?.playbackSource?.kind;
     if (!session || session.state !== 'playing' || session.metadata?.isRadio) return;
-    if (kind !== 'file' && kind !== 'url') return;
+    // A pipe is the zone's sound card, which only Spotify follows on in.
+    const spotify = kind === 'pipe';
+    if (kind !== 'file' && kind !== 'url' && !(spotify && this.deps.lineUpSpotify)) return;
     const armAhead = ARM_AHEAD_SEC + (kind === 'file' ? duration * FILE_ARM_AHEAD_SHARE : 0);
     if (remaining > armAhead) return;
     const ctx = this.deps.zoneRepo.get(zoneId);
@@ -156,7 +182,7 @@ export class GaplessController {
     // A station that plays its songs as files has one queue item and a next song all the same. Every
     // song used to be a session of its own: seven to thirteen seconds of nothing between two (#479).
     const currentPath = ctx.queueController.current()?.audiopath ?? '';
-    if (this.deps.songStation?.isStationAudiopath(currentPath)) {
+    if (!spotify && this.deps.songStation?.isStationAudiopath(currentPath)) {
       if (duration < STATION_JOIN_MIN_SEC) return;
       this.register(ctx, {
         nextAudiopath: currentPath,
@@ -174,7 +200,13 @@ export class GaplessController {
     const next = ctx.queue.items[nextIndex];
     if (!next) return;
     const { audioHelpers } = this.deps;
-    if (
+    if (spotify) {
+      // One Spotify track after another, both from this queue: anything else on either side starts
+      // as a session of its own.
+      if (!audioHelpers.isSpotifyAudiopath(currentPath) || !audioHelpers.isSpotifyAudiopath(next.audiopath)) {
+        return;
+      }
+    } else if (
       audioHelpers.isRadioAudiopath(next.audiopath, next.audiotype) ||
       audioHelpers.isMusicAssistantAudiopath(next.audiopath) ||
       audioHelpers.isSpotifyAudiopath(next.audiopath)
@@ -198,6 +230,7 @@ export class GaplessController {
       metadata,
       joined: null,
       outcome: Promise.resolve(false),
+      spotify: spotify ? { user: next.user || undefined, gapMs: null } : undefined,
     });
   }
 
@@ -216,6 +249,9 @@ export class GaplessController {
 
   private async lineUp(ctx: ZoneContext, entry: GaplessEntry): Promise<boolean> {
     const zoneId = ctx.id;
+    if (entry.spotify) {
+      return this.lineUpSpotify(zoneId, entry, entry.spotify);
+    }
     const owner = entry.station ? null : this.deps.audioHelpers.providerForAudiopath(entry.nextAudiopath);
     const source: PlaybackSource | null = entry.station
       ? await this.nextStationSong(zoneId, entry)
@@ -238,6 +274,39 @@ export class GaplessController {
       zoneId,
       next: entry.nextAudiopath,
       outgoingSec: Math.round((splice.frames / splice.sampleRate) * 10) / 10,
+    });
+    return true;
+  }
+
+  /**
+   * The next Spotify track, played on in the stream the zone is hearing.
+   *
+   * Nothing in the engine changes: the stream it reads simply carries on with the next run's audio.
+   * What is left to do when the room gets there is the same as for any join.
+   */
+  private async lineUpSpotify(
+    zoneId: number,
+    entry: GaplessEntry,
+    spotify: NonNullable<GaplessEntry['spotify']>,
+  ): Promise<boolean> {
+    const continuation = this.deps.audioManager.pipeContinuation(zoneId);
+    if (!continuation || !this.deps.lineUpSpotify) {
+      return false;
+    }
+    const played = await this.deps.lineUpSpotify(zoneId, entry.nextAudiopath, spotify.user);
+    if (
+      !played ||
+      this.state.get(zoneId) !== entry ||
+      !this.deps.audioManager.isOnEngineSession(zoneId, continuation.engineSession)
+    ) {
+      return false;
+    }
+    spotify.gapMs = played.gapMs;
+    entry.joined = { source: continuation.source, engineSession: continuation.engineSession };
+    this.deps.log.debug('next spotify track plays on in the stream; waiting for the room to reach it', {
+      zoneId,
+      next: entry.nextAudiopath,
+      gapMs: played.gapMs,
     });
     return true;
   }
@@ -274,6 +343,7 @@ export class GaplessController {
     if (!entry) {
       return false;
     }
+    const calledAt = Date.now();
     // The queue may have been edited since the track was lined up; only the track that would have
     // been next anyway may take over.
     const stillNext = (): boolean => {
@@ -289,10 +359,11 @@ export class GaplessController {
     }
     if (!entry.joined) {
       // The clock got here before the decoder did — a track a little longer than its metadata says.
+      // For Spotify: an engine still signing in, with the room already silent.
       const joined = await Promise.race([
         entry.outcome,
         new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(false), JOIN_WAIT_MS);
+          const timer = setTimeout(() => resolve(false), entry.spotify ? SPOTIFY_JOIN_WAIT_MS : JOIN_WAIT_MS);
           timer.unref?.();
         }),
       ]);
@@ -301,11 +372,37 @@ export class GaplessController {
         return false;
       }
     }
+    const gapMs = entry.spotify?.gapMs ?? 0;
+    if (gapMs > 0) {
+      // The clock reached the end as the room heard the last of the outgoing track, and the next one
+      // went into the stream this much after that one ended: it reaches the room this much later.
+      // Moving the zone over now would put its clock ahead of the music for the whole track, and end
+      // it before the room had heard the last of it.
+      const wait = calledAt + gapMs - Date.now();
+      if (wait > 0) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, wait);
+          timer.unref?.();
+        });
+      }
+      if (this.state.get(zoneId) !== entry || !stillNext()) {
+        this.clear(zoneId);
+        return false;
+      }
+    }
     this.state.delete(zoneId);
+    const metadata: PlaybackMetadata = entry.spotify
+      ? {
+          ...entry.metadata,
+          // As a Spotify track started from the queue carries them.
+          queue: ctx.queue.items.map((item) => item.audiopath),
+          queueIndex: entry.nextQueueIndex,
+        }
+      : entry.metadata;
     const session = this.deps.audioManager.adoptGaplessNext(
       zoneId,
       entry.joined.source,
-      entry.metadata,
+      metadata,
       entry.joined.engineSession,
     );
     if (!session) {

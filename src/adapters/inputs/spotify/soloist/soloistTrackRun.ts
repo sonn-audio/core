@@ -99,14 +99,33 @@ export class SoloistTrackRun {
   /** Whether Spotify is currently accepting a seek on this track; see `available_actions`. */
   private seekAllowed = false;
 
+  /** How the run ended, once it has; see `ending`. */
+  private settleEnding!: (end: TrackRunEnd) => void;
+  /**
+   * Settles with how the run ended, the moment it does.
+   *
+   * What the next track waits on to play on in the same stream: only a track that was played out
+   * is followed by the next one, and only once its process is gone, since the store is one lock.
+   */
+  public readonly ending = new Promise<TrackRunEnd>((resolve) => {
+    this.settleEnding = resolve;
+  });
+
+  private readonly onEnd: (end: TrackRunEnd) => void;
+
   private constructor(
     public readonly zoneId: number,
     public readonly uri: string,
     public readonly accountId: string,
     private readonly handle: SoloistRunHandle,
     private readonly ws: SoloistWsClient,
-    private readonly onEnd: (end: TrackRunEnd) => void,
-  ) {}
+    onEnd: (end: TrackRunEnd) => void,
+  ) {
+    this.onEnd = (end) => {
+      this.settleEnding(end);
+      onEnd(end);
+    };
+  }
 
   /**
    * Start the engine on one track and wait until it is actually sounding.

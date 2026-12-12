@@ -136,6 +136,27 @@ export class PulseSoundCard {
   }
 
   /**
+   * Take the stream away from the card without ending it.
+   *
+   * For the moment between two players that are to sound as one stream: the engine goes on reading
+   * what the last one left in it, and whatever the next one sends waits here until it is known to
+   * fit. Null when there is no stream to hold.
+   */
+  public holdStream(id: number): Readable | null {
+    return this.cards.get(id)?.holdStream() ?? null;
+  }
+
+  /**
+   * Give a held stream back, so the player now connected plays on into it.
+   *
+   * False when the stream has ended in the meantime, or the card has handed out another since: the
+   * engine is then reading something else, and this player's audio is not for it.
+   */
+  public carryOn(id: number, stream: Readable): boolean {
+    return this.cards.get(id)?.carryOn(stream) ?? false;
+  }
+
+  /**
    * What comes out of this card, once the player has said what it plays.
    *
    * Not always what the player sends: a decoder hands over float, and float cannot reach a 24-bit
@@ -492,6 +513,31 @@ class CardSocket {
     }
     this.discardPending();
     return stream;
+  }
+
+  public holdStream(): CardStream | null {
+    const stream = this.stream;
+    if (!stream || stream.destroyed) {
+      return null;
+    }
+    this.stream = null;
+    // Anything still pending arrived after the stream was taken and before it was held, which is
+    // nothing; and if it were something, it would be the previous player's.
+    this.discardPending();
+    return stream;
+  }
+
+  public carryOn(stream: Readable): boolean {
+    if (!(stream instanceof CardStream) || stream.destroyed || (this.stream && this.stream !== stream)) {
+      return false;
+    }
+    this.stream = stream;
+    for (const entry of this.pending) {
+      stream.feed(entry.data);
+    }
+    this.discardPending();
+    this.grant();
+    return true;
   }
 
   /**

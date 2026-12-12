@@ -1521,6 +1521,22 @@ export class AudioManager {
     return splice ? { ...splice, source, engineSession: this.engineSessionId(zoneId) } : null;
   }
 
+  /**
+   * The stream a zone's next Spotify track can play on in, and the engine session reading it.
+   *
+   * A Spotify track arrives as the zone's sound card, one stream for as long as nobody takes a new
+   * one, so following on needs nothing from the engine: the next run plays into the stream the
+   * engine is already reading. Null unless the zone is playing such a stream.
+   */
+  public pipeContinuation(zoneId: number): { source: PlaybackSource; engineSession: number | null } | null {
+    const session = this.sessions.get(zoneId);
+    const source = session?.playbackSource;
+    if (!session || session.state !== 'playing' || source?.kind !== 'pipe') {
+      return null;
+    }
+    return { source, engineSession: this.engineSessionId(zoneId) };
+  }
+
   /** Whether the zone is still on the engine session a join was made in. */
   public isOnEngineSession(zoneId: number, engineSession: number | null): boolean {
     return this.engineSessionId(zoneId) === engineSession;

@@ -4,6 +4,7 @@ import type { ConfigPort } from '@/ports/ConfigPort';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import type { PlaybackMetadata } from '@/ports/types/playback';
 import { PulseSoundCard } from '@/adapters/inputs/pulse/pulseSoundCard';
+import type { SampleSpec } from '@/adapters/inputs/pulse/pulseProtocol';
 import {
   accountStore,
   applyPreferences,
@@ -347,6 +348,13 @@ export class SoloistPlaybackService {
   private readonly queueStarts = new Map<number, number>();
   /** Track lengths as Soloist reported them, so a position update can carry one. */
   private readonly durations = new Map<number, number>();
+  /**
+   * The format each room's stream was handed over in, so a track that is to play on in that stream
+   * can be held to it: the engine reading it was started for exactly this and nothing else.
+   */
+  private readonly streamSpecs = new Map<number, SampleSpec>();
+  /** How many line-ups each room has had, so one that was dropped can tell. */
+  private readonly lineUps = new Map<number, number>();
 
   private controller: SpotifyConnectController | null = null;
   private buildTimer: NodeJS.Timeout | null = null;
@@ -1514,6 +1522,8 @@ export class SoloistPlaybackService {
       // account, since that is whose directory is being let go of.
       this.draining.set(track.accountId, track.stop());
     }
+    // The stream goes with the track, and so does what it was handed over in.
+    this.streamSpecs.delete(zoneId);
     if (!runner) {
       this.audio.discardPending(zoneId);
       return;
@@ -1560,6 +1570,199 @@ export class SoloistPlaybackService {
       this.refusedAtOnce.delete(account);
     }
     return played;
+  }
+
+  /**
+   * Play the next track on in the stream the room is hearing, the moment the current one is over.
+   *
+   * Between two tracks the room used to wait for its own clock to reach the end of the first — the
+   * length plus however far the output runs behind — before the second was even asked for, and then
+   * every output was given a new stream. Measured on AirPlay: three seconds of nothing, of which the
+   * engine needed a third; on a NAS that is slow to sign in, thirteen. The account is free as soon as
+   * the run has exited, though, and the room is still hearing the end of the track at that point.
+   * Starting the next run there, into the same card and the same stream, leaves the room with only
+   * the start-up of one run to wait for, while it is still playing out what it holds.
+   *
+   * Settles with how long the stream went without audio, from the end of one track to the first of
+   * the next, which is what the room hears as a gap: the caller moves the zone over that much later.
+   * Null when the next track will not play on: the current one did not play out, the room was
+   * stopped or moved on, the account is wanted elsewhere, or the next run plays in another format.
+   * The next track then starts the ordinary way when the clock gets there.
+   */
+  public async lineUpNext(
+    zoneId: number,
+    uri: string,
+    accountId?: string,
+  ): Promise<{ gapMs: number } | null> {
+    const current = this.trackRunFor(zoneId);
+    const expected = this.streamSpecs.get(zoneId);
+    if (!current?.alive || !expected || !this.ownsQueue(zoneId)) {
+      return null;
+    }
+    const ticket = (this.lineUps.get(zoneId) ?? 0) + 1;
+    this.lineUps.set(zoneId, ticket);
+    const finishes = this.finishes.get(zoneId);
+    const asked = this.startsAsked.get(zoneId);
+    // Anything else deciding what the room plays since this was asked makes it moot: a stop, a
+    // skip, another track, a pick in the app, or the line-up itself being dropped.
+    const wanted = (): boolean =>
+      this.lineUps.get(zoneId) === ticket &&
+      this.finishes.get(zoneId) === finishes &&
+      this.startsAsked.get(zoneId) === asked &&
+      this.ownsQueue(zoneId);
+
+    const end = await current.ending;
+    if (end.reason !== 'ended' || !wanted() || this.trackRunFor(zoneId)) {
+      return null;
+    }
+    const endedAt = Date.now();
+    const account = accountId || (await this.defaultAccount());
+    if (!(await this.readiness(account)).ready || !(await this.audio.ensure(zoneId))) {
+      return null;
+    }
+    this.queueStarts.set(zoneId, (this.queueStarts.get(zoneId) ?? 0) + 1);
+    try {
+      return await this.playOn(zoneId, uri, account, expected, endedAt, wanted, current);
+    } finally {
+      const left = (this.queueStarts.get(zoneId) ?? 1) - 1;
+      if (left > 0) this.queueStarts.set(zoneId, left);
+      else this.queueStarts.delete(zoneId);
+    }
+  }
+
+  /** Forget a line-up that is no longer wanted; one already playing on is the room's track now. */
+  public dropLineUp(zoneId: number): void {
+    if (this.lineUps.has(zoneId)) {
+      this.lineUps.set(zoneId, (this.lineUps.get(zoneId) ?? 0) + 1);
+    }
+  }
+
+  /** Whether the room is playing this server's queue, the only thing a line-up continues. */
+  private ownsQueue(zoneId: number): boolean {
+    const runner = this.runners.get(zoneId);
+    return runner ? runner.owner === 'queue' : this.orphanRuns.has(zoneId) || this.streamSpecs.has(zoneId);
+  }
+
+  /** The start of a line-up, once the track before it has played out. */
+  private async playOn(
+    zoneId: number,
+    uri: string,
+    account: string,
+    expected: SampleSpec,
+    endedAt: number,
+    wanted: () => boolean,
+    previous: SoloistTrackRun,
+  ): Promise<{ gapMs: number } | null> {
+    const endTurn = await this.takeStartTurn(account);
+    let held: Readable | null = null;
+    let run: SoloistTrackRun | null = null;
+    let mine: SoloistTrackRun | null = null;
+    try {
+      // A track of this account playing in another room is a listener there, and following on here
+      // would take it from them: the ordinary start makes that call, not a line-up.
+      const elsewhere = [...this.trackRuns()].some(([zone, r]) => zone !== zoneId && r.accountId === account);
+      if (elsewhere || !wanted()) {
+        return null;
+      }
+      // The run said it ended in the moment before it exits, and the store is one lock.
+      await previous.exited();
+      if (!wanted()) {
+        return null;
+      }
+      held = this.audio.holdStream(zoneId);
+      if (!held) {
+        return null;
+      }
+      this.audio.forgetSpec(zoneId);
+      const start = async (): Promise<Awaited<ReturnType<typeof SoloistTrackRun.start>>> =>
+        SoloistTrackRun.start({
+          zoneId,
+          uri,
+          accountId: account,
+          apiKey: this.settings.apiKey?.trim() ?? '',
+          deviceName: this.zoneName(zoneId),
+          lossless: this.settings.lossless !== false,
+          normalize: this.settings.normalize !== false,
+          seekPositionMs: 0,
+          env: await this.audio.childEnv(zoneId),
+          // Only once it is the room's run: a line-up put down before then is nobody's business,
+          // and read by its URI it could be taken for an ordinary start of the same track.
+          onEnd: (end) => {
+            if (mine && this.trackRunFor(zoneId) === mine) {
+              this.onTrackEnded(zoneId, uri, end);
+            }
+          },
+        });
+      let started = await start();
+      if (!started.ok && started.failure === 'store_busy') {
+        await new Promise((resolve) => setTimeout(resolve, STORE_WAIT_MS));
+        started = await start();
+      }
+      endTurn();
+      if (!started.ok) {
+        this.log.info('the next spotify track did not start ahead; it starts when the room gets there', {
+          zoneId,
+          uri,
+          reason: started.failure,
+        });
+        if (started.failure === 'expired') {
+          void this.updateBuild('expired');
+        }
+        return null;
+      }
+      run = started.run;
+      if (!wanted()) {
+        return null;
+      }
+      const runner = this.runners.get(zoneId);
+      if (runner) {
+        runner.track = run;
+      } else {
+        this.orphanRuns.set(zoneId, run);
+      }
+      mine = run;
+      await Promise.race([this.audio.waitForSpec(zoneId, STREAM_WAIT_MS), run.gone]);
+      if (this.trackRunFor(zoneId) !== run || !wanted()) {
+        return null;
+      }
+      const spec = this.audio.specFor(zoneId);
+      if (!spec || !sameSpec(spec, expected)) {
+        // Joined on anyway, the engine would read the new format as the old one: noise.
+        this.log.info('the next spotify track plays in another format; it starts on its own', {
+          zoneId,
+          uri,
+          spec,
+          expected,
+        });
+        return null;
+      }
+      if (!this.audio.carryOn(zoneId, held)) {
+        return null;
+      }
+      const gapMs = Date.now() - endedAt;
+      this.log.info('the next spotify track plays on in the same stream', { zoneId, uri, gapMs });
+      held = null;
+      run = null;
+      this.markPlayed();
+      return { gapMs };
+    } finally {
+      endTurn();
+      if (run) {
+        // Started, and then not wanted after all. Nothing of it went into the stream the room is
+        // hearing, which was held all along; the store has to come free for whatever is next.
+        if (this.trackRunFor(zoneId) === run) {
+          const runner = this.runners.get(zoneId);
+          if (runner) runner.track = null;
+          this.orphanRuns.delete(zoneId);
+        }
+        this.audio.discardPending(zoneId);
+        this.draining.set(account, run.stop());
+      }
+      if (held && !run) {
+        // Nothing started: the stream goes back to the card as it was.
+        this.audio.carryOn(zoneId, held);
+      }
+    }
   }
 
   /**
@@ -1908,6 +2111,7 @@ export class SoloistPlaybackService {
       }
       return null;
     }
+    this.streamSpecs.set(zoneId, spec);
     return {
       stream,
       source: {
@@ -2091,4 +2295,9 @@ export class SoloistPlaybackService {
   public dataDirFor(zoneId: number): string {
     return zoneStore(zoneId).data;
   }
+}
+
+/** Whether two streams are the same shape of audio, byte for byte. */
+function sameSpec(a: SampleSpec, b: SampleSpec): boolean {
+  return a.format === b.format && a.rate === b.rate && a.channels === b.channels;
 }

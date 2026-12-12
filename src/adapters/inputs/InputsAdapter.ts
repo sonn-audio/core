@@ -122,6 +122,14 @@ export class InputsAdapter implements InputsPort {
     return this.deps.spotify.prefetchPlaybackSourceForUri();
   }
 
+  public lineUpSpotifyTrack(...args: Parameters<InputsPort['lineUpSpotifyTrack']>): ReturnType<InputsPort['lineUpSpotifyTrack']> {
+    return this.deps.spotify.lineUpTrack(...args);
+  }
+
+  public dropSpotifyLineUp(zoneId: number): void {
+    this.deps.spotify.dropLineUp(zoneId);
+  }
+
   public getPlaybackSource(...args: Parameters<InputsPort['getPlaybackSource']>): ReturnType<InputsPort['getPlaybackSource']> {
     return this.deps.spotify.getPlaybackSource(...args);
   }

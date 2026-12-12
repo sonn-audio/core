@@ -328,3 +328,171 @@ test('gapless: a joined station song is shown with its own length, not the one b
   assert.equal(h.shown.length, 1);
   assert.equal(h.shown[0]?.duration, 406.76);
 });
+
+/**
+ * A zone playing Spotify from its own queue: the session reads the zone's sound card, a pipe, and
+ * the next track follows on in that card rather than in the engine.
+ */
+function spotifyHarness(options: { items?: QueueItem[] } = {}) {
+  const calls: string[] = [];
+  const zones = new ZoneRepository();
+  const spotifyItem = (n: number): QueueItem => ({ ...item(n), audiopath: `spotify:track:${n}`, user: 'anna' });
+  const items = options.items ?? [spotifyItem(1), spotifyItem(2), spotifyItem(3)];
+  const queue: QueueState = { items, shuffle: false, repeat: 0, currentIndex: 0, authority: 'local' };
+  const navigator = new PlaybackQueueNavigator(queue);
+  const pipe = { kind: 'pipe', path: 'soloist-1' };
+  const session: FakeSession = { state: 'playing', playbackSource: pipe, metadata: { isRadio: false } };
+  const engine = { id: 100 as number | null };
+  let settleLineUp: (gapMs: number | null) => void = () => undefined;
+  const adopted: Array<{ source: unknown; meta: Record<string, unknown>; at: number }> = [];
+  const ctx = {
+    id: 1,
+    name: 'Room',
+    queue,
+    queueController: navigator,
+    outputs: [{ type: 'airplay' }],
+    inputMode: 'queue',
+    state: { title: 'Track 1' },
+    metadata: {},
+    player: { updateStateForCrossfade: () => calls.push('clock') },
+  } as unknown as ZoneContext;
+  zones.set(1, ctx);
+  const controller = new GaplessController({
+    zoneRepo: zones,
+    audioManager: {
+      getSession: () => session,
+      armGapless: () => {
+        calls.push('arm');
+        return Promise.resolve(null);
+      },
+      pipeContinuation: () => ({ source: pipe, engineSession: engine.id }),
+      adoptGaplessNext: (_zone: number, source: unknown, meta: Record<string, unknown>, engineSession: number | null) => {
+        if (engineSession !== engine.id) return null;
+        calls.push('adopt');
+        adopted.push({ source, meta, at: Date.now() });
+        return { ...session, playbackSource: source };
+      },
+      disarmGapless: () => calls.push('disarm'),
+      isOnEngineSession: (_zone: number, id: number | null) => id === engine.id,
+    } as never,
+    audioHelpers: {
+      isRadioAudiopath: () => false,
+      isMusicAssistantAudiopath: () => false,
+      isSpotifyAudiopath: (path: string) => path.startsWith('spotify:'),
+      providerForAudiopath: () => null,
+      getStateAudiotype: () => 5,
+      resolveSourceName: () => undefined,
+      getStateFileType: () => 0,
+    } as never,
+    contentPort: {} as never,
+    configPort: { getSystemConfig: () => ({ audioserver: { crossfadeSec: 0 } }) } as never,
+    recentsManager: { record: async () => undefined } as never,
+    log: { debug: () => {}, info: () => {}, warn: () => {} } as never,
+    applyPatch: () => undefined,
+    isLocalQueueAuthority: () => true,
+    lineUpSpotify: (_zone, audiopath, user) => {
+      calls.push(`lineUp:${audiopath}:${user}`);
+      return new Promise((resolve) => {
+        settleLineUp = (gapMs) => resolve(gapMs === null ? null : { gapMs });
+      });
+    },
+    dropSpotifyLineUp: () => calls.push('drop'),
+  });
+  const tick = (ms = 5) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  /**
+   * Wait for a take-over. Its timers are unref'd, as nothing should keep a server up for them, so
+   * with nothing else running the test process would simply exit under them.
+   */
+  const awaitTakeOver = async (over: Promise<boolean>): Promise<boolean> => {
+    const alive = setInterval(() => undefined, 1000);
+    try {
+      return await over;
+    } finally {
+      clearInterval(alive);
+    }
+  };
+  return {
+    awaitTakeOver,
+    controller,
+    ctx,
+    calls,
+    adopted,
+    navigator,
+    engine,
+    pipe,
+    settle: (gapMs: number | null) => settleLineUp(gapMs),
+    tick,
+  };
+}
+
+test('gapless spotify: the next track plays on in the sound card, and the zone moves over without a start', async () => {
+  const h = spotifyHarness();
+  h.controller.onPosition(1, 100, 200);
+  await h.tick();
+  assert.deepEqual(h.calls, [], 'not yet: the end is far off');
+
+  h.controller.onPosition(1, 185, 200);
+  h.controller.onPosition(1, 186, 200);
+  await h.tick();
+  assert.deepEqual(h.calls, ['lineUp:spotify:track:2:anna'], 'lined up once, from the account of its row');
+
+  h.settle(0);
+  await h.tick();
+  assert.equal(await h.awaitTakeOver(h.controller.takeOver(h.ctx)), true);
+  assert.deepEqual(h.calls, ['lineUp:spotify:track:2:anna', 'adopt', 'clock'], 'nothing armed in the engine');
+  assert.equal(h.adopted[0]!.source, h.pipe, 'the stream the session already reads');
+  assert.equal(h.adopted[0]!.meta.queueIndex, 1, 'and it says where in the queue it is, as a started track does');
+  assert.equal(h.navigator.currentIndex(), 1);
+});
+
+test('gapless spotify: the zone moves over as late as the stream went without audio', async () => {
+  // The clock reaches the end as the room hears the last of the outgoing track; the next one went
+  // into the stream 120 ms after the outgoing one ended, so the room hears it 120 ms later.
+  const h = spotifyHarness();
+  h.controller.onPosition(1, 185, 200);
+  h.settle(120);
+  await h.tick();
+  const asked = Date.now();
+  assert.equal(await h.awaitTakeOver(h.controller.takeOver(h.ctx)), true);
+  const waited = h.adopted[0]!.at - asked;
+  assert.ok(waited >= 110, `moved over after ${waited} ms`);
+});
+
+test('gapless spotify: the clock reaching the end first waits for a run that is still signing in', async () => {
+  // Measured on a slow NAS: thirteen seconds. Much longer than a decoder ever needs.
+  const h = spotifyHarness();
+  h.controller.onPosition(1, 185, 200);
+  await h.tick();
+  const over = h.controller.takeOver(h.ctx);
+  await h.tick(40);
+  h.settle(30);
+  assert.equal(await h.awaitTakeOver(over), true);
+  assert.deepEqual(h.calls.slice(-2), ['adopt', 'clock']);
+});
+
+test('gapless spotify: a line-up that does not happen leaves the track to end the ordinary way', async () => {
+  const h = spotifyHarness();
+  h.controller.onPosition(1, 185, 200);
+  h.settle(null);
+  await h.tick();
+  assert.equal(await h.awaitTakeOver(h.controller.takeOver(h.ctx)), false);
+  assert.equal(h.navigator.currentIndex(), 0, 'the ordinary end of track moves the queue');
+});
+
+test('gapless spotify: clearing drops the line-up instead of disarming the engine', async () => {
+  const h = spotifyHarness();
+  h.controller.onPosition(1, 185, 200);
+  await h.tick();
+  h.controller.clear(1);
+  assert.deepEqual(h.calls, ['lineUp:spotify:track:2:anna', 'drop']);
+});
+
+test('gapless spotify: only one spotify track after another, both from the queue', async () => {
+  const library = item(2);
+  const h = spotifyHarness({
+    items: [{ ...item(1), audiopath: 'spotify:track:1' }, library, { ...item(3), audiopath: 'spotify:track:3' }],
+  });
+  h.controller.onPosition(1, 185, 200);
+  await h.tick();
+  assert.deepEqual(h.calls, [], 'a library track after a spotify one starts as a session of its own');
+});

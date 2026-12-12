@@ -213,4 +213,13 @@ export class SpotifyInputService {
   public async prefetchPlaybackSourceForUri(): Promise<void> {
     return undefined;
   }
+
+  /** The next track of the zone's queue, played on in the stream the zone is hearing. */
+  public lineUpTrack(zoneId: number, spotifyUri: string, accountId?: string): Promise<{ gapMs: number } | null> {
+    return this.soloist.lineUpNext(zoneId, spotifyUri, accountId);
+  }
+
+  public dropLineUp(zoneId: number): void {
+    this.soloist.dropLineUp(zoneId);
+  }
 }

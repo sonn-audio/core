@@ -186,6 +186,7 @@ import './airplayPacketClock.test';
 import './loxoneConnectZoneSnapshot.test';
 import './soloistRefusedTrack.test';
 import './soloistOverlappingStarts.test';
+import './soloistLineUp.test';
 import './soloistProcessHost.test';
 import './radioParadiseBlockTicker.test';
 import './urlForLog.test';

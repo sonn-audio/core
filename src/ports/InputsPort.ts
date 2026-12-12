@@ -189,6 +189,14 @@ export interface InputsPort {
   ): Promise<PlaybackSource | null>;
   /** Warm the next track's playback source ahead of time (gapless prefetch). Best-effort. */
   prefetchPlaybackSourceForUri(zoneId: number, uri: string, accountId?: string): Promise<void>;
+  /**
+   * Play the next Spotify track of the zone's own queue on in the stream the zone is hearing, as
+   * soon as the current one has played out. Settles with how long the stream went without audio
+   * in between, or null when the next track will start the ordinary way instead.
+   */
+  lineUpSpotifyTrack(zoneId: number, uri: string, accountId?: string): Promise<{ gapMs: number } | null>;
+  /** Forget a Spotify line-up that is no longer wanted. */
+  dropSpotifyLineUp(zoneId: number): void;
   getPlaybackSource(zoneId: number): PlaybackSource | null;
   stopAirplaySession(zoneId: number, reason?: string): void;
   /**

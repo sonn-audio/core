@@ -434,3 +434,61 @@ test('the latency reported is the audio actually held, counted in the player\'s 
     player.close();
   });
 });
+
+test('a held stream carries the next player on, ending nothing and losing none of its start', async () => {
+  // Between two Spotify tracks the next run plays into the stream the engine is already reading.
+  // Held, the stream gets nothing of the new player until it is given back; given back, it gets all
+  // of it, and at no point does it end, which is what would make the engine think the track over.
+  await withCard(async (card, socketPath) => {
+    const first = await WirePlayer.connect(socketPath);
+    await first.handshake();
+    await first.createStream();
+    const stream = card.takeStream(1)!;
+    let ended = false;
+    stream.on('end', () => {
+      ended = true;
+    });
+    const received = { bytes: 0 };
+    drain(stream, received);
+    await settle(150);
+    first.close();
+    await settle();
+
+    const held = card.holdStream(1);
+    assert.equal(held, stream, 'the stream being read is the one held');
+    const beforeNext = received.bytes;
+
+    const next = await WirePlayer.connect(socketPath);
+    await next.handshake();
+    await next.createStream();
+    await settle(150);
+    assert.ok(next.sent > 0, 'the next player was asked for audio while the stream was held');
+    assert.equal(received.bytes, beforeNext, 'none of it reached the held stream');
+
+    assert.equal(card.carryOn(1, held!), true);
+    await settle(150);
+    next.close();
+    // Float in, 24-bit out: three quarters of everything the next player sent.
+    assert.ok(
+      received.bytes - beforeNext >= next.sent * 0.75 - 4,
+      `the stream got ${received.bytes - beforeNext} of the next player's ${next.sent * 0.75}`,
+    );
+    assert.equal(ended, false, 'and it never ended');
+  });
+});
+
+test('a held stream is not given back once the card has handed out another', async () => {
+  await withCard(async (card, socketPath) => {
+    const player = await WirePlayer.connect(socketPath);
+    await player.handshake();
+    await player.createStream();
+    const stream = card.takeStream(1)!;
+    const held = card.holdStream(1)!;
+    assert.equal(held, stream);
+    // An ordinary start took a stream of its own meanwhile: the engine reads that one now.
+    const other = card.takeStream(1)!;
+    assert.equal(card.carryOn(1, held), false);
+    assert.equal(card.holdStream(1), other, 'the card still feeds the stream it handed out last');
+    player.close();
+  });
+});

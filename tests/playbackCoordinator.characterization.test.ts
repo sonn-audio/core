@@ -146,6 +146,14 @@ class FakeInputsPort implements InputsPort {
     /* noop */
   }
 
+  public async lineUpSpotifyTrack(): Promise<{ gapMs: number } | null> {
+    return null;
+  }
+
+  public dropSpotifyLineUp(): void {
+    /* noop */
+  }
+
   public async startCrossfadeStream(): Promise<null> {
     return null;
   }

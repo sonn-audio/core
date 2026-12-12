@@ -253,6 +253,13 @@ export class PlaybackCoordinator {
         peekNextSong: (zoneId) => this.radioParadise.peekNextSong(zoneId),
         showSong: (zoneId, song) => this.applyRadioMetadata(zoneId, song),
       },
+      // The account as executePlaybackPlan finds it, so the track plays from the store it would
+      // have started from anyway.
+      lineUpSpotify: (zoneId, audiopath, user) =>
+        this.inputsPort
+          .lineUpSpotifyTrack(zoneId, normalizeSpotifyAudiopath(audiopath), resolveSpotifyAccountId(audiopath, user))
+          .catch(() => null),
+      dropSpotifyLineUp: (zoneId) => this.inputsPort.dropSpotifyLineUp(zoneId),
     });
     this.playRequest = new PlayRequestService({
       zoneRepo: this.zoneRepo,
