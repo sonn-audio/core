@@ -273,16 +273,20 @@ export class Ap2Sender implements AirplaySender {
   }
 
   /**
-   * Carry on from where the pause cut: after a FLUSH the audio goes on from the
-   * point it named, not marked as a fresh start. Marked, play on a BeoSound
-   * Shape took clearly longer than before the FLUSH was sent at all.
+   * Go on from where the pause cut. After a FLUSH the audio that follows is
+   * marked as a fresh start, as a receiver that has just joined is sent it.
+   * Play then takes about two seconds on a BeoSound Shape, which buffers anew
+   * after a FLUSH; leaving the mark out made no difference to that.
    */
   public resume(source: NodeJS.ReadableStream): void {
     this.paused = false;
     this.clearFlushTimer();
-    this.flushed = false;
     this.ring.attach(source);
     if (this.sender) {
+      if (this.flushed) {
+        this.sender.markDiscontinuity();
+        this.flushed = false;
+      }
       this.startSendLoop();
     }
   }

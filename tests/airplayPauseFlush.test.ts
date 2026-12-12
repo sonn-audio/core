@@ -65,14 +65,14 @@ test('a second pause sends no second flush', async () => {
   assert.equal(requests.length, 1);
 });
 
-test('the audio after a flushed pause carries on, not as a fresh start', async () => {
+test('the audio after a flushed pause starts afresh', async () => {
   const { sender, calls } = prepare();
 
   sender.pause();
   await sleep(30);
   sender.resume(new PassThrough());
 
-  assert.deepEqual(calls, ['send']);
+  assert.deepEqual(calls, ['markDiscontinuity', 'send']);
   assert.equal(sender.receiverKnowsPaused(), false);
 });
 
