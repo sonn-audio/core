@@ -122,15 +122,29 @@ jobs:
             npm publish --access public
           fi
 
+      # A release also takes the `beta` image tags, so a compose on `:beta` lands on it instead
+      # of staying on the last beta before it. Not when a beta of a later version is out: a
+      # 4.0.1 must not take `:beta` back from 4.1.0-beta.x. The newest beta is the one on npm's
+      # `beta` dist-tag; a release of that same version comes after it.
       - name: Define Docker tags
         id: tags
         shell: bash
         run: |
+          IMAGE="ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}"
+          VERSION="${{ steps.release_meta.outputs.version }}"
           if [ "${{ steps.release_meta.outputs.prerelease }}" = "true" ]; then
-            echo "tags=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:${{ steps.release_meta.outputs.version }},ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:beta,ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:beta-latest" >> "$GITHUB_OUTPUT"
-          else
-            echo "tags=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:${{ steps.release_meta.outputs.version }},ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:latest" >> "$GITHUB_OUTPUT"
+            echo "tags=$IMAGE:$VERSION,$IMAGE:beta,$IMAGE:beta-latest" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          TAGS="$IMAGE:$VERSION,$IMAGE:latest"
+          BETA=$(npm view @sonn-audio/core@beta version 2>/dev/null || true)
+          BETA_CORE="${BETA%%-*}"
+          if [ -z "$BETA" ] || [ "$(printf '%s\n%s\n' "$BETA_CORE" "$VERSION" | sort -V | tail -n1)" = "$VERSION" ]; then
+            TAGS="$TAGS,$IMAGE:beta,$IMAGE:beta-latest"
+          else
+            echo "beta $BETA is newer than $VERSION; the beta image tags stay where they are"
+          fi
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
