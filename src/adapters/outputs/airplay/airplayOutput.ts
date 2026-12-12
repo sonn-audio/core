@@ -1,4 +1,6 @@
 import type { DacpCommand, DacpRemote, DacpTransportCommand } from '@sonn-audio/node-airplay';
+import { JimpMime } from 'jimp';
+import { artworkService } from '@/application/artwork/artworkService';
 import { createLogger } from '@/shared/logging/logger';
 import type { PassThrough } from 'node:stream';
 import type { PlaybackSession } from '@/ports/types/playback';
@@ -17,6 +19,8 @@ import { waitForReadableStream } from '@/shared/audio/streamReadiness';
  * late, and not in order.
  */
 const VOLUME_ECHO_WINDOW_MS = 6000;
+/** The cover sent to the receiver: fitted inside this square, as JPEG. */
+const COVER_SIZE = 600;
 
 export interface AirPlayOutputConfig {
   host: string;
@@ -148,6 +152,9 @@ export class AirPlayOutput implements ZoneOutput {
   private readonly recentOutboundVolumes: Array<{ volume: number; at: number }> = [];
   /** Whether the receiver asked for progress (mDNS TXT `md` has a 2); true when unknown. */
   private readonly progressWanted: boolean;
+  /** The last cover fetched from a URL, so a track's metadata sent again carries it at once. */
+  private fetchedCover: { url: string; data: Buffer } | null = null;
+  private coverFetching: string | null = null;
 
   constructor(
     private readonly zoneId: number,
@@ -562,15 +569,64 @@ export class AirPlayOutput implements ZoneOutput {
     if (!current) return;
     const meta = current.metadata;
     if (!meta) return;
-    this.sender.updateMetadata({
-      title: meta.title,
-      artist: meta.artist,
-      album: meta.album,
-      cover: current.cover ? { data: current.cover.data, mime: current.cover.mime } : undefined,
-      // session elapsed/duration are in SECONDS; libraop wants milliseconds.
-      elapsedMs: Number.isFinite(current.elapsed) ? current.elapsed * 1000 : undefined,
-      durationMs: Number.isFinite(current.duration) ? current.duration * 1000 : undefined,
-    });
+    const coverUrl = (meta.coverurl ?? current.stream?.coverUrl)?.trim() || undefined;
+    const fetched = coverUrl && this.fetchedCover?.url === coverUrl ? this.fetchedCover : null;
+    const send = (cover: { data: Buffer; mime?: string } | undefined): void =>
+      this.sender.updateMetadata({
+        title: meta.title,
+        artist: meta.artist,
+        album: meta.album,
+        cover,
+        // session elapsed/duration are in SECONDS; the sender wants milliseconds.
+        elapsedMs: Number.isFinite(current.elapsed) ? current.elapsed * 1000 : undefined,
+        durationMs: Number.isFinite(current.duration) ? current.duration * 1000 : undefined,
+      });
+    if (current.cover) {
+      send({ data: current.cover.data, mime: current.cover.mime });
+      return;
+    }
+    send(fetched ? { data: fetched.data, mime: 'image/jpeg' } : undefined);
+    if (!coverUrl || fetched || this.coverFetching === coverUrl) {
+      return;
+    }
+    // Most sources name their cover by URL and nothing more, and a receiver
+    // takes the image itself. The text goes out at once; the cover follows
+    // once it is fetched, if the track is still the same by then.
+    this.coverFetching = coverUrl;
+    const data = await this.fetchCover(coverUrl);
+    if (this.coverFetching === coverUrl) {
+      this.coverFetching = null;
+    }
+    if (!data) {
+      return;
+    }
+    this.fetchedCover = { url: coverUrl, data };
+    const now = this.ports.audioManager.getSession(this.zoneId);
+    const nowUrl = (now?.metadata?.coverurl ?? now?.stream?.coverUrl)?.trim();
+    if (nowUrl === coverUrl) {
+      send({ data, mime: 'image/jpeg' });
+    }
+  }
+
+  /** A cover URL as a JPEG of at most {@link COVER_SIZE} square; null when it cannot be had. */
+  private async fetchCover(url: string): Promise<Buffer | null> {
+    try {
+      const artwork = await artworkService.getImage(url);
+      if (!artwork) {
+        return null;
+      }
+      return await artwork.image
+        .clone()
+        .scaleToFit({ w: COVER_SIZE, h: COVER_SIZE })
+        .getBuffer(JimpMime.jpeg, { quality: 85 });
+    } catch (err) {
+      this.log.debug('AirPlay cover not fetched', {
+        zoneId: this.zoneId,
+        url,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
   }
 
   // --- multiroom group participant ----------------------------------------
