@@ -338,6 +338,7 @@ export class DlnaOutput implements ZoneOutput {
           zone: this.zoneName,
           uri,
         });
+        await this.fallBackToMp3(uri, streamKey);
         return;
       }
       // Re-arm with the newest metadata we have, so the retry doubles as the metadata push that
@@ -361,6 +362,55 @@ export class DlnaOutput implements ZoneOutput {
       if (this.currentStreamKey !== streamKey) {
         return;
       }
+    }
+  }
+
+  /**
+   * A renderer that was armed twice with FLAC and fetched neither did not take it: offer the same
+   * stream as MP3, and keep this renderer on MP3 from here on.
+   *
+   * A refusal does not reach us as an error. The control point presses Play after a faulted
+   * SetAVTransportURI (a renderer that never replies looks the same), and a renderer that refused the
+   * stream (SOAP 714 for an unknown MIME type) answers that Play with a 200 and stays silent. Not
+   * fetching is the one sign there is. Asking for `.mp3` makes the stream handler add that profile,
+   * which starts the track over; nothing was heard of it anyway.
+   */
+  private async fallBackToMp3(uri: string, streamKey: string): Promise<void> {
+    if (this.losslessFailed || !/\.flac(?=$|[?#])/i.test(uri)) {
+      return;
+    }
+    this.losslessFailed = true;
+    const mp3Uri = uri.replace(/\.flac(?=$|[?#])/i, '.mp3');
+    this.log.warn('DLNA renderer did not take the lossless stream; falling back to mp3 for this device', {
+      zoneId: this.zoneId,
+      zone: this.zoneName,
+      uri: mp3Uri,
+    });
+    const session = this.pendingMetadataSession ?? this.ports.audioManager.getSession(this.zoneId);
+    if (!session || this.currentStreamKey !== streamKey) {
+      return;
+    }
+    this.pendingMetadataSession = null;
+    const since = Date.now();
+    this.lastPushedUri = mp3Uri;
+    this.armTransitionGuard();
+    await this.cp.setUri(mp3Uri, this.buildDidlMetadata(mp3Uri, session));
+    const seen = await this.ports.outputStreamEvents.waitForStreamRequest({
+      zoneId: this.zoneId,
+      timeoutMs: STREAM_FETCH_GRACE_MS,
+      notBefore: since,
+    });
+    if (this.currentStreamKey !== streamKey) {
+      return;
+    }
+    if (seen) {
+      this.onStreamFetched();
+    } else {
+      this.log.warn('DLNA renderer did not fetch the mp3 stream either', {
+        zoneId: this.zoneId,
+        zone: this.zoneName,
+        uri: mp3Uri,
+      });
     }
   }
 

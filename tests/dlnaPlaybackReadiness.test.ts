@@ -231,3 +231,80 @@ test('a renderer that refuses pause is stopped instead', async () => {
   await output.pause({ playbackSource: { kind: 'pipe' } } as never);
   assert.deepEqual(calls, ['pause'], 'a renderer that pauses is left paused');
 });
+
+// A renderer that refuses the FLAC stream (a BeoSound Shape answers SOAP 714 to a MIME type it does
+// not list) gives us no error: the control point presses Play anyway, Play answers 200, and nothing
+// is fetched. After two FLAC pushes that went unfetched, the same stream is offered as MP3 and the
+// renderer stays on MP3.
+const makeFlacOutput = (fetchOnMp3: boolean) => {
+  const uris: string[] = [];
+  const didls: string[] = [];
+  const session = {
+    source: 'library:track:1',
+    playbackSource: { kind: 'file', path: '/music/a.flac' },
+    stream: { id: 'flac-1', url: 'http://127.0.0.1:7090/streams/4/flac-1.flac' },
+    duration: 200,
+    metadata: { title: 'Ella', artist: 'France Gall', album: '', duration: 200, isRadio: false },
+  } as unknown as PlaybackSession;
+  const ports: OutputPorts = {
+    ...makeOutputPortsFake(configPortStub),
+    audioManager: { ...makeOutputPortsFake(configPortStub).audioManager, getSession: () => session },
+    outputStreamEvents: {
+      waitForStreamRequest: async () =>
+        fetchOnMp3 && uris.at(-1)?.endsWith('.mp3') ? ({ zoneId: 4 } as OutputStreamRequestEvent) : null,
+    },
+  };
+  const output = new DlnaOutput(4, 'Keuken', { autoDiscover: false, streamFormat: 'lossless' }, ports);
+  (output as unknown as { cp: unknown }).cp = {
+    setUri: async (uri: string, didl: string) => {
+      uris.push(uri);
+      didls.push(didl);
+      return true;
+    },
+    updateMetadata: async () => true,
+    subscribeEvents: async () => undefined,
+    getSinkContentTypes: async () => null,
+    play: async () => true,
+    stop: async () => true,
+    pause: async () => true,
+    setVolume: async () => true,
+    dispose: () => undefined,
+  };
+  return { output, session, uris, didls };
+};
+
+test('a renderer that never fetches the flac stream gets the same stream as mp3, and keeps mp3', async () => {
+  const { output, session, uris, didls } = makeFlacOutput(true);
+  assert.equal(output.getPreferredOutput().profile, 'flac');
+  await output.play(session);
+  await flush();
+  assert.deepEqual(uris, [
+    'http://127.0.0.1:7090/streams/4/flac-1.flac',
+    'http://127.0.0.1:7090/streams/4/flac-1.flac',
+    'http://127.0.0.1:7090/streams/4/flac-1.mp3',
+  ]);
+  assert.match(didls[2] ?? '', /audio\/mpeg/, 'the mp3 push says mp3 in its DIDL');
+  assert.equal(output.getPreferredOutput().profile, 'mp3', 'the next session is mp3');
+});
+
+test('a renderer that fetches no mp3 either is offered it once, not over and over', async () => {
+  const { output, session, uris } = makeFlacOutput(false);
+  await output.play(session);
+  await flush();
+  assert.equal(uris.length, 3);
+  assert.equal(uris.filter((uri) => uri.endsWith('.mp3')).length, 1);
+});
+
+test('an mp3 stream that is never fetched gets no fallback', async () => {
+  const { output, uris } = makeFlacOutput(false);
+  const mp3Session = {
+    source: 'tunein:station:abc',
+    playbackSource: 'http://stream.example/antenne.mp3',
+    stream: { id: 'mp3-1', url: 'http://127.0.0.1:7090/streams/4/mp3-1.mp3' },
+    duration: 0,
+    metadata: { title: 'Radio', artist: '', album: '', duration: 0, isRadio: true },
+  } as unknown as PlaybackSession;
+  await output.play(mp3Session);
+  await flush();
+  assert.equal(uris.length, 2, 'the initial push and the one re-arm, as before');
+});
