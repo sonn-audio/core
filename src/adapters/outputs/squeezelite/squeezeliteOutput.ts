@@ -78,17 +78,13 @@ type PlaybackStartWatch = {
  * The highest rate a player states it can play, or null when it states none.
  *
  * Squeezelite puts `MaxSampleRate` in the capabilities it sends on connecting. The hardware
- * players of old send no such thing, and for those the client library answers with a guess — which
- * is no ground for sending a Squeezebox a rate it may not be built for. So this reads the reported
- * capability itself, and a player that reported nothing stays on the base rates.
- *
- * The library keeps every capability as the text of the HELO, so the rate arrives as `"192000"`.
- * Only a number was accepted here, and so no player ever got past the base rates and 16 bits (#509).
+ * players of old send no such thing, and for those the library's `maxSampleRate` answers with a
+ * guess — which is no ground for sending a Squeezebox a rate it may not be built for. So this takes
+ * `reportedMaxSampleRate`, which is null when nothing was reported, and such a player stays on the
+ * base rates.
  */
 export function reportedMaxSampleRate(player: SlimClient | null): number | null {
-  const reported = (player as unknown as { capabilities?: Record<string, unknown> } | null)?.capabilities
-    ?.MaxSampleRate;
-  const rate = typeof reported === 'string' && /^\d+$/.test(reported.trim()) ? Number(reported) : reported;
+  const rate = player?.reportedMaxSampleRate;
   return typeof rate === 'number' && Number.isFinite(rate) && rate >= 44100 ? rate : null;
 }
 
