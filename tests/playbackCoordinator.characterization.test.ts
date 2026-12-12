@@ -1571,6 +1571,24 @@ test('a queue walk goes on past a first track that would not start when the rest
   assert.deepEqual(tried, ['spotify:track:t0', 'spotify:track:t1']);
 });
 
+test('a queue Spotify will not take from another device stops at once and names the device', async () => {
+  const { coordinator, ctx, inputsPort, outputRouter } = playlistHarness(8);
+  let asked = 0;
+  inputsPort.getPlaybackSourceForUri = async () => {
+    asked += 1;
+    throw Object.assign(new Error('playing elsewhere'), {
+      name: 'SpotifyPlayingElsewhereError',
+      device: "Anna's iPhone",
+    });
+  };
+  await coordinator.playContent(ctx.id, 'spotify:playlist:p', 'playlist', { title: 'P', artist: '', album: '' });
+  assert.equal(asked, 1, 'the next track is not tried: it would be refused the same way');
+  assert.equal(ctx.state.title, "Spotify is playing on Anna's iPhone");
+  assert.equal(ctx.state.mode, 'stop');
+  assert.equal(ctx.queueController.currentIndex(), 0, 'the queue stays on the track that was picked');
+  assert.equal(outputRouter.outputCalls.at(-1)?.action, 'stop');
+});
+
 test('a stop ends a queue walk past tracks that would not start (#483)', async () => {
   const { coordinator, ctx, tried, outputRouter } = playlistHarness(8);
   const zoneManagerStop = () => {

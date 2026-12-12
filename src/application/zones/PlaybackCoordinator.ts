@@ -16,6 +16,7 @@ import { computePreferredPlaybackSettings } from '@/application/playback/policie
 import { applyPreferredPlaybackSettings } from '@/application/playback/PlaybackSettingsApplier';
 import { buildPlaybackPlan } from '@/application/playback/buildPlaybackPlan';
 import { executePlaybackPlan } from '@/application/playback/executePlaybackPlan';
+import { playingElsewhereOf, playingElsewhereReason } from '@/application/zones/playback/playbackFailure';
 import { resolvePlaybackSource } from '@/application/playback/sourceResolver';
 import type { ProviderKind } from '@/application/playback/types/PlaybackPlan';
 import { OutputRouter } from '@/application/zones/OutputRouter';
@@ -617,16 +618,29 @@ export class PlaybackCoordinator {
         provider,
       },
     });
-    const session = await executePlaybackPlan({
-      ctx,
-      plan,
-      content: this.contentPort,
-      inputs: this.inputsPort,
-      log: this.log,
-      zoneAudioPrefs: this.zoneAudioPrefs,
-      startAtSec,
-      stopsAtStart: options?.stopsAtStart,
-    });
+    let session: PlaybackSession | null;
+    try {
+      session = await executePlaybackPlan({
+        ctx,
+        plan,
+        content: this.contentPort,
+        inputs: this.inputsPort,
+        log: this.log,
+        zoneAudioPrefs: this.zoneAudioPrefs,
+        startAtSec,
+        stopsAtStart: options?.stopsAtStart,
+      });
+    } catch (error) {
+      const device = playingElsewhereOf(error);
+      if (device === null) {
+        throw error;
+      }
+      // Taking over is switched off and the account plays somewhere else. Not a failure of this
+      // track: the zone says where Spotify is, and whoever walks the queue stops on it.
+      this.audioManager.clearPlayRequest(ctx.id);
+      this.handlePlaybackError(ctx.id, playingElsewhereReason(device), 'player');
+      return null;
+    }
     if (!session) {
       this.audioManager.clearPlayRequest(ctx.id);
       const report =

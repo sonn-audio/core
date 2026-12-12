@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { createLogger } from '@/shared/logging/logger';
 import type { ConfigPort } from '@/ports/ConfigPort';
@@ -93,6 +95,37 @@ const TAKEOVER_STREAM_WAIT_MS = 120_000;
  * up, and its refusal went uncounted (#468).
  */
 const REFUSED_AT_ONCE_MS = 5000;
+
+/**
+ * How long after one of this server's runs let go of an account a start is still the same listening
+ * carrying on, rather than a new one that has to ask where the account is: the next track of a
+ * queue, a skip, play after a pause that ran out. Spotify still reports the account on the room's
+ * run for a while after it has exited, so asking then would only find the room itself.
+ */
+const LET_GO_RECENTLY_MS = 15_000;
+/** How long a start waits for Spotify to say where the account is playing; no answer starts it. */
+const PLAYBACK_LOOKUP_TIMEOUT_MS = 2000;
+/**
+ * How long a refusal answers for the account without asking again. A refused first track is asked
+ * for a second time while its queue is built, a moment later, and the answer will not have changed.
+ */
+const ELSEWHERE_KEPT_MS = 5000;
+
+/** Where an account is playing, as Spotify's Web API reports it. */
+export type SpotifyPlaybackLookup = (
+  accountId: string,
+) => Promise<{ isPlaying: boolean; deviceId: string; deviceName: string } | null>;
+
+/**
+ * A start refused because the account is playing on a device of somebody else's and taking over is
+ * switched off. Read by name upstream, which may not import this class.
+ */
+export class SpotifyPlayingElsewhereError extends Error {
+  constructor(public readonly device: string) {
+    super(`spotify is playing on ${device}`);
+    this.name = 'SpotifyPlayingElsewhereError';
+  }
+}
 
 /** Everything that has to be true before an account can play, named so the UI can say which is not. */
 export type SoloistReadiness =
@@ -356,6 +389,14 @@ export class SoloistPlaybackService {
   /** How many line-ups each room has had, so one that was dropped can tell. */
   private readonly lineUps = new Map<number, number>();
 
+  /** When each account was last let go of by a run of this server's; see `LET_GO_RECENTLY_MS`. */
+  private readonly letGo = new Map<string, number>();
+  /** The last refusal per account, while it still answers; see `ELSEWHERE_KEPT_MS`. */
+  private readonly elsewhere = new Map<string, { device: string; at: number }>();
+  /** Each store's Connect device id, read once: it is made when a store is first used and kept. */
+  private readonly deviceIds = new Map<string, string | null>();
+  private playbackLookup: SpotifyPlaybackLookup | null = null;
+
   private controller: SpotifyConnectController | null = null;
   private buildTimer: NodeJS.Timeout | null = null;
   private buildChange: Promise<void> = Promise.resolve();
@@ -372,6 +413,11 @@ export class SoloistPlaybackService {
    */
   public setController(controller: SpotifyConnectController): void {
     this.controller = controller;
+  }
+
+  /** How to ask Spotify where an account is playing, for a room that may not take it over. */
+  public setPlaybackLookup(lookup: SpotifyPlaybackLookup): void {
+    this.playbackLookup = lookup;
   }
 
   private get settings() {
@@ -1521,6 +1567,7 @@ export class SoloistPlaybackService {
       // Kept so the next track can wait for the store rather than being refused it — under the
       // account, since that is whose directory is being let go of.
       this.draining.set(track.accountId, track.stop());
+      this.letGo.set(track.accountId, Date.now());
     }
     // The stream goes with the track, and so does what it was handed over in.
     this.streamSpecs.delete(zoneId);
@@ -1555,6 +1602,10 @@ export class SoloistPlaybackService {
     accountId?: string,
   ): Promise<PlaybackSource | null> {
     const account = accountId ?? (await this.defaultAccount());
+    const device = await this.playingElsewhere(zoneId, account);
+    if (device !== null) {
+      throw new SpotifyPlayingElsewhereError(device);
+    }
     const followsRefusal = this.refusedAtOnce.has(account);
     let played = await this.playTrack(zoneId, uri, seekPositionMs, account, followsRefusal);
     if (played === 'refused_at_once' && followsRefusal) {
@@ -1987,6 +2038,12 @@ export class SoloistPlaybackService {
       runner.track = null;
     }
     this.orphanRuns.delete(zoneId);
+    if (current) {
+      // Taken is the one ending after which the account is somebody else's, so the next start here
+      // is a new one and asks where it is playing.
+      if (end.reason === 'taken') this.letGo.delete(current.accountId);
+      else this.letGo.set(current.accountId, Date.now());
+    }
     if (end.reason === 'ended' || end.reason === 'stopped') {
       this.log.debug('the soloist run for this track is done', { zoneId, uri, reason: end.reason });
       return;
@@ -2289,6 +2346,80 @@ export class SoloistPlaybackService {
     runner.handle.stop();
     this.runners.delete(zoneId);
     await this.ensureRunner(zoneId).catch(() => null);
+  }
+
+  /**
+   * The device the account is playing on, when a room may not take it from there; null to start.
+   *
+   * Only asked when taking over is switched off, and only for a new start: a run of this server's
+   * holding the account, or having let go of it a moment ago, is this server's own listening going
+   * on, whichever room it moves to. Spotify not answering in time starts the room, as it would have
+   * without the setting: a room that stays silent because a lookup was slow is the worse mistake.
+   */
+  private async playingElsewhere(zoneId: number, account: string): Promise<string | null> {
+    const lookup = this.playbackLookup;
+    if (this.settings.takeOver !== false || !lookup) {
+      return null;
+    }
+    for (const [, run] of this.trackRuns()) {
+      if (run.accountId === account) return null;
+    }
+    const letGoAt = this.letGo.get(account);
+    if (letGoAt !== undefined && Date.now() - letGoAt < LET_GO_RECENTLY_MS) {
+      return null;
+    }
+    const kept = this.elsewhere.get(account);
+    if (kept && Date.now() - kept.at < ELSEWHERE_KEPT_MS) {
+      return kept.device;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const playback = await Promise.race([
+      lookup(account).catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), PLAYBACK_LOOKUP_TIMEOUT_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (!playback?.isPlaying || (await this.isOwnDevice(account, playback))) {
+      this.elsewhere.delete(account);
+      return null;
+    }
+    this.log.info('spotify is playing on another device; this room does not take it over', {
+      zoneId,
+      account,
+      device: playback.deviceName,
+      deviceId: playback.deviceId,
+    });
+    this.elsewhere.set(account, { device: playback.deviceName, at: Date.now() });
+    return playback.deviceName;
+  }
+
+  /**
+   * Whether the device Spotify names is one of this server's rooms: by the id a store keeps, or by
+   * name, since every room plays under its zone's name whether through its daemon or a track run.
+   */
+  private async isOwnDevice(account: string, device: { deviceId: string; deviceName: string }): Promise<boolean> {
+    const zones = this.configPort.getConfig()?.zones ?? [];
+    const name = device.deviceName.trim().toLowerCase();
+    if (zones.some((zone) => this.zoneName(zone.id).toLowerCase() === name)) {
+      return true;
+    }
+    const stores = [accountStore(account).data, ...zones.map((zone) => zoneStore(zone.id).data)];
+    for (const dir of stores) {
+      if ((await this.deviceIdIn(dir)) === device.deviceId) return true;
+    }
+    return false;
+  }
+
+  private async deviceIdIn(dir: string): Promise<string | null> {
+    if (this.deviceIds.has(dir)) {
+      return this.deviceIds.get(dir) ?? null;
+    }
+    const id = await readFile(path.join(dir, '.device_id'), 'utf8')
+      .then((text) => text.trim() || null)
+      .catch(() => null);
+    // A store not made yet gets its id later, so only an id that was found is kept.
+    if (id) this.deviceIds.set(dir, id);
+    return id;
   }
 
   /** Where a room's Connect device keeps its identity, for anything that has to look at it. */

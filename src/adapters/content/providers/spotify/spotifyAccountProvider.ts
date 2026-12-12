@@ -129,6 +129,13 @@ export interface SpotifyConnectDevice {
   volumePercent?: number;
 }
 
+/** Where an account is playing, as the Web API reports it. */
+export interface SpotifyCurrentPlayback {
+  isPlaying: boolean;
+  deviceId: string;
+  deviceName: string;
+}
+
 export type PersistAccountCallback = (
   accountId: string,
   patch: Partial<SpotifyAccountConfig>,
@@ -256,6 +263,21 @@ export class SpotifyAccountProvider implements ContentProvider {
     return devices
       .map((entry) => this.mapConnectDevice(entry))
       .filter((device): device is SpotifyConnectDevice => !!device);
+  }
+
+  /**
+   * What the account is playing right now, and on which device: null when nothing is, or when
+   * the service would not say. Spotify answers 204 for an account that has no playback at all.
+   */
+  public async currentPlayback(): Promise<SpotifyCurrentPlayback | null> {
+    const payload = await this.request<{ is_playing?: unknown; device?: any }>(`${SPOTIFY_API_BASE}/me/player`, {
+      suppressWarn: true,
+    });
+    const device = this.mapConnectDevice(payload?.device);
+    if (!payload || !device) {
+      return null;
+    }
+    return { isPlaying: payload.is_playing === true, deviceId: device.id, deviceName: device.name };
   }
 
   public updateAccount(newState: SpotifyAccountConfig): void {
@@ -1565,6 +1587,10 @@ export class SpotifyAccountProvider implements ContentProvider {
           status: res.status,
           body: text as unknown as T | null,
         };
+      }
+      if (res.status === 204) {
+        // Nothing to say, which is an answer: reading it as JSON failed and logged an api error.
+        return { ok: true, status: res.status, body: null };
       }
       const data = (await res.json()) as T;
       return {

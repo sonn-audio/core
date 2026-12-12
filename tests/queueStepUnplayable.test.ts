@@ -73,3 +73,16 @@ test('a stop while a stepped-to track is starting ends the walk (#503)', async (
   await stepQueueAsync({ coordinator, zoneId: 1, delta: 1 });
   assert.deepEqual(tried, ['applemusic:track:1']);
 });
+
+test('a step refused because Spotify plays on another device ends at the first track', async () => {
+  // Taking over switched off: the next track would be refused for the same reason.
+  const { ctx, coordinator, tried } = stepHarness(5, 0, () => false);
+  const start = coordinator.startQueuePlayback;
+  coordinator.startQueuePlayback = async (c: unknown, p: string) => {
+    ctx.lastPlaybackErrorAt = Date.now();
+    ctx.lastPlaybackErrorReason = "spotify playing on Anna's iPhone";
+    return start(c, p);
+  };
+  await stepQueueAsync({ coordinator, zoneId: 1, delta: 1 });
+  assert.deepEqual(tried, ['applemusic:track:1']);
+});

@@ -5,6 +5,7 @@ import type { ZoneState } from '@/domain/zones/zoneState';
 import type { QueueItem } from '@/ports/types/queueTypes';
 import type { ZoneOutput } from '@/ports/OutputsTypes';
 import { buildQueueItemPlaybackPatch } from '@/application/zones/playback/patchBuilder';
+import { refusedForEveryTrack } from '@/application/zones/playback/playbackFailure';
 
 type QueueTransitionCoordinator = {
   getZone: (zoneId: number) => ZoneContext | undefined;
@@ -60,6 +61,7 @@ export async function stepQueueAsync(args: {
       return;
     }
     coordinator.prefetchPlaybackSource?.(ctx, item.audiopath);
+    const attemptedAt = Date.now();
     const session = await coordinator.startQueuePlayback(ctx, item.audiopath, {
       title: item.title,
       artist: item.artist,
@@ -93,7 +95,11 @@ export async function stepQueueAsync(args: {
       return;
     }
     failedInARow += 1;
-    if (failedInARow >= MAX_UNPLAYABLE_IN_A_ROW || ctx.queueController.step(delta) < 0) {
+    if (
+      refusedForEveryTrack(ctx, attemptedAt) ||
+      failedInARow >= MAX_UNPLAYABLE_IN_A_ROW ||
+      ctx.queueController.step(delta) < 0
+    ) {
       return;
     }
   }

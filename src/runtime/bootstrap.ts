@@ -337,6 +337,9 @@ export function createRuntime(): Runtime {
   const musicAssistantInputService = new MusicAssistantInputService(musicAssistantStreamService);
   let airplayInputService: AirplayInputService | null = null;
   const spotifyInputService = new SpotifyInputService(configPort);
+  spotifyInputService.soloist.setPlaybackLookup((accountId) =>
+    spotifyManagerProvider.get().currentPlayback(accountId),
+  );
   airplayInputService = new AirplayInputService(
     (zoneId, reason) => {
       spotifyInputService.stopActiveSession(zoneId, reason);

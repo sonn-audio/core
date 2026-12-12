@@ -2,6 +2,7 @@ import type { ZoneContext } from '@/application/zones/internal/zoneTypes';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import type { PlaybackErrorOrigin } from '@/ports/types/playback';
 import type { ComponentLogger } from '@/shared/logging/logger';
+import { playingElsewhereDevice } from '@/application/zones/playback/playbackFailure';
 
 const IGNORED_PLAYER_ERROR_REASONS = new Set([
   'alert_stop',
@@ -69,8 +70,7 @@ export function handlePlaybackError(args: {
     return;
   }
   const cleaned = normalized ? normalized.replace(/\s+/g, ' ') : '';
-  const title =
-    (cleaned ? PLAYBACK_ERROR_TITLES[cleaned.toLowerCase()] : undefined) ?? DEFAULT_ERROR_TITLE;
+  const title = titleFor(cleaned);
   coordinator.applyPatch(zoneId, {
     title,
     artist: '',
@@ -89,6 +89,16 @@ export function handlePlaybackError(args: {
     ctx.player.stop();
   }
   coordinator.log.warn('playback error', { zoneId, reason: cleaned || undefined, title, source, ...extraLog });
+}
+
+function titleFor(reason: string): string {
+  // The one title that names something: where Spotify is playing, so the listener knows where to
+  // stop it rather than being told only that it did not start here.
+  const elsewhere = playingElsewhereDevice(reason);
+  if (elsewhere) {
+    return `Spotify is playing on ${elsewhere}`;
+  }
+  return (reason ? PLAYBACK_ERROR_TITLES[reason.toLowerCase()] : undefined) ?? DEFAULT_ERROR_TITLE;
 }
 
 /**

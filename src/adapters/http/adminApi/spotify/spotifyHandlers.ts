@@ -88,7 +88,7 @@ export function buildSpotifyRoutes(deps: SpotifyHandlerDeps): Route[] {
       pattern: /^\/spotify\/soloist\/settings$/,
       handler: async (req, res) => {
         const body = (await deps.readJsonBody(req, res)) as
-          | { apiKey?: string; lossless?: boolean; normalize?: boolean; autoUpdate?: boolean }
+          | { apiKey?: string; lossless?: boolean; normalize?: boolean; takeOver?: boolean; autoUpdate?: boolean }
           | null;
         if (res.writableEnded) return;
         await handleSoloistSettings(res, deps, body);

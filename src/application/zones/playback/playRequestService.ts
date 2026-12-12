@@ -24,7 +24,11 @@ import { isActiveInputMode } from '@/application/zones/playback/guards';
 import { resolveQueueAuthority } from '@/application/zones/playback/queueOps';
 import { resolvePlayRequest } from '@/application/zones/playback/playRequestResolution';
 import { forgetPlayContext, rememberPlayContext } from '@/application/zones/playback/playContext';
-import { recentPlaybackErrorReason, serviceRefusalOf } from '@/application/zones/playback/playbackFailure';
+import {
+  recentPlaybackErrorReason,
+  refusedForEveryTrack,
+  serviceRefusalOf,
+} from '@/application/zones/playback/playbackFailure';
 import type { ResolvedPlayRequest } from '@/application/zones/playback/types';
 import { isSameAudiopath } from '@/application/zones/playback/targetResolution';
 import { buildQueueItemPlaybackPatch } from '@/application/zones/playback/patchBuilder';
@@ -602,6 +606,7 @@ export class PlayRequestService {
         itemFirst: !hasSlowStreamResolution(req.provider),
         fallbackTitle: ctx.name,
       });
+      const attemptedAt = Date.now();
       const session = await this.deps.startQueuePlayback(
         ctx,
         current.audiopath,
@@ -647,6 +652,11 @@ export class PlayRequestService {
       }
 
       this.deps.audioManager.clearPlayRequest(ctx.id);
+
+      if (refusedForEveryTrack(ctx, attemptedAt)) {
+        this.handleUnplayableSource(ctx, current.audiopath);
+        return;
+      }
 
       // Three in a row that would not start says more about the source than about the tracks: with
       // Spotify refusing everything, the walk went through a whole playlist at 30 s a track (#483).

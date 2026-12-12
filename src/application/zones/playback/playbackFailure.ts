@@ -31,3 +31,45 @@ export function serviceRefusalOf(error: unknown): 'auth' | 'denied' | null {
   }
   return reason === 'auth' || reason === 'denied' ? reason : null;
 }
+
+/** How a zone's error reason reads when Spotify was left playing where it was; see below. */
+const PLAYING_ELSEWHERE = 'spotify playing on ';
+
+/**
+ * The device Spotify is playing on, when that is why a start was refused.
+ *
+ * With taking over switched off, a room does not start an account that is playing on a phone or a
+ * speaker of somebody else's. The Soloist adapter throws `SpotifyPlayingElsewhereError` for it;
+ * read off its shape for the same reason as {@link serviceRefusalOf}.
+ */
+export function playingElsewhereOf(error: unknown): string | null {
+  if (!error || typeof error !== 'object') {
+    return null;
+  }
+  const { name, device } = error as { name?: unknown; device?: unknown };
+  return name === 'SpotifyPlayingElsewhereError' && typeof device === 'string' ? device : null;
+}
+
+/** The reason a zone records for a start refused because Spotify plays on `device`. */
+export function playingElsewhereReason(device: string): string {
+  return `${PLAYING_ELSEWHERE}${device}`;
+}
+
+/** The device named in a reason from {@link playingElsewhereReason}; null for any other reason. */
+export function playingElsewhereDevice(reason: string | undefined): string | null {
+  const trimmed = reason?.trim() ?? '';
+  return trimmed.toLowerCase().startsWith(PLAYING_ELSEWHERE) ? trimmed.slice(PLAYING_ELSEWHERE.length) : null;
+}
+
+/**
+ * Whether the start tried since `since` was refused for a reason that holds for every track.
+ *
+ * Spotify playing on another device is not the track: the next one would be refused the same way,
+ * so the walk past tracks that would not start ends at the first.
+ */
+export function refusedForEveryTrack(
+  ctx: Pick<ZoneContext, 'lastPlaybackErrorReason' | 'lastPlaybackErrorAt'>,
+  since: number,
+): boolean {
+  return (ctx.lastPlaybackErrorAt ?? 0) >= since && playingElsewhereDevice(ctx.lastPlaybackErrorReason) !== null;
+}

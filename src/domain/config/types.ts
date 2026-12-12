@@ -866,6 +866,16 @@ export interface SoloistConfig {
    */
   normalize?: boolean;
   /**
+   * Whether a room starting the account takes it from wherever else it is playing.
+   *
+   * Defaults to on, which is what Spotify itself does: one account plays in one place, and picking
+   * another speaker moves it there. Off is for a household sharing one account, where a room being
+   * started from the Miniserver should not cut off somebody listening on a phone. The room then
+   * does not start while the account plays on a device that is not one of this server's rooms,
+   * and says which device that is. Moving between rooms of this server is never refused.
+   */
+  takeOver?: boolean;
+  /**
    * The `client expires in N days` figure Soloist reports at startup, with when it was read.
    * Stored so the admin screen can warn before a build dies rather than after.
    */

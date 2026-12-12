@@ -12,6 +12,7 @@ import {
   SpotifyAccountProvider,
   type PersistAccountCallback,
   type SpotifyAccountState,
+  type SpotifyCurrentPlayback,
 } from '@/adapters/content/providers/spotify/spotifyAccountProvider';
 import { FakeSpotifyAccountProvider } from '@/adapters/content/providers/spotify/fakeSpotifyAccountProvider';
 import type { ContentProvider } from '@/adapters/content/ContentProvider';
@@ -480,6 +481,19 @@ export class SpotifyServiceManager {
       return null;
     }
     return provider.fetchAccessToken(forceRefresh);
+  }
+
+  /**
+   * Where an account is playing right now, as the Web API sees it. Null when nothing is, when the
+   * account has no Web API sign-in of its own, or when the service would not say.
+   */
+  public async currentPlayback(accountId?: string): Promise<SpotifyCurrentPlayback | null> {
+    const id = accountId || this.accounts[0]?.id;
+    const provider = id ? this.providers.get(this.providerIdFor(id)) ?? this.resolveProvider('spotify', id) : null;
+    if (!this.isRealSpotifyProvider(provider)) {
+      return null;
+    }
+    return provider.currentPlayback();
   }
 
   /**

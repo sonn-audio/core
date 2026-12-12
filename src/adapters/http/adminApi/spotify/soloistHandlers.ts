@@ -114,6 +114,9 @@ export async function handleSoloistStatus(
     // Spotify's loudness normalisation. On everywhere by default, and the one gain between a
     // lossless stream and a bit-exact one — see `SoloistConfig.normalize`.
     normalize: settings.normalize !== false,
+    // Whether starting a room takes the account from a phone or speaker it is playing on; see
+    // `SoloistConfig.takeOver`.
+    takeOver: settings.takeOver !== false,
     expiry: settings.expiry ?? null,
     // Where the program comes from now: this server fetches it, so the screen can say when it last
     // looked rather than asking anyone to keep track of a 90-day clock.
@@ -133,7 +136,13 @@ export async function handleSoloistStatus(
 export async function handleSoloistSettings(
   res: ServerResponse,
   deps: SoloistHandlerDeps,
-  body: { apiKey?: string; lossless?: boolean; normalize?: boolean; autoUpdate?: boolean } | null,
+  body: {
+    apiKey?: string;
+    lossless?: boolean;
+    normalize?: boolean;
+    takeOver?: boolean;
+    autoUpdate?: boolean;
+  } | null,
 ): Promise<void> {
   if (typeof body?.autoUpdate === 'boolean') {
     // Not a plain config write: switched back on, a newer version that was waiting is put to use.
@@ -152,6 +161,9 @@ export async function handleSoloistSettings(
     }
     if (typeof body?.normalize === 'boolean') {
       next.normalize = body.normalize;
+    }
+    if (typeof body?.takeOver === 'boolean') {
+      next.takeOver = body.takeOver;
     }
     if (typeof body?.apiKey === 'string') {
       const trimmed = body.apiKey.trim();
