@@ -7,12 +7,13 @@ import {
 } from '@/domain/outputs/streamProfilePolicy';
 import { createLogger } from '@/shared/logging/logger';
 import type { PlaybackSession } from '@/ports/types/playback';
+import type { PcmBitDepth } from '@/ports/types/audioFormat';
 import type { HttpPreferences, PreferredOutput, OutputConfigDefinition, ZoneOutput } from '@/ports/OutputsTypes';
 import { decodeAudiopath } from '@/domain/zones/audiopath';
 import { isHttpUrl, resolveSessionCover } from '@/shared/coverArt';
 import { buildBaseUrl, normalizeStreamUrl, resolveAbsoluteUrl } from '@/shared/streamUrl';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
-import { BASE_PLAYABLE_RATES } from '@/adapters/outputs/playableRates';
+import { BASE_PLAYABLE_RATES, playableRatesUpTo } from '@/adapters/outputs/playableRates';
 import {
   DlnaControlPoint,
   type DlnaTransportEvent,
@@ -74,6 +75,26 @@ export interface DlnaOutputConfig {
   deviceName?: string;
   /** `lossless` sends FLAC, `mp3` forces MP3, `auto` (default) sends MP3 — see DlnaOutput.streamProfile. */
   streamFormat?: string;
+  /** `off` (default), `96` or `192`: 24-bit up to that many kHz, with FLAC; see `parseHiResMaxRate`. */
+  hiRes?: string;
+}
+
+/**
+ * The highest rate a zone set to hi-res takes, or null for 16-bit at the base rates.
+ *
+ * A setting and not something asked of the renderer: a sink list names FLAC without its depth or rate.
+ * A BeoSound Shape plays 24-bit FLAC up to 192 kHz and lists only `audio/x-flac` and `l16` up to 48 kHz.
+ */
+export function parseHiResMaxRate(value: unknown): number | null {
+  const text = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  if (text === '96' || text === '96000') return 96000;
+  if (text === '192' || text === '192000') return 192000;
+  return null;
+}
+
+/** A session carried above 16-bit or above 48 kHz, which a renderer that plays FLAC may still refuse. */
+function isHiResSession(settings: PlaybackSession['outputSettings']): boolean {
+  return (settings?.pcmBitDepth ?? 16) > 16 || (settings?.sampleRate ?? 44100) > 48000;
 }
 
 export const DLNA_OUTPUT_DEFINITION: OutputConfigDefinition = {
@@ -114,6 +135,20 @@ export const DLNA_OUTPUT_DEFINITION: OutputConfigDefinition = {
       placeholder: 'auto',
       description:
         "Leave this on 'auto': the server asks the speaker which formats it plays and sends the music unchanged (FLAC) whenever it can, instead of converting it to MP3. Set 'lossless' to insist, or 'mp3' if the speaker answers wrongly or the network cannot keep up.",
+    },
+    {
+      id: 'hiRes',
+      label: 'Hi-res',
+      type: 'select',
+      // For an admin UI that predates `select` and shows a text box: the default, as a hint.
+      placeholder: 'off',
+      options: [
+        { value: 'off', label: 'Off: 16-bit, up to 48 kHz' },
+        { value: '96', label: '24-bit, up to 96 kHz' },
+        { value: '192', label: '24-bit, up to 192 kHz' },
+      ],
+      description:
+        "Only with lossless (FLAC). A speaker does not tell which depth and rates it plays, so take this from its specifications. Off (default) sends 16-bit at 44.1 or 48 kHz, which every speaker plays. On, a hi-res source reaches the speaker unchanged up to the rate chosen. A speaker that does not take a hi-res stream gets that track as MP3 and 16-bit from the next track on.",
     },
   ],
 };
@@ -189,6 +224,9 @@ export class DlnaOutput implements ZoneOutput {
   private eventsSubscribed = false;
   private disposed = false;
   private readonly streamFormat: StreamFormatPreference;
+  private readonly hiResMaxRate: number | null;
+  /** Set once this renderer has failed on a hi-res stream; from then on it gets 16-bit. */
+  private hiResFailed = false;
   /** Set once this renderer has actually failed on a lossless stream; outranks the preference. */
   private losslessFailed = false;
   /**
@@ -210,6 +248,7 @@ export class DlnaOutput implements ZoneOutput {
   ) {
     const host = typeof config.host === 'string' ? config.host.trim() : '';
     this.streamFormat = parseStreamFormatPreference(config.streamFormat);
+    this.hiResMaxRate = parseHiResMaxRate(config.hiRes);
     const autoDiscover = isAutoDiscoverEnabled(config.autoDiscover);
     // Fall back to the zone name so auto-discovery can match a renderer by friendly name.
     const deviceName =
@@ -367,7 +406,9 @@ export class DlnaOutput implements ZoneOutput {
 
   /**
    * A renderer that was armed twice with FLAC and fetched neither did not take it: offer the same
-   * stream as MP3, and keep this renderer on MP3 from here on.
+   * stream as MP3, and keep this renderer on MP3 from here on. When that stream was hi-res, the
+   * renderer may well play FLAC at 16-bit, so it gets that from the next track on instead, and MP3
+   * only if 16-bit fails as well.
    *
    * A refusal does not reach us as an error. The control point presses Play after a faulted
    * SetAVTransportURI (a renderer that never replies looks the same), and a renderer that refused the
@@ -379,14 +420,26 @@ export class DlnaOutput implements ZoneOutput {
     if (this.losslessFailed || !/\.flac(?=$|[?#])/i.test(uri)) {
       return;
     }
-    this.losslessFailed = true;
     const mp3Uri = uri.replace(/\.flac(?=$|[?#])/i, '.mp3');
-    this.log.warn('DLNA renderer did not take the lossless stream; falling back to mp3 for this device', {
-      zoneId: this.zoneId,
-      zone: this.zoneName,
-      uri: mp3Uri,
-    });
     const session = this.pendingMetadataSession ?? this.ports.audioManager.getSession(this.zoneId);
+    const running = this.ports.audioManager.getSession(this.zoneId);
+    if (!this.hiResFailed && isHiResSession(running?.outputSettings)) {
+      this.hiResFailed = true;
+      this.log.warn('DLNA renderer did not take the hi-res stream; this track as mp3, 16-bit from the next', {
+        zoneId: this.zoneId,
+        zone: this.zoneName,
+        uri: mp3Uri,
+        sampleRate: running?.outputSettings?.sampleRate,
+        bitDepth: running?.outputSettings?.pcmBitDepth,
+      });
+    } else {
+      this.losslessFailed = true;
+      this.log.warn('DLNA renderer did not take the lossless stream; falling back to mp3 for this device', {
+        zoneId: this.zoneId,
+        zone: this.zoneName,
+        uri: mp3Uri,
+      });
+    }
     if (!session || this.currentStreamKey !== streamKey) {
       return;
     }
@@ -554,8 +607,20 @@ export class DlnaOutput implements ZoneOutput {
     this.log.debug('disposed', { zoneId: this.zoneId });
   }
 
+  /**
+   * 16-bit at the base rates, unless the zone is set to hi-res and the stream is FLAC: then the
+   * source's own depth and rate, up to the rate chosen.
+   */
   public getPreferredOutput(): PreferredOutput {
-    return { profile: this.streamProfile(), sampleRate: 44100, sampleRates: BASE_PLAYABLE_RATES, channels: 2 };
+    const profile = this.streamProfile();
+    const hiRes = profile === 'flac' && !this.hiResFailed ? this.hiResMaxRate : null;
+    return {
+      profile,
+      sampleRate: 44100,
+      sampleRates: hiRes ? playableRatesUpTo(hiRes) : BASE_PLAYABLE_RATES,
+      ...(hiRes ? { bitDepths: [16, 24] as PcmBitDepth[] } : {}),
+      channels: 2,
+    };
   }
 
   public getHttpPreferences(): HttpPreferences {
