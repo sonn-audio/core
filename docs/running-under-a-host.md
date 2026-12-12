@@ -30,6 +30,14 @@ are passed on to the server, and the launcher ends with the server's exit status
 the same ends it would see from the server itself. Killing the launcher with SIGKILL ends the
 server too.
 
+Start the launcher, not `dist/server.js`. The launcher is what picks the version an in-app update
+installed; a server started directly runs the version it belongs to, so an update stays pending
+however often it is restarted. A systemd unit runs it with node itself:
+
+```ini
+ExecStart=/usr/bin/node /opt/sonn/node_modules/@sonn-audio/core/dist/launch.js
+```
+
 ## The three directories
 
 | Directory | What is in it | Where it is |
@@ -48,7 +56,7 @@ installation means moving the data directory.
 | `SONN_DATA_DIR` | The data directory. |
 | `SONN_LOG_LEVEL` | The least that is written to the console: `error`, `warn`, `info`, `debug` or `spam`. Without it a fresh installation writes nothing, because the level saved in the configuration starts at `none`. The level chosen in the admin screen still applies when it asks for more. |
 | `SONN_LOXONE_MINISERVER` | The Miniserver this installation belongs to: `host`, `host:port` or `http(s)://host[:port]`. See "A Loxone installation from the first start". |
-| `LOX_RESTART_SUPERVISED` | Only for a host that starts `dist/server.js` itself instead of `sonn-core`: `1` says the host starts the process again when it ends (exit code 0 after an update). Without it, and outside a container, an installed update waits for someone to restart the process. |
+| `LOX_RESTART_SUPERVISED` | Only for a host that starts `dist/server.js` itself instead of `sonn-core`: `1` says the host starts the process again when it ends (exit code 0 after an add-on update). Such a host gets no in-app update of the core itself; see "Install and start". |
 | `LOX_DEPLOYMENT` | `container` or `host`, when the server's own guess at whether it runs in a container is wrong. |
 | `YTDLP_BIN` | Path of the yt-dlp binary. |
 
