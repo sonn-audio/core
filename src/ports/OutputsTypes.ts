@@ -141,6 +141,12 @@ export type HttpPreferences = {
    * Holding the connection open lets it drain so the close lands at its real end-of-audio.
    */
   drainMsAfterEnd?: number;
+  /**
+   * The Content-Type a FLAC stream goes out with: `audio/flac` unless the output asks for another
+   * spelling. A B&O renderer that lists only `audio/x-flac` checks the HEAD and refuses `audio/flac`
+   * with SOAP 714 (seen on a BeoSound Shape).
+   */
+  flacContentType?: string;
 };
 
 /** See `ZoneOutput.memberPause`. Each call takes effect at once; the promise covers the player. */

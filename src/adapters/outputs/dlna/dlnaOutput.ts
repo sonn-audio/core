@@ -34,6 +34,15 @@ const LOSSLESS_SINK_TYPES = new Set(['audio/flac', 'audio/x-flac']);
 const MAX_CAPABILITY_PROBES = 5;
 
 /**
+ * The spelling of FLAC's MIME type to send this renderer: the one it lists. A B&O renderer that
+ * lists only `audio/x-flac` refuses a stream served as `audio/flac` with SOAP 714 (BeoSound Shape).
+ */
+export function flacContentTypeFor(sinkTypes: readonly string[]): string {
+  const listed = new Set(sinkTypes.map((type) => type.split(';')[0]!.trim().toLowerCase()));
+  return !listed.has('audio/flac') && listed.has('audio/x-flac') ? 'audio/x-flac' : 'audio/flac';
+}
+
+/**
  * How long a renderer gets, after being handed a URI and told to Play, to actually fetch the
  * stream before we conclude it is not playing and re-arm it. Generous on purpose: a renderer that
  * is going to pull does so within a second, and the cost of being wrong is an audible restart.
@@ -190,6 +199,8 @@ export class DlnaOutput implements ZoneOutput {
   private losslessSupported?: boolean | null;
   private capabilityProbe?: Promise<void>;
   private capabilityProbes = 0;
+  /** The FLAC MIME type this renderer lists; see `flacContentTypeFor`. */
+  private flacContentType = 'audio/flac';
 
   constructor(
     private readonly zoneId: number,
@@ -506,6 +517,7 @@ export class DlnaOutput implements ZoneOutput {
     return {
       httpProfile: streamProfileNeedsChunked(profile) ? 'chunked' : 'forced_content_length',
       icyEnabled: false,
+      flacContentType: this.flacContentType,
     };
   }
 
@@ -548,10 +560,12 @@ export class DlnaOutput implements ZoneOutput {
         return;
       }
       this.losslessSupported = types.some((type) => LOSSLESS_SINK_TYPES.has(type.split(';')[0]!.trim()));
+      this.flacContentType = flacContentTypeFor(types);
       this.log.info('DLNA renderer sound-format support resolved', {
         zoneId: this.zoneId,
         zone: this.zoneName,
         lossless: this.losslessSupported,
+        flacContentType: this.flacContentType,
         types,
         streamFormat: this.streamFormat,
         using: this.streamProfile(),
@@ -623,7 +637,7 @@ export class DlnaOutput implements ZoneOutput {
     // the renderer decodes the wrong thing.
     const protocolInfo =
       this.streamProfile() === 'flac'
-        ? 'http-get:*:audio/flac:DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=8D500000000000000000000000000000'
+        ? `http-get:*:${this.flacContentType}:DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=8D500000000000000000000000000000`
         : 'http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=8D500000000000000000000000000000';
     const art = cover ? `<upnp:albumArtURI>${escapeXml(cover)}</upnp:albumArtURI>` : '';
     return `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>${escapeXml(title)}</dc:title><dc:creator>${escapeXml(artist)}</dc:creator><upnp:artist>${escapeXml(artist)}</upnp:artist><upnp:album>${escapeXml(album)}</upnp:album>${art}<upnp:class>${mediaClass}</upnp:class><res${durationAttr} protocolInfo="${protocolInfo}">${escapeXml(uri)}</res></item></DIDL-Lite>`;

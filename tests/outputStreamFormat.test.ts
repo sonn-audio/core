@@ -7,7 +7,8 @@ import {
   streamProfileNeedsChunked,
 } from '../src/domain/outputs/streamProfilePolicy';
 import { MusicAssistantOutput } from '../src/adapters/outputs/musicassistant/musicAssistantOutput';
-import { DlnaOutput } from '../src/adapters/outputs/dlna/dlnaOutput';
+import { DlnaOutput, flacContentTypeFor } from '../src/adapters/outputs/dlna/dlnaOutput';
+import { AudioStreamHandler } from '../src/adapters/http/streams/audioStreamHandler';
 import { SonosOutput } from '../src/adapters/outputs/sonos/sonosOutput';
 import type { ConfigPort } from '../src/ports/ConfigPort';
 import { makeOutputPortsFake } from './fakes/outputPorts';
@@ -190,6 +191,36 @@ test('a DLNA renderer that never answers is not asked on every track', async () 
   }
   assert.equal(asked, 5);
   assert.equal(output.getPreferredOutput().profile, 'mp3');
+});
+
+// A BeoSound Shape lists only `audio/x-flac`, checks the HEAD, and refuses `audio/flac` with SOAP 714.
+test('FLAC goes out under the MIME spelling the renderer lists', () => {
+  assert.equal(flacContentTypeFor(['audio/mpeg', 'audio/x-flac']), 'audio/x-flac');
+  assert.equal(flacContentTypeFor(['audio/x-flac', 'audio/flac']), 'audio/flac');
+  assert.equal(flacContentTypeFor(['audio/mpeg', 'audio/flac']), 'audio/flac');
+  assert.equal(flacContentTypeFor(['audio/mpeg']), 'audio/flac');
+  assert.equal(flacContentTypeFor(['AUDIO/X-FLAC;foo=1']), 'audio/x-flac');
+});
+
+test('a DLNA renderer that lists only audio/x-flac gets its stream served as audio/x-flac', async () => {
+  const output = new DlnaOutput(1, 'Zone', { host: '192.168.1.54' }, outputPortsStub);
+  const internals = output as unknown as ProbeInternals;
+  await internals.capabilityProbe;
+  internals.cp.getSinkContentTypes = async () => ['audio/mpeg', 'audio/x-flac', 'audio/l16;rate=48000;channels=2'];
+  internals.losslessSupported = undefined;
+  internals.capabilityProbes = 0;
+  await probe(internals);
+  const prefs = output.getHttpPreferences();
+  assert.equal(output.getPreferredOutput().profile, 'flac');
+  assert.equal(prefs.flacContentType, 'audio/x-flac');
+
+  // The stream handler answers HEAD and GET with what the zone's output asked for.
+  const handler = new AudioStreamHandler({} as never, {} as never, {} as never, {
+    getHttpPreferences: (zoneId: number) => (zoneId === 1 ? prefs : undefined),
+  } as never);
+  const typeFor = (zoneId: number) => (handler as unknown as { flacContentType: (id: number) => string }).flacContentType(zoneId);
+  assert.equal(typeFor(1), 'audio/x-flac');
+  assert.equal(typeFor(2), 'audio/flac', 'any other zone keeps audio/flac');
 });
 
 test('Sonos gets the same escape hatch', () => {

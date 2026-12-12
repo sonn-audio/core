@@ -121,7 +121,7 @@ export class AudioStreamHandler {
           : isAac
             ? 'audio/aac'
             : isFlac
-              ? 'audio/flac'
+              ? this.flacContentType(zoneId)
               : 'audio/mpeg';
       const headHttpProfile =
         this.zoneAudioPrefs.getHttpPreferences(zoneId)?.httpProfile ?? audioOutputSettings.httpProfile;
@@ -190,7 +190,7 @@ export class AudioStreamHandler {
         : isAac
           ? 'audio/aac'
           : isFlac
-            ? 'audio/flac'
+            ? this.flacContentType(zoneId)
             : 'audio/mpeg';
     // Log every accepted pull. For a push output (DLNA/Cast/Sonos) this line is the only proof in
     // the log that the device did more than accept the transport command — its absence after a
@@ -703,6 +703,11 @@ export class AudioStreamHandler {
     }
   }
 
+  /** The spelling of FLAC's MIME type this zone's output asked for; HEAD and GET must agree on it. */
+  private flacContentType(zoneId: number): string {
+    return this.zoneAudioPrefs.getHttpPreferences(zoneId)?.flacContentType || 'audio/flac';
+  }
+
   private async handleSyncStream(
     req: IncomingMessage,
     res: ServerResponse,
@@ -716,7 +721,7 @@ export class AudioStreamHandler {
   ): Promise<void> {
     const contentType =
       outputProfile === 'flac'
-        ? 'audio/flac'
+        ? this.flacContentType(zoneId)
         : outputProfile === 'pcm'
           ? this.buildPcmContentType(outputSettings)
           : 'audio/mpeg';
