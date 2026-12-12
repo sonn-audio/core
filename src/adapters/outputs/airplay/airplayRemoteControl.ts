@@ -79,11 +79,16 @@ export class AirplayRemoteControl implements AirplayRemotePort, MdnsLifecycleSer
           return; // stopped while it was starting
         }
         const ad = this.server.advertisement;
+        // A host of our own under `.local`, as the AirPlay receiver does (#363):
+        // left to itself the responder names this machine's bare hostname, which
+        // a receiver looks up in unicast DNS instead, and in a container that
+        // name resolves nowhere.
         this.registration = this.mdns.publish({
           name: ad.name,
           type: ad.type,
           protocol: 'tcp',
           port,
+          host: `sonn-dacp-${this.server.id.toLowerCase()}.local`,
           txt: ad.txt,
         });
         this.log.info('AirPlay remote control listening', { dacpId: this.server.id, port });
