@@ -368,6 +368,16 @@ export class LoxoneConfigService {
             entry: { mac: string; name: string } | null,
           ): entry is { mac: string; name: string } => Boolean(entry),
         );
+
+      // Once the project has an extension it is Loxone's, so it leaves the list of ones added
+      // here; otherwise deleting it in Loxone Config would bring it back as one still to add (#515).
+      const announced = cfg.system.audioserver.announcedExtensions;
+      if (announced?.length) {
+        const learned = new Set(cfg.system.audioserver.extensions.map((entry) => entry.mac));
+        cfg.system.audioserver.announcedExtensions = announced.filter(
+          (serial) => !learned.has(serial.toUpperCase()),
+        );
+      }
     }
 
     if (hostIp) {

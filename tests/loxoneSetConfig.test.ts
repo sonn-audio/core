@@ -166,3 +166,43 @@ test('a config that is not JSON is turned down and nothing is stored (#477)', as
   assert.deepEqual((answer as { payload: unknown }).payload, { success: false, error: 'invalid-config' });
   assert.equal(stored, 0);
 });
+
+test('an extension the project now has is no longer one added here, so deleting it in Loxone removes it (#515)', async () => {
+  const first = '000C29678C57';
+  const second = '000C29678C58';
+  const cfg = {
+    system: {
+      audioserver: { macId: OUR_MAC, extensions: [], announcedExtensions: [first, second] },
+      miniserver: {},
+    },
+    rawAudioConfig: { raw: null, rawString: null, crc32: null },
+    zones: [],
+    groups: { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] },
+  } as unknown as AudioServerConfig;
+  const configPort = {
+    getConfig: () => cfg,
+    updateConfig: async (fn: (c: AudioServerConfig) => unknown) => {
+      await fn(cfg);
+      return cfg;
+    },
+  } as unknown as ConfigPort;
+  const service = new LoxoneConfigService(
+    { replaceAll: async () => {} } as unknown as ZoneManagerFacade,
+    configPort,
+    { refreshFromConfig: () => {} } as unknown as ContentManager,
+    {} as NotifierPort,
+  );
+  const raw = [
+    {
+      [OUR_MAC]: {
+        master: '504F9411157A',
+        players: [{ uuid: 'uuid-1', playerid: 1, name: 'Kitchen', outputs: [] }],
+        extensions: [{ serial: first.toLowerCase(), name: 'Stereo Extension' }],
+      },
+    },
+  ];
+  await service.setRawAudioConfig({ raw, rawString: JSON.stringify(raw) });
+
+  assert.deepEqual(cfg.system.audioserver.extensions.map((entry) => entry.mac), [first]);
+  assert.deepEqual(cfg.system.audioserver.announcedExtensions, [second], 'only the one Loxone lacks is still offered');
+});
