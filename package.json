@@ -1,6 +1,6 @@
 {
   "name": "@sonn-audio/core",
-  "version": "4.0.0-beta.25",
+  "version": "4.0.0-beta.26",
   "description": "Complete multiroom audio solution — runs standalone or integrates with Loxone as a full Loxone Audio Server emulation",
   "repository": {
     "type": "git",
