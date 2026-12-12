@@ -121,6 +121,10 @@ type ComponentPackageUpdateResult = {
   declared: string | null;
   updatedAt?: string;
   error?: string;
+  /** A package already loaded stays loaded: a changed version takes effect in a new process. */
+  restartRequired: boolean;
+  /** The server ends itself after the response so it is started again with the new version. */
+  willRestart: boolean;
 };
 
 export type RuntimeConfigSlice = {
@@ -344,7 +348,12 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
           deps.sendJson(res, 400, { error: 'invalid-component-version' });
           return;
         }
-        const task = performComponentPackageUpdate(name, requestedVersion, deps);
+        const task = performComponentPackageUpdate(
+          name,
+          requestedVersion,
+          restartWillFollow(containerized),
+          deps,
+        );
         componentPackageUpdateInFlight = task;
         try {
           const result = await task;
@@ -353,6 +362,10 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
             return;
           }
           deps.sendJson(res, 200, result);
+          if (result.willRestart) {
+            deps.log.info('component update: restarting to load the new version', { name });
+            scheduleRestart();
+          }
         } finally {
           if (componentPackageUpdateInFlight === task) {
             componentPackageUpdateInFlight = null;
@@ -1072,10 +1085,12 @@ function coreUpdateDeps(deps: MiscHandlerDeps): CoreUpdateDeps {
 async function performComponentPackageUpdate(
   name: string,
   requestedVersion: string | null,
+  restartFollows: boolean,
   deps: MiscHandlerDeps,
 ): Promise<ComponentPackageUpdateResult> {
   const packageSpec = requestedVersion ? `${name}@${requestedVersion}` : `${name}@latest`;
-  deps.log.info('component update started', { packageSpec });
+  const previous = readInstalledPackageVersion(name);
+  deps.log.info('component update started', { packageSpec, previous });
 
   try {
     const { code, stderr } = await spawnForCompletion(
@@ -1093,12 +1108,16 @@ async function performComponentPackageUpdate(
         installed: readInstalledPackageVersion(name),
         declared: readDeclaredAddonPackages()[name] ?? null,
         error: message,
+        restartRequired: false,
+        willRestart: false,
       };
     }
 
     const installed = readInstalledPackageVersion(name);
     const declared = readDeclaredAddonPackages()[name] ?? null;
-    deps.log.info('component update finished', { packageSpec, installed, declared });
+    const restartRequired = installed !== previous;
+    const willRestart = restartRequired && restartFollows;
+    deps.log.info('component update finished', { packageSpec, previous, installed, declared, willRestart });
     return {
       ok: true,
       name,
@@ -1106,6 +1125,8 @@ async function performComponentPackageUpdate(
       installed,
       declared,
       updatedAt: new Date().toISOString(),
+      restartRequired,
+      willRestart,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1117,6 +1138,8 @@ async function performComponentPackageUpdate(
       installed: readInstalledPackageVersion(name),
       declared: readDeclaredAddonPackages()[name] ?? null,
       error: message,
+      restartRequired: false,
+      willRestart: false,
     };
   }
 }
