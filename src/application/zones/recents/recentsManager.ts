@@ -150,10 +150,25 @@ export class RecentsManager {
 
   public async get(zoneId: number) {
     const stored = await loadRecents(zoneId);
+    const items = await Promise.all(stored.items.map((item) => this.withCatalogueLogo(item)));
     return {
       ...stored,
-      items: stored.items.map((item) => this.normalizeForClient(item)),
+      items: items.map((item) => this.normalizeForClient(item)),
     };
+  }
+
+  /**
+   * A Radio Paradise station shows the logo the catalogue has for it today, as its favourite does.
+   * The cover stored with the recent is the one the app sent when it was played: an address on this
+   * server as the app reached it then, which no longer loads once the server is reached another way
+   * or has moved, and which the cover proxy leaves alone when it is `https:` (#516).
+   */
+  private async withCatalogueLogo(item: RecentItem): Promise<RecentItem> {
+    if (!/^radioparadise:/i.test(decodeAudiopath(item.audiopath) || item.audiopath)) {
+      return item;
+    }
+    const station = await bestEffort(() => this.contentPort.resolveMetadata(item.audiopath), { fallback: null });
+    return station?.coverurl ? { ...item, coverurl: station.coverurl, thumbnail: station.coverurl } : item;
   }
 
   public async record(zoneId: number, item: QueueItem): Promise<void> {

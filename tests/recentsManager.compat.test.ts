@@ -205,3 +205,50 @@ test('a youtube path is filed as local library, because nothing recognises it', 
   // stored as a local file. Pinned as it stands rather than changed here.
   assert.equal(recentsManager.resolveService('youtube:track:t1').service, 'library');
 });
+
+// A recent keeps the cover the app sent when it was played. For a Radio Paradise station that is
+// an address on this server as the app reached it then, while the same station's favourite shows
+// the catalogue logo: the two lists gave the one station two different covers (#516).
+test('a Radio Paradise recent shows the catalogue logo, as its favourite does (#516)', async () => {
+  await withTempCwd(async () => {
+    await fs.mkdir(path.join(process.cwd(), 'data', 'recents'), { recursive: true });
+    const stored = (audiopath: string, coverurl: string, title: string) => ({
+      audiopath,
+      coverurl,
+      owner: 'nouser',
+      owner_id: 'nouser',
+      service: 'custom_stream',
+      serviceType: 3,
+      title,
+      type: 3,
+    });
+    await fs.writeFile(
+      path.join(process.cwd(), 'data', 'recents', '2.json'),
+      JSON.stringify({
+        ts: 1,
+        items: [
+          stored('radioparadise:0', 'https://sonn.example/assets/icons/radioparadise-logo-main.png', 'Main Mix'),
+          stored('tunein:station:s1234', 'https://cdn.example/logo.png', 'Other Station'),
+        ],
+      }),
+    );
+    const asked: string[] = [];
+    const logo = 'http://10.0.0.5:7090/assets/icons/radioparadise-logo-main.png';
+    const recentsManager = createRecentsManager({
+      notifier: { notifyRecentlyPlayedChanged: () => {} } as any,
+      contentPort: {
+        getDefaultSpotifyAccountId: () => null,
+        getBridgeRegistry: () => EMPTY_REGISTRY,
+        resolveMetadata: async (audiopath: string) => {
+          asked.push(audiopath);
+          return { title: 'Radio Paradise - Main Mix', artist: '', album: '', coverurl: logo };
+        },
+      } as any,
+    });
+
+    const result = await recentsManager.get(2);
+    assert.deepEqual(result.items.map((item) => item.coverurl), [logo, 'https://cdn.example/logo.png']);
+    assert.deepEqual(result.items.map((item) => item.thumbnail), [logo, 'https://cdn.example/logo.png']);
+    assert.deepEqual(asked, ['radioparadise:0'], 'only the catalogue station is looked up');
+  });
+});
