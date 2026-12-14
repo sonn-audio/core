@@ -182,7 +182,7 @@ function withRunners(owners: string[]): {
       volume: null,
       volumeLatch: null,
       ws: { close: () => undefined },
-      handle: { stop: () => stopped.push(zoneId) },
+      handle: { stop: () => stopped.push(zoneId), done: Promise.resolve(0) },
     });
   });
   return { service, stopped, left: [] };

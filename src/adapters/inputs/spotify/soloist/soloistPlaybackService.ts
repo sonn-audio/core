@@ -51,12 +51,12 @@ import type { SpotifyConnectController, SpotifyQueueTrack } from '@/ports/Inputs
  */
 const BUILD_CHECK_INTERVAL_MS = 24 * 3600_000;
 /**
- * How long a room's old daemon gets to exit on a build switch before its replacement starts anyway.
+ * How long a room's stopped daemon gets to exit before its replacement starts anyway.
  *
  * A room's store is one lock, held until the process has gone. Measured on a build switch, a daemon
  * that had signed in took about 2 s to tear down, against 20 ms for one that never had, and a
  * replacement started in between was refused the store and exited (#517). Bounded, so a process
- * that hangs on its way out cannot hold the other rooms back for good.
+ * that hangs on its way out cannot keep its room out of the Spotify app for good.
  */
 const DAEMON_EXIT_WAIT_MS = 10_000;
 /**
@@ -386,6 +386,16 @@ export class SoloistPlaybackService {
   /** How many track starts each room has asked for, so a start can tell it was overtaken. */
   private readonly startsAsked = new Map<number, number>();
   private readonly starting = new Map<number, Promise<ZoneRunner | null>>();
+  /**
+   * Daemons that have been told to stop but may not have gone yet, per room: true once one has
+   * exited, false if it outlasted {@link DAEMON_EXIT_WAIT_MS}.
+   *
+   * A room's restart waits for this, whatever asked for it. A build switch, a rename and a quality
+   * change all stopped a daemon and started the next one at once, and a daemon that had signed in
+   * was still holding the store, so its replacement was refused and the room dropped out of the
+   * Spotify app (#517).
+   */
+  private readonly exiting = new Map<number, Promise<boolean>>();
   /** Rooms with a track of their own queue on its way, before its run is the room's. */
   private readonly queueStarts = new Map<number, number>();
   /** Track lengths as Soloist reported them, so a position update can carry one. */
@@ -467,9 +477,7 @@ export class SoloistPlaybackService {
       if (!wanted.has(zoneId)) {
         this.log.info('zone no longer does spotify; stopping its soloist', { zoneId });
         this.finishTrack(zoneId);
-        runner.ws.close();
-        runner.handle.stop();
-        this.runners.delete(zoneId);
+        this.stopRunner(zoneId, runner);
         await this.audio.remove(zoneId);
       }
     }
@@ -501,9 +509,7 @@ export class SoloistPlaybackService {
       }
       this.log.info('restarting soloist so a quality change reaches this room', { zoneId });
       this.finishTrack(zoneId);
-      runner.ws.close();
-      runner.handle.stop();
-      this.runners.delete(zoneId);
+      this.stopRunner(zoneId, runner);
     }
   }
 
@@ -792,34 +798,14 @@ export class SoloistPlaybackService {
       return;
     }
     const zoneIds = [...this.runners.keys()];
-    const exits: Array<Promise<unknown>> = [];
     for (const zoneId of zoneIds) {
       const runner = this.runners.get(zoneId);
-      if (!runner) {
-        continue;
+      if (runner) {
+        this.stopRunner(zoneId, runner);
       }
-      exits.push(runner.handle.done);
-      runner.ws.close();
-      runner.handle.stop();
-      this.runners.delete(zoneId);
     }
-    // Stopping a process is asking it to go, not it having gone. A replacement started straight
-    // away found the room's store still locked by a daemon that was signing out, exited at once,
-    // and the room dropped out of the Spotify app until the server restarted (#517).
-    let timer: NodeJS.Timeout | undefined;
-    const allGone = await Promise.race([
-      Promise.all(exits).then(() => true),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), DAEMON_EXIT_WAIT_MS);
-        timer.unref?.();
-      }),
-    ]);
-    clearTimeout(timer);
-    if (!allGone) {
-      this.log.warn('an old soloist did not exit in time; starting the new build anyway', {
-        waitedMs: DAEMON_EXIT_WAIT_MS,
-      });
-    }
+    // All stopped before any is started, so they tear down side by side; each start below waits
+    // for its own room's old process to have gone.
     const failed: number[] = [];
     for (const zoneId of zoneIds) {
       if (!(await this.ensureRunner(zoneId).catch(() => null))) {
@@ -872,9 +858,7 @@ export class SoloistPlaybackService {
     this.orphanRuns.clear();
     for (const [zoneId, runner] of [...this.runners]) {
       this.finishTrack(zoneId);
-      runner.ws.close();
-      runner.handle.stop();
-      this.runners.delete(zoneId);
+      this.stopRunner(zoneId, runner);
     }
     // The cards go too. They exist for these players and nothing else, and a socket left listening
     // for a backend nobody selected is an open door onto a room with no one behind it.
@@ -943,9 +927,49 @@ export class SoloistPlaybackService {
     if (inFlight) {
       return inFlight;
     }
-    const promise = this.startRunner(zoneId).finally(() => this.starting.delete(zoneId));
+    const promise = this.waitForExit(zoneId)
+      .then(() => this.startRunner(zoneId))
+      .finally(() => this.starting.delete(zoneId));
     this.starting.set(zoneId, promise);
     return promise;
+  }
+
+  /**
+   * Stop a room's daemon and note that it is on its way out, for the room's next start to wait on.
+   *
+   * Stopping a process is asking it to go, not it having gone: a daemon that had signed in takes
+   * about 2 s to sign out, and holds the room's store until it has (#517).
+   */
+  private stopRunner(zoneId: number, runner: ZoneRunner): void {
+    runner.ws.close();
+    runner.handle.stop();
+    this.runners.delete(zoneId);
+    let timer: NodeJS.Timeout | undefined;
+    const gone = Promise.race([
+      runner.handle.done.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), DAEMON_EXIT_WAIT_MS);
+        timer.unref?.();
+      }),
+    ]).then((exited) => {
+      clearTimeout(timer);
+      if (this.exiting.get(zoneId) === gone) {
+        this.exiting.delete(zoneId);
+      }
+      return exited;
+    });
+    this.exiting.set(zoneId, gone);
+  }
+
+  /** Until the room's last daemon has let go of its store, or has had its time to. */
+  private async waitForExit(zoneId: number): Promise<void> {
+    const pending = this.exiting.get(zoneId);
+    if (pending && !(await pending)) {
+      this.log.warn('a room\'s old soloist did not exit in time; starting the new one anyway', {
+        zoneId,
+        waitedMs: DAEMON_EXIT_WAIT_MS,
+      });
+    }
   }
 
   private async startRunner(zoneId: number): Promise<ZoneRunner | null> {
@@ -1034,8 +1058,13 @@ export class SoloistPlaybackService {
     // If the process dies the control channel goes with it; drop the runner so the next play
     // starts a fresh one rather than talking into a closed socket.
     void handle.done.then(() => {
-      this.log.info('soloist exited; zone will restart it on the next track', { zoneId });
       ws.close();
+      // Only while it is still the room's. One that was stopped is no longer, and one that outlived
+      // its wait would otherwise take the daemon started after it down with it.
+      if (this.runners.get(zoneId) !== runner) {
+        return;
+      }
+      this.log.info('soloist exited; zone will restart it on the next track', { zoneId });
       this.finishTrack(zoneId);
       this.runners.delete(zoneId);
     });
@@ -2388,10 +2417,11 @@ export class SoloistPlaybackService {
       return;
     }
     this.log.info('restarting a room\'s soloist under its new name', { zoneId, name });
-    runner.ws.close();
-    runner.handle.stop();
-    this.runners.delete(zoneId);
-    await this.ensureRunner(zoneId).catch(() => null);
+    this.stopRunner(zoneId, runner);
+    if (!(await this.ensureRunner(zoneId).catch(() => null))) {
+      // The room is now missing from the Spotify app, so this is not an aside.
+      this.log.warn('a renamed room did not come back in the spotify app', { zoneId, name });
+    }
   }
 
   /**
