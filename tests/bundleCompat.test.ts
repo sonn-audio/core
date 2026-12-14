@@ -14,7 +14,7 @@ import {
 } from '../src/shared/bundleManifest';
 import { buildMiscRoutes } from '../src/adapters/http/adminApi/misc/miscHandlers';
 import { isDevBuild } from '../src/shared/serverVersion';
-import { overrideInstallDirForTests } from '../src/shared/paths';
+import { DATA_DIR_ENV, overrideInstallDirForTests } from '../src/shared/paths';
 import {
   bundleManifestUrl,
   channelFor,
@@ -168,8 +168,17 @@ test('info reports both bundles, so the console is no longer the one part unname
     },
   } as any;
 
-  const route = buildMiscRoutes(deps).find((r) => r.pattern.source === /^\/info$/.source);
-  route!.handler({} as IncomingMessage, {} as ServerResponse, [] as any, '/info');
+  // An in-app update puts a bundle under the data directory, and one wins over public/. The
+  // checkout's own data/ held a player updated from a local console, which this then reported.
+  const previousDataDir = process.env[DATA_DIR_ENV];
+  process.env[DATA_DIR_ENV] = mkdtempSync(join(tmpdir(), 'sonn-data-'));
+  try {
+    const route = buildMiscRoutes(deps).find((r) => r.pattern.source === /^\/info$/.source);
+    route!.handler({} as IncomingMessage, {} as ServerResponse, [] as any, '/info');
+  } finally {
+    if (previousDataDir === undefined) delete process.env[DATA_DIR_ENV];
+    else process.env[DATA_DIR_ENV] = previousDataDir;
+  }
 
   assert.equal(sent.status, 200);
   assert.equal(sent.body.adminUi.installed, '6.1.0');
