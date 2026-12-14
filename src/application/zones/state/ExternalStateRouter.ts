@@ -63,15 +63,51 @@ export class ExternalStateRouter {
   private readonly deps: ExternalStateRouterDeps;
   // The leader each member zone was last put in step with; see `onStatePatch`.
   private readonly deviceGroupLeaders = new Map<number, number>();
+  // Zones whose speaker holds a paused source of its own that is reported as stop; see `onPowerOff`.
+  private readonly foreignPausesReportedAsStop = new Set<number>();
 
   constructor(deps: ExternalStateRouterDeps) {
     this.deps = deps;
   }
 
-  public onStatePatch(zoneId: number, patch: Partial<ZoneState>): void {
+  /**
+   * The zone's power manager switched the zone off. A speaker that still holds a paused source of
+   * its own (Spotify paused in the Spotify app) kept the zone at pause for Loxone, and a T5 single
+   * click only starts a player that is off: on a paused one it is volume up, so the Touch could
+   * not start the room again (#518). Once sonn itself has switched the zone off, it reports stop,
+   * and keeps doing so when the speaker repeats its pause, until the speaker plays or stops.
+   */
+  public onPowerOff(zoneId: number): void {
+    const ctx = this.deps.zones.get(zoneId);
+    if (!ctx || ctx.state?.mode !== 'pause') return;
+    const controllerId = resolveZoneStateControllerId(ctx.config);
+    if (controllerId === 'internal') return;
+    if ((this.deps.deviceGroupLeaderOf?.(zoneId) ?? null) !== null) return;
+    // A pause of sonn's own keeps its session, and that session is the resume point.
+    if (this.deps.audioManager.getSession(zoneId)) return;
+    this.foreignPausesReportedAsStop.add(zoneId);
+    this.deps.log.info('paused external source reported as stop after power off', {
+      zoneId,
+      controller: controllerId,
+      source: ctx.state.sourceName,
+    });
+    this.deps.applyPatch(zoneId, { mode: 'stop' });
+  }
+
+  public onStatePatch(zoneId: number, incoming: Partial<ZoneState>): void {
     const ctx = this.deps.zones.get(zoneId);
     if (!ctx) {
       return;
+    }
+    let patch = incoming;
+    if (this.foreignPausesReportedAsStop.has(zoneId) && 'mode' in patch) {
+      if (patch.mode === 'pause' && !this.deps.audioManager.getSession(zoneId)) {
+        patch = { ...patch };
+        delete patch.mode;
+        if (Object.keys(patch).length === 0) return;
+      } else {
+        this.foreignPausesReportedAsStop.delete(zoneId);
+      }
     }
     const controllerId = resolveZoneStateControllerId(ctx.config);
     if (controllerId === 'internal') {

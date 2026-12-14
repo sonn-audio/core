@@ -346,3 +346,45 @@ test("ExternalStateRouter keeps sonn's radio name for controllers that do not na
   router.onStatePatch(1, { title: 'TV', station: '' });
   assert.deepEqual(forgotten, []);
 });
+
+test("a paused source of the speaker's own is reported as stop once the zone is switched off (#518)", () => {
+  // Spotify paused in the Spotify app kept the zone at pause for Loxone, so a T5 single click was
+  // volume up instead of play, also after sonn's power manager had switched the zone off.
+  const { router, fakes } = buildRouter({ controller: 'sonos' });
+  const ctx = fakes.zones.get(1) as unknown as { state: Partial<ZoneState> };
+  ctx.state = { mode: 'pause', sourceName: 'Spotify' };
+
+  router.onPowerOff(1);
+  assert.deepEqual(fakes.applied.map((entry) => entry.patch), [{ mode: 'stop' }]);
+
+  // The speaker repeating its pause does not put the zone back at pause; the rest still counts.
+  fakes.applied.length = 0;
+  router.onStatePatch(1, { mode: 'pause', volume: 40 });
+  router.onStatePatch(1, { mode: 'pause' });
+  assert.deepEqual(fakes.applied.map((entry) => entry.patch), [{ volume: 40 }]);
+
+  // Playing again ends it: the next pause is a pause.
+  fakes.applied.length = 0;
+  router.onStatePatch(1, { mode: 'play' });
+  router.onStatePatch(1, { mode: 'pause' });
+  assert.deepEqual(fakes.applied.map((entry) => entry.patch), [{ mode: 'play' }, { mode: 'pause' }]);
+});
+
+test('a pause of sonn\'s own, or a zone that is not paused, is left alone at power off (#518)', () => {
+  const { router, fakes } = buildRouter({ controller: 'sonos' });
+  const ctx = fakes.zones.get(1) as unknown as { state: Partial<ZoneState> };
+  ctx.state = { mode: 'pause' };
+  fakes.sessions.set(1, { state: 'paused', playbackSource: {} } as unknown as PlaybackSession);
+  router.onPowerOff(1);
+  assert.deepEqual(fakes.applied, [], "sonn's paused session is the resume point");
+
+  fakes.sessions.clear();
+  ctx.state = { mode: 'stop' };
+  router.onPowerOff(1);
+  assert.deepEqual(fakes.applied, []);
+
+  const internal = buildRouter({ controller: 'internal' });
+  (internal.fakes.zones.get(1) as unknown as { state: Partial<ZoneState> }).state = { mode: 'pause' };
+  internal.router.onPowerOff(1);
+  assert.deepEqual(internal.fakes.applied, [], 'a zone without a controller has no source of its own');
+});

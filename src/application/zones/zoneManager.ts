@@ -328,6 +328,9 @@ export class ZoneManager {
       if (this.powerManager.hasConfiguredActions(zoneId)) {
         this.applyPatch(zoneId, { power: signal === 1 ? 'on' : 'off' });
       }
+      if (signal === 0) {
+        this.externalStateRouter.onPowerOff(zoneId);
+      }
     });
     this.sharedPowerGroupManager = new SharedPowerGroupManager(this.log, powerExecutor);
     this.zoneAudioPrefs.setZonePowerStateResolver((zoneId) => this.isZoneAmpWarm(zoneId));
