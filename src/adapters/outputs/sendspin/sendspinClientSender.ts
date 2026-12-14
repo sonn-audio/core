@@ -200,6 +200,23 @@ export class SendspinClientSender {
     };
     this.satelliteDisposers.push(ports.sendspinConnector.watchClient(this.clientId, endpointUrl));
     this.satelliteDisposers.push(ports.sendspinHooks.register(this.clientId, hooks));
+    // Take up a satellite that is already connected, as the primary does (#520).
+    //
+    // node-sendspin fires `onIdentified` once per session, on its handshake. An output rebuilt
+    // around a satellite whose socket stayed open (a saved zone config, a re-registered output)
+    // never hears it, so the satellite sat there connected and silent until it reconnected on
+    // its own, which it has no reason to do. On the next tick, like the primary: the zone's
+    // output has not finished building yet.
+    const existing = sendspinCore.getSessionByClientId(this.clientId);
+    if (existing) {
+      queueMicrotask(() => {
+        // Disposed before the tick came round: this output no longer feeds the satellite.
+        if (this.satelliteDisposers.length === 0) {
+          return;
+        }
+        hooks.onIdentified?.(existing, null);
+      });
+    }
     this.satelliteDisposers.push(
       ports.sendspinConnector.onClientResolved(this.clientId, (resolvedId) => {
         this.resolvedClientId = resolvedId;
