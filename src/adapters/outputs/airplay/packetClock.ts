@@ -3,12 +3,18 @@
  *
  * The wall clock is a CEILING here, not a metronome: a packet goes out once the source has given
  * it and it is no more than a lead ahead of realtime. On an empty ring the sender waits rather
- * than insert silence, or a live source would push it permanently ahead of the sender feeding it.
+ * than insert silence at once, or a live source would push it permanently ahead of the sender
+ * feeding it.
  *
  * What the ceiling does while it waits depends on who keeps the timeline.
  *
- * On PTP the receiver follows the wall clock, so the ceiling runs on: what was not sent in time is
- * owed, and goes out as soon as there is audio again.
+ * On PTP the receiver follows the wall clock: frame p plays at a fixed instant, whenever it is
+ * sent. So the ceiling runs on, and what was not sent in time is owed. A source that runs ahead
+ * of realtime pays that back by itself. One that only delivers in realtime never does: every gap
+ * leaves the stream that much later, and once it is a lead behind, every packet arrives after its
+ * moment and the receiver plays nothing, while the sender looks healthy (#522). So a stream that
+ * has fallen more than {@link MAX_LAG_OF_LEAD} of the lead behind is put back on the clock with
+ * silence, which is what the receiver was playing in that time anyway.
  *
  * On RAOP and on the NTP lane of AirPlay 2 the timeline is the stream itself: the sync packet
  * tells the receiver that the frame a lead behind the last one sent is playing now. A ceiling that
@@ -20,12 +26,24 @@
  */
 
 const SAMPLE_RATE = 44_100;
+/**
+ * How much of the lead a PTP stream may fall behind before silence brings it back. Half leaves
+ * the receiver the 250 ms it needs at the least on a lead of 500 ms, and is well above the
+ * unevenness of a source that delivers in realtime.
+ */
+const MAX_LAG_OF_LEAD = 0.5;
 
 export type PacketSource = { take(size: number): Buffer | null };
 
 export class PacketClock {
   private startedAt = 0;
   private packetsSent = 0;
+  private silenceSent = 0;
+
+  /** Packets of silence sent to put a late stream back on the clock, since the last restart. */
+  public get silencePackets(): number {
+    return this.silenceSent;
+  }
 
   constructor(
     private readonly framesPerPacket: number,
@@ -36,6 +54,7 @@ export class PacketClock {
   public restart(now = Date.now()): void {
     this.startedAt = now;
     this.packetsSent = 0;
+    this.silenceSent = 0;
   }
 
   /**
@@ -52,6 +71,8 @@ export class PacketClock {
     now = Date.now(),
   ): void {
     const dueFrames = ((now - this.startedAt + leadMs) / 1000) * SAMPLE_RATE;
+    const maxLagFrames = ((leadMs * MAX_LAG_OF_LEAD) / 1000) * SAMPLE_RATE;
+    let closingGap = false;
     while (this.packetsSent * this.framesPerPacket < dueFrames) {
       const pcm = source.take(this.bytesPerPacket);
       if (!pcm) {
@@ -59,8 +80,18 @@ export class PacketClock {
           // Due no further than what has been sent: the next packet waits for its own moment.
           const sentMs = ((this.packetsSent * this.framesPerPacket) / SAMPLE_RATE) * 1000;
           this.startedAt = now - sentMs + leadMs;
+          return;
         }
-        return;
+        // Once too far behind, all the way back: stopping at the limit would leave the stream
+        // on the edge of it.
+        closingGap ||= dueFrames - this.packetsSent * this.framesPerPacket > maxLagFrames;
+        if (!closingGap) {
+          return;
+        }
+        send(Buffer.alloc(this.bytesPerPacket));
+        this.packetsSent++;
+        this.silenceSent++;
+        continue;
       }
       send(pcm);
       this.packetsSent++;

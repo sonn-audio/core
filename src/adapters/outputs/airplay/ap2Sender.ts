@@ -585,6 +585,7 @@ export class Ap2Sender implements AirplaySender {
         sourcePaused: this.ring.isSourcePaused,
         packetsSent: sender.packetsSent,
         rtxAnswered: sender.rtxAnswered,
+        silencePackets: this.clock.silencePackets,
         timing: this.timing,
       });
     }, 1000);
@@ -611,7 +612,9 @@ export class Ap2Sender implements AirplaySender {
    * the clock: every inserted packet of silence pushes us permanently ahead of
    * it, the backlog grows by exactly that much, and the ring ends up against
    * its gate for good. So on an empty ring we simply wait. On the NTP lane the
-   * stream is the receiver's timeline, and the clock waits with us (see {@link PacketClock}).
+   * stream is the receiver's timeline, and the clock waits with us. On PTP the
+   * wait has an end: a stream too far behind the clock is put back on it with
+   * silence, or the receiver gets every packet too late to play (see {@link PacketClock}).
    */
   private pump(): void {
     const sender = this.sender;

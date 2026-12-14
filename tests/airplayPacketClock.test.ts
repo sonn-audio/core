@@ -25,6 +25,11 @@ function packetSource() {
   };
 }
 
+/** The same ring, handing out packets that are not silence. */
+function audible(source: ReturnType<typeof packetSource>) {
+  return { take: (size: number) => source.take(size)?.fill(1) ?? null };
+}
+
 /**
  * The track change of #502: a second of a track with the ring well filled, three seconds in which
  * the next one starts and nothing arrives, then two seconds of it at once, as the engine delivers.
@@ -62,10 +67,70 @@ test('after a track change the stream goes out at the pace it plays, when the st
   }
 });
 
-test('on PTP what was due during a track change is still owed, as the wall clock is the timeline', () => {
-  const windows = trackChange(false);
-  // The two seconds that arrived go out at once: the receiver places them by the clock.
-  assert.ok(windows[0]! > PACKETS_PER_SECOND, `sent ${windows.join(', ')} per 100 ms`);
+test('on PTP a source ahead of realtime pays back a short gap itself, without silence', () => {
+  const clock = new PacketClock(FRAMES_PER_PACKET, BYTES_PER_PACKET);
+  const source = packetSource();
+  let silence = 0;
+  const send = (pcm: Buffer) => {
+    if (pcm.every((byte) => byte === 0)) silence += 1;
+  };
+  clock.restart(0);
+  source.add(Math.ceil(PACKETS_PER_SECOND * 1.5));
+  let now = 0;
+  for (; now <= 1000; now += 4) clock.pump(audible(source), send, LEAD_MS, false, now);
+  // 200 ms without audio, less than what silence is sent for, then a second of it at once.
+  for (; now <= 1200; now += 4) clock.pump(audible(source), send, LEAD_MS, false, now);
+  source.add(Math.ceil(PACKETS_PER_SECOND));
+  for (; now <= 1400; now += 4) clock.pump(audible(source), send, LEAD_MS, false, now);
+  assert.equal(silence, 0);
+  assert.equal(clock.silencePackets, 0);
+  assert.ok(source.available > 0, 'the ring holds audio again, so the stream is back on the clock');
+});
+
+/**
+ * The stall of #522: a source that runs ahead, two seconds in which nothing arrives, and from
+ * then on audio in realtime only. Returns how far behind the clock the stream is, in ms, at the
+ * end of each second after the stall.
+ */
+function stallThenRealtime(timelineIsStream: boolean): { lagMs: number[]; silencePackets: number } {
+  const clock = new PacketClock(FRAMES_PER_PACKET, BYTES_PER_PACKET);
+  const source = packetSource();
+  let sent = 0;
+  const send = () => {
+    sent += 1;
+  };
+  const lagMs = (now: number) => now + LEAD_MS - (sent / PACKETS_PER_SECOND) * 1000;
+  clock.restart(0);
+  source.add(Math.ceil(PACKETS_PER_SECOND * 1.5));
+  let now = 0;
+  for (; now <= 3000; now += 4) clock.pump(source, send, LEAD_MS, timelineIsStream, now);
+
+  const lags: number[] = [];
+  let fed = 0;
+  const resumedAt = now;
+  for (let second = 0; second < 5; second++) {
+    for (const end = now + 1000; now < end; now += 4) {
+      const due = Math.floor(((now - resumedAt) / 1000) * PACKETS_PER_SECOND);
+      source.add(due - fed);
+      fed = due;
+      clock.pump(source, send, LEAD_MS, timelineIsStream, now);
+    }
+    lags.push(lagMs(now));
+  }
+  return { lagMs: lags, silencePackets: clock.silencePackets };
+}
+
+test('on PTP a stream that fell behind in a stall is put back on the clock with silence (#522)', () => {
+  const { lagMs, silencePackets } = stallThenRealtime(false);
+  // Behind by more than the lead, every packet would reach the receiver after its moment.
+  for (const lag of lagMs) {
+    assert.ok(lag <= LEAD_MS / 2 + 10, `${lagMs.map((ms) => ms.toFixed(0)).join(', ')} ms behind after the stall`);
+  }
+  assert.ok(silencePackets > 0);
+});
+
+test('where the stream is the timeline a stall is not filled with silence', () => {
+  assert.equal(stallThenRealtime(true).silencePackets, 0);
 });
 
 test('a fresh stream is handed the lead at once and then the pace it plays', () => {
