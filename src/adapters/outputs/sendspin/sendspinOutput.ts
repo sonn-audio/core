@@ -448,7 +448,7 @@ export class SendspinOutput implements ZoneOutput {
           this.lastClientNegotiatedFormat ?? getStoredClientFormat(this.clientId);
         this.negotiatedFormat =
           this.lastClientNegotiatedFormat ?? this.normalizeFormat(sendspinSession.getStreamFormat());
-        if (!this.isOwner()) {
+        if (!this.isOwner() && !this.takeUpPlayingZone()) {
           // Avoid multiple zones fighting over the same Sendspin client.
           return;
         }
@@ -2533,6 +2533,33 @@ export class SendspinOutput implements ZoneOutput {
     this.lastOutboundVolume = zoneVolume;
     this.lastOutboundVolumeAt = Date.now();
     this.activeSession.sendServerCommand(PlayerCommand.VOLUME, { volume: zoneVolume });
+  }
+
+  /**
+   * Claim the client for a zone that is already playing, when nobody holds it.
+   *
+   * Ownership comes with `play`, and a rebuilt output is never played: a zone that plays on
+   * through a config change keeps its session, and its new output is told nothing, as a speaker
+   * that pulls the stream needs nothing (#480). This one pushes it, and the output it replaces
+   * ended the stream and gave the client up when it was disposed. So the client sat there
+   * connected, or came back later, to a zone that showed playing and sent it nothing, until the
+   * source was started again (#520). A client another zone holds stays with that zone.
+   */
+  private takeUpPlayingZone(): boolean {
+    if (sendspinClientOwners.has(this.clientId)) {
+      return false;
+    }
+    const session = this.ports.audioManager.getSession(this.zoneId);
+    if (session?.state !== 'playing' || !session.playbackSource) {
+      return false;
+    }
+    this.log.info('Sendspin taking up a zone that is already playing', {
+      zoneId: this.zoneId,
+      clientId: this.clientId,
+    });
+    this.claimOwnership();
+    this.ports.sendspinConnector.requestPlaybackPriority(this.activeClientId());
+    return true;
   }
 
   private claimOwnership(): void {

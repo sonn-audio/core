@@ -105,6 +105,7 @@ import './sendspinHookRegistry.test';
 import './sendspinRc1Output.test';
 import './sendspinCapacity.test';
 import './sendspinSatelliteRebuild.test';
+import './sendspinRebuildPlaying.test';
 import './outputFactory.streamFormat.test';
 import './airplayPcmStream.test';
 import './airplayVolumeAssert.test';

@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import { Roles, sendspinCore, type SendspinSession, type SendspinSessionHooks } from '@sonn-audio/node-sendspin';
+import { test } from './testHarness';
+import { buildZoneOutputs } from '../src/adapters/outputs/factory';
+import type { ZoneConfig } from '../src/domain/config/types';
+import type { ConfigPort } from '../src/ports/ConfigPort';
+import type { PlaybackSession } from '../src/ports/types/playback';
+import { makeOutputPortsFake } from './fakes/outputPorts';
+
+const CORE_METHODS = [
+  'getSessionByClientId',
+  'getVisualizerSupport',
+  'sendStreamStart',
+  'sendStreamEnd',
+  'endPlaybackStreams',
+  'sendStreamClear',
+  'setClientPlaybackState',
+  'setClientMetadata',
+  'setPlaybackActive',
+  'clearLeadStats',
+] as const;
+
+/** Stub the Sendspin core with the sessions already connected, keyed by client id. */
+function stubCore(connected: Map<string, SendspinSession>): () => void {
+  const core = sendspinCore as unknown as Record<string, unknown>;
+  const saved = new Map<string, unknown>();
+  for (const name of CORE_METHODS) {
+    saved.set(name, Object.getOwnPropertyDescriptor(core, name) ? core[name] : undefined);
+    core[name] = (clientId: unknown) =>
+      name === 'getSessionByClientId' ? (connected.get(clientId as string) ?? null) : undefined;
+  }
+  return () => {
+    for (const name of CORE_METHODS) {
+      const had = saved.get(name);
+      if (had === undefined) delete core[name];
+      else core[name] = had;
+    }
+  };
+}
+
+function makeZone(id: number): ZoneConfig {
+  return {
+    id,
+    name: `Zone ${id}`,
+    sourceMac: '00:11:22:33:44:02',
+    transports: [{ id: 'sendspin', clientId: 'woonkamer' } as never],
+    volumes: {
+      default: 30,
+      alarm: 50,
+      fire: 50,
+      bell: 50,
+      buzzer: 50,
+      tts: 50,
+      volstep: 2,
+      fading: 0,
+      maxVolume: 100,
+    },
+    inputs: {
+      airplay: { enabled: false },
+      spotify: { enabled: false },
+      musicassistant: { enabled: false },
+      lineIn: { enabled: false },
+    },
+  };
+}
+
+function playerSession(): SendspinSession {
+  return {
+    getClientId: () => 'woonkamer',
+    getRoles: () => [Roles.PLAYER],
+    getLastGoodbyeReason: () => null,
+    getPairingRequired: () => null,
+    getPlayerSupportedCommands: () => ['volume'],
+    getStreamFormat: () => ({ codec: 'pcm', sampleRate: 48000, channels: 2, bitDepth: 16 }),
+    sendServerCommand: () => undefined,
+  } as unknown as SendspinSession;
+}
+
+type Output = Record<string, unknown> & {
+  play(session: PlaybackSession): Promise<void>;
+  dispose(): Promise<void>;
+};
+
+/** Build a zone's sendspin output over an audio session in `state`; stream starts are counted. */
+function build(state: PlaybackSession['state'], zoneId = 2) {
+  const audioSession = {
+    state,
+    source: 'test',
+    playbackSource: { kind: 'url', url: 'http://example.invalid/a.flac' },
+    metadata: {},
+  } as unknown as PlaybackSession;
+  const ports = makeOutputPortsFake({} as ConfigPort);
+  ports.audioManager = { ...ports.audioManager, getSession: () => audioSession } as never;
+  const hooks = new Map<string, SendspinSessionHooks>();
+  ports.sendspinHooks = {
+    register: (clientId, clientHooks) => {
+      hooks.set(clientId, clientHooks);
+      return () => hooks.delete(clientId);
+    },
+  };
+  const output = buildZoneOutputs(makeZone(zoneId), ports).find((o) => o.type === 'sendspin') as unknown as Output;
+  const starts: boolean[] = [];
+  // Whether the client was there when the stream was started: without it the start is skipped.
+  output.startStream = async () => {
+    starts.push(output.clientConnected === true);
+  };
+  const identify = () => hooks.get('woonkamer')!.onIdentified!(playerSession(), null as never);
+  return { output, audioSession, starts, identify };
+}
+
+/** The zone plays, and its output is replaced by a new one, as a config change does. */
+async function rebuiltWhilePlaying() {
+  const first = build('playing');
+  await first.output.play(first.audioSession);
+  await first.output.dispose();
+  return build('playing');
+}
+
+test('#520: a client that connects after its playing zone was rebuilt is sent the stream', async () => {
+  const restore = stubCore(new Map());
+  try {
+    const { output, starts, identify } = await rebuiltWhilePlaying();
+    identify();
+    assert.deepEqual(starts, [true]);
+    await output.dispose();
+  } finally {
+    restore();
+  }
+});
+
+test('#520: a client still connected when its playing zone is rebuilt is sent the stream', async () => {
+  const restore = stubCore(new Map([['woonkamer', playerSession()]]));
+  try {
+    const { output, starts } = await rebuiltWhilePlaying();
+    await Promise.resolve();
+    assert.deepEqual(starts, [true]);
+    await output.dispose();
+  } finally {
+    restore();
+  }
+});
+
+test('#520: a play skipped for a client that was away starts once it connects', async () => {
+  const restore = stubCore(new Map());
+  try {
+    const { output, audioSession, starts, identify } = build('playing');
+    await output.play(audioSession);
+    identify();
+    assert.deepEqual(starts, [false, true]);
+    await output.dispose();
+  } finally {
+    restore();
+  }
+});
+
+test('a client that connects to a zone that does not play is left alone', async () => {
+  const restore = stubCore(new Map());
+  try {
+    const { output, starts, identify } = build('paused');
+    identify();
+    assert.deepEqual(starts, []);
+    await output.dispose();
+  } finally {
+    restore();
+  }
+});
+
+test('a client another zone plays on is not taken from it by a zone that also plays', async () => {
+  const restore = stubCore(new Map());
+  try {
+    const owner = build('playing', 3);
+    await owner.output.play(owner.audioSession);
+    const { output, starts, identify } = build('playing', 2);
+    identify();
+    assert.deepEqual(starts, []);
+    await output.dispose();
+    await owner.output.dispose();
+  } finally {
+    restore();
+  }
+});
