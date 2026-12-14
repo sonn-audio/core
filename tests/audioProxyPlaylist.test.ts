@@ -154,11 +154,66 @@ test('audio proxy: a real hls manifest is still handed to the client, proxied', 
     assert.ok(res.body.startsWith('#EXTM3U'), 'manifest must reach ffmpeg intact');
     // The segment is rewritten back through the proxy, absolute against the manifest url.
     assert.ok(
-      res.body.includes(`/streams/proxy?u=${encodeURIComponent(`${upstream.base}/seg1.aac`)}`),
+      res.body.includes(`/streams/proxy/media.aac?u=${encodeURIComponent(`${upstream.base}/seg1.aac`)}`),
       `segment not proxied: ${res.body}`,
     );
     // Only the manifest was fetched — nothing followed it.
     assert.deepEqual(upstream.hits, ['/live.m3u8']);
+  } finally {
+    await proxy.close();
+    await upstream.close();
+  }
+});
+
+test('audio proxy: a proxied hls segment keeps its extension when the url has a query', async () => {
+  // Issue #521: Apple Music radio via TuneIn names segments `segment_1_N.aac?accessKey=…`.
+  // ffmpeg 7.1+ drops any segment whose url shows no known media extension, and
+  // `/streams/proxy?u=…` showed none — on its path, nor at its last dot (inside the key) —
+  // so every variant came up empty and nothing played. The extension rides on our path now.
+  const manifest = [
+    '#EXTM3U',
+    '#EXT-X-TARGETDURATION:16',
+    '#EXT-X-MEDIA-SEQUENCE:7',
+    '#EXTINF:16.0,',
+    'segment_1_7.aac?accessKey=17_abc%2Fdef%2B',
+    '',
+  ].join('\n');
+  const upstream = await startUpstream(() => ({
+    '/usw/256.m3u8': { type: 'application/vnd.apple.mpegurl', body: manifest },
+    '/usw/segment_1_7.aac': { type: 'audio/aac', body: 'ADTS-BYTES' },
+  }));
+  const proxy = await startProxy();
+  try {
+    const res = await fetchThroughProxy(proxy.port, `${upstream.base}/usw/256.m3u8`);
+    const segmentLine = res.body.split('\n').find((line) => line.startsWith('http'));
+    assert.ok(segmentLine, `no segment line: ${res.body}`);
+    const rewritten = new URL(segmentLine);
+    // What ffmpeg's check reads: the extension of the path, before the query.
+    assert.equal(rewritten.pathname, '/streams/proxy/media.aac');
+    // The upstream url, key and all, survives the trip intact.
+    assert.equal(
+      rewritten.searchParams.get('u'),
+      `${upstream.base}/usw/segment_1_7.aac?accessKey=17_abc%2Fdef%2B`,
+    );
+
+    // And the proxy still answers on that path.
+    const segment = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: proxy.port, path: `${rewritten.pathname}${rewritten.search}` },
+        (r) => {
+          const chunks: Buffer[] = [];
+          r.on('data', (chunk: Buffer) => chunks.push(chunk));
+          r.on('end', () =>
+            resolve({ status: r.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }),
+          );
+          r.on('error', reject);
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(segment.status, 200);
+    assert.equal(segment.body, 'ADTS-BYTES');
   } finally {
     await proxy.close();
     await upstream.close();

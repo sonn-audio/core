@@ -99,6 +99,27 @@ function playlistEntries(body: string, baseUrl: string): string[] {
   return entries;
 }
 
+/**
+ * The proxy path for a url named inside an HLS playlist, carrying that url's file extension.
+ *
+ * ffmpeg's hls demuxer (7.1 on) refuses a segment whose url has no media extension it knows:
+ * it reads the extension off the path, or off the last dot in the whole url. A bare
+ * `/streams/proxy?u=…` has none on its path, and once the upstream url carries a query
+ * (Apple's `segment.aac?accessKey=…`) the last dot is not the extension either, so every
+ * segment was turned down and the stream came up empty (issue #521). Putting the
+ * upstream extension on our path lets the url pass the same check the original would.
+ */
+function proxyPathFor(target: string): string {
+  let name = '';
+  try {
+    name = new URL(target).pathname.split('/').pop() ?? '';
+  } catch {
+    return '/streams/proxy';
+  }
+  const ext = /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1];
+  return ext ? `/streams/proxy/media.${ext.toLowerCase()}` : '/streams/proxy';
+}
+
 /** True for `bytes=N-` and for no Range at all — the shapes googlevideo answers with 403. */
 function isUnboundedRange(range: string | undefined): boolean {
   if (!range) {
@@ -139,7 +160,7 @@ export class AudioProxyHandler {
   constructor(private readonly zoneManager: ZoneManagerFacade) {}
 
   public matches(pathname: string): boolean {
-    return pathname === '/streams/proxy';
+    return pathname === '/streams/proxy' || pathname.startsWith('/streams/proxy/');
   }
 
   public async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -969,7 +990,7 @@ export class AudioProxyHandler {
     if (headerPayload) {
       params.set('h', headerPayload);
     }
-    return `http://${host}:${port}/streams/proxy?${params.toString()}`;
+    return `http://${host}:${port}${proxyPathFor(absolute)}?${params.toString()}`;
   }
 
   private isPlaylistResponse(contentType: string, finalUrl: string): boolean {
