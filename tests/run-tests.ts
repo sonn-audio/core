@@ -130,6 +130,7 @@ import './spotifyWebTokens.test';
 import './soloistBackend.test';
 import './soloistArchive.test';
 import './soloistBuilds.test';
+import './soloistBuildSwitch.test';
 import './subscriberFanout.test';
 import './soloistStores.test';
 import './pulseSoundCard.test';

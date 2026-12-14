@@ -51,6 +51,15 @@ import type { SpotifyConnectController, SpotifyQueueTrack } from '@/ports/Inputs
  */
 const BUILD_CHECK_INTERVAL_MS = 24 * 3600_000;
 /**
+ * How long a room's old daemon gets to exit on a build switch before its replacement starts anyway.
+ *
+ * A room's store is one lock, held until the process has gone. Measured on a build switch, a daemon
+ * that had signed in took about 2 s to tear down, against 20 ms for one that never had, and a
+ * replacement started in between was refused the store and exited (#517). Bounded, so a process
+ * that hangs on its way out cannot hold the other rooms back for good.
+ */
+const DAEMON_EXIT_WAIT_MS = 10_000;
+/**
  * How long a volume arriving around an activation is treated as Connect's rather than a listener's.
  *
  * Four seconds, the same window the librespot backend needed: the handshake reports the device's
@@ -783,17 +792,48 @@ export class SoloistPlaybackService {
       return;
     }
     const zoneIds = [...this.runners.keys()];
+    const exits: Array<Promise<unknown>> = [];
     for (const zoneId of zoneIds) {
       const runner = this.runners.get(zoneId);
       if (!runner) {
         continue;
       }
+      exits.push(runner.handle.done);
       runner.ws.close();
       runner.handle.stop();
       this.runners.delete(zoneId);
     }
+    // Stopping a process is asking it to go, not it having gone. A replacement started straight
+    // away found the room's store still locked by a daemon that was signing out, exited at once,
+    // and the room dropped out of the Spotify app until the server restarted (#517).
+    let timer: NodeJS.Timeout | undefined;
+    const allGone = await Promise.race([
+      Promise.all(exits).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), DAEMON_EXIT_WAIT_MS);
+        timer.unref?.();
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!allGone) {
+      this.log.warn('an old soloist did not exit in time; starting the new build anyway', {
+        waitedMs: DAEMON_EXIT_WAIT_MS,
+      });
+    }
+    const failed: number[] = [];
     for (const zoneId of zoneIds) {
-      await this.ensureRunner(zoneId).catch(() => null);
+      if (!(await this.ensureRunner(zoneId).catch(() => null))) {
+        failed.push(zoneId);
+      }
+    }
+    // Said as it is: a room that did not come back is missing from the Spotify app, and a line
+    // saying they all restarted is what hid that.
+    if (failed.length > 0) {
+      this.log.warn('not every room came back on the new soloist build', {
+        zones: zoneIds.length,
+        failed,
+      });
+      return;
     }
     this.log.info('rooms restarted on the new soloist build', { zones: zoneIds.length });
   }
@@ -957,6 +997,12 @@ export class SoloistPlaybackService {
 
     const ws = new SoloistWsClient(zoneId, wsPort);
     if (!(await ws.connect())) {
+      // Named, because this room is now missing from the Spotify app and the engine's own words
+      // are the only record of why: a store another process still holds, for one.
+      this.log.warn('soloist did not start for this room', {
+        zoneId,
+        reason: handle.fault() ?? 'no answer on its control port',
+      });
       handle.stop();
       return null;
     }
