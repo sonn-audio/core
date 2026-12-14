@@ -90,6 +90,8 @@ const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
 const SPOTIFY_HTTP_TIMEOUT_MS = 10_000;
 /** Every paged Web API endpoint caps `limit` at 50 and answers 400 "Invalid limit" above it. */
 const SPOTIFY_PAGE_MAX = 50;
+/** Upper bound on `/me/following` cursor pages read for one browse window (10 000 artists). */
+const SPOTIFY_FOLLOWED_ARTISTS_MAX_PAGES = 200;
 /** Spotify's stable "Music" browse hub: the source for "Popular Playlists" (the
  *  Features section). Its editorial playlists (New Music Friday NL, Hot Hits NL,
  *  …) match what the real audioserver shows there. */
@@ -361,7 +363,7 @@ export class SpotifyAccountProvider implements ContentProvider {
         return this.buildFolder(
           folderId,
           'Artists',
-          await this.fetchUserArtists(limit || 20),
+          await this.fetchUserArtists(offset, limit || 20),
           offset,
         );
       case 'liked':
@@ -888,17 +890,54 @@ export class SpotifyAccountProvider implements ContentProvider {
     return { items: mapped, total: data?.total ?? mapped.length };
   }
 
+  /**
+   * The followed artists in the browse window `offset`..`offset + limit`.
+   *
+   * `/me/following` takes no `offset`: it pages by an `after` cursor (the last artist id of the
+   * page before). Reaching a window means walking the cursor from the start until it is covered,
+   * then slicing it out. Only the first page was read, so a library of 257 showed 257 in the
+   * header and 50 rows, and every later window got those same 50 again (#519).
+   */
   private async fetchUserArtists(
+    offset: number,
     limit: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
-    const cappedLimit = Math.min(Math.max(limit || 20, 1), 50);
-    const data = await this.request<{ artists?: { items?: any[]; total?: number } }>(
-      `${SPOTIFY_API_BASE}/me/following?type=artist&limit=${cappedLimit}`,
-    );
-    const items = Array.isArray(data?.artists?.items) ? data!.artists!.items : [];
-    if (items.length) {
-      const mapped = items.map((artist) => this.mapArtist(artist));
-      return { items: mapped, total: data?.artists?.total ?? mapped.length };
+    const safeOffset = Math.max(0, offset || 0);
+    const safeLimit = Math.max(1, limit || 20);
+    const cappedLimit = Math.min(safeLimit, SPOTIFY_PAGE_MAX);
+    const wanted = safeOffset + safeLimit;
+    const collected: any[] = [];
+    let total: number | undefined;
+    let after: string | undefined;
+
+    for (
+      let page = 0;
+      page < SPOTIFY_FOLLOWED_ARTISTS_MAX_PAGES && collected.length < wanted;
+      page++
+    ) {
+      const params: Record<string, string> = { type: 'artist', limit: String(SPOTIFY_PAGE_MAX) };
+      if (after) {
+        params.after = after;
+      }
+      const data = await this.request<{
+        artists?: { items?: any[]; total?: number; cursors?: { after?: string | null } };
+      }>(`${SPOTIFY_API_BASE}/me/following`, { params });
+      if (total === undefined && typeof data?.artists?.total === 'number') {
+        total = data.artists.total;
+      }
+      const items = Array.isArray(data?.artists?.items) ? data!.artists!.items : [];
+      collected.push(...items);
+      const next = data?.artists?.cursors?.after;
+      // No cursor is the end of the list; the same cursor again would walk in a circle.
+      if (!items.length || typeof next !== 'string' || !next || next === after) {
+        break;
+      }
+      after = next;
+    }
+
+    if (collected.length) {
+      const mapped = collected.slice(safeOffset, wanted).map((artist) => this.mapArtist(artist));
+      return { items: mapped, total: total ?? collected.length };
     }
 
     // Dev-mode/scope fallback: derive artists from saved albums. Required: when this is refused

@@ -126,6 +126,7 @@ import './queueEditIntake.test';
 import './ytmusicNative.mock.test';
 import './spotifyAccountProvider.playlists.test';
 import './spotifyAccountProvider.artist.test';
+import './spotifyAccountProvider.followedArtists.test';
 import './spotifyWebTokens.test';
 import './soloistBackend.test';
 import './soloistArchive.test';
