@@ -18,6 +18,9 @@ type GroupingCoordinatorDeps = {
 };
 
 export class GroupingCoordinator {
+  // The zones whose patch is being handed on to their members right now; see applyGroupPatchToMembers.
+  private readonly handingOn = new Set<number>();
+
   constructor(private readonly deps: GroupingCoordinatorDeps) {}
 
   public syncGroupMembersToLeader(leaderId: number): void {
@@ -61,16 +64,26 @@ export class GroupingCoordinator {
       ...(getGroupByLeader(leaderId)?.members ?? []),
       ...(this.deps.speakerGroupMembersOf?.(leaderId) ?? []),
     ]);
-    for (const memberId of members) {
-      if (memberId === leaderId) {
-        continue;
+    // A member hands what it is given on to its own members, and the two kinds of group can
+    // disagree: a fixed group led by one speaker while the speakers grouped themselves the other
+    // way round. The patch then went back to the zone it came from, endlessly once it was forced,
+    // and the group listener died of a full stack, so Loxone never heard of the group (#524). A
+    // zone whose patch is being handed on already has it.
+    this.handingOn.add(leaderId);
+    try {
+      for (const memberId of members) {
+        if (memberId === leaderId || this.handingOn.has(memberId)) {
+          continue;
+        }
+        if (patch.mode === 'play' && this.deps.isMemberHeld(memberId)) {
+          const { mode: _mode, ...rest } = patch;
+          this.deps.applyPatch(memberId, rest, force);
+          continue;
+        }
+        this.deps.applyPatch(memberId, patch, force);
       }
-      if (patch.mode === 'play' && this.deps.isMemberHeld(memberId)) {
-        const { mode: _mode, ...rest } = patch;
-        this.deps.applyPatch(memberId, rest, force);
-        continue;
-      }
-      this.deps.applyPatch(memberId, patch, force);
+    } finally {
+      this.handingOn.delete(leaderId);
     }
   }
 

@@ -320,6 +320,7 @@ import './updateCheck.test';
 import './coverArtTuneIn.test';
 import './tuneinPresets.test';
 import './mountDiagnostics.test';
+import './groupingCoordinator.test';
 import type { ZoneConfig } from '../src/domain/config/types';
 import { applyZonePatch } from '../src/domain/zones/reducer';
 import type { ZoneState } from '../src/domain/zones/zoneState';
@@ -396,6 +397,8 @@ async function createZoneHarness(): Promise<ZoneHarness> {
     purgeModule('../src/application/zones/createZoneManager');
     purgeModule('../src/application/groups/groupManager');
     purgeModule('../src/application/groups/groupTracker');
+    // Reads the tracker directly: a copy loaded before this purge kept the old tracker.
+    purgeModule('../src/application/zones/GroupingCoordinator');
     purgeModule('../src/adapters/inputs/InputsAdapter');
     purgeModule('../src/adapters/inputs/spotify/spotifyInputService');
     purgeModule('../src/adapters/inputs/musicassistant/musicAssistantStreamService');
