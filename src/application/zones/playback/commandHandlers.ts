@@ -42,7 +42,7 @@ type CommandCoordinator = {
   remoteControl: (zoneId: number, command: AirplayRemoteCommand) => void;
   remoteVolume: (zoneId: number, volume: number) => void;
   playerCommand: (zoneId: number, command: string, args?: Record<string, unknown>) => Promise<boolean>;
-  requestLineInControl: (inputId: string, command: LineInControlCommand) => void;
+  requestLineInControl: (inputId: string, command: LineInControlCommand) => boolean;
   requestLineInStop: (inputId: string) => void;
   /** Announce that a zone has stopped playing Spotify, whether it was an input or just a source. */
   stopSpotifySession: (zoneId: number, reason: string) => void;
@@ -694,7 +694,13 @@ function routeLineInCommand(
   if (!parseLineInInputId(audiopath)) {
     return false;
   }
-  requestLineInControl(coordinator, ctx, command);
+  const sent = requestLineInControl(coordinator, ctx, command);
+  // A source that took the command is now doing what it was told, and the zone has to say so: a
+  // one-key play/pause reads the mode to pick its half, and a zone left on 'play' after a pause
+  // sent pause again on every press. A plain jack took nothing and goes on playing, so it stays.
+  if (sent && (command === 'play' || command === 'pause')) {
+    coordinator.applyPatch(ctx.id, { mode: command });
+  }
   return true;
 }
 
@@ -702,13 +708,13 @@ function requestLineInControl(
   coordinator: CommandCoordinator,
   ctx: ZoneContext,
   command: LineInControlCommand,
-): void {
+): boolean {
   const audiopath = ctx.queueController.current()?.audiopath ?? ctx.state.audiopath ?? '';
   const inputId = parseLineInInputId(audiopath);
   if (!inputId) {
-    return;
+    return false;
   }
-  coordinator.requestLineInControl(inputId, command);
+  return coordinator.requestLineInControl(inputId, command);
 }
 
 function handleShuffle(

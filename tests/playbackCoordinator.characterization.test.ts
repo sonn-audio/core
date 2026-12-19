@@ -269,8 +269,12 @@ class FakeInputsPort implements InputsPort {
     this.requestLineInStopCalls.push(inputId);
   }
 
-  public requestLineInControl(inputId: string, command: LineInControlCommand): void {
+  /** False plays a plain jack: nothing on the other end to take a command. */
+  public lineInTakesCommands = true;
+
+  public requestLineInControl(inputId: string, command: LineInControlCommand): boolean {
     this.requestLineInControlCalls.push({ inputId, command });
+    return this.lineInTakesCommands;
   }
 }
 
@@ -1110,6 +1114,34 @@ test('stop command for music assistant stops output and session', () => {
   assert.equal(outputRouter.outputCalls.length, 1);
   assert.equal(outputRouter.outputCalls[0]?.action, 'stop');
   assert.equal(ctx.inputMode, null);
+});
+
+test('a line-in that takes commands is paused and played in the zone state too', () => {
+  // A one-key play/pause picks its half from the zone's mode. The mode stayed on play after a
+  // pause, so every further press paused a player that was already paused and never played it.
+  const { coordinator, ctx, inputsPort } = createHarness();
+  ctx.state.audiopath = 'linein://cd';
+  ctx.state.mode = 'play';
+
+  coordinator.handleCommand(ctx.id, 'pause');
+  assert.equal(ctx.state.mode, 'pause');
+
+  coordinator.handleCommand(ctx.id, 'play');
+  assert.equal(ctx.state.mode, 'play');
+  assert.deepEqual(
+    inputsPort.requestLineInControlCalls.map((call) => call.command),
+    ['pause', 'play'],
+  );
+});
+
+test('a line-in that takes no commands stays on play when it is paused', () => {
+  const { coordinator, ctx, inputsPort } = createHarness();
+  inputsPort.lineInTakesCommands = false;
+  ctx.state.audiopath = 'linein://turntable';
+  ctx.state.mode = 'play';
+
+  coordinator.handleCommand(ctx.id, 'pause');
+  assert.equal(ctx.state.mode, 'play');
 });
 
 test('a pause and a play each reach the outputs once (#457, #501)', () => {

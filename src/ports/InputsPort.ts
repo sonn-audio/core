@@ -228,5 +228,6 @@ export interface InputsPort {
   spotifyVolume(zoneId: number, volumePercent: number): void;
   playerCommand(zoneId: number, command: string, args?: Record<string, unknown>): Promise<boolean>;
   requestLineInStop(inputId: string): void;
-  requestLineInControl(inputId: string, command: LineInControlCommand): void;
+  /** Whether the command went to something that can act on it; a plain jack takes none. */
+  requestLineInControl(inputId: string, command: LineInControlCommand): boolean;
 }

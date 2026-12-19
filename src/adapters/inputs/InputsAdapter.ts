@@ -200,7 +200,7 @@ export class InputsAdapter implements InputsPort {
    * post. Both speak the same activate/deactivate vocabulary, so route to both rather than
    * assuming sendspin -- an unmapped input is a no-op there, and vice versa.
    */
-  public requestLineInControl(...args: Parameters<InputsPort['requestLineInControl']>): void {
+  public requestLineInControl(...args: Parameters<InputsPort['requestLineInControl']>): boolean {
     const [inputId, command] = args;
     this.deps.sendspinLineIn.requestControl(inputId, command);
     if (command === 'activate') {
@@ -217,11 +217,11 @@ export class InputsAdapter implements InputsPort {
       // leave the command sitting until some later selection drained it.
       const service = this.deps.lineInActivationService?.();
       if (service) {
-        service.sendCommandIfControllable(inputId, command);
-        return;
+        return service.sendCommandIfControllable(inputId, command);
       }
       this.deps.lineInActivation.enqueueCommand(inputId, command);
     }
+    return true;
   }
 
 }
