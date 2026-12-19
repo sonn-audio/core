@@ -104,16 +104,6 @@ export type SendspinAliasSink = {
   setClientAlias(sendspinId: string, alias: string | null): void;
 };
 
-/**
- * The Sendspin server itself. One that cannot name a key yet leaves every client under the id it
- * connects with, which is what such a server did anyway.
- */
-const sendspinAliases: SendspinAliasSink = {
-  setClientAlias: (sendspinId, alias) => {
-    (sendspinCore as Partial<SendspinAliasSink>).setClientAlias?.(sendspinId, alias);
-  },
-};
-
 /** A Sendspin id on the encrypted transport: a 32-byte public key in base64url. */
 const SENDSPIN_KEY_ID = /^[A-Za-z0-9_-]{43}$/;
 
@@ -265,7 +255,7 @@ export class SonnClientApiHandler {
      * point at the client ids handed out here. The device reports the key next to each id on its
      * poll, and this is what joins the two.
      */
-    private readonly aliases: SendspinAliasSink = sendspinAliases,
+    private readonly aliases: SendspinAliasSink = sendspinCore,
   ) {
     // Before the first speaker reconnects: after a restart they dial the Sendspin port at once,
     // well ahead of their next poll, and one that arrives unrecognised is a silent room.
