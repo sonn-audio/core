@@ -178,6 +178,10 @@ export class GaplessController {
     // so a stream that runs on would be cut off. A member playing its leader's stream has no
     // transitions of its own.
     if (ctx.outputs.some((output) => output.type === 'squeezelite') || followsLeaderStream(ctx.outputs)) return;
+    // The same for a stream sent with a set length, as a Sonos gets its MP3: it is closed where the
+    // track ends. The next Spotify track played on in it, the speaker dropped the stream at the
+    // boundary and went quiet for the rest of that track (#523).
+    if (ctx.outputs.some((output) => output.getHttpPreferences?.()?.httpProfile === 'forced_content_length')) return;
 
     // A station that plays its songs as files has one queue item and a next song all the same. Every
     // song used to be a session of its own: seven to thirteen seconds of nothing between two (#479).

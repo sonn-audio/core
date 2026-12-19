@@ -445,6 +445,28 @@ test('gapless spotify: the next track plays on in the sound card, and the zone m
   assert.equal(h.navigator.currentIndex(), 1);
 });
 
+test('gapless spotify: a stream sent with a set length is not played on in (#523)', async () => {
+  // A Sonos gets its MP3 with a Content-Length of the track's length, and the stream is closed
+  // there. The next track played on in it; the speaker dropped the stream at the boundary and the
+  // room went quiet for the rest of that track.
+  const h = spotifyHarness();
+  (h.ctx as unknown as { outputs: unknown[] }).outputs = [
+    { type: 'sonos', getHttpPreferences: () => ({ httpProfile: 'forced_content_length', icyEnabled: false }) },
+  ];
+  h.controller.onPosition(1, 185, 200);
+  await h.tick();
+  assert.deepEqual(h.calls, [], 'the next track starts as a stream of its own');
+
+  // The same speaker on FLAC gets a chunked stream with no end of its own.
+  const chunked = spotifyHarness();
+  (chunked.ctx as unknown as { outputs: unknown[] }).outputs = [
+    { type: 'sonos', getHttpPreferences: () => ({ httpProfile: 'chunked', icyEnabled: false }) },
+  ];
+  chunked.controller.onPosition(1, 185, 200);
+  await chunked.tick();
+  assert.deepEqual(chunked.calls, ['lineUp:spotify:track:2:anna']);
+});
+
 test('gapless spotify: the zone moves over as late as the stream went without audio', async () => {
   // The clock reaches the end as the room hears the last of the outgoing track; the next one went
   // into the stream 120 ms after the outgoing one ended, so the room hears it 120 ms later.
