@@ -11,6 +11,7 @@ import type {
 } from '@/domain/config/types';
 import { bluetoothClientId } from '@/domain/inputs/bluetoothIdentity';
 import type { BluetoothNowPlaying } from '@/adapters/inputs/bluetooth/bluetoothInputService';
+import { sendspinCore } from '@sonn-audio/node-sendspin';
 
 /**
  * The management API for devices running Sonn Client.
@@ -93,6 +94,28 @@ type StatusPayload = {
   /** What the device's radio is doing: visible, paired phones, what is connected and playing. */
   bluetooth?: unknown;
 };
+
+/**
+ * Where this server is told which Sendspin key belongs to which of its client ids.
+ *
+ * `alias` null takes the name away again.
+ */
+export type SendspinAliasSink = {
+  setClientAlias(sendspinId: string, alias: string | null): void;
+};
+
+/**
+ * The Sendspin server itself. One that cannot name a key yet leaves every client under the id it
+ * connects with, which is what such a server did anyway.
+ */
+const sendspinAliases: SendspinAliasSink = {
+  setClientAlias: (sendspinId, alias) => {
+    (sendspinCore as Partial<SendspinAliasSink>).setClientAlias?.(sendspinId, alias);
+  },
+};
+
+/** A Sendspin id on the encrypted transport: a 32-byte public key in base64url. */
+const SENDSPIN_KEY_ID = /^[A-Za-z0-9_-]{43}$/;
 
 /** Where a phone's now-playing is handed on, so the zone can show what is playing. */
 export type BluetoothNowPlayingSink = {
@@ -235,7 +258,25 @@ export class SonnClientApiHandler {
      * at the screen to see what stopped.
      */
     private readonly bluetoothInput?: BluetoothNowPlayingSink,
-  ) {}
+    /**
+     * Where the Sendspin server learns which key is which client.
+     *
+     * A current device connects encrypted, under a key of its own making, while zones and line-ins
+     * point at the client ids handed out here. The device reports the key next to each id on its
+     * poll, and this is what joins the two.
+     */
+    private readonly aliases: SendspinAliasSink = sendspinAliases,
+  ) {
+    // Before the first speaker reconnects: after a restart they dial the Sendspin port at once,
+    // well ahead of their next poll, and one that arrives unrecognised is a silent room.
+    try {
+      this.restoreSendspinAliases();
+    } catch (error) {
+      this.log.warn('sonn client sendspin ids could not be restored', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   public matches(pathname: string): boolean {
     return pathname.startsWith('/api/sonnclients');
@@ -474,6 +515,7 @@ export class SonnClientApiHandler {
     const payload = body as StatusPayload;
     this.statusByDevice.set(deviceId, { payload, receivedAt: Date.now() });
     this.publishBluetoothNowPlaying(deviceId, payload);
+    await this.noteSendspinIds(deviceId, payload);
 
     // The card lists only arrive when they changed, so an absent list means "as before" — keep the
     // one we have rather than replacing it with nothing.
@@ -1038,6 +1080,9 @@ export class SonnClientApiHandler {
 
   /** Forget a device: its config record, its registration and anything queued for it. */
   public async forget(deviceId: string): Promise<void> {
+    for (const sendspinId of Object.values(this.findDeviceConfig(deviceId)?.sendspinIds ?? {})) {
+      this.aliases.setClientAlias(sendspinId, null);
+    }
     await this.configPort.updateConfig((config) => {
       const devices = config.sonnClients?.devices;
       if (!devices) {
@@ -1065,6 +1110,76 @@ export class SonnClientApiHandler {
   }
 
   // -------------------------------------------------------------- internals
+
+  /** Tell the Sendspin server every key this config already knows. */
+  private restoreSendspinAliases(): void {
+    for (const device of this.configPort.getConfig().sonnClients?.devices ?? []) {
+      for (const [clientId, sendspinId] of Object.entries(device.sendspinIds ?? {})) {
+        this.aliases.setClientAlias(sendspinId, clientId);
+      }
+    }
+  }
+
+  /**
+   * Take in the Sendspin ids a device reports for its players, its sources and its Bluetooth.
+   *
+   * Only for client ids that are this device's own: a box cannot name its key after another box's
+   * room. An id the status leaves out keeps what was known — a player whose card is missing reports
+   * nothing, and that is not the device taking its key back — while one for a client this device no
+   * longer has is dropped. Written only when something changed, which is once per key.
+   */
+  private async noteSendspinIds(deviceId: string, payload: StatusPayload): Promise<void> {
+    const device = this.findDeviceConfig(deviceId);
+    if (!device) {
+      return;
+    }
+    const own = new Set([...this.clientIdsFor(deviceId), bluetoothClientId(deviceId)]);
+    const stored = device.sendspinIds ?? {};
+    const next: Record<string, string> = {};
+    for (const [clientId, sendspinId] of Object.entries(stored)) {
+      if (own.has(clientId)) next[clientId] = sendspinId;
+    }
+    const take = (clientId: unknown, sendspinId: unknown): void => {
+      if (typeof clientId !== 'string' || typeof sendspinId !== 'string') return;
+      if (!own.has(clientId) || !SENDSPIN_KEY_ID.test(sendspinId)) return;
+      next[clientId] = sendspinId;
+    };
+    for (const entry of [...(payload.players ?? []), ...(payload.sources ?? [])]) {
+      const report = (entry ?? {}) as { client_id?: unknown; sendspin_id?: unknown };
+      take(report.client_id, report.sendspin_id);
+    }
+    take(
+      bluetoothClientId(deviceId),
+      (payload.bluetooth as { sendspin_id?: unknown } | null | undefined)?.sendspin_id,
+    );
+
+    const before = Object.entries(stored);
+    const after = Object.entries(next);
+    const unchanged =
+      before.length === after.length && after.every(([clientId, id]) => stored[clientId] === id);
+    if (unchanged) {
+      return;
+    }
+    await this.configPort.updateConfig((config) => {
+      const record = config.sonnClients?.devices?.find((entry) => entry.deviceId === deviceId);
+      if (!record) return;
+      if (after.length > 0) {
+        record.sendspinIds = next;
+      } else {
+        delete record.sendspinIds;
+      }
+    });
+    // A key that is no longer anyone's loses its name first, so a key that moved from one client
+    // to another ends up with the new one.
+    const kept = new Set(Object.values(next));
+    for (const [, sendspinId] of before) {
+      if (!kept.has(sendspinId)) this.aliases.setClientAlias(sendspinId, null);
+    }
+    for (const [clientId, sendspinId] of after) {
+      this.aliases.setClientAlias(sendspinId, clientId);
+    }
+    this.log.info('sonn client sendspin ids updated', { deviceId, clients: after.length });
+  }
 
   private takeCommands(deviceId: string): QueuedCommand[] {
     const queue = this.commandQueues.get(deviceId);

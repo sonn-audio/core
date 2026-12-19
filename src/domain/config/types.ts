@@ -1053,6 +1053,15 @@ export interface SonnClientDeviceConfig {
   zoneId?: number | null;
   /** Components this device should have installed. Names must exist in `components`. */
   requiredComponents?: string[];
+  /**
+   * The Sendspin id each of this device's clients connects under, by the client id given here.
+   *
+   * On the encrypted transport a client is known by its public key, which the device makes and
+   * this server cannot choose. Zones and line-ins keep pointing at the client ids handed out
+   * here; this is what tells a connection that arrives under a key which of them it is. Reported
+   * by the device, kept so that a restart of this server still knows its speakers.
+   */
+  sendspinIds?: Record<string, string>;
   /** Last registration, recorded so the admin UI can show a device that is currently offline. */
   lastSeen?: string;
   hostname?: string;

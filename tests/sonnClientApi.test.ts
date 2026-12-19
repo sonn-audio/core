@@ -54,7 +54,11 @@ function createHarness(initial: any = {}) {
       return config;
     },
   };
-  const handler = new SonnClientApiHandler(configPort, 7090, lineInActivation);
+  // What the Sendspin server is told: [key, client id], or [key, null] when a name is taken away.
+  const aliases: Array<[string, string | null]> = [];
+  const handler = new SonnClientApiHandler(configPort, 7090, lineInActivation, undefined, {
+    setClientAlias: (sendspinId, alias) => aliases.push([sendspinId, alias]),
+  });
   const log: any = { info: () => {}, warn: () => {}, debug: () => {}, spam: () => {} };
   const routes = buildSonnClientRoutes({
     log,
@@ -91,7 +95,7 @@ function createHarness(initial: any = {}) {
     return res;
   };
 
-  return { config, handler, call, admin };
+  return { config, handler, call, admin, aliases };
 }
 
 const REGISTRATION = {
@@ -772,4 +776,122 @@ test('a device is offline once it stops polling', async () => {
 
   await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', { state: 'streaming' });
   assert.equal(handler.viewForAdmin('sonn-kitchen-9e2f').online, true);
+});
+
+// On the encrypted transport a speaker connects under a key it made itself, while zones and
+// line-ins point at the client ids handed out here. The device reports the key next to each id,
+// and that report is the only thing joining the two — so it has to survive a restart, and a box
+// must not be able to name its key after another box's room.
+
+const KITCHEN_KEY = 'BDX58dkp1aGyrI0vUeeVDeSRbAvmmBqHu3vhvW7IDSc';
+const LINEIN_KEY = 'P-Zu6IGYPz9y7MCRuRcKoGFZSAt19zCDOY6SxYHwhBo';
+const PHONE_KEY = 'LPObj6-SKeXphbS2mlvIoVutkXeBkCtyqGDaQt-WUwA';
+
+async function kitchenWithClients(initial: any = {}) {
+  const harness = createHarness(initial);
+  await harness.call('POST', '/api/sonnclients/register', REGISTRATION);
+  await harness.admin('PUT', '/sonnclients/sonn-kitchen-9e2f', {
+    players: [{ clientId: 'sonn-kitchen-9e2f', output: 'default' }],
+    sources: [{ clientId: 'sonn-kitchen-9e2f-linein', input: 'hw:CARD=CODEC,DEV=0' }],
+  });
+  return harness;
+}
+
+test('the key a speaker connects under is tied to the client id it was given', async () => {
+  const { call, config, aliases } = await kitchenWithClients();
+
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', {
+    players: [{ client_id: 'sonn-kitchen-9e2f', sendspin_id: KITCHEN_KEY }],
+    sources: [{ client_id: 'sonn-kitchen-9e2f-linein', sendspin_id: LINEIN_KEY }],
+    bluetooth: { enabled: true, sendspin_id: PHONE_KEY },
+  });
+
+  assert.deepEqual(config.sonnClients.devices[0].sendspinIds, {
+    'sonn-kitchen-9e2f': KITCHEN_KEY,
+    'sonn-kitchen-9e2f-linein': LINEIN_KEY,
+    'sonn-kitchen-9e2f-bt': PHONE_KEY,
+  });
+  assert.deepEqual(aliases, [
+    [KITCHEN_KEY, 'sonn-kitchen-9e2f'],
+    [LINEIN_KEY, 'sonn-kitchen-9e2f-linein'],
+    [PHONE_KEY, 'sonn-kitchen-9e2f-bt'],
+  ]);
+});
+
+test('a poll that repeats or leaves out a key changes nothing', async () => {
+  const { call, config, aliases } = await kitchenWithClients();
+  const report = { players: [{ client_id: 'sonn-kitchen-9e2f', sendspin_id: KITCHEN_KEY }] };
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', report);
+  aliases.length = 0;
+
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', report);
+  // A player whose card is missing reports nothing; a device from before keys reports none at all.
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', { players: [] });
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', { state: 'connected' });
+
+  assert.deepEqual(aliases, []);
+  assert.deepEqual(config.sonnClients.devices[0].sendspinIds, { 'sonn-kitchen-9e2f': KITCHEN_KEY });
+});
+
+test('a box cannot name its key after a client that is not its own', async () => {
+  const { call, config, aliases } = await kitchenWithClients();
+
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', {
+    players: [
+      { client_id: 'sonn-livingroom-0001', sendspin_id: KITCHEN_KEY },
+      { client_id: 'sonn-kitchen-9e2f', sendspin_id: 'not a key' },
+    ],
+  });
+
+  assert.deepEqual(aliases, []);
+  assert.equal(config.sonnClients.devices[0].sendspinIds, undefined);
+});
+
+test('a reinstalled speaker comes back under its new key, and the old one is nobody', async () => {
+  const { call, config, aliases } = await kitchenWithClients();
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', {
+    players: [{ client_id: 'sonn-kitchen-9e2f', sendspin_id: KITCHEN_KEY }],
+  });
+  aliases.length = 0;
+
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', {
+    players: [{ client_id: 'sonn-kitchen-9e2f', sendspin_id: LINEIN_KEY }],
+  });
+
+  assert.deepEqual(aliases, [
+    [KITCHEN_KEY, null],
+    [LINEIN_KEY, 'sonn-kitchen-9e2f'],
+  ]);
+  assert.deepEqual(config.sonnClients.devices[0].sendspinIds, { 'sonn-kitchen-9e2f': LINEIN_KEY });
+});
+
+test('the keys are known again after a restart, before any speaker has polled', async () => {
+  const { aliases } = createHarness({
+    sonnClients: {
+      devices: [{ deviceId: 'sonn-kitchen-9e2f', sendspinIds: { 'sonn-kitchen-9e2f': KITCHEN_KEY } }],
+    },
+  });
+
+  assert.deepEqual(aliases, [[KITCHEN_KEY, 'sonn-kitchen-9e2f']]);
+});
+
+test('a client taken off a device, and a device forgotten, give their keys back', async () => {
+  const { call, admin, handler, config, aliases } = await kitchenWithClients();
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', {
+    players: [{ client_id: 'sonn-kitchen-9e2f', sendspin_id: KITCHEN_KEY }],
+    sources: [{ client_id: 'sonn-kitchen-9e2f-linein', sendspin_id: LINEIN_KEY }],
+  });
+  aliases.length = 0;
+
+  await admin('PUT', '/sonnclients/sonn-kitchen-9e2f', { sources: [] });
+  await call('POST', '/api/sonnclients/sonn-kitchen-9e2f/status', { players: [] });
+  assert.deepEqual(config.sonnClients.devices[0].sendspinIds, { 'sonn-kitchen-9e2f': KITCHEN_KEY });
+  assert.deepEqual(aliases, [
+    [LINEIN_KEY, null],
+    [KITCHEN_KEY, 'sonn-kitchen-9e2f'],
+  ]);
+
+  aliases.length = 0;
+  await handler.forget('sonn-kitchen-9e2f');
+  assert.deepEqual(aliases, [[KITCHEN_KEY, null]]);
 });
