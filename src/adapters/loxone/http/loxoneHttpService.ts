@@ -236,16 +236,8 @@ export class LoxoneHttpService {
     // Groups are announced only when they change, so one restored from config at
     // startup — before any client was connected — was never announced at all: the
     // app showed "No group available" and could not dissolve it. Send the current
-    // list to this client alone, the same list the change broadcast sends. Like
-    // that broadcast, nothing is sent when there are no groups.
-    const groups = this.options.groups.getGroupSyncPayload();
-    if (groups.length) {
-      try {
-        connection.sendUTF(this.options.notifier.serializeAudioSyncEvent(groups));
-      } catch {
-        // connection will be cleaned up via the error/close event
-      }
-    }
+    // list to this client alone, the same list the change broadcast sends.
+    this.sendGroupSnapshot(connection, definition, 'connect');
 
     connection.on('message', (message) =>
       this.handleWebSocketMessage(message, connection, definition),
@@ -253,6 +245,31 @@ export class LoxoneHttpService {
 
     connection.on('close', () => this.options.connectionRegistry.unregisterConnection(connection));
     connection.on('error', () => this.options.connectionRegistry.unregisterConnection(connection));
+  }
+
+  /**
+   * The current group list, to this connection alone. Like the change broadcast, nothing is
+   * sent when there are no groups.
+   */
+  private sendGroupSnapshot(
+    connection: WebSocketConnection,
+    definition: LoxoneServerOptions,
+    reason: 'connect' | 'ready',
+  ): void {
+    const groups = this.options.groups.getGroupSyncPayload();
+    if (!groups.length) {
+      return;
+    }
+    try {
+      connection.sendUTF(this.options.notifier.serializeAudioSyncEvent(groups));
+      this.log.debug('group snapshot sent', {
+        name: definition.name,
+        reason,
+        groups: groups.map((group) => ({ id: group.group, type: group.type, players: group.players.length })),
+      });
+    } catch {
+      // connection will be cleaned up via the error/close event
+    }
   }
 
   private sendZoneSnapshot(connection: WebSocketConnection): void {
@@ -304,6 +321,13 @@ export class LoxoneHttpService {
       connection.sendUTF(response);
       if (command.startsWith('secure/authenticate/')) {
         this.awaitingAuthentication.get(connection)?.();
+      }
+      // The Miniserver keeps the last group list it was sent and the app reads its groups from
+      // there. After a config upload it rebuilds its audio blocks and reconnects, and the list
+      // sent at connect, still in its handshake, is not kept: a fixed group was gone from the
+      // app until sonn restarted (#524). `audio/cfg/ready` ends that handshake, so send it again.
+      if (definition.name === 'msHttp' && /^audio\/cfg\/ready(?:\/|$)/.test(command)) {
+        this.sendGroupSnapshot(connection, definition, 'ready');
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

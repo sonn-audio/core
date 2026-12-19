@@ -126,3 +126,72 @@ test('a client that connects after a group was restored is sent the group list',
     groupManager.removeGroup(LEADER);
   }
 });
+
+// The Miniserver keeps the last group list it was sent; the app reads its groups from there.
+// After a config upload it rebuilds its audio blocks and reconnects, and the list sent at
+// connect, during its handshake, is not kept: the fixed group was gone from the app (#524).
+// So the list goes out again once the Miniserver says `audio/cfg/ready`.
+test('the miniserver is sent the group list again when it reports ready', async () => {
+  const zones = new Map<number, ZoneState>([
+    [LEADER, state(LEADER, 'Living')],
+    [MEMBER, state(MEMBER, 'Kitchen')],
+  ]);
+  const zoneManager = {
+    getState: (id: number) => zones.get(id),
+    getAllZoneStates: () => [...zones.values()],
+    syncGroupMembersToLeader: () => {},
+    applyPatch: () => {},
+    handleCommand: () => {},
+  } as unknown as ZoneManagerFacade;
+  const registry = {
+    registerConnection: () => {},
+    unregisterConnection: () => {},
+    broadcastMessage: () => {},
+  } as any;
+  const wsNotifier = new LoxoneWsNotifier(registry, { getGroupByZone: () => undefined } as any);
+  wsNotifier.setZoneStateLookup((id) => zones.get(id));
+  const groupManager = createGroupManager({
+    notifier: { notifyAudioSyncEvent: () => {} } as unknown as NotifierPort,
+    airplayGroup: { syncCurrentGroup: async () => {}, stopGroupMembers: async () => {} } as any,
+    configPort: { updateConfig: async () => ({}) } as unknown as ConfigPort,
+  });
+  groupManager.initOnce({ zoneManager });
+  const service = new LoxoneHttpService({ servers: [] } as any, {
+    host: 'localhost',
+    processor: { execute: async (command: string) => JSON.stringify({ command }) } as any,
+    connectionRegistry: registry,
+    serverHeartbeat: { emit: () => {}, addMiniserver: () => {} } as any,
+    notifier: wsNotifier,
+    zoneManager,
+    groups: groupManager,
+    configPort: {} as ConfigPort,
+  });
+
+  const receive = async (name: string, command: string): Promise<string[]> => {
+    const sent: string[] = [];
+    const connection = { sendUTF: (data: string) => sent.push(data), socket: { remoteAddress: '127.0.0.1' } };
+    await (service as any).handleWebSocketMessage({ type: 'utf8', utf8Data: command }, connection, { name });
+    return sent;
+  };
+
+  // No groups, nothing to send.
+  assert.deepEqual(syncEvents(await receive('msHttp', 'audio/cfg/ready')), []);
+
+  groupManager.upsert({
+    leader: LEADER,
+    members: [LEADER, MEMBER],
+    externalId: 'fixed-524',
+    backend: 'Unknown',
+    source: 'manual',
+  });
+  try {
+    const sent = await receive('msHttp', 'audio/cfg/ready');
+    assert.equal(JSON.parse(sent[0]!).command, 'audio/cfg/ready', 'the answer to ready goes first');
+    assert.deepEqual(syncEvents(sent), [groupManager.getGroupSyncPayload()]);
+
+    assert.deepEqual(syncEvents(await receive('msHttp', 'audio/cfg/getconfig')), [], 'other commands send no list');
+    assert.deepEqual(syncEvents(await receive('appHttp', 'audio/cfg/ready')), [], 'only the miniserver gets it');
+  } finally {
+    groupManager.removeGroup(LEADER);
+  }
+});
