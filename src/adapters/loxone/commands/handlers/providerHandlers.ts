@@ -10,7 +10,7 @@ import {
   decodeLoxoneId,
   encodeLoxoneId,
 } from '@/adapters/loxone/commands/utils/loxoneIdCodec';
-import type { ContentFolderItem } from '@/ports/ContentTypes';
+import type { ContentFolder, ContentFolderItem } from '@/ports/ContentTypes';
 import { forLoxoneFolder, forLoxoneServiceFolder } from '@/adapters/loxone/commands/utils/loxoneItems';
 import { toProviderNode, rootItemsForLoxone } from '@/adapters/loxone/commands/utils/loxoneServiceFolders';
 import type { LoxoneWsNotifier } from '@/adapters/loxone/ws/notifier';
@@ -53,6 +53,79 @@ const log = createLogger('Loxone', 'ProviderHandlers');
  * than 90 ms.
  */
 const MEDIA_FOLDER_ROWS_PER_ANSWER = 10_000;
+
+/**
+ * A service folder goes out whole as well, for the same reason as a media folder above.
+ *
+ * The app asks a streaming folder for 50 rows at a time and it does ask for every page: for a
+ * playlist of 141 it sent 0, 50 and 100 and was handed 50, 50 and 41 rows, each naming 141 as the
+ * total. It drew the first hundred and nothing after. A second playlist, of 148, stopped at the
+ * same row, so it is not something in the rows.
+ *
+ * A provider cannot be asked for ten thousand rows the way SQLite can: each has a page size of
+ * its own, and some refuse a larger ask outright. So the pages are still fetched at the size the
+ * app asked for, which is also the size the queue builder asks for and so the same cache
+ * entries, and put together here. A few at a time, because a long playlist is otherwise a
+ * second per page, and no more than that, because a service counts requests.
+ *
+ * The app gives an answer ten seconds. A folder that cannot be gathered well inside that goes
+ * out as far as it got, with the total it really has, and the app asks for the rest as before.
+ */
+const SERVICE_FOLDER_PAGES_AT_ONCE = 4;
+const SERVICE_FOLDER_GATHER_MS = 6_000;
+
+async function gatherServiceFolder(
+  first: ContentFolder,
+  pageSize: number,
+  fetchPage: (offset: number) => Promise<ContentFolder | null>,
+  now: () => number = Date.now,
+): Promise<ContentFolder> {
+  const start = first.start ?? 0;
+  const items = [...(first.items ?? [])];
+  if (pageSize <= 0 || items.length < pageSize) {
+    return first;
+  }
+  // A total that is a guess says only "there may be more": those are asked one page at a time.
+  const counted = first.totalKnown !== false;
+  const startedAt = now();
+  let ended = false;
+  while (!ended && now() - startedAt < SERVICE_FOLDER_GATHER_MS) {
+    const from = start + items.length;
+    const offsets: number[] = [];
+    if (counted) {
+      for (let at = from; at < first.totalitems && offsets.length < SERVICE_FOLDER_PAGES_AT_ONCE; at += pageSize) {
+        offsets.push(at);
+      }
+    } else {
+      offsets.push(from);
+    }
+    if (!offsets.length) {
+      break;
+    }
+    // A page that fails leaves the rows before it standing; the app's own request for the rest
+    // is what then finds out why.
+    const pages = await Promise.all(offsets.map((offset) => fetchPage(offset).catch(() => null)));
+    for (const page of pages) {
+      const rows = page?.items ?? [];
+      items.push(...rows);
+      // A short page is the end of the list, whatever the count said, and nothing fetched
+      // beyond it lines up with the rows already held.
+      if (rows.length < pageSize) {
+        ended = true;
+        break;
+      }
+    }
+  }
+  if (counted) {
+    return { ...first, items };
+  }
+  return {
+    ...first,
+    items,
+    totalitems: ended ? start + items.length : start + items.length + pageSize,
+    totalKnown: ended,
+  };
+}
 
 function normalizeItemId(raw: string | undefined): string {
   const decoded = decodeSegment(raw ?? '').trim();
@@ -265,6 +338,11 @@ export function createProviderHandlers(
       }
       const isRoot = folderId === 'root' || folderId === 'start';
       let projected = folder;
+      if (!isRoot) {
+        projected = await gatherServiceFolder(folder, limit, (offset) =>
+          contentManager.getServiceFolder(service, user, folderId, offset, limit),
+        );
+      }
       if (isRoot) {
         const items = rootItemsForLoxone(service, user, folder.items ?? []);
         // The count has to follow the list. A provider may publish sections this app

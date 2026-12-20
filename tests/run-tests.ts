@@ -22,6 +22,7 @@ import './loxoneServiceFolders.test';
 import './loxoneItemType.test';
 import './loxoneScanStatus.test';
 import './loxoneMediaFolder.test';
+import './loxoneServiceFolderWhole.test';
 import './serviceNativeIdentity.test';
 import './trackIdentity.test';
 import './appleMusicNewReleases.test';
