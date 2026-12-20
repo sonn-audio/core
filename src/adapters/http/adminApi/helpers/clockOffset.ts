@@ -3,6 +3,7 @@ import type { ComponentLogger } from '@/shared/logging/logger';
 
 const MAX_AGE_MS = 5 * 60 * 1000;
 const MIN_LOG_INTERVAL_MS = 30 * 60 * 1000;
+const RETRY_AFTER_FAILURE_MS = 60 * 1000;
 
 type Cache = { offsetMs: number | null; sampledAt: number };
 type FailureLog = { message: string | null; loggedAt: number };
@@ -12,28 +13,43 @@ type FailureLog = { message: string | null; loggedAt: number };
  * source (currently timeapi.io). Used by /zones/states so that admin UI can
  * display device drift without hammering the upstream service — results are
  * cached for 5 minutes and failures are throttled in the log.
+ *
+ * Asking never waits for the time source. /zones/states is polled by the admin
+ * UI and its Zones page opens on it; awaited, a time source that did not answer
+ * cost every one of those requests its full timeout, and because a failure left
+ * the cache stale the next request paid it again. So `get` hands back what is
+ * known (nothing, the first time) and a stale sample is refreshed behind it:
+ * one request at a time, and after a failure not again for a minute.
  */
 export class ClockOffsetTracker {
   private cache: Cache = { offsetMs: null, sampledAt: 0 };
   private failureLog: FailureLog = { message: null, loggedAt: 0 };
+  private refreshing = false;
 
   constructor(private readonly log: ComponentLogger) {}
 
   public async get(): Promise<number | null> {
-    const now = Date.now();
-    if (now - this.cache.sampledAt < MAX_AGE_MS) {
-      return this.cache.offsetMs;
+    if (!this.refreshing && Date.now() - this.cache.sampledAt >= MAX_AGE_MS) {
+      this.refresh();
     }
-    try {
-      const offset = await this.fetch();
-      this.cache = { offsetMs: offset, sampledAt: Date.now() };
-      this.failureLog = { message: null, loggedAt: 0 };
-      return offset;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.logFailure(message);
-      return this.cache.offsetMs;
-    }
+    return this.cache.offsetMs;
+  }
+
+  private refresh(): void {
+    this.refreshing = true;
+    this.fetch()
+      .then((offset) => {
+        this.cache = { offsetMs: offset, sampledAt: Date.now() };
+        this.failureLog = { message: null, loggedAt: 0 };
+      })
+      .catch((err) => {
+        // Keep the last offset, and count this attempt as a sample that expires early.
+        this.cache = { offsetMs: this.cache.offsetMs, sampledAt: Date.now() - MAX_AGE_MS + RETRY_AFTER_FAILURE_MS };
+        this.logFailure(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        this.refreshing = false;
+      });
   }
 
   private fetch(): Promise<number | null> {
