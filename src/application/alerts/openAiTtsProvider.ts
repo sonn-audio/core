@@ -3,6 +3,17 @@ import type { TtsProvider } from '@/application/alerts/ttsProvider';
 import { storeTtsClip } from '@/application/alerts/ttsClipStore';
 import type { OpenAiTtsProviderConfig } from '@/domain/config/types';
 import { createLogger } from '@/shared/logging/logger';
+import {
+  DEFAULT_REALTIME_MODEL,
+  buildRealtimeSpeechRequest,
+  connectRealtime,
+  isSpeechOnlyVoice,
+  pcm16ToWav,
+  readsAsGiven,
+  synthesizeRealtimeSpeech,
+  type RealtimeConnect,
+  type RealtimeSpeechRequest,
+} from '@/application/alerts/openAiRealtimeSpeech';
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MODEL = 'tts-1';
@@ -14,15 +25,24 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_INPUT_CHARS = 4096;
 
 /**
- * Speaks to any server implementing OpenAI's `POST /v1/audio/speech`: OpenAI
- * itself, a router like OpenRouter or LiteLLM, or a local engine such as
- * Kokoro-FastAPI, AllTalk or openai-edge-tts. One request, audio in the body.
+ * Speaks to any server implementing OpenAI's `POST /v1/audio/speech`: a router
+ * like OpenRouter or LiteLLM, or a local engine such as Kokoro-FastAPI, AllTalk
+ * or openai-edge-tts. One request, audio in the body.
+ *
+ * OpenAI itself is the exception: its speech models shut down on 6 January
+ * 2027 and their successor only speaks through the Realtime API, so OpenAI's
+ * own host goes there (see {@link resolveOpenAiRoute}).
  */
 export class OpenAiTtsProvider implements TtsProvider {
   private readonly log = createLogger('Alerts', 'OpenAiTts');
   private warnedAboutIgnoredInstructions = false;
+  private warnedAboutRetiredModel = false;
+  private warnedAboutVoice = false;
 
-  constructor(private readonly config: OpenAiTtsProviderConfig) {}
+  constructor(
+    private readonly config: OpenAiTtsProviderConfig,
+    private readonly connect: RealtimeConnect = connectRealtime,
+  ) {}
 
   public async generate(text: string, language?: string): Promise<AlertMediaResource | undefined> {
     const normalizedText = (text ?? '').trim();
@@ -35,8 +55,6 @@ export class OpenAiTtsProvider implements TtsProvider {
       return undefined;
     }
 
-    this.warnIfInstructionsAreIgnored();
-
     const spoken = clampSpeechInput(normalizedText);
     if (spoken.length !== normalizedText.length) {
       this.log.warn('announcement exceeds the speech API limit and was shortened', {
@@ -46,6 +64,12 @@ export class OpenAiTtsProvider implements TtsProvider {
       });
     }
 
+    const route = resolveOpenAiRoute(this.config);
+    if (route.api === 'realtime') {
+      return this.generateRealtime(spoken, language, route);
+    }
+
+    this.warnIfInstructionsAreIgnored(route.model);
     const request = buildSpeechRequest(this.config, spoken, language);
     try {
       return await storeTtsClip({
@@ -75,24 +99,75 @@ export class OpenAiTtsProvider implements TtsProvider {
     }
   }
 
+  private async generateRealtime(
+    spoken: string,
+    language: string | undefined,
+    route: Extract<OpenAiRoute, { api: 'realtime' }>,
+  ): Promise<AlertMediaResource | undefined> {
+    if (route.replaces && !this.warnedAboutRetiredModel) {
+      this.warnedAboutRetiredModel = true;
+      this.log.warn('OpenAI shuts this model down on 6 January 2027; using its successor instead', {
+        configured: route.replaces,
+        model: route.model,
+      });
+    }
+    const voice = resolveVoice(this.config, language);
+    if (isSpeechOnlyVoice(voice) && !this.warnedAboutVoice) {
+      this.warnedAboutVoice = true;
+      this.log.warn('this voice is not available on the Realtime API; using the default voice', { voice });
+    }
+    const request = buildRealtimeSpeechRequest(this.config, spoken, route.model, voice, language);
+    try {
+      return await storeTtsClip({
+        prefix: 'tts-openai',
+        extension: 'wav',
+        cacheKey: realtimeCacheKey(request),
+        text: spoken,
+        produce: async () => {
+          const speech = await synthesizeRealtimeSpeech(
+            request,
+            resolveTimeoutMs(this.config.timeoutMs),
+            this.connect,
+          );
+          // A reply cached in place of the announcement would be replayed for
+          // good; failing lets the internal voice say the real text instead.
+          if (!readsAsGiven(spoken, speech.transcript)) {
+            throw new Error(`model answered instead of reading the text: "${speech.transcript.slice(0, 120)}"`);
+          }
+          const wav = pcm16ToWav(speech.pcm);
+          this.log.info('generated TTS clip', {
+            model: request.model,
+            voice: request.voice,
+            api: 'realtime',
+            bytes: wav.length,
+          });
+          return wav;
+        },
+      });
+    } catch (err) {
+      this.log.error('failed to generate TTS clip', {
+        endpoint: request.url.replace(/\?.*$/, ''),
+        model: request.model,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return undefined;
+    }
+  }
+
   /**
    * A style the model drops is the quietest kind of failure: the request
    * succeeds, the announcement plays, and only the tone is missing. Said once
    * per provider so it names the cause without following every announcement.
    */
-  private warnIfInstructionsAreIgnored(): void {
+  private warnIfInstructionsAreIgnored(model: string): void {
     if (this.warnedAboutIgnoredInstructions || !this.config.instructions?.trim()) {
       return;
     }
-    const model = this.config.model?.trim() || DEFAULT_MODEL;
     if (modelHonoursInstructions(model)) {
       return;
     }
     this.warnedAboutIgnoredInstructions = true;
-    this.log.warn('speaking style is configured but this model ignores it', {
-      model,
-      supportedBy: 'gpt-4o-mini-tts',
-    });
+    this.log.warn('speaking style is configured but this model ignores it', { model });
   }
 
   private async fetchSpeech(request: SpeechRequest): Promise<Buffer> {
@@ -166,12 +241,67 @@ export function buildSpeechRequest(
 }
 
 /**
- * OpenAI's own `tts-1` and `tts-1-hd` drop `instructions` silently — and
- * `tts-1` is what an empty model field falls back to. Every other name,
- * including whatever a local engine calls its models, is taken at its word.
+ * OpenAI's `tts-1` and `tts-1-hd` drop `instructions` silently, and servers
+ * that copy them do the same; `tts-1` is what an empty model field falls back
+ * to off OpenAI's own host. Every other name, including whatever a local engine
+ * calls its models, is taken at its word.
  */
 export function modelHonoursInstructions(model: string): boolean {
   return !/^tts-1(-|$)/i.test(model.trim());
+}
+
+export type OpenAiRoute =
+  | { api: 'speech'; model: string }
+  | { api: 'realtime'; model: string; /** The retired model this stands in for. */ replaces?: string };
+
+/** OpenAI's speech models, all shut down on 6 January 2027. */
+const RETIRED_SPEECH_MODEL = /^(tts-1|gpt-4o-mini-tts)(-|$)/i;
+
+/**
+ * Which API a request goes to. A `gpt-realtime` model always speaks through
+ * the Realtime API. On OpenAI's own host, an empty model field and the retired
+ * speech models go there too, so a setup made before the shutdown keeps
+ * talking after it. Everything else keeps the speech endpoint, where `tts-1`
+ * is still the name most compatible servers answer to.
+ */
+export function resolveOpenAiRoute(config: OpenAiTtsProviderConfig): OpenAiRoute {
+  const model = config.model?.trim() ?? '';
+  if (/^gpt-realtime/i.test(model)) {
+    return { api: 'realtime', model };
+  }
+  if (isOpenAiHost(config.baseUrl)) {
+    if (!model) {
+      return { api: 'realtime', model: DEFAULT_REALTIME_MODEL };
+    }
+    if (RETIRED_SPEECH_MODEL.test(model)) {
+      return { api: 'realtime', model: DEFAULT_REALTIME_MODEL, replaces: model };
+    }
+  }
+  return { api: 'speech', model: model || DEFAULT_MODEL };
+}
+
+export function isOpenAiHost(baseUrl?: string): boolean {
+  try {
+    return new URL(baseUrl?.trim() || DEFAULT_BASE_URL).hostname.toLowerCase() === 'api.openai.com';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Like {@link speechCacheKey}, led by the API so a realtime rendering never
+ * shares a file with a speech one.
+ */
+export function realtimeCacheKey(request: RealtimeSpeechRequest): string[] {
+  return [
+    'realtime',
+    request.url,
+    request.voice,
+    String(request.speed ?? ''),
+    request.style ?? '',
+    request.language ?? '',
+    request.text,
+  ];
 }
 
 /**

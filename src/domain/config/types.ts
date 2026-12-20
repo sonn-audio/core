@@ -344,10 +344,15 @@ export interface OpenAiTtsProviderConfig {
   baseUrl?: string;
   /** Optional: local servers usually accept any key, or none at all. */
   apiKey?: string;
+  /**
+   * Empty means `gpt-realtime-2.1-mini` through the Realtime API on OpenAI's
+   * own host, `tts-1` elsewhere. OpenAI's retired speech models are moved to
+   * the Realtime API there too; any `gpt-realtime` model always is.
+   */
   model?: string;
   voice?: string;
   format?: OpenAiTtsFormat;
-  /** Playback rate the backend renders at, 0.25–4.0. */
+  /** Playback rate the backend renders at, 0.25–4.0 (the Realtime API stops at 1.5). */
   speed?: number;
   /**
    * Voice per language code, for backends that ship language-specific voices.
@@ -355,7 +360,7 @@ export interface OpenAiTtsProviderConfig {
    * language can reach the backend.
    */
   voiceByLanguage?: Record<string, string>;
-  /** Style direction, honoured by `gpt-4o-mini-tts` and some local engines. */
+  /** Style direction, honoured by OpenAI's realtime models and some local engines. */
   instructions?: string;
   timeoutMs?: number;
 }

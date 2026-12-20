@@ -6,8 +6,19 @@ import {
   modelHonoursInstructions,
   resolveSpeechEndpoint,
   speechCacheKey,
+  resolveOpenAiRoute,
   OpenAiTtsProvider,
 } from '../src/application/alerts/openAiTtsProvider';
+import {
+  buildRealtimeSpeechRequest,
+  pcm16ToWav,
+  readsAsGiven,
+  realtimeSpeechEvents,
+  resolveRealtimeEndpoint,
+  synthesizeRealtimeSpeech,
+} from '../src/application/alerts/openAiRealtimeSpeech';
+import { EventEmitter } from 'node:events';
+import type WebSocket from 'ws';
 import { LoxBerryTtsProvider } from '../src/application/alerts/loxberryTtsProvider';
 import { createTtsProvider, isExternalTtsProvider } from '../src/application/alerts/ttsProviderFactory';
 import { ttsClipFilename } from '../src/application/alerts/ttsClipStore';
@@ -201,4 +212,197 @@ test('config: an unknown provider name still falls back to the internal one', ()
   const cfg = configWithTts({ type: 'some-future-service' });
   normalizeContent(cfg);
   assert.deepEqual(cfg.content.tts?.provider, { type: 'internal' });
+});
+
+// OpenAI shuts tts-1, tts-1-hd and gpt-4o-mini-tts down on 6 January 2027 and
+// names gpt-realtime-2.1-mini as their successor, which the speech endpoint
+// does not serve (#525). OpenAI's own host moves to the Realtime API.
+
+test('route: OpenAI itself goes to the Realtime API, compatible servers keep the speech endpoint', () => {
+  assert.deepEqual(resolveOpenAiRoute(openAiConfig()), { api: 'realtime', model: 'gpt-realtime-2.1-mini' });
+  assert.deepEqual(resolveOpenAiRoute(openAiConfig({ baseUrl: 'https://api.openai.com' })), {
+    api: 'realtime',
+    model: 'gpt-realtime-2.1-mini',
+  });
+  assert.deepEqual(resolveOpenAiRoute(openAiConfig({ baseUrl: 'http://localhost:8880/v1' })), {
+    api: 'speech',
+    model: 'tts-1',
+  });
+  assert.deepEqual(resolveOpenAiRoute(openAiConfig({ baseUrl: 'http://localhost:8880', model: 'kokoro' })), {
+    api: 'speech',
+    model: 'kokoro',
+  });
+});
+
+test('route: a retired speech model on OpenAI is replaced, elsewhere it is left alone', () => {
+  for (const model of ['tts-1', 'tts-1-hd', 'gpt-4o-mini-tts', 'gpt-4o-mini-tts-2025-12-15']) {
+    assert.deepEqual(resolveOpenAiRoute(openAiConfig({ model })), {
+      api: 'realtime',
+      model: 'gpt-realtime-2.1-mini',
+      replaces: model,
+    });
+    assert.deepEqual(resolveOpenAiRoute(openAiConfig({ model, baseUrl: 'http://litellm:4000' })), {
+      api: 'speech',
+      model,
+    });
+  }
+});
+
+test('route: a gpt-realtime model speaks through the Realtime API on any host', () => {
+  assert.deepEqual(resolveOpenAiRoute(openAiConfig({ model: 'gpt-realtime-2.1' })), {
+    api: 'realtime',
+    model: 'gpt-realtime-2.1',
+  });
+  assert.deepEqual(resolveOpenAiRoute(openAiConfig({ model: 'gpt-realtime-2.1-mini', baseUrl: 'https://proxy.lan/v1' })), {
+    api: 'realtime',
+    model: 'gpt-realtime-2.1-mini',
+  });
+});
+
+test('realtime endpoint: the same three spellings become the WebSocket address', () => {
+  const model = 'gpt-realtime-2.1-mini';
+  const expected = 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini';
+  assert.equal(resolveRealtimeEndpoint(undefined, model), expected);
+  assert.equal(resolveRealtimeEndpoint('https://api.openai.com', model), expected);
+  assert.equal(resolveRealtimeEndpoint('https://api.openai.com/v1/', model), expected);
+  assert.equal(resolveRealtimeEndpoint('https://api.openai.com/v1/audio/speech', model), expected);
+  assert.equal(
+    resolveRealtimeEndpoint('http://proxy.lan:4000', model),
+    'ws://proxy.lan:4000/v1/realtime?model=gpt-realtime-2.1-mini',
+  );
+});
+
+test('realtime request: voice, speed, style and language reach the session', () => {
+  const request = buildRealtimeSpeechRequest(
+    openAiConfig({ apiKey: 'sk-test', speed: 2, instructions: 'Calm and warm' }),
+    'Dinner is ready',
+    'gpt-realtime-2.1-mini',
+    'nova',
+    'nl',
+  );
+  assert.equal(request.headers.Authorization, 'Bearer sk-test');
+  assert.equal(request.voice, 'alloy', 'a voice only the speech endpoint had falls back');
+  assert.equal(request.speed, 1.5, 'speed is held to what the Realtime API accepts');
+
+  const [session, item, response] = realtimeSpeechEvents(request) as any[];
+  assert.equal(session.type, 'session.update');
+  assert.equal(session.session.type, 'realtime');
+  assert.deepEqual(session.session.output_modalities, ['audio']);
+  assert.deepEqual(session.session.audio.output, {
+    format: { type: 'audio/pcm', rate: 24000 },
+    voice: 'alloy',
+    speed: 1.5,
+  });
+  assert.match(session.session.instructions, /exactly as written/);
+  assert.match(session.session.instructions, /"nl"/);
+  assert.match(session.session.instructions, /Speaking style: Calm and warm/);
+  assert.deepEqual(item.item.content, [{ type: 'input_text', text: 'Dinner is ready' }]);
+  assert.equal(response.type, 'response.create');
+
+  const plain = buildRealtimeSpeechRequest(openAiConfig(), 'hi', 'gpt-realtime-2.1-mini', 'marin');
+  assert.equal(plain.headers.Authorization, undefined);
+  assert.equal('speed' in plain, false);
+  assert.equal('speed' in (realtimeSpeechEvents(plain)[0] as any).session.audio.output, false);
+  assert.doesNotMatch((realtimeSpeechEvents(plain)[0] as any).session.instructions, /Speaking style/);
+});
+
+class FakeSocket extends EventEmitter {
+  sent: any[] = [];
+  closed = false;
+  send(data: string): void {
+    this.sent.push(JSON.parse(data));
+  }
+  close(): void {
+    this.closed = true;
+  }
+  terminate(): void {
+    this.closed = true;
+  }
+  serve(event: object): void {
+    this.emit('message', Buffer.from(JSON.stringify(event)));
+  }
+}
+
+function realtimeRequest() {
+  return buildRealtimeSpeechRequest(openAiConfig(), 'Dinner is ready', 'gpt-realtime-2.1-mini', 'alloy');
+}
+
+test('realtime session: audio is collected until the response completes', async () => {
+  const socket = new FakeSocket();
+  const pending = synthesizeRealtimeSpeech(realtimeRequest(), 5000, () => socket as unknown as WebSocket);
+  socket.emit('open');
+  assert.deepEqual(
+    socket.sent.map((event) => event.type),
+    ['session.update', 'conversation.item.create', 'response.create'],
+  );
+  socket.serve({ type: 'session.updated' });
+  socket.serve({ type: 'response.output_audio.delta', delta: Buffer.from([1, 2]).toString('base64') });
+  socket.serve({ type: 'response.output_audio_transcript.delta', delta: 'Dinner is ' });
+  socket.serve({ type: 'response.output_audio.delta', delta: Buffer.from([3, 4]).toString('base64') });
+  socket.serve({ type: 'response.output_audio_transcript.delta', delta: 'ready.' });
+  socket.serve({ type: 'response.done', response: { status: 'completed' } });
+
+  const speech = await pending;
+  assert.deepEqual([...speech.pcm], [1, 2, 3, 4]);
+  assert.equal(speech.transcript, 'Dinner is ready.');
+  assert.equal(socket.closed, true);
+});
+
+test('realtime session: an error, a failed response or an early close rejects', async () => {
+  const cases: Array<[string, (socket: FakeSocket) => void, RegExp]> = [
+    ['error event', (s) => s.serve({ type: 'error', error: { message: 'Invalid API key' } }), /Invalid API key/],
+    [
+      'failed response',
+      (s) =>
+        s.serve({
+          type: 'response.done',
+          response: { status: 'failed', status_details: { error: { message: 'quota exceeded' } } },
+        }),
+      /failed: quota exceeded/,
+    ],
+    ['early close', (s) => s.emit('close', 1006), /closed before the answer was complete \(1006\)/],
+    ['no audio', (s) => s.serve({ type: 'response.done', response: { status: 'completed' } }), /empty audio/],
+  ];
+  for (const [name, act, expected] of cases) {
+    const socket = new FakeSocket();
+    const pending = synthesizeRealtimeSpeech(realtimeRequest(), 5000, () => socket as unknown as WebSocket);
+    socket.emit('open');
+    act(socket);
+    await assert.rejects(pending, expected, name);
+    assert.equal(socket.closed, true, `${name}: the socket is closed`);
+  }
+});
+
+test('realtime session: no answer within the timeout rejects', async () => {
+  const socket = new FakeSocket();
+  await assert.rejects(
+    synthesizeRealtimeSpeech(realtimeRequest(), 20, () => socket as unknown as WebSocket),
+    /within 20 ms/,
+  );
+});
+
+test('read-aloud check: a reading passes, an answer does not', () => {
+  assert.equal(readsAsGiven('Dinner is ready', 'Dinner is ready.'), true);
+  assert.equal(readsAsGiven('Het alarm gaat om 21:00 af', 'Het alarm gaat om eenentwintig uur af.'), true);
+  assert.equal(readsAsGiven('Hi', 'Hello there, how can I help you today?'), true, 'too short to judge');
+  assert.equal(readsAsGiven('Dinner is ready', ''), true, 'no transcript, nothing to judge');
+  assert.equal(
+    readsAsGiven('Is the garage door open?', "I can't check your garage door, but you could look in the app."),
+    false,
+  );
+  assert.equal(readsAsGiven('De voordeur staat open', 'Ik zal de deur voor je sluiten, geen probleem.'), false);
+});
+
+test('realtime audio: PCM is wrapped in a 24 kHz mono 16-bit WAV header', () => {
+  const wav = pcm16ToWav(Buffer.from([1, 2, 3, 4]));
+  assert.equal(wav.length, 48);
+  assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(wav.readUInt32LE(4), 40);
+  assert.equal(wav.toString('ascii', 8, 12), 'WAVE');
+  assert.equal(wav.readUInt16LE(22), 1);
+  assert.equal(wav.readUInt32LE(24), 24000);
+  assert.equal(wav.readUInt32LE(28), 48000);
+  assert.equal(wav.readUInt16LE(34), 16);
+  assert.equal(wav.readUInt32LE(40), 4);
+  assert.deepEqual([...wav.subarray(44)], [1, 2, 3, 4]);
 });
