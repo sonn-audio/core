@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { SonosStateController } from '../src/application/zones/state/SonosStateController';
+import { SonosOutput } from '../src/adapters/outputs/sonos/sonosOutput';
 import type { ZoneConfig } from '../src/domain/config/types';
 import type { ZoneState } from '../src/domain/zones/zoneState';
 
@@ -82,4 +83,54 @@ test('a speaker back after losing its power does not hand its own level to the z
   assert.equal('volume' in report({ volumeLevel: 21 }), false, 'nor when it says it again');
   assert.equal(report({ volumeLevel: 25 }).volume, 25, 'a change after that is a real one');
   assert.equal(report({ volumeLevel: 21 }).volume, 21, 'and from then on every level counts');
+});
+
+// A mute set on the speaker, in the Sonos app or with its buttons, made the zone 0 and stayed: a
+// level sent from Loxone was set but not heard, the speaker reported itself muted again, and every
+// volume step started over from 0 (#524). A level above zero lifts it; zero, how a zone mutes,
+// leaves it alone.
+
+function outputFor() {
+  return new SonosOutput(
+    5,
+    'Wohnzimmer',
+    {
+      controlUrl: 'http://192.168.20.34:1400/MediaRenderer/AVTransport/Control',
+      renderingControlUrl: 'http://192.168.20.34:1400/MediaRenderer/RenderingControl/Control',
+    } as any,
+    { sonosGroup: { register: () => undefined, unregister: () => undefined } } as any,
+  ) as any;
+}
+
+test('a level above zero lifts a mute set on a Sonos speaker over S2 (#524)', async () => {
+  const output = outputFor();
+  const calls: Array<[number, boolean | undefined]> = [];
+  output.s2Client = {
+    player: {
+      setVolume: async (level: number, muted?: boolean) => {
+        calls.push([level, muted]);
+      },
+    },
+  };
+  assert.equal(await output.tryApplyVolume(12), true);
+  assert.equal(await output.tryApplyVolume(0), true);
+  assert.deepEqual(calls, [
+    [12, false],
+    [0, undefined],
+  ]);
+});
+
+test('a level above zero lifts a mute set on a Sonos speaker over SOAP too (#524)', async () => {
+  const output = outputFor();
+  output.ensureS2Client = async () => null;
+  const actions: string[] = [];
+  output.invokeRenderingAction = async (action: string, body: string) => {
+    actions.push(action === 'SetMute' ? `SetMute:${/<DesiredMute>(\d)</.exec(body)?.[1]}` : action);
+    return true;
+  };
+  assert.equal(await output.tryApplyVolume(12), true);
+  assert.deepEqual(actions, ['SetVolume', 'SetMute:0']);
+  actions.length = 0;
+  assert.equal(await output.tryApplyVolume(0), true);
+  assert.deepEqual(actions, ['SetVolume'], 'zero leaves the mute alone');
 });

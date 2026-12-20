@@ -408,8 +408,16 @@ export class SonosOutput implements ZoneOutput {
     }
   }
 
+  /**
+   * A level above zero also lifts a mute set on the speaker, in the Sonos app or with its buttons.
+   * The zone shows a muted speaker as volume 0, and a level that left the mute in place was heard
+   * by nobody: the speaker reported itself muted again, the zone went back to 0, and every volume
+   * step in Loxone started over from there (#524). Zero, which is how a zone mutes, leaves the
+   * speaker's own mute alone.
+   */
   private async tryApplyVolume(level: number): Promise<boolean> {
-    if (await this.tryS2Player('volume', (player) => player.setVolume(level))) {
+    const unmute = level > 0;
+    if (await this.tryS2Player('volume', (player) => player.setVolume(level, unmute ? false : undefined))) {
       this.log.info('Sonos volume set', { zoneId: this.zoneId, volume: level, path: 's2' });
       return true;
     }
@@ -427,6 +435,9 @@ export class SonosOutput implements ZoneOutput {
       })
     ) {
       this.log.info('Sonos volume set', { zoneId: this.zoneId, volume: level, path: 'soap' });
+      if (unmute) {
+        await this.invokeRenderingAction('SetMute', this.buildSetMuteBody(false), { optional: true });
+      }
       return true;
     }
     return false;
@@ -1239,6 +1250,20 @@ export class SonosOutput implements ZoneOutput {
       <Channel>Master</Channel>
       <DesiredVolume>${volume}</DesiredVolume>
     </u:SetVolume>
+  </s:Body>
+</s:Envelope>`;
+  }
+
+  private buildSetMuteBody(muted: boolean): string {
+    return `<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+  s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+  <s:Body>
+    <u:SetMute xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1">
+      <InstanceID>0</InstanceID>
+      <Channel>Master</Channel>
+      <DesiredMute>${muted ? 1 : 0}</DesiredMute>
+    </u:SetMute>
   </s:Body>
 </s:Envelope>`;
   }
