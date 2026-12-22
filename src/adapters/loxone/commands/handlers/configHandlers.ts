@@ -1,4 +1,5 @@
 import { parsePlayerIds } from '@/adapters/loxone/commands/utils/loxoneServiceDefaults';
+import { miniserverExtensions } from '@/adapters/loxone/miniserverConfig';
 import {
   generateKeyPairSync,
   privateDecrypt,
@@ -112,12 +113,19 @@ export function createConfigHandlers(config: LoxoneHttpConfig, options: ConfigHa
       const system = configPort.getSystemConfig();
       return buildEmptyResponseWithPayload(command, {
         crc32: info.crc32 ?? null,
-        extensions: describeExtensions(
-          system?.audioserver?.macId || config.macAddress,
-          system?.audioserver?.extensions ?? [],
-          system?.audioserver?.announcedExtensions ?? [],
-          config.firmwareVersionNumber,
-        ),
+        // The Miniserver compares this against its own project. Rebuilding the descriptors
+        // drops the fields it wrote (`serial`, `subtype`, `btenable`, `blinkpos`) and invents
+        // others (`mac`, `id`, `version`), so it never recognizes its own config: it answers
+        // every `getconfig` with another `setconfig` and never reaches `audio/cfg/ready`.
+        // Echo what it sent; fall back to the rebuilt shape only before the first push.
+        extensions:
+          miniserverExtensions(configPort.getRawAudioConfig().raw) ??
+          describeExtensions(
+            system?.audioserver?.macId || config.macAddress,
+            system?.audioserver?.extensions ?? [],
+            system?.audioserver?.announcedExtensions ?? [],
+            config.firmwareVersionNumber,
+          ),
       });
     }),
     getKey: handler((command) =>
@@ -206,7 +214,8 @@ export function createConfigHandlers(config: LoxoneHttpConfig, options: ConfigHa
       // Named outright: the last segment is the base64 config, which answered as its key (#440).
       return buildResponse(command, 'setconfig', {
         crc32: crc32 ?? info.crc32 ?? null,
-        extensions: info.extensions ?? [],
+        // Same descriptors as `getconfig` reports, for the same reason.
+        extensions: miniserverExtensions(configPort.getRawAudioConfig().raw) ?? info.extensions ?? [],
       });
     }),
     setConfigTimestamp: handler(async (command) => {
