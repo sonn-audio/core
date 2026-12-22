@@ -1,4 +1,5 @@
 import { createLogger } from '@/shared/logging/logger';
+import { miniserverChannelIds } from '@/adapters/loxone/miniserverConfig';
 import type { AudioserverExtensionConfig } from '@/domain/config/types';
 import type { connection as WebSocketConnection } from 'websocket';
 import { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
@@ -27,16 +28,36 @@ function normalizeMacId(raw?: string | number | null): string | undefined {
   return normalized || undefined;
 }
 
-function buildBaseEvents(macId: string, uptimeSeconds: number): HeartbeatEvent[] {
+/** The Audioserver itself drives four outputs; the Miniserver expects each to report. */
+const baseChannels = 4;
+
+function buildBaseChannelEvents(client_id: string, uptimeSeconds: number): HeartbeatEvent[] {
   return [
-    { client_id: `${macId}#1`, event_id: 2005, value: 0 },
-    { client_id: `${macId}#1`, event_id: 2101, value: 67 },
-    { client_id: `${macId}#1`, event_id: 2100, value: 0 },
-    { client_id: `${macId}#1`, event_id: 2102, value: 0 },
-    { client_id: `${macId}#1`, event_id: 2103, value: 0 },
-    { client_id: `${macId}#1`, event_id: 2105, value: uptimeSeconds },
-    { client_id: `${macId}#1`, event_id: 2106, value: 56 },
+    { client_id, event_id: 2005, value: 0 },
+    { client_id, event_id: 2101, value: 67 },
+    { client_id, event_id: 2100, value: 0 },
+    { client_id, event_id: 2102, value: 0 },
+    { client_id, event_id: 2103, value: 0 },
+    { client_id, event_id: 2105, value: uptimeSeconds },
+    { client_id, event_id: 2106, value: 56 },
   ];
+}
+
+/**
+ * Every channel the base Audioserver drives, not just `#1`. Reporting only the first left the
+ * Miniserver waiting for the other three outputs, which it shows as "devices are starting".
+ * When the Miniserver has pushed a config, use the channels it actually placed players on.
+ */
+function buildBaseEvents(
+  macId: string,
+  uptimeSeconds: number,
+  knownChannelIds: string[],
+): HeartbeatEvent[] {
+  const own = knownChannelIds.filter((id) => normalizeMacId(id.split('#')[0]) === macId);
+  const ids = own.length
+    ? own
+    : Array.from({ length: baseChannels }, (_, index) => `${macId}#${index + 1}`);
+  return ids.flatMap((client_id) => buildBaseChannelEvents(client_id, uptimeSeconds));
 }
 
 function buildExtensionEvents(
@@ -71,9 +92,10 @@ function computeHeartbeatPayload(
   macId: string,
   extensions: AudioserverExtensionConfig[],
   uptimeSeconds: number,
+  knownChannelIds: string[],
 ): HeartbeatEvent[] {
   return [
-    ...buildBaseEvents(macId, uptimeSeconds),
+    ...buildBaseEvents(macId, uptimeSeconds, knownChannelIds),
     ...buildExtensionEvents(extensions, uptimeSeconds),
   ];
 }
@@ -143,7 +165,8 @@ export class ServerHeartbeat {
 
     const extensions = serverConfig.extensions ?? [];
     const uptimeSeconds = Math.floor((Date.now() - this.heartbeatStart) / 1000);
-    const events = computeHeartbeatPayload(macId, extensions, uptimeSeconds);
+    const knownChannelIds = miniserverChannelIds(configPort.getRawAudioConfig().raw);
+    const events = computeHeartbeatPayload(macId, extensions, uptimeSeconds, knownChannelIds);
     if (!events.length) {
       return;
     }
