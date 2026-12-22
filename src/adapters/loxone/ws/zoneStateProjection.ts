@@ -55,6 +55,8 @@ export interface LoxoneZoneState {
   plrepeat: number;
   plshuffle: number;
   power: 'on' | 'off';
+  /** Read by the Miniserver while it brings the players up. */
+  powerState: 'on' | 'off';
   qindex: number;
   queueAuthority?: string;
   sourceName: string;
@@ -278,6 +280,10 @@ export function toLoxoneZoneState(
     plrepeat: state.plrepeat,
     plshuffle: state.plshuffle,
     power: state.power,
+    // The Miniserver reads this while it brings the players up; without it the app keeps
+    // saying "devices are starting". A reference capture of a working pairing carries
+    // `"power":"on","powerState":"off"` for an idle zone.
+    powerState: state.mode === 'play' ? 'on' : 'off',
     qindex: state.qindex,
     queueAuthority: state.queueAuthority,
     // For a streaming zone: the account's name as the client lists it, which is how it tells
