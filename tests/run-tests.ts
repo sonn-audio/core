@@ -52,6 +52,7 @@ import './sendspinGroupFormat.test';
 import './sendspinProtocol.test';
 import './sendspinNoise.test';
 import './sendspinRc2Wire.test';
+import './sendspinPcmChunker.test';
 import './flacFrameSplitter.test';
 import './engine/pipeSourceAdapter.test';
 import './playbackRefactorSeams.test';

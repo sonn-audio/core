@@ -31,6 +31,7 @@ import type {
 } from '@/ports/OutputsTypes';
 import type { SendspinSession } from '@sonn-audio/node-sendspin';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
+import { PcmChunker } from '@/adapters/outputs/sendspin/pcmChunker';
 import type { SendspinDeclaredFormat } from '@/application/outputs/sendspinGroupController';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import { probeFileFormat, type ProbedSourceFormat } from '@/engine/sourceProbe';
@@ -323,7 +324,6 @@ export class SendspinOutput implements ZoneOutput {
 
   private lastMetadataSignature: string | null = null;
   private lastStreamSignature: string | null = null;
-  private pcmRemainder: Buffer | null = null;
   private lastPlayRequestAtMs: number | null = null;
   private firstFrameLogged = false;
   private lastStreamStartSentAtMs: number | null = null;
@@ -1618,7 +1618,8 @@ export class SendspinOutput implements ZoneOutput {
       const isPcm = chosenFormat.codec === AudioCodec.PCM;
       const frameSamples = Math.max(1, Math.floor(sampleRate * 0.025));
       const frameBytes = frameSamples * bytesPerSample;
-      let pcmFrameBuffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+      // Per stream, so nothing of the stream before ends up in front of this one.
+      const pcmChunker = new PcmChunker(frameBytes);
       // Splits ffmpeg's byte chunks back into individual FLAC frames so each
       // binary message carries exactly one, as the protocol describes.
       const flacSplitter = new FlacFrameSplitter();
@@ -1968,24 +1969,7 @@ export class SendspinOutput implements ZoneOutput {
         }
 
         if (isPcm) {
-          if (this.pcmRemainder?.length) {
-            payload = Buffer.concat([this.pcmRemainder, payload]);
-            this.pcmRemainder = null;
-          }
-          const remainder = payload.length % bytesPerSample;
-          if (remainder > 0) {
-            this.pcmRemainder = payload.subarray(payload.length - remainder);
-            payload = payload.subarray(0, payload.length - remainder);
-          }
-          if (payload.length === 0) {
-            return;
-          }
-          pcmFrameBuffer = pcmFrameBuffer.length
-            ? (Buffer.concat([pcmFrameBuffer, payload]) as Buffer<ArrayBufferLike>)
-            : payload;
-          while (pcmFrameBuffer.length >= frameBytes) {
-            const frame = pcmFrameBuffer.subarray(0, frameBytes);
-            pcmFrameBuffer = pcmFrameBuffer.subarray(frameBytes);
+          for (const frame of pcmChunker.push(payload)) {
             await sendPcmFrame(frame, frameSamples);
           }
           return;
