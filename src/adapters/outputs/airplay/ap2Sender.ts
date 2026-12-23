@@ -483,6 +483,11 @@ export class Ap2Sender implements AirplaySender {
           timingPort,
         });
         this.timing = 'ntp';
+      } else {
+        // The receiver has just been told whose clock to follow. The next Announce can be
+        // a second away, and the audio is not: it then starts before the receiver has the
+        // clock, and the beginning of a short alert is not heard (#528).
+        this.ptp.syncPeer(this.config.host);
       }
 
       // Bound before the stream is set up, so they have to be released by hand
