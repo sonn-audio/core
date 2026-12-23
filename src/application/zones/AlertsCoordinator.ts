@@ -24,10 +24,13 @@ const ALERT_STOP_MARGIN_MS = 750;
 /** Slack on top of the measured window, so a rounding error cannot cost the last syllable. */
 const ALERT_STOP_GUARD_MS = 150;
 /**
- * How long the stop window waits for the engine's first byte before settling for its estimate.
- * An alert that has produced nothing by then is not going to be rescued by waiting longer.
+ * The least time an alert gets to produce its first byte before it is given up on.
+ *
+ * A short clip's own window can be over before a busy box has started it: seven zones
+ * announcing at once on a Raspberry Pi took up to 6.6 s each (#526). It only delays the
+ * music's return on a zone whose engine never produces anything.
  */
-const ALERT_FIRST_AUDIO_WAIT_MS = 5000;
+const ALERT_FIRST_AUDIO_MIN_WAIT_MS = 10000;
 /**
  * How far ahead of the alert's first audible sample the announcement volume is set.
  *
@@ -293,7 +296,9 @@ export class AlertsCoordinator {
    *
    * The timer is armed twice, deliberately. First on the modelled lead, so a zone whose engine
    * never produces a byte still gets its music back; then again the moment the first byte
-   * actually exists, which is when the clock the tail depends on truly starts.
+   * actually exists, which is when the clock the tail depends on truly starts. The wait for
+   * that byte lasts as long as the first window does: giving up sooner left a zone that
+   * started late on a window that had been running since before it made a sound (#526).
    */
   private armAlertStopTimer(
     ctx: ZoneContext,
@@ -307,16 +312,17 @@ export class AlertsCoordinator {
     const preDelayMs = resolveSessionPreDelayMs(session);
     const roomLagMs = this.resolveOutputLagMs(ctx);
 
-    const arm = (engineStartMs: number): void => {
+    const arm = (engineStartMs: number, minWindowMs = 0): number => {
       // The alert can be replaced or stopped while we wait for the engine.
       if (this.zoneRepo.get(zoneId) !== ctx || ctx.alert !== alert) {
-        return;
+        return 0;
       }
       if (alert.stopTimer) {
         clearTimeout(alert.stopTimer);
       }
       const leadMs = engineStartMs + preDelayMs + roomLagMs;
-      const clampedMs = Math.min(leadMs + durationMs + ALERT_STOP_GUARD_MS, 2147483647);
+      const windowMs = Math.max(leadMs + durationMs + ALERT_STOP_GUARD_MS, minWindowMs);
+      const clampedMs = Math.min(windowMs, 2147483647);
       this.log.debug('alert stop window', {
         zoneId,
         engineStartMs,
@@ -330,13 +336,13 @@ export class AlertsCoordinator {
         // path so a concurrent caller cannot race the auto-stop.
         void this.stopAlert(zoneId);
       }, clampedMs);
+      return clampedMs;
     };
 
-    // Nothing measured yet: a clip the engine never gets a byte out of is silent anyway, so
-    // assuming no start-up cost is the right way to be wrong about this one.
-    arm(0);
+    // Nothing measured yet, so no start-up cost is counted, only the least time to wait for it.
+    const firstWindowMs = arm(0, ALERT_FIRST_AUDIO_MIN_WAIT_MS);
     void this.playbackCoordinator
-      .waitForFirstAudioMs(ctx, ALERT_FIRST_AUDIO_WAIT_MS)
+      .waitForFirstAudioMs(ctx, firstWindowMs)
       .then((engineStartMs) => {
         if (engineStartMs !== null) {
           arm(engineStartMs);
