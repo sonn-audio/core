@@ -21,6 +21,7 @@ import {
 } from '@/ports/types/audioFormat';
 import type { StreamEvents } from '@/adapters/http/streams/streamEvents';
 import { resolveSessionPreDelayMs } from '@/application/playback/playbackPreDelay';
+import { streamSpansTracks } from '@/application/playback/streamSpan';
 
 /** Long enough for any station name; a reader's display cuts it well before. */
 const ICY_STATION_NAME_MAX_CHARS = 120;
@@ -383,8 +384,13 @@ export class AudioStreamHandler {
    * The longer of the two durations wins. The engine's is whole seconds and can round a clip
    * down; an alert's metadata carries its stop margin. Too long costs only zero padding at the
    * tail (see `pipeWithContentLength`); too short costs audio.
+   *
+   * A stream that plays on into the next track has no length to give (#523).
    */
   private resolveDurationSeconds(session: PlaybackSession): number | null {
+    if (streamSpansTracks(session)) {
+      return null;
+    }
     const trackSeconds = Math.max(
       session?.duration && session.duration > 0 ? session.duration : 0,
       session?.metadata?.duration && session.metadata.duration > 0 ? session.metadata.duration : 0,

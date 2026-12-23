@@ -236,6 +236,7 @@ import './alertHandlers.zoneRoutes.test';
 import './alertStartAlignment.test';
 import './alertsCoordinator.test';
 import './alertStreamTail.test';
+import './streamSpansTracks.test';
 import './playbackErrorOrigin.test';
 import './alertsManager.volume.test';
 import './ttsProviders.test';

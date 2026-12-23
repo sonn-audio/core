@@ -10,6 +10,7 @@ import type { PlaybackSession } from '@/ports/types/playback';
 import type { PcmBitDepth } from '@/ports/types/audioFormat';
 import type { HttpPreferences, PreferredOutput, OutputConfigDefinition, ZoneOutput } from '@/ports/OutputsTypes';
 import { decodeAudiopath } from '@/domain/zones/audiopath';
+import { streamSpansTracks } from '@/application/playback/streamSpan';
 import { isHttpUrl, resolveSessionCover } from '@/shared/coverArt';
 import { buildBaseUrl, normalizeStreamUrl, resolveAbsoluteUrl } from '@/shared/streamUrl';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
@@ -773,10 +774,11 @@ export class DlnaOutput implements ZoneOutput {
 
   /**
    * Whether the renderer is (or would be) holding a duration-less live broadcast rather than a
-   * track with a timeline — the `upnp:class` buildDidlMetadata puts on the item.
+   * track with a timeline — the `upnp:class` buildDidlMetadata puts on the item. A stream that plays
+   * on into the next track is one: its length is the current track's, not its own (#523).
    */
   private isBroadcastItem(session: PlaybackSession): boolean {
-    if (session.metadata?.isRadio || session.metadata?.isAlert) {
+    if (session.metadata?.isRadio || session.metadata?.isAlert || streamSpansTracks(session)) {
       return true;
     }
     return !this.formatDlnaDuration(session.duration);

@@ -1455,7 +1455,10 @@ export class SoloistPlaybackService {
       }
       runner.stream = opened.stream;
       this.markPlayed();
-      const source = opened.source;
+      // The app plays its next tracks in this same stream, so it does not end with the first one. A
+      // Sonos was given it at the first track's length and went quiet at the first change (#523).
+      const source: PlaybackSource =
+        opened.source.kind === 'pipe' ? { ...opened.source, spansTracks: true } : opened.source;
       // The app may have moved on while the stream was awaited; the track events that came in the
       // meantime kept `currentTrack` up to date.
       const current = runner.currentTrack ?? track;

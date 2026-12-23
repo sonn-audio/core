@@ -101,6 +101,11 @@ export type PlaybackSource =
       realTime?: boolean;
       /** Optional shared readable stream to feed directly (bypasses URL). */
       stream?: NodeJS.ReadableStream;
+      /**
+       * One stream for track after track, moved on by whoever fills it. The length of the track it
+       * is on is then not the length of the stream. For the outputs; the engine has no use for it.
+       */
+      spansTracks?: boolean;
     }
 ;
 

@@ -17,6 +17,7 @@ import {
   type SonosPlayer,
 } from '@sonn-audio/node-sonos';
 import { resolveDlnaEndpoints, type DlnaEndpointInfo } from '@/adapters/outputs/dlna/dlnaDiscovery';
+import { streamSpansTracks } from '@/application/playback/streamSpan';
 import { resolveSessionCover, isHttpUrl } from '@/shared/coverArt';
 import {
   chooseStreamProfile,
@@ -1324,7 +1325,9 @@ export class SonosOutput implements ZoneOutput {
     // Alerts must not advertise a duration: Sonos honors the DIDL res duration strictly and
     // stops at that mark, clipping the tail of short announcements (issues #262/#276/#279).
     // Treating the alert as an open-ended broadcast lets it play until we close the stream.
-    const duration = session.metadata?.isAlert ? '' : this.formatDlnaDuration(session.duration);
+    // A stream that plays on into the next track is open-ended for the same reason (#523).
+    const openEnded = session.metadata?.isAlert || streamSpansTracks(session);
+    const duration = openEnded ? '' : this.formatDlnaDuration(session.duration);
     const isStream = !duration;
     const protocolInfo = this.buildProtocolInfo(uri, isStream);
     const mediaClass = isStream
@@ -1401,7 +1404,8 @@ export class SonosOutput implements ZoneOutput {
   private isRadioSession(session: PlaybackSession): boolean {
     // Alerts are streamed open-ended (see buildDidlMetadata) so Sonos plays until we close the
     // connection rather than stopping at a declared duration (issues #262/#276/#279).
-    if (session.metadata?.isAlert) {
+    // So is a stream that plays on into the next track (#523).
+    if (session.metadata?.isAlert || streamSpansTracks(session)) {
       return true;
     }
     const duration = Number(session.duration ?? 0);
