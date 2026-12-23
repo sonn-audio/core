@@ -7,6 +7,7 @@ import dgram from 'node:dgram';
 import os from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '@/shared/logging/logger';
+import { SONOS_UPNP_PORT, sonosUpnpOrigin } from '@/shared/sonos/sonosEndpoint';
 
 interface SsdpResponse {
   location: string;
@@ -94,7 +95,7 @@ export async function discoverSonosDevices(
  * SSDP will often return all members (including passive satellites of stereo pairs/surround)
  * as individual responders, which makes the output picker misleading.
  */
-async function enrichWithTopology(
+export async function enrichWithTopology(
   devices: SonosDiscoveredDevice[],
   requestedHouseholdId: string | undefined,
   timeoutMs: number,
@@ -116,15 +117,15 @@ async function enrichWithTopology(
     const seen = new Set<string>();
 
     for (const [householdKey, bucket] of buckets.entries()) {
-      const seedHost = bucket.find((d) => d.host)?.host;
-      const topologyXml = seedHost
-        ? await fetchTopology(seedHost, Math.min(Math.max(timeoutMs, 800) + 300, 2200))
+      const seed = bucket.find((d) => d.host);
+      const topologyXml = seed
+        ? await fetchTopology(seed.host, seed.port, Math.min(Math.max(timeoutMs, 800) + 300, 2200))
         : null;
       const topology = topologyXml ? parseTopology(topologyXml) : null;
 
-      for (const device of bucket) {
+      for (const device of [...bucket, ...zonesNotHeard(bucket, topology)]) {
         const host = normalizeHost(device.host);
-        const info = topology?.hosts.get(host);
+        const info = topology?.hosts.get(topologyKey(host, device.port));
         if (info?.passiveSatellite) {
           continue;
         }
@@ -136,7 +137,7 @@ async function enrichWithTopology(
           udn: device.udn ?? info?.udn,
           householdId: device.householdId ?? (householdKey || undefined),
         };
-        const key = `${merged.host}|${merged.udn ?? ''}`;
+        const key = `${topologyKey(merged.host, merged.port)}|${merged.udn ?? ''}`;
         if (seen.has(key)) continue;
         seen.add(key);
         results.push(merged);
@@ -149,12 +150,49 @@ async function enrichWithTopology(
   }
 }
 
+/**
+ * The zones of an Amp Multi that did not answer the search themselves. They sit on the address of
+ * one that did, so the topology is enough to list them.
+ */
+function zonesNotHeard(
+  heard: SonosDiscoveredDevice[],
+  topology: Topology | null,
+): SonosDiscoveredDevice[] {
+  const known = new Set(heard.map((device) => topologyKey(normalizeHost(device.host), device.port)));
+  const found: SonosDiscoveredDevice[] = [];
+  for (const [key, info] of topology?.hosts ?? []) {
+    if (known.has(key)) continue;
+    const sibling = heard.find((device) => normalizeHost(device.host) === info.host);
+    if (!sibling) continue;
+    found.push({
+      host: info.host,
+      port: info.port,
+      name: info.zoneName,
+      roomName: info.zoneName,
+      model: sibling.model,
+      udn: info.udn,
+      householdId: sibling.householdId,
+    });
+  }
+  return found;
+}
+
+/** A player in the topology: its address, with its port when that is not the usual one. */
+function topologyKey(host: string, port?: number): string {
+  return port && port !== SONOS_UPNP_PORT ? `${host}:${port}` : host;
+}
+
+type Topology = { hosts: Map<string, TopologyHostInfo> };
+
 type TopologyHostInfo = {
   host: string;
+  /** UPnP port, when not 1400. */
+  port?: number;
   udn?: string;
   zoneName?: string;
   passiveSatellite?: boolean;
   coordinatorHost?: string;
+  coordinatorPort?: number;
 };
 
 /**
@@ -163,8 +201,10 @@ type TopologyHostInfo = {
  * The passive half of a stereo pair is a <ZoneGroupMember Invisible="1">; a home theatre's Sub and
  * surrounds are <Satellite> elements nested inside the soundbar's member. Both are passive: they
  * take no commands of their own, and everything sent to them belongs to the group's coordinator.
+ *
+ * Keyed by address, with the port behind it for a player that is not on 1400 (see `topologyKey`).
  */
-export function parseTopology(xml: string): { hosts: Map<string, TopologyHostInfo> } {
+export function parseTopology(xml: string): Topology {
   const hosts = new Map<string, TopologyHostInfo>();
 
   const groupRe = /<ZoneGroup\b([^>]*)>([\s\S]*?)<\/ZoneGroup>/gi;
@@ -176,6 +216,7 @@ export function parseTopology(xml: string): { hosts: Map<string, TopologyHostInf
 
     const members: Array<{
       host: string;
+      port?: number;
       udn?: string;
       zoneName?: string;
       passiveSatellite: boolean;
@@ -189,6 +230,7 @@ export function parseTopology(xml: string): { hosts: Map<string, TopologyHostInf
       const location = attrs.Location ?? attrs.location ?? '';
       const host = normalizeHost(extractHost(location) || '');
       if (!host) continue;
+      const port = extractPort(location);
       const udn = normalizeUdn(
         attrs.UUID ?? attrs.Uuid ?? attrs.uuid ?? attrs.UDN ?? attrs.Udn ?? attrs.udn,
       );
@@ -197,21 +239,21 @@ export function parseTopology(xml: string): { hosts: Map<string, TopologyHostInf
       const satellite = String(attrs.Satellite ?? attrs.satellite ?? '').trim().toLowerCase();
       const isPassive =
         isSatellite || invisible === '1' || invisible === 'true' || satellite === '1' || satellite === 'true';
-      members.push({ host, udn: udn ?? undefined, zoneName, passiveSatellite: isPassive });
+      members.push({ host, port, udn: udn ?? undefined, zoneName, passiveSatellite: isPassive });
     }
 
-    const coordinatorHost =
-      members.find((m) => coordinatorUdn && normalizeUdn(m.udn) === coordinatorUdn)?.host ??
-      members[0]?.host ??
-      undefined;
+    const coordinator =
+      members.find((m) => coordinatorUdn && normalizeUdn(m.udn) === coordinatorUdn) ?? members[0];
 
     for (const member of members) {
-      hosts.set(member.host, {
+      hosts.set(topologyKey(member.host, member.port), {
         host: member.host,
+        port: member.port,
         udn: member.udn,
         zoneName: member.zoneName,
         passiveSatellite: member.passiveSatellite,
-        coordinatorHost,
+        coordinatorHost: coordinator?.host,
+        coordinatorPort: coordinator?.port,
       });
     }
   }
@@ -248,12 +290,16 @@ const ZONE_GROUP_STATE_REQUEST = `<?xml version="1.0" encoding="utf-8"?>
  * /status/topology, which S2 firmware no longer serves and which never had the shape
  * parseTopology reads anyway, so satellites were never hidden and never mapped.
  */
-async function fetchTopology(host: string, timeoutMs: number): Promise<string | null> {
+async function fetchTopology(
+  host: string,
+  port: number | undefined,
+  timeoutMs: number,
+): Promise<string | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.max(300, timeoutMs));
   timeout.unref();
   try {
-    const response = await fetch(`http://${host}:1400/ZoneGroupTopology/Control`, {
+    const response = await fetch(`${sonosUpnpOrigin(host, port)}/ZoneGroupTopology/Control`, {
       method: 'POST',
       headers: {
         'Content-Type': 'text/xml; charset="utf-8"',
@@ -285,6 +331,7 @@ async function fetchTopology(host: string, timeoutMs: number): Promise<string | 
  */
 export async function resolveSonosEndpointsByHost(
   host: string,
+  port?: number,
   timeoutMs = 2000,
 ): Promise<DlnaEndpointInfo | null> {
   const normalized = normalizeHost(host);
@@ -292,26 +339,29 @@ export async function resolveSonosEndpointsByHost(
     return null;
   }
   return resolveEndpointsFromDescription(
-    `http://${normalized}:1400/xml/device_description.xml`,
+    `${sonosUpnpOrigin(normalized, port)}/xml/device_description.xml`,
     timeoutMs,
   );
 }
 
-export async function resolveSonosCoordinatorHost(options: {
+/** The player to send to for the one at this address: itself, or the one it only follows. */
+export async function resolveSonosCoordinator(options: {
   host: string;
+  port?: number;
   timeoutMs?: number;
-}): Promise<string> {
+}): Promise<{ host: string; port: number }> {
   const host = normalizeHost(options.host);
-  if (!host) return '';
-  const xml = await fetchTopology(host, Math.min(Math.max(500, options.timeoutMs ?? 1200), 2500));
-  if (!xml) return host;
+  const port = options.port ?? SONOS_UPNP_PORT;
+  const self = { host, port };
+  if (!host) return self;
+  const xml = await fetchTopology(host, port, Math.min(Math.max(500, options.timeoutMs ?? 1200), 2500));
+  if (!xml) return self;
   const topology = parseTopology(xml);
-  const info = topology.hosts.get(host);
+  const info = topology.hosts.get(topologyKey(host, port));
   if (!info?.passiveSatellite || !info.coordinatorHost) {
-    return host;
+    return self;
   }
-  const coordinator = normalizeHost(info.coordinatorHost);
-  return coordinator || host;
+  return { host: info.coordinatorHost, port: info.coordinatorPort ?? SONOS_UPNP_PORT };
 }
 
 async function resolveDeviceFromLocation(
@@ -335,11 +385,13 @@ async function resolveDeviceFromLocation(
     if (!host) {
       return null;
     }
+    const port = extractPort(location);
     const description = readSonosDescription(xml);
-    const status = await fetchStatus(host, householdId);
+    const status = await fetchStatus(host, householdId, port);
     const roomName = description.roomName ?? status?.roomName;
     return {
       host,
+      port,
       // friendlyName is "<ip> - <model>": it names the box, not the room, so it only stands in
       // when the speaker tells us nothing better.
       name: roomName ?? description.friendlyName,
@@ -356,8 +408,9 @@ async function resolveDeviceFromLocation(
 async function fetchStatus(
   host: string,
   householdId?: string,
+  port?: number,
 ): Promise<{ roomName?: string; householdId?: string } | null> {
-  const url = `http://${host}:1400/status/zp`;
+  const url = `${sonosUpnpOrigin(host, port)}/status/zp`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 1500);
   timeout.unref();
@@ -541,6 +594,19 @@ function extractHost(location: string): string {
     return normalizeHost(parsed.hostname);
   } catch {
     return '';
+  }
+}
+
+/** The port of a player's device description, when it is not 1400. */
+function extractPort(location: string): number | undefined {
+  try {
+    const { port, pathname } = new URL(location);
+    // Only the player's own description names its UPnP port; other services of a speaker may be
+    // announced on ports of their own.
+    if (!port || pathname !== '/xml/device_description.xml') return undefined;
+    return Number(port) === SONOS_UPNP_PORT ? undefined : Number(port);
+  } catch {
+    return undefined;
   }
 }
 

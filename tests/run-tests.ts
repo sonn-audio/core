@@ -175,6 +175,7 @@ import './bluosStateController.test';
 import './bluosPresets.test';
 import './bluosAdmin.test';
 import './sonosEndpointResolution.test';
+import './sonosAmpMulti.test';
 import './sonosDiscovery.test';
 import './sonosTransportResilience.test';
 import './sonosFirstAudio.test';

@@ -12,7 +12,6 @@ import type {
 } from '@/ports/OutputsTypes';
 import {
   SonosClient,
-  detectGeneration,
   type Container as SonosContainer,
   type SonosGroup,
   type SonosPlayer,
@@ -31,14 +30,23 @@ import { decodeAudiopath } from '@/domain/zones/audiopath';
 import { SONOS_OWN_CONTAINER_SERVICE_ID } from '@/domain/outputs/sonosIdentity';
 import {
   discoverSonosDevice,
-  resolveSonosCoordinatorHost,
+  resolveSonosCoordinator,
   resolveSonosEndpointsByHost,
 } from '@/adapters/outputs/sonos/sonosDiscovery';
+import {
+  SONOS_UPNP_PORT,
+  readSonosPort,
+  resolveSonosApi,
+  sonosUpnpOrigin,
+  type SonosApi,
+} from '@/shared/sonos/sonosEndpoint';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import { BASE_PLAYABLE_RATES } from '@/adapters/outputs/playableRates';
 
 export interface SonosOutputConfig {
   host?: string;
+  /** UPnP port; only the zones of an Amp Multi have another than 1400. */
+  port?: number | string;
   /** `lossless` sends FLAC, `mp3`/`auto` (default) sends MP3 — see SonosOutput.streamProfile. */
   streamFormat?: string;
   controlUrl?: string;
@@ -84,6 +92,15 @@ export const SONOS_OUTPUT_DEFINITION: OutputConfigDefinition = {
       advanced: true,
       description:
         'Names the speaker by address instead of picking it from the list. Needed where the search cannot reach the speaker — a bridged container, a VLAN — and the list stays empty.',
+    },
+    {
+      id: 'port',
+      label: 'UPnP port',
+      type: 'number',
+      placeholder: '1400',
+      advanced: true,
+      description:
+        'Only for speakers that share one address, such as the zones of an Amp Multi (1400, 1500, 1600 and 1700). Picking the zone from the list fills it in.',
     },
     {
       id: 'deviceName',
@@ -161,6 +178,9 @@ export class SonosOutput implements ZoneOutput {
   private readonly preferredName: string | null;
   private discoveredHost: string | null = null;
   private effectiveHost: string | null = null;
+  private readonly configuredPort: number;
+  /** UPnP port of `effectiveHost`, or the configured one while that is not known. */
+  private port: number;
   private controlUrl?: string;
   private renderingControlUrl?: string;
   private discoveryPromise?: Promise<boolean>;
@@ -171,7 +191,7 @@ export class SonosOutput implements ZoneOutput {
   private s2RetryAfter = 0;
   // The firmware generation of the speaker behind `host`, once known: an S1 speaker has no S2 API
   // to try, and trying it on every command is what led to the crash in #444.
-  private generation: { host: string; kind: 'S1' | 'S2' | 'unknown' } | null = null;
+  private api: { host: string; port: number; api: SonosApi } | null = null;
   private pendingVolume: number | null = null;
   private volumeRetryTimer: NodeJS.Timeout | null = null;
   private volumeRetryCount = 0;
@@ -192,6 +212,8 @@ export class SonosOutput implements ZoneOutput {
     private readonly ports: OutputPorts,
   ) {
     this.host = typeof config.host === 'string' ? config.host.trim() : '';
+    this.configuredPort = readSonosPort(config.port);
+    this.port = this.configuredPort;
     this.streamFormat = parseStreamFormatPreference(config.streamFormat);
     this.autoDiscover = parseBoolDefaultTrue(config.autoDiscover);
     this.networkScan = parseBoolDefaultFalse(config.networkScan);
@@ -616,7 +638,7 @@ export class SonosOutput implements ZoneOutput {
     if (!host) {
       return null;
     }
-    const url = `http://${host}:1400/xml/device_description.xml`;
+    const url = `${sonosUpnpOrigin(host, this.port)}/xml/device_description.xml`;
     const controller = new AbortController();
     this.controllers.add(controller);
     const timeout = setTimeout(() => controller.abort(), 2000);
@@ -646,7 +668,7 @@ export class SonosOutput implements ZoneOutput {
   }
 
   private async fetchDeviceInfoFromStatus(host: string): Promise<string | null> {
-    const url = `http://${host}:1400/status/zp`;
+    const url = `${sonosUpnpOrigin(host, this.port)}/status/zp`;
     const controller = new AbortController();
     this.controllers.add(controller);
     const timeout = setTimeout(() => controller.abort(), 2000);
@@ -726,9 +748,13 @@ export class SonosOutput implements ZoneOutput {
    * other than the usual place.
    */
   private async resolveEndpoints(host: string): Promise<DlnaEndpointInfo | null> {
-    const direct = await resolveSonosEndpointsByHost(host);
+    const direct = await resolveSonosEndpointsByHost(host, this.port);
     if (direct) {
       return direct;
+    }
+    if (this.port !== SONOS_UPNP_PORT) {
+      // The search goes by address, and could answer with another zone of the same box.
+      return null;
     }
     this.log.debug('Sonos description not readable; falling back to SSDP', {
       zoneId: this.zoneId,
@@ -742,11 +768,11 @@ export class SonosOutput implements ZoneOutput {
       return this.effectiveHost;
     }
     if (this.host) {
-      this.effectiveHost = await this.resolveCoordinatorHost(this.host);
+      this.effectiveHost = await this.resolveCoordinatorHost(this.host, this.configuredPort);
       return this.effectiveHost;
     }
     if (this.discoveredHost) {
-      this.effectiveHost = await this.resolveCoordinatorHost(this.discoveredHost);
+      this.effectiveHost = await this.resolveCoordinatorHost(this.discoveredHost, this.port);
       return this.effectiveHost;
     }
     if (!this.autoDiscover) {
@@ -763,27 +789,32 @@ export class SonosOutput implements ZoneOutput {
       return null;
     }
     this.discoveredHost = device.host;
-    this.effectiveHost = await this.resolveCoordinatorHost(this.discoveredHost);
+    this.port = device.port ?? SONOS_UPNP_PORT;
+    this.effectiveHost = await this.resolveCoordinatorHost(this.discoveredHost, this.port);
     this.log.info('Sonos device discovered', {
       zoneId: this.zoneId,
       host: this.effectiveHost,
+      port: this.port,
       name: device.name ?? device.roomName,
       householdId: device.householdId,
     });
     return this.effectiveHost;
   }
 
-  private async resolveCoordinatorHost(host: string): Promise<string> {
+  private async resolveCoordinatorHost(host: string, port: number): Promise<string> {
     const trimmed = host.trim();
     if (!trimmed) return '';
     try {
-      const mapped = await resolveSonosCoordinatorHost({ host: trimmed, timeoutMs: 1200 });
-      if (mapped && mapped !== trimmed) {
+      const coordinator = await resolveSonosCoordinator({ host: trimmed, port, timeoutMs: 1200 });
+      const mapped = coordinator.host;
+      if (mapped && (mapped !== trimmed || coordinator.port !== port)) {
         this.log.info('Sonos host mapped to coordinator', {
           zoneId: this.zoneId,
           host: trimmed,
           coordinator: mapped,
+          port: coordinator.port,
         });
+        this.port = coordinator.port;
       }
       return mapped || trimmed;
     } catch {
@@ -808,10 +839,19 @@ export class SonosOutput implements ZoneOutput {
     }
 
     const pending = (async (): Promise<SonosClient | null> => {
-      if ((await this.speakerGeneration(host)) === 'S1') {
+      const api = await this.speakerApi(host);
+      if (api.kind === 'S1') {
         return null;
       }
-      const client = new SonosClient(host, { logger: console });
+      // Never the usual port for a player on another UPnP port: that is another room's.
+      if (api.kind !== 'S2' && this.port !== SONOS_UPNP_PORT) {
+        this.s2RetryAfter = Date.now() + 30000;
+        return null;
+      }
+      const client = new SonosClient(host, {
+        logger: console,
+        port: api.kind === 'S2' ? api.apiPort : undefined,
+      });
       const connecting = client.connect();
       try {
         await withTimeout(connecting, 4000);
@@ -853,17 +893,21 @@ export class SonosOutput implements ZoneOutput {
     return tracked;
   }
 
-  /** The speaker's firmware generation, asked once per host. */
-  private async speakerGeneration(host: string): Promise<'S1' | 'S2' | 'unknown'> {
-    if (this.generation?.host === host && this.generation.kind !== 'unknown') {
-      return this.generation.kind;
+  /** The API the speaker has, asked until it is known. */
+  private async speakerApi(host: string): Promise<SonosApi> {
+    const port = this.port;
+    const known = this.api;
+    if (known?.host === host && known.port === port && (known.api.kind === 'S1' || known.api.kind === 'S2')) {
+      return known.api;
     }
-    const kind = await detectGeneration(host).catch(() => 'unknown' as const);
-    this.generation = { host, kind };
-    if (kind === 'S1') {
+    const api = await resolveSonosApi(host, port);
+    if (api.kind === 'S1') {
       this.log.info('sonos speaker is S1; using UPnP only', { zoneId: this.zoneId, host });
+    } else if (api.kind === 'upnp' && known?.api.kind !== 'upnp') {
+      this.log.info('sonos player not found on the S2 API; using UPnP only', { zoneId: this.zoneId, host, port });
     }
-    return kind;
+    this.api = { host, port, api };
+    return api;
   }
 
   private async playViaS2(uri: string, session: PlaybackSession): Promise<boolean> {

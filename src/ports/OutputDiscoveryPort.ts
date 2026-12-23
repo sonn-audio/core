@@ -52,6 +52,8 @@ export type SonosDiscoveryOptions = {
 
 export interface SonosDiscoveredDevice {
   host: string;
+  /** UPnP port, when not 1400: the zones of an Amp Multi share one address and differ in this. */
+  port?: number;
   name?: string;
   roomName?: string;
   /** Model from the UPnP device description, e.g. "Sonos Beam". */

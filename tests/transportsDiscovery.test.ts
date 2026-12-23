@@ -39,12 +39,13 @@ const req = (url: string) => ({ url, method: 'GET', headers: {} }) as IncomingMe
 const res = {} as ServerResponse;
 
 /** Dispatches like the admin router does: match the path, then hand the handler its four args. */
-async function call(routes: ReturnType<typeof harness>['routes'], path: string): Promise<void> {
+async function call(routes: ReturnType<typeof harness>['routes'], url: string): Promise<void> {
+  const path = url.split('?')[0]!;
   const found = routes.find((r) => r.method === 'GET' && r.pattern.test(path));
   assert.ok(found, `no GET route for ${path}`);
   const match = path.match(found!.pattern);
   assert.ok(match, `pattern did not match ${path}`);
-  await found!.handler(req(path), res, match!, path);
+  await found!.handler(req(url), res, match!, path);
 }
 
 // These four routes could not be tested at all before discovery was a port: they imported the
@@ -100,4 +101,23 @@ test('the transport list hides the entries that are not user-pickable', async ()
     h.sent[0]!.body.transports.map((t: { id: string }) => t.id),
     ['sendspin'],
   );
+});
+
+// The zones of an Amp Multi share one address: only the port says which of them the zone plays on.
+test('of the Sonos players on one address, only the one on the zone\'s port is active', async () => {
+  const h = harness(
+    makeOutputDiscoveryFake({
+      sonos: async () => [
+        { host: '192.0.2.10', name: 'Zone 1', udn: 'RINCON_1' },
+        { host: '192.0.2.10', port: 1500, name: 'Zone 2', udn: 'RINCON_2' },
+      ],
+    }),
+  );
+  const seen = async (query: string) => {
+    h.sent.length = 0;
+    await call(h.routes, `/transports/sonos/devices?${query}`);
+    return h.sent[0]!.body.devices.map((d: { port: number; active?: boolean }) => [d.port, d.active]);
+  };
+  assert.deepEqual(await seen('host=192.0.2.10&port=1500'), [[1400, false], [1500, true]]);
+  assert.deepEqual(await seen('host=192.0.2.10'), [[1400, true], [1500, false]]);
 });

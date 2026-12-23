@@ -2,7 +2,6 @@ import {
   EventType,
   S1Client,
   SonosClient,
-  detectGeneration,
   type PlaybackActions,
   type S1SonosGroup,
   type S1SonosPlayer,
@@ -21,6 +20,12 @@ import { AudioType } from '@/domain/zones/enums';
 import { SONOS_OWN_CONTAINER_SERVICE_ID, isOwnStreamUrl } from '@/domain/outputs/sonosIdentity';
 import { urlForLog } from '@/shared/logging/urlForLog';
 import { buildBaseUrl } from '@/shared/streamUrl';
+import {
+  SONOS_UPNP_PORT,
+  readSonosPort,
+  resolveSonosApi,
+  sonosUpnpOrigin,
+} from '@/shared/sonos/sonosEndpoint';
 import { settleWithin } from '@/shared/utils/settleWithin';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { createLogger } from '@/shared/logging/logger';
@@ -65,6 +70,7 @@ export class SonosStateController implements ZoneStateController {
   private readonly onStatePatch: (zoneId: number, patch: Partial<ZoneState>) => void;
   private readonly onExternalTakeover: ((zoneId: number, takeover: ExternalTakeover) => void) | null;
   private readonly host: string | null;
+  private readonly port: number;
   private readonly configPort: ConfigPort;
 
   private client: AnySonosClient | null = null;
@@ -110,6 +116,7 @@ export class SonosStateController implements ZoneStateController {
     this.onExternalTakeover = options.onExternalTakeover ?? null;
     this.configPort = options.configPort;
     this.host = resolveSonosHost(this.zone);
+    this.port = readSonosPort(primaryZoneOutput(this.zone)?.port);
   }
 
   /** Base of the stream URLs SonosOutput hands the speaker; read per call so config edits apply. */
@@ -168,19 +175,25 @@ export class SonosStateController implements ZoneStateController {
     // S2 speakers expose the modern WebSocket API on TLS:1443; S1 speakers do
     // not, and need the legacy UPnP/SOAP path. `unknown` is treated as S2 so
     // we don't change behaviour for healthy S2 fleets that happen to be slow
-    // to respond — the existing failure paths still log and reconnect.
-    const generationKind = await detectGeneration(this.host).catch(() => 'unknown' as const);
+    // to respond — the existing failure paths still log and reconnect. Not so for a player on
+    // another UPnP port: S2 on its usual port is another zone of the same Amp Multi, so without
+    // an API port of its own it is followed over UPnP.
+    const api = await resolveSonosApi(this.host, this.port);
     if (this.connectionGeneration !== generation || this.stopRequested) {
       return;
     }
     const client: AnySonosClient =
-      generationKind === 'S1'
-        ? new S1Client(this.host, { logger: console })
-        : new SonosClient(this.host, { logger: console });
+      api.kind === 'S1' || (api.kind !== 'S2' && this.port !== SONOS_UPNP_PORT)
+        ? new S1Client(this.host, { logger: console, port: this.port })
+        : new SonosClient(this.host, {
+            logger: console,
+            port: api.kind === 'S2' ? api.apiPort : undefined,
+          });
     this.log.info('sonos state controller backend selected', {
       zoneId: this.zone.id,
       host: this.host,
-      generation: generationKind,
+      port: this.port,
+      generation: api.kind,
     });
 
     this.client = client;
@@ -452,7 +465,7 @@ export class SonosStateController implements ZoneStateController {
     this.transportCheckInFlight = true;
     let state: string | null;
     try {
-      state = await this.fetchTransportState(this.host);
+      state = await this.fetchTransportState(this.host, this.port);
     } finally {
       this.transportCheckInFlight = false;
     }
@@ -489,12 +502,12 @@ export class SonosStateController implements ZoneStateController {
     return isOwnStream(cleanString(metadata?.currentItem?.track?.mediaUrl), metadata?.container, this.ownStreamBaseUrl());
   }
 
-  private async fetchTransportState(host: string): Promise<string | null> {
+  private async fetchTransportState(host: string, port: number): Promise<string | null> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), TRANSPORT_CHECK_TIMEOUT_MS);
     timeout.unref?.();
     try {
-      const response = await fetch(`http://${formatHost(host)}:1400/MediaRenderer/AVTransport/Control`, {
+      const response = await fetch(`${sonosUpnpOrigin(host, port)}/MediaRenderer/AVTransport/Control`, {
         method: 'POST',
         headers: {
           'Content-Type': 'text/xml; charset="utf-8"',
@@ -647,8 +660,8 @@ export class SonosStateController implements ZoneStateController {
     const time = itemChanged ? 0 : holdToDuration(group.positionSeconds, this.positionDuration);
 
     const rawCover =
-      normalizeCoverUrl(firstImage(track?.images), this.host) ||
-      normalizeCoverUrl(firstImage(container?.images), this.host);
+      normalizeCoverUrl(firstImage(track?.images), this.host, this.port) ||
+      normalizeCoverUrl(firstImage(container?.images), this.host, this.port);
 
     const signature = `${title}|${artist}|${album}`;
 
@@ -800,7 +813,7 @@ export class SonosStateController implements ZoneStateController {
     const timeout = setTimeout(() => controller.abort(), TRANSPORT_CHECK_TIMEOUT_MS);
     timeout.unref?.();
     try {
-      const response = await fetch(`http://${formatHost(this.host)}:1400/MediaRenderer/AVTransport/Control`, {
+      const response = await fetch(`${sonosUpnpOrigin(this.host, this.port)}/MediaRenderer/AVTransport/Control`, {
         method: 'POST',
         headers: {
           'Content-Type': 'text/xml; charset="utf-8"',
@@ -991,10 +1004,6 @@ function mapTransportInfoState(state: string | null): ZoneState['mode'] | null {
   }
 }
 
-function formatHost(host: string): string {
-  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-}
-
 /**
  * Closes a client's transport without going through its own disconnect(), which can throw
  * before it gets that far. Only the S2 client has a socket to close; S1 disconnect() does not
@@ -1173,15 +1182,12 @@ function resolveSourceName(
   return containerName || groupName || fallbackZoneName || 'Sonos';
 }
 
-function normalizeCoverUrl(value: string, host: string | null): string | null {
+function normalizeCoverUrl(value: string, host: string | null, port: number): string | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (!host) return null;
-  if (trimmed.startsWith('/')) {
-    return `http://${host}:1400${trimmed}`;
-  }
-  return `http://${host}:1400/${trimmed}`;
+  return `${sonosUpnpOrigin(host, port)}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
 }
 
 function withCacheBust(url: string, revision: number): string {

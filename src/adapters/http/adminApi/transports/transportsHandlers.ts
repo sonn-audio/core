@@ -15,6 +15,7 @@ import { sendspinCore } from '@sonn-audio/node-sendspin';
 import type { SendspinPairingRequiredReason } from '@sonn-audio/node-sendspin';
 import { bluetoothClientId } from '@/domain/inputs/bluetoothIdentity';
 import { bluOsOrigin } from '@/shared/bluos/bluosHttp';
+import { SONOS_UPNP_PORT, readSonosPort } from '@/shared/sonos/sonosEndpoint';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
 
 /** Browser tabs are ephemeral local destinations, not physical output devices. */
@@ -196,6 +197,7 @@ async function handleSonosDiscovery(
     const preferredName = url.searchParams.get('name')?.trim() || undefined;
     const householdId = url.searchParams.get('householdId')?.trim() || undefined;
     const activeHost = url.searchParams.get('host')?.trim() || undefined;
+    const activePort = readSonosPort(url.searchParams.get('port'));
     const networkScan = url.searchParams.get('networkScan')?.trim();
     const allowNetworkScan =
       typeof networkScan === 'string' &&
@@ -208,11 +210,14 @@ async function handleSonosDiscovery(
     const payload = devices.map((device) => ({
       id: device.udn || device.host,
       host: device.host,
+      port: device.port ?? SONOS_UPNP_PORT,
       name: device.name ?? device.roomName,
       roomName: device.roomName,
       model: device.model,
       householdId: device.householdId,
-      active: activeHost ? device.host === activeHost : undefined,
+      active: activeHost
+        ? device.host === activeHost && (device.port ?? SONOS_UPNP_PORT) === activePort
+        : undefined,
     }));
     deps.sendJson(res, 200, { devices: payload });
   } catch (err) {

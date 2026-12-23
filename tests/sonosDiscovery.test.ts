@@ -4,7 +4,7 @@ import {
   parseTopology,
   readSonosDescription,
   readSonosStatus,
-  resolveSonosCoordinatorHost,
+  resolveSonosCoordinator,
 } from '../src/adapters/outputs/sonos/sonosDiscovery';
 
 // The Sonos picker listed speakers as "192.168.1.20 - Sonos Beam" or "Living Room (LF,RF)":
@@ -121,9 +121,9 @@ test('a Sub and the quiet half of a stereo pair are the speakers that only follo
 test('a zone pointed at a Sub plays through the soundbar it belongs to', async () => {
   const stub = serveTopology();
   try {
-    assert.equal(await resolveSonosCoordinatorHost({ host: SUB }), BEAM);
-    assert.equal(await resolveSonosCoordinatorHost({ host: RIGHT }), LEFT);
-    assert.equal(await resolveSonosCoordinatorHost({ host: KIDS }), KIDS);
+    assert.deepEqual(await resolveSonosCoordinator({ host: SUB }), { host: BEAM, port: 1400 });
+    assert.deepEqual(await resolveSonosCoordinator({ host: RIGHT }), { host: LEFT, port: 1400 });
+    assert.deepEqual(await resolveSonosCoordinator({ host: KIDS }), { host: KIDS, port: 1400 });
     assert.deepEqual(
       stub.calls.map((call) => call.url),
       [SUB, RIGHT, KIDS].map((host) => `http://${host}:1400/ZoneGroupTopology/Control`),
@@ -138,7 +138,7 @@ test('a speaker that cannot answer for its topology is played as given', async (
   const original = globalThis.fetch;
   globalThis.fetch = (async () => ({ ok: false, status: 500, text: async () => '' })) as any;
   try {
-    assert.equal(await resolveSonosCoordinatorHost({ host: SUB }), SUB);
+    assert.deepEqual(await resolveSonosCoordinator({ host: SUB }), { host: SUB, port: 1400 });
   } finally {
     globalThis.fetch = original;
   }

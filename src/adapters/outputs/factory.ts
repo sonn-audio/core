@@ -354,6 +354,7 @@ function createSonosOutput(
 
   return new SonosOutput(zone.id, zone.name, {
     host,
+    port: (config as Record<string, unknown>).port,
     controlUrl,
     autoDiscover: rawAutoDiscover,
     networkScan: (config as Record<string, unknown>).networkScan,
