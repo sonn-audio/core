@@ -957,10 +957,11 @@ class CardSocket {
         const spec = this.spec ?? DEFAULT_SPEC;
         const bytesPerSec = spec.rate * frameSize(spec);
         const held = this.heldAsSent();
-        // What we are still holding is exactly how far behind the sound is; saying so is what keeps
-        // the player's own position honest.
+        // What we are still holding is exactly how far behind the sound is, and the gap between the
+        // two indexes says so. The sink's own latency is what comes after that buffer, which here is
+        // nothing: a player adds the two, so naming the held audio in both counts it twice.
         const body = new TagWriter()
-          .usec((held / bytesPerSec) * 1e6)
+          .usec(0)
           .usec(0)
           .bool(!this.corked)
           .timeval()

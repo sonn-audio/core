@@ -417,20 +417,18 @@ test('the latency reported is the audio actually held, counted in the player\'s 
       new TagWriter().u32(PA.GET_PLAYBACK_LATENCY).u32(41).u32(0).timeval().build(),
     );
     assert.ok(ok);
-    const latency = values[0] as number;
+    const sinkLatency = values[0] as number;
     const written = values[5] as number;
     const read = values[6] as number;
 
-    // A card holding its whole second says so.
-    assert.ok(
-      Math.abs(latency - 1_000_000) < 60_000,
-      `held a second of audio but reported ${latency} usec`,
-    );
-    // And the two indexes are in the same units, so their gap is that same second.
+    // A card holding its whole second says so in the gap between the two indexes.
     assert.ok(
       Math.abs((written - read) / BYTES_PER_SEC - 1) < 0.06,
-      `write index ${written} and read index ${read} disagree about how much is held`,
+      `write index ${written} and read index ${read} do not say a second is held`,
     );
+    // And only there: a player adds the sink's latency to that gap, so a second named in both
+    // reads as two, and a track is taken to be a second short of having started (#531).
+    assert.equal(sinkLatency, 0);
     player.close();
   });
 });
