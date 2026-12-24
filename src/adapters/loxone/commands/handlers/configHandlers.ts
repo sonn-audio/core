@@ -6,7 +6,7 @@ import {
 } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import type { LoxoneHttpConfig } from '@/config/loxone';
-import { buildResponse } from '@/adapters/loxone/commands/responses';
+import { buildEmptyResponse, buildResponse } from '@/adapters/loxone/commands/responses';
 import type { CommandResult, HandlerFn } from '@/adapters/loxone/commands/types';
 import { decodeBase64Segment, safeJsonParse } from '@/adapters/loxone/commands/utils/payload';
 import type { LoxoneConfigService } from '@/adapters/loxone/services/loxoneConfigService';
@@ -136,6 +136,17 @@ export function createConfigHandlers(config: LoxoneHttpConfig, options: ConfigHa
     ),
     // Named outright: the last segment is the Miniserver's timestamp, not the command (#440).
     miniserverTime: handler((command) => buildResponse(command, 'miniservertime', Date.now())),
+    /**
+     * `audio/cfg/diagcmd/<cmd>`: a diagnostic command. The Miniserver sends `patch:vrfy` as the last
+     * step of its init and sets the Audioserver online without waiting for it; a `diagcmd_result`
+     * would go straight on to Loxone Config. What a Loxone Audioserver answers is not known, so the
+     * answer stays the empty one every unknown command gets, which the Miniserver leaves alone. It
+     * was logged as an unhandled command after every config upload (#524).
+     */
+    diagCmd: handler((command) => {
+      log.debug('miniserver diagnostic command', { command: getSegment(command, 3) });
+      return buildEmptyResponse(command);
+    }),
     /**
      * `audio/cfg/playercfg/<player>/<airplay|spotify>/<enable|disable>`: the Miniserver switching a
      * player's AirPlay or Spotify Connect receiver, after a client asked it to.

@@ -145,6 +145,7 @@ export function registerRoutes(
   router.registerPrefix('audio', 'audio/cfg/miniservertime', configHandlers.miniserverTime);
   router.registerPrefix('audio', 'audio/cfg/getconfig', configHandlers.getConfig);
   router.registerPrefix('audio', 'audio/cfg/ready', configHandlers.ready);
+  router.registerPrefix('audio', 'audio/cfg/diagcmd/', configHandlers.diagCmd);
   router.registerPrefix('audio', 'audio/cfg/getkey/full', configHandlers.getKeyFull);
   router.registerPrefix('audio', 'audio/cfg/getkey', configHandlers.getKey);
   router.registerPrefix('audio', 'audio/cfg/setconfigtimestamp', configHandlers.setConfigTimestamp);

@@ -47,3 +47,12 @@ test('playercfg that changes nothing leaves the zone alone, and an unknown playe
   const unknown = await handlers.playerCfg('audio/cfg/playercfg/9/airplay/enable');
   assert.match(serializeResult(unknown!), /unknown-player/);
 });
+
+// The Miniserver sends `audio/cfg/diagcmd/patch:vrfy` as the last step of its init and does not
+// wait for it. A `diagcmd_result` would go on to Loxone Config, so the answer stays the empty one an
+// unknown command gets, which the Miniserver leaves alone (#524).
+test('a diagnostic command from the miniserver gets the empty answer, not a diagcmd_result', async () => {
+  const { handlers } = harness();
+  const answer = serializeResult((await handlers.diagCmd('audio/cfg/diagcmd/patch:vrfy'))!);
+  assert.deepEqual(JSON.parse(answer), { 'patch:vrfy_result': [], command: 'audio/cfg/diagcmd/patch:vrfy' });
+});
