@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createLogger } from '@/shared/logging/logger';
+import { decodeAudiopath, detectServiceFromAudiopath } from '@/domain/zones/audiopath';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { ContentManager } from '@/adapters/content/contentManager';
 import type { ContentPort } from '@/ports/ContentPort';
@@ -561,10 +562,7 @@ export class SubsonicApi {
   }
 
   private async buildSong(params: URLSearchParams): Promise<SubsonicNode> {
-    const ref = this.requireRef(params);
-    if (ref.kind !== 'song') {
-      throw new SubsonicError(SubsonicErrorCode.NotFound, 'Not a song id');
-    }
+    const ref = this.requireSong(params, 'Not a song id');
     // Normally a harvest-cache hit from the browse that produced this id.
     const meta = await this.contentManager.resolveMetadata(ref.audiopath);
     const service = this.catalog.services()[0];
@@ -817,7 +815,7 @@ export class SubsonicApi {
       return;
     }
     const ref = decodeEntityId(params.get('id') ?? '');
-    if (!ref || ref.kind !== 'song') {
+    if (!ref || ref.kind !== 'song' || !this.isExposed(ref.audiopath)) {
       return;
     }
     const audiopath = ref.audiopath;
@@ -840,10 +838,7 @@ export class SubsonicApi {
     fmt: SubsonicRequestFormat,
     isDownload: boolean,
   ): Promise<void> {
-    const ref = this.requireRef(params);
-    if (ref.kind !== 'song') {
-      throw new SubsonicError(SubsonicErrorCode.NotFound, 'Not a streamable id');
-    }
+    const ref = this.requireSong(params, 'Not a streamable id');
     const format = (params.get('format') ?? '').trim().toLowerCase();
     const maxBitRate = clampInt(params.get('maxBitRate'), 0, 320, 0);
     // `download` means "give me the file as-is"; a requested non-raw format or a
@@ -890,6 +885,7 @@ export class SubsonicApi {
     const ref = this.requireRef(params);
     let url: string | null = null;
     if (ref.kind === 'song') {
+      this.requireExposed(ref.audiopath);
       url = await this.catalog.coverUrlForSong(ref.audiopath);
     } else {
       const service = this.catalog.serviceByKey(ref.service);
@@ -940,6 +936,48 @@ export class SubsonicApi {
       throw new SubsonicError(SubsonicErrorCode.NotFound, 'Unknown id');
     }
     return ref;
+  }
+
+  /** Resolve an id that must denote a song this API offers. */
+  private requireSong(
+    params: URLSearchParams,
+    otherwise: string,
+  ): Extract<SubsonicRef, { kind: 'song' }> {
+    const ref = this.requireRef(params);
+    if (ref.kind !== 'song') {
+      throw new SubsonicError(SubsonicErrorCode.NotFound, otherwise);
+    }
+    this.requireExposed(ref.audiopath);
+    return ref;
+  }
+
+  private requireExposed(audiopath: string): void {
+    if (!this.isExposed(audiopath)) {
+      throw new SubsonicError(SubsonicErrorCode.NotFound, 'Unknown or disabled service');
+    }
+  }
+
+  /**
+   * Whether a song belongs to a service this API offers.
+   *
+   * A song id is the audiopath itself, so a client can make one we never gave out. Without this
+   * check the allowlist only hid a service from browsing. A plain web address is never ours to
+   * play here: no listing gives one out as a song, and fetching it would let any account have
+   * the server call whatever it can reach on the network.
+   *
+   * The owner is read the way playback does: the direct schemes first, then the prefix, then
+   * the service the path names.
+   */
+  private isExposed(audiopath: string): boolean {
+    const decoded = decodeAudiopath(audiopath);
+    if (/^https?:/i.test(decoded)) {
+      return false;
+    }
+    const prefix = audiopath.split(':')[0] ?? '';
+    const owner = /^(library|alerts|alerts-loop):\/\//.test(decoded)
+      ? 'library'
+      : (this.content.providerForAudiopath(prefix) ?? detectServiceFromAudiopath(audiopath));
+    return this.catalog.services().some((service) => service.provider === owner);
   }
 
   /**

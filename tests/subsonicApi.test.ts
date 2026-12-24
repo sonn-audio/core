@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from './testHarness';
 import { SubsonicApi } from '../src/adapters/subsonic/subsonicApi';
-import { musicFolderId } from '../src/adapters/subsonic/subsonicIds';
+import { encodeSongId, musicFolderId } from '../src/adapters/subsonic/subsonicIds';
 import type { ConfigPort } from '../src/ports/ConfigPort';
 import type { ContentManager } from '../src/adapters/content/contentManager';
 import {
@@ -49,6 +49,7 @@ function makeHarness(
     serviceRoot?: () => ContentFolder | null;
     /** Adds a NAS share beside the server's own disk, with one artist and one album. */
     nas?: boolean;
+    providers?: string[];
   } = {},
 ) {
   const browseCalls: BrowseCall[] = [];
@@ -65,6 +66,7 @@ function makeHarness(
       content: {
         subsonic: {
           enabled: true,
+          ...(options.providers ? { providers: options.providers } : {}),
           ...(options.directoryLimit ? { directoryLimit: options.directoryLimit } : {}),
         },
         streamingServices: [
@@ -206,13 +208,24 @@ function makeHarness(
       buildBrowsableServices(configPort, contentManager, parseProviderAllowlist(providers)),
   } as unknown as ContentManager;
 
-  const api = new SubsonicApi(
-    configPort,
-    contentManager,
-    {} as unknown as ContentPort,
-    {} as unknown as EnginePort,
-  );
-  return { api, browseCalls, searchCalls };
+  /** What playback was asked for; the stream itself is left unplayable. */
+  const resolved: string[] = [];
+  const content = {
+    providerForAudiopath: (path: string) => (path.startsWith('applemusic') ? 'applemusic' : null),
+    resolveMetadata: async () => null,
+    resolvePlaybackSource: async ({ audiopath }: { audiopath: string }) => {
+      resolved.push(audiopath);
+      return { playbackSource: null };
+    },
+  } as unknown as ContentPort;
+  const engine = {
+    createLocalSession: (_key: unknown, source: { url?: string }) => {
+      resolved.push(source.url ?? 'file');
+      throw new Error('no engine in this test');
+    },
+  } as unknown as EnginePort;
+  const api = new SubsonicApi(configPort, contentManager, content, engine);
+  return { api, browseCalls, searchCalls, resolved };
 }
 
 function makeReq(url: string): IncomingMessage {
@@ -430,6 +443,35 @@ test('subsonic api: music on a NAS is in the artists, albums and random songs', 
   // More than there is, so nothing is left to chance: the local disk must not crowd it out.
   const random = await call(api, 'getRandomSongs', `${query}&size=20`);
   assert.ok(random.randomSongs.song.some((s: any) => s.title === 'Foil'));
+});
+
+test('subsonic api: a song of a service that is switched off cannot be played', async () => {
+  const id = encodeSongId('applemusic:track:1');
+  const off = makeHarness({ providers: ['library'] });
+  for (const method of ['stream', 'download', 'getSong', 'getCoverArt']) {
+    const body = await call(off.api, method, `id=${id}`);
+    assert.equal(body.status, 'failed', method);
+    assert.equal(body.error.code, 70, method);
+  }
+  assert.deepEqual(off.resolved, []);
+
+  const on = makeHarness({ providers: ['applemusic'] });
+  assert.equal((await call(on.api, 'getSong', `id=${id}`)).status, 'ok');
+  await call(on.api, 'stream', `id=${id}`);
+  assert.deepEqual(on.resolved, ['applemusic:track:1']);
+  const local = await call(on.api, 'getSong', `id=${encodeSongId('library://a.mp3')}`);
+  assert.equal(local.status, 'failed', 'the allowlist holds for the library too');
+});
+
+test('subsonic api: a made-up id does not have the server fetch a web address', async () => {
+  const address = 'http://192.168.1.1/admin';
+  const wrapped = `applemusic:track:b64_${Buffer.from(address).toString('base64')}`;
+  const { api, resolved } = makeHarness();
+  for (const path of [address, wrapped]) {
+    const body = await call(api, 'stream', `id=${encodeSongId(path)}`);
+    assert.equal(body.error.code, 70, path);
+  }
+  assert.deepEqual(resolved, []);
 });
 
 test('subsonic api: search3 fans out across services and merges results', async () => {
