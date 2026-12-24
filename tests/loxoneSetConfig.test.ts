@@ -120,6 +120,37 @@ test('the same config pushed again leaves the zones alone (#441)', async () => {
   assert.equal(cfg.zones.length, 2);
 });
 
+test('a Miniserver that pairs ends the first run', async () => {
+  // A new server connected to Loxone from its welcome has no local account and needs none: its
+  // users sign in with their Loxone account. Pairing is the end of its first run.
+  const cfg = {
+    system: { audioserver: { macId: OUR_MAC, extensions: [], paired: false, loxoneEnabled: true }, miniserver: {} },
+    rawAudioConfig: { raw: null, rawString: null, crc32: null },
+    zones: [],
+    groups: { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] },
+  } as unknown as AudioServerConfig;
+  const configPort = {
+    getConfig: () => cfg,
+    updateConfig: async (fn: (c: AudioServerConfig) => unknown) => {
+      await fn(cfg);
+      return cfg;
+    },
+  } as unknown as ConfigPort;
+  const service = new LoxoneConfigService(
+    { replaceAll: async () => {} } as unknown as ZoneManagerFacade,
+    configPort,
+    { refreshFromConfig: () => {} } as unknown as ContentManager,
+    {} as NotifierPort,
+  );
+  assert.notEqual(cfg.system.audioserver.setupComplete, true, 'a new server is in its first run');
+
+  const raw = music([{ playerid: 1, name: 'Kitchen' }]);
+  await service.setRawAudioConfig({ raw, rawString: JSON.stringify(raw) });
+
+  assert.equal(cfg.system.audioserver.paired, true);
+  assert.equal(cfg.system.audioserver.setupComplete, true, 'and paired, it is past it');
+});
+
 test('pairing gives the zone set up before it to the player that came in its place (#473)', () => {
   const existing = [
     { id: 1, name: 'Living', output: { id: 'sonos', type: 'sonos' }, inputs: { airplay: true }, volumes: {} },

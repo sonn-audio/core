@@ -331,6 +331,11 @@ export class LoxoneConfigService {
       cfg.system.audioserver.uuid = uuid;
     }
     cfg.system.audioserver.paired = true;
+    // A Miniserver that has paired has answered the first run: the installation is a Loxone one,
+    // its zones come from the Miniserver and its users sign in with their Loxone account. Without
+    // this the server kept offering its welcome, whose only question left was a local account
+    // that such an installation does not need.
+    cfg.system.audioserver.setupComplete = true;
 
     if (Array.isArray(section.extensions)) {
       const baseMac = macId.trim().toUpperCase();
