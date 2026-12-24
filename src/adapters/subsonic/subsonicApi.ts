@@ -36,6 +36,9 @@ const BASE = '/rest';
 /** `getAlbumList` types that select on something we do not know: stars, genres and years. */
 const UNANSWERABLE_ALBUM_FILTERS: ReadonlySet<string> = new Set(['starred', 'byGenre', 'byYear']);
 
+/** Which part of a list a client asks for. */
+type ListWindow = { offset: number; count: number };
+
 /** Max body we read from a POSTing client before giving up. */
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -658,21 +661,28 @@ export class SubsonicApi {
    * search2/search3 across every searchable service, merged. Clients rarely set
    * `musicFolderId`, so the default really is "search everything the server can
    * reach" — which for a bridge means that provider's own search API.
+   *
+   * An empty query is not a search: OpenSubsonic has it list everything, and clients copy the
+   * library that way, page by page. See {@link listCollection}.
    */
   private async buildSearch(params: URLSearchParams): Promise<SubsonicNode> {
-    const query = (params.get('query') ?? '').trim();
-    const artistCount = clampInt(params.get('artistCount'), 0, 200, 20);
-    const albumCount = clampInt(params.get('albumCount'), 0, 200, 20);
-    const songCount = clampInt(params.get('songCount'), 0, 500, 20);
+    const window = (kind: 'artist' | 'album' | 'song'): ListWindow => ({
+      count: clampInt(params.get(`${kind}Count`), 0, 500, 20),
+      offset: clampInt(params.get(`${kind}Offset`), 0, Number.MAX_SAFE_INTEGER, 0),
+    });
+    const windows = { artist: window('artist'), album: window('album'), song: window('song') };
+    const requested = this.catalog.serviceByMusicFolderId(params.get('musicFolderId'));
+    const offered = requested ? [requested] : this.catalog.services();
 
-    if (!query) {
-      return {};
+    // Some clients send the empty query as a pair of quotes.
+    const query = (params.get('query') ?? '').trim();
+    if (!query.replace(/^"\s*"$/, '')) {
+      return this.listCollection(offered, windows);
     }
 
-    const requested = this.catalog.serviceByMusicFolderId(params.get('musicFolderId'));
-    const services = (requested ? [requested] : this.catalog.services()).filter(
-      (service) => service.searchSource,
-    );
+    const services = offered.filter((service) => service.searchSource);
+    const upTo = ({ offset, count }: ListWindow, max: number): number =>
+      Math.min(max, offset + count);
 
     const artists: SubsonicNode[] = [];
     const albums: SubsonicNode[] = [];
@@ -682,9 +692,9 @@ export class SubsonicApi {
       services.map(async (service) => ({
         service,
         result: await this.catalog.search(service, query, {
-          artist: artistCount,
-          album: albumCount,
-          song: songCount,
+          artist: upTo(windows.artist, 200),
+          album: upTo(windows.album, 200),
+          song: upTo(windows.song, 500),
         }),
       })),
     );
@@ -710,10 +720,44 @@ export class SubsonicApi {
       }
     }
 
+    const cut = (nodes: SubsonicNode[], { offset, count }: ListWindow): SubsonicNode[] =>
+      nodes.slice(offset, offset + count);
     return {
-      artist: artists.slice(0, artistCount),
-      album: albums.slice(0, albumCount),
-      song: songs.slice(0, songCount),
+      artist: cut(artists, windows.artist),
+      album: cut(albums, windows.album),
+      song: cut(songs, windows.song),
+    };
+  }
+
+  /**
+   * A page of everything in the collections: what search3 answers to an empty query.
+   *
+   * Songs come from the folder a service keeps its songs in ("Tracks", "Liked Songs"). One
+   * without such a folder has its albums and artists listed and its songs found through them.
+   */
+  private async listCollection(
+    services: BrowsableService[],
+    windows: Record<'artist' | 'album' | 'song', ListWindow>,
+  ): Promise<SubsonicNode> {
+    const rows = async (part: keyof Id3Roots, { offset, count }: ListWindow) =>
+      count > 0
+        ? this.catalog.window(await this.collectionOf(services, part), offset, count)
+        : [];
+    const artists = await rows('artists', windows.artist);
+    const albums = await rows('albums', windows.album);
+    const songs = await rows('songs', windows.song);
+    return {
+      artist: artists
+        .filter(({ item }) => !this.catalog.isTrack(item))
+        .map(({ service, item }) => this.catalog.artist(item, service)),
+      album: albums
+        .filter(({ item }) => !this.catalog.isTrack(item))
+        .map(({ service, item }) => this.catalog.album(item, service)),
+      song: songs
+        .filter(({ item }) => this.catalog.isTrack(item))
+        .map(({ service, item }) =>
+          this.catalog.song(item, encodeContainerId('dir', service.key, service.rootFolderId)),
+        ),
     };
   }
 

@@ -57,6 +57,7 @@ const AUDIO_MIME: Record<string, string> = {
 const COLLECTION_PREFIX = /^(my|your|saved|followed|liked)\s+/i;
 const ALBUM_ROOT_PATTERN = /^albums?$/i;
 const ARTIST_ROOT_PATTERN = /^artists?$/i;
+const SONG_ROOT_PATTERN = /^(songs?|tracks?)$/i;
 const PLAYLIST_ROOT_PATTERN = /^(playlists?|likes)$/i;
 
 /** Normalise a root-child name for collection matching. */
@@ -69,6 +70,7 @@ export type Id3Roots = {
   albums: string[];
   artists: string[];
   playlists: string[];
+  songs: string[];
 };
 
 /** One folder of one service. */
@@ -242,13 +244,15 @@ export class SubsonicCatalog {
       while (rows.length < count) {
         const asked = Math.min(COLLECT_PAGE_SIZE, count - rows.length);
         const folder = await this.page(service, folderId, cursor, asked);
-        const items = folder?.items ?? [];
+        // A service that ignores the offset gives its first rows again, and a client walking the
+        // list would never reach the end.
+        const total = folder?.totalKnown === false ? 0 : (folder?.totalitems ?? 0);
+        const items = total > 0 && cursor >= total ? [] : (folder?.items ?? []);
         // A page can hold more than was asked for; the next one starts after what is used.
         const used = items.slice(0, asked);
         rows.push(...used.map((item) => ({ service, item })));
         cursor += used.length;
-        const more = folder?.totalKnown !== false && cursor < (folder?.totalitems ?? 0);
-        if (!used.length || (used.length < asked && !more)) {
+        if (!used.length || (used.length < asked && cursor >= total)) {
           break;
         }
       }
@@ -302,7 +306,7 @@ export class SubsonicCatalog {
       return cached.roots;
     }
 
-    const roots: Id3Roots = { albums: [], artists: [], playlists: [] };
+    const roots: Id3Roots = { albums: [], artists: [], playlists: [], songs: [] };
     let answered = true;
     let probed = 0;
     for (const probe of await this.collectionFolders(service)) {
@@ -320,11 +324,14 @@ export class SubsonicCatalog {
           found.artists = folderId;
         } else if (!found.playlists && PLAYLIST_ROOT_PATTERN.test(noun)) {
           found.playlists = folderId;
+        } else if (!found.songs && SONG_ROOT_PATTERN.test(noun)) {
+          found.songs = folderId;
         }
       }
       if (found.albums) roots.albums.push(found.albums);
       if (found.artists) roots.artists.push(found.artists);
       if (found.playlists) roots.playlists.push(found.playlists);
+      if (found.songs) roots.songs.push(found.songs);
       answered &&= !!folder?.items?.length;
       probed += 1;
     }

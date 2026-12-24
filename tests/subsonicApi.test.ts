@@ -93,6 +93,7 @@ function makeHarness(
         return folder('library-nas-7', 'NAS', [
           folderItem({ id: 'library-nas-7-albums', name: 'Albums' }),
           folderItem({ id: 'library-nas-7-artists', name: 'Artists' }),
+          folderItem({ id: 'library-nas-7-tracks', name: 'Tracks' }),
         ]);
       }
       if (folderId === 'library-nas-7-artists') {
@@ -103,7 +104,11 @@ function makeHarness(
       if (folderId === 'library-nas-7-albums') {
         return folder(folderId, 'NAS Albums', [folderItem({ id: 'nas-album', name: 'Amber' })]);
       }
-      if (folderId === 'nas-album') {
+      if (folderId === 'library-local-tracks') {
+        const tracks = ['One', 'Two', 'Three'].map((name) => trackItem(name, name, `library://${name}.flac`));
+        return folder(folderId, 'Tracks', tracks.slice(offset, offset + limit), tracks.length);
+      }
+      if (folderId === 'nas-album' || folderId === 'library-nas-7-tracks') {
         return folder(folderId, 'Amber', [trackItem('n1', 'Foil', 'library://nas/7/foil.flac')]);
       }
       if (folderId === 'library-local-albums' && options.nas) {
@@ -121,6 +126,7 @@ function makeHarness(
         return folder('library-local', 'Local Media', [
           folderItem({ id: 'library-local-albums', name: 'Albums' }),
           folderItem({ id: 'library-local-artists', name: 'Artists' }),
+          folderItem({ id: 'library-local-tracks', name: 'Tracks' }),
         ]);
       }
       if (folderId === 'library-local-artists') {
@@ -536,11 +542,36 @@ test('subsonic api: search3 fans out across services and merges results', async 
   assert.deepEqual(body.searchResult3.album.map((a: any) => a.name), ['Local Album']);
 });
 
-test('subsonic api: search with an empty query returns nothing rather than faulting', async () => {
-  const { api, searchCalls } = makeHarness();
-  const body = await call(api, 'search3', 'query=');
-  assert.equal(body.status, 'ok');
-  assert.equal(searchCalls.length, 0, 'must not hit providers for an empty query');
+test('subsonic api: an empty search lists the whole collection, page by page', async () => {
+  // How a client copies the library. Some send the empty query as a pair of quotes.
+  const { api, searchCalls } = makeHarness({ nas: true });
+  const folder = `musicFolderId=${musicFolderId('library')}`;
+  for (const query of ['query=', 'query=%22%22', '']) {
+    const titles: string[] = [];
+    for (let offset = 0; ; offset += 2) {
+      const page = await call(
+        api,
+        'search3',
+        `${folder}&${query}&songCount=2&songOffset=${offset}&albumCount=0&artistCount=0`,
+      );
+      assert.deepEqual(page.searchResult3.album, []);
+      titles.push(...page.searchResult3.song.map((song: any) => song.title));
+      if (page.searchResult3.song.length < 2) break;
+    }
+    assert.deepEqual(titles, ['One', 'Two', 'Three', 'Foil'], query);
+  }
+  const all = await call(api, 'search3', `${folder}&query=&albumCount=500&artistCount=500`);
+  assert.equal(all.searchResult3.album.length, 13);
+  assert.deepEqual(all.searchResult3.artist.map((a: any) => a.name), ['Aphex Twin', 'Autechre']);
+  assert.equal(searchCalls.length, 0, 'nothing is searched for');
+});
+
+test('subsonic api: the next page of a search does not repeat the first', async () => {
+  const { api } = makeHarness();
+  const page = async (offset: number): Promise<string[]> =>
+    (await call(api, 'search3', `query=idio&songCount=1&songOffset=${offset}`)).searchResult3.song
+      .map((song: any) => song.title);
+  assert.deepEqual([await page(0), await page(1), await page(2)], [['Local Hit'], ['Idioteque'], []]);
 });
 
 test('subsonic api: a directory larger than one page is walked to completion', async () => {
