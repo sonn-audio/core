@@ -61,3 +61,11 @@ test('a custom stream removed in the admin interface takes its picture along', a
   assert.equal((await call('DELETE', `${PATH}/other`)).status, 404);
   assert.deepEqual(removed, ['known', 'other']);
 });
+
+test('the loxone app hears of a custom stream added or removed in the admin interface', async () => {
+  const { call, events } = admin();
+  await call('POST', PATH, { name: 'Mine', stream: 'https://stream.example/live' });
+  await call('DELETE', `${PATH}/known`);
+  await call('DELETE', `${PATH}/other`);
+  assert.deepEqual(events, [['added', 'new'], ['delete', 'known']]);
+});

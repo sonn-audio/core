@@ -640,6 +640,7 @@ async function handleCustomRadioAdd(
         context: { stationId: origin.stationId },
       });
     }
+    deps.loxoneNotifier.notifyCustomUrlChanged('added', station.id);
     deps.sendJson(res, 201, { station });
   } catch (err) {
     deps.log.warn('custom radio add failed', { err });
@@ -736,6 +737,7 @@ async function handleCustomRadioDelete(
       deps.sendJson(res, 404, { error: 'station-not-found' });
       return;
     }
+    deps.loxoneNotifier.notifyCustomUrlChanged('delete', stationId);
     deps.sendJson(res, 204, {});
   } catch (err) {
     deps.log.warn('custom radio delete failed', { err, stationId });
