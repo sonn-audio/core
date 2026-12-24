@@ -148,7 +148,7 @@ export class WebdavServer {
       return;
     }
 
-    const user = this.auth.authenticate(req);
+    const user = await this.auth.authenticate(req);
     if (!user) {
       res.writeHead(401, this.auth.challenge());
       res.end();

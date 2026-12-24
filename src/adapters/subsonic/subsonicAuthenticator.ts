@@ -1,51 +1,20 @@
 import { createHash } from 'node:crypto';
 import { createLogger } from '@/shared/logging/logger';
 import type { ConfigPort } from '@/ports/ConfigPort';
-import type { AudioServerConfig } from '@/domain/config/types';
+import type { MiniserverAuthClient } from '@/adapters/http/adminApi/auth/miniserverAuthClient';
 import {
-  MiniserverAuthClient,
-  readMiniserverBaseUrlFromConfig,
-} from '@/adapters/http/adminApi/auth/miniserverAuthClient';
-import { MiniserverAuthError } from '@/adapters/http/adminApi/auth/types';
+  MiniserverCredentialCheck,
+  loxoneUnavailableReason,
+  type LoxoneUnavailableReason,
+} from '@/adapters/http/adminApi/auth/miniserverCredentialCheck';
 import { SubsonicError, SubsonicErrorCode } from '@/adapters/subsonic/subsonicResponse';
 import {
   constantTimeEquals,
-  findUser,
   hasUsers,
   rememberLoxoneUser,
   storedPassword,
   verifyUser,
 } from '@/application/auth/localUsers';
-
-/**
- * How long a verified Miniserver credential stays good.
- *
- * Subsonic is sessionless: every single request carries credentials, and a
- * client's library scan is hundreds of requests. Each Miniserver verification
- * costs three round-trips, so without this cache one scan would turn into a
- * sustained hammering of the Miniserver.
- */
-const POSITIVE_TTL_MS = 5 * 60 * 1000;
-
-/**
- * Failures are cached too, briefly. A client configured with a stale password
- * retries on every request; without this each retry would cost three more
- * Miniserver calls.
- */
-const NEGATIVE_TTL_MS = 30 * 1000;
-
-/**
- * How long a recorded Miniserver account is let in on our own copy of its password after the
- * Miniserver could not be reached, before it is asked again. Without this every request during
- * an outage would wait for its own timeout.
- */
-const UNREACHABLE_GRACE_MS = 30 * 1000;
-
-/** Bound on the cache, so a hostile caller cannot grow it without limit. */
-const MAX_CACHE_ENTRIES = 256;
-
-/** What the Miniserver says of a credential; `unreachable` is no answer at all. */
-type MiniserverVerdict = 'accepted' | 'rejected' | 'unreachable';
 
 export type SubsonicCredentials =
   | { kind: 'password'; username: string; password: string }
@@ -58,7 +27,7 @@ export type AuthAvailability = {
   /** Miniserver verification is possible (integrated mode, paired, reachable config). */
   loxone: boolean;
   /** Why Loxone auth is unavailable, for the admin UI to explain. */
-  loxoneUnavailableReason: 'standalone' | 'not-paired' | 'no-miniserver' | null;
+  loxoneUnavailableReason: LoxoneUnavailableReason;
 };
 
 /**
@@ -89,43 +58,23 @@ export type AuthAvailability = {
  */
 export class SubsonicAuthenticator {
   private readonly log = createLogger('Subsonic', 'Auth');
-  private readonly cache = new Map<string, { ok: boolean; expiresAt: number }>();
-  /** Checks under way, so a burst of requests asks the Miniserver once. */
-  private readonly inflight = new Map<string, Promise<MiniserverVerdict>>();
-  /** Recorded accounts let in during an outage, until when. Only ever holds stored accounts. */
-  private readonly graceUntil = new Map<string, number>();
+  private readonly miniserver: MiniserverCredentialCheck;
 
   constructor(
     private readonly config: ConfigPort,
-    private readonly miniserver = new MiniserverAuthClient(),
-  ) {}
+    client?: MiniserverAuthClient,
+  ) {
+    this.miniserver = new MiniserverCredentialCheck(config, this.log, client);
+  }
 
   /** Which mechanisms are usable right now, for validation and the admin UI. */
   public availability(): AuthAvailability {
-    const cfg = this.config.getConfig();
-    const reason = this.loxoneUnavailableReason(cfg);
+    const reason = loxoneUnavailableReason(this.config.getConfig());
     return {
       local: hasUsers(this.config),
       loxone: reason === null,
       loxoneUnavailableReason: reason,
     };
-  }
-
-  private loxoneUnavailableReason(
-    cfg: AudioServerConfig,
-  ): AuthAvailability['loxoneUnavailableReason'] {
-    const audioserver = cfg.system?.audioserver;
-    if (audioserver?.mode === 'standalone') {
-      return 'standalone';
-    }
-    if (!audioserver?.paired) {
-      // Not paired yet: the Miniserver cannot vouch for anyone.
-      return 'not-paired';
-    }
-    if (!readMiniserverBaseUrlFromConfig(cfg)) {
-      return 'no-miniserver';
-    }
-    return null;
   }
 
   /**
@@ -148,7 +97,7 @@ export class SubsonicAuthenticator {
     // login. A local mismatch still falls through to the Miniserver, because a
     // Loxone account may legitimately share the username.
     if (availability.local && this.matchesLocal(credentials)) {
-      if (availability.loxone && !(await this.recordStillHolds(credentials.username))) {
+      if (!(await this.miniserver.recordStillHolds(credentials.username))) {
         this.reject(credentials, client, 'miniserver-revoked');
         throw new SubsonicError(SubsonicErrorCode.WrongCredentials, 'Wrong username or password');
       }
@@ -172,7 +121,7 @@ export class SubsonicAuthenticator {
       );
     }
 
-    const verdict = await this.verifyWithMiniserver(credentials.username, credentials.password);
+    const verdict = await this.miniserver.verify(credentials.username, credentials.password);
     if (verdict !== 'accepted') {
       this.reject(credentials, client, 'miniserver-rejected');
       throw new SubsonicError(SubsonicErrorCode.WrongCredentials, 'Wrong username or password');
@@ -219,108 +168,6 @@ export class SubsonicAuthenticator {
     return constantTimeEquals(credentials.token.toLowerCase(), expected);
   }
 
-  /**
-   * Whether a matching stored account may still be used. One made by hand always may. One
-   * recorded from a Miniserver login may as long as the Miniserver accepts its password; while
-   * the Miniserver cannot be reached it may too, so a reboot does not stop the music.
-   */
-  private async recordStillHolds(username: string): Promise<boolean> {
-    if (findUser(this.config, username)?.source !== 'loxone') {
-      return true;
-    }
-    const password = storedPassword(this.config, username);
-    if (!password) {
-      return false;
-    }
-    const key = cacheKey(username, password);
-    if ((this.graceUntil.get(key) ?? 0) > Date.now()) {
-      return true;
-    }
-    this.graceUntil.delete(key);
-    const verdict = await this.verifyWithMiniserver(username, password);
-    if (verdict === 'unreachable') {
-      this.graceUntil.set(key, Date.now() + UNREACHABLE_GRACE_MS);
-    }
-    return verdict !== 'rejected';
-  }
-
-  private async verifyWithMiniserver(
-    username: string,
-    password: string,
-  ): Promise<MiniserverVerdict> {
-    const key = cacheKey(username, password);
-    const cached = this.cache.get(key);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.ok ? 'accepted' : 'rejected';
-    }
-    const running = this.inflight.get(key);
-    if (running) {
-      return running;
-    }
-    const check = this.askMiniserver(key, username, password).finally(() => {
-      this.inflight.delete(key);
-    });
-    this.inflight.set(key, check);
-    return check;
-  }
-
-  private async askMiniserver(
-    key: string,
-    username: string,
-    password: string,
-  ): Promise<MiniserverVerdict> {
-    const now = Date.now();
-    const baseUrl = readMiniserverBaseUrlFromConfig(this.config.getConfig());
-    if (!baseUrl) {
-      return 'unreachable';
-    }
-
-    let ok = false;
-    try {
-      // Any valid Miniserver user may stream; admin rights are not required.
-      await this.miniserver.verifyCredentials(baseUrl, username, password);
-      ok = true;
-    } catch (error) {
-      const code = error instanceof MiniserverAuthError ? error.code : 'miniserver-unreachable';
-      if (code !== 'invalid-credentials') {
-        this.log.warn('miniserver verification failed', {
-          username,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-      if (code === 'miniserver-unreachable') {
-        // Not a rejection of the user, but it does not let a new login in either. Do not
-        // cache it: the Miniserver coming back should take effect immediately.
-        return 'unreachable';
-      }
-      // Anything else is an answer, and an answer that is not a yes counts as a no: how a
-      // Miniserver words it for a user it does not know is not ours to rely on.
-    }
-
-    this.cacheVerdict(key, ok, now);
-    return ok ? 'accepted' : 'rejected';
-  }
-
-  /** Cache one verification verdict, evicting when the bound is reached. */
-  private cacheVerdict(key: string, ok: boolean, now: number): void {
-    if (this.cache.size >= MAX_CACHE_ENTRIES) {
-      // Cheapest sound eviction: drop everything already expired, and if that
-      // frees nothing, drop the oldest-inserted entry (Map preserves order).
-      for (const [existing, entry] of this.cache) {
-        if (entry.expiresAt <= now) {
-          this.cache.delete(existing);
-        }
-      }
-      if (this.cache.size >= MAX_CACHE_ENTRIES) {
-        const oldest = this.cache.keys().next();
-        if (!oldest.done) {
-          this.cache.delete(oldest.value);
-        }
-      }
-    }
-    this.cache.set(key, { ok, expiresAt: now + (ok ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS) });
-  }
-
   private async rememberVerifiedAccount(username: string, password: string): Promise<void> {
     try {
       const outcome = await rememberLoxoneUser(this.config, username, password, {
@@ -340,8 +187,7 @@ export class SubsonicAuthenticator {
 
   /** Drop cached verifications, e.g. after the Miniserver config changed. */
   public invalidate(): void {
-    this.cache.clear();
-    this.graceUntil.clear();
+    this.miniserver.invalidate();
   }
 }
 
@@ -370,9 +216,4 @@ export function readCredentials(params: URLSearchParams): SubsonicCredentials {
     ? Buffer.from(supplied.slice('enc:'.length), 'hex').toString('utf8')
     : supplied;
   return { kind: 'password', username, password };
-}
-
-/** Never key the cache on the plaintext password. */
-function cacheKey(username: string, password: string): string {
-  return createHash('sha256').update(`${username} ${password}`).digest('hex');
 }

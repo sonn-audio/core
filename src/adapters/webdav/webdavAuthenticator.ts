@@ -1,6 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import { createLogger } from '@/shared/logging/logger';
 import type { ConfigPort } from '@/ports/ConfigPort';
+import type { MiniserverAuthClient } from '@/adapters/http/adminApi/auth/miniserverAuthClient';
+import { MiniserverCredentialCheck } from '@/adapters/http/adminApi/auth/miniserverCredentialCheck';
 import { hasUsers, verifyUser } from '@/application/auth/localUsers';
 
 /**
@@ -30,12 +32,22 @@ type CacheEntry = { expiresAt: number; username: string | null };
  * Basic sends the password reasonably reversibly (base64), so over plain HTTP this
  * is only as private as the LAN it runs on. That matches the rest of the server's
  * exposure model, but it is a deliberate choice rather than an oversight.
+ *
+ * An account recorded from a Miniserver login is one of those accounts, but only for as long as
+ * the Miniserver accepts it: a user removed there has no business writing to the library.
  */
 export class WebdavAuthenticator {
   private readonly log = createLogger('WebDAV', 'Auth');
   private readonly cache = new Map<string, CacheEntry>();
 
-  constructor(private readonly configPort: ConfigPort) {}
+  private readonly miniserver: MiniserverCredentialCheck;
+
+  constructor(
+    private readonly configPort: ConfigPort,
+    client?: MiniserverAuthClient,
+  ) {
+    this.miniserver = new MiniserverCredentialCheck(configPort, this.log, client);
+  }
 
   /** True when no local account exists yet, so the share cannot be opened at all. */
   public get unconfigured(): boolean {
@@ -46,7 +58,20 @@ export class WebdavAuthenticator {
    * Resolves the username for a request, or null when the credentials are missing
    * or wrong. Callers answer null with {@link challenge}.
    */
-  public authenticate(req: IncomingMessage): string | null {
+  public async authenticate(req: IncomingMessage): Promise<string | null> {
+    const username = this.matchStoredAccount(req);
+    if (!username) {
+      return null;
+    }
+    // Outside the cache below, since this answer has a lifetime of its own.
+    if (!(await this.miniserver.recordStillHolds(username))) {
+      this.log.info('webdav login refused: the miniserver no longer accepts it', { username });
+      return null;
+    }
+    return username;
+  }
+
+  private matchStoredAccount(req: IncomingMessage): string | null {
     const header = req.headers.authorization ?? '';
     const match = /^Basic\s+(.+)$/i.exec(header.trim());
     if (!match?.[1]) {

@@ -62,6 +62,7 @@ import './alertClipDuration.test';
 import './parseTrackAudiopath.test';
 import './bootstrapWiring.test';
 import './webdavPaths.test';
+import './webdavAuth.test';
 import './beoremoteMenu.test';
 import './beoremoteApi.test';
 import './sonnClientApi.test';
