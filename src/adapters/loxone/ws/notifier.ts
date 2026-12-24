@@ -11,7 +11,7 @@ import {
 } from '@/adapters/loxone/ws/zoneStateProjection';
 import type { AudioEventType } from '@/domain/zones/enums';
 import type { AudioSyncGroupPayload } from '@/application/groups/types/AudioSyncGroupPayload';
-import type { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
+import type { ConnectionRegistry, LoxoneClient } from '@/adapters/loxone/ws/connectionRegistry';
 import type { GroupTrackerPort } from '@/ports/GroupTrackerPort';
 import type { PlaybackFailure } from '@/ports/NotifierPort';
 import {
@@ -52,6 +52,11 @@ export class LoxoneWsNotifier {
    * `audio_event` payloads can be enriched with sync-group context
    * (`syncedzones`, `mastervolume`) the v17 client expects.
    */
+  /** The Loxone clients connected now: the Miniserver and every app that has this server open. */
+  public clients(): LoxoneClient[] {
+    return this.registry.list();
+  }
+
   public setZoneStateLookup(lookup: ZoneStateLookup | null): void {
     this.zoneStateLookup = lookup;
   }

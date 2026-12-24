@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { OutsideListeners, plainAddress } from '../src/application/playback/outsideListeners';
+import { ConnectionRegistry } from '../src/adapters/loxone/ws/connectionRegistry';
 import { rendererName } from '../src/adapters/mediaserver/trackStreamHandler';
 
 const PHONE = { via: 'subsonic', client: 'Symfonium', user: 'rudy', address: '192.168.1.20' } as const;
@@ -123,4 +124,24 @@ test('outside listeners: a renderer is named by the product in its User-Agent', 
   assert.equal(rendererName('Lavf/60.3.100'), undefined);
   assert.equal(rendererName('foobar2000'), 'foobar2000');
   assert.equal(rendererName(undefined), undefined);
+});
+
+test('loxone connections: who is connected is listed by kind, closed ones left out', () => {
+  const registry = new ConnectionRegistry();
+  const app = { connected: true, remoteAddress: '::ffff:192.168.1.5' };
+  const miniserver = { connected: true, remoteAddress: '192.168.1.2' };
+  const gone = { connected: false, remoteAddress: '192.168.1.6' };
+  registry.registerConnection(app as never);
+  registry.registerConnection(miniserver as never, 'miniserver');
+  registry.registerConnection(gone as never);
+  assert.deepEqual(
+    registry.list().map((row) => [row.kind, row.address]),
+    [
+      ['app', '192.168.1.5'],
+      ['miniserver', '192.168.1.2'],
+    ],
+  );
+  registry.unregisterConnection(app as never);
+  registry.unregisterConnection(miniserver as never);
+  assert.deepEqual(registry.list(), []);
 });

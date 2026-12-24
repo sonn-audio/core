@@ -210,7 +210,11 @@ export class LoxoneHttpService {
     connection: WebSocketConnection,
   ): void {
     connection.sendUTF(definition.identification);
-    this.options.connectionRegistry.registerConnection(connection);
+    // The Miniserver has a port of its own; everything on the other one is an app.
+    this.options.connectionRegistry.registerConnection(
+      connection,
+      definition.name === 'msHttp' ? 'miniserver' : 'app',
+    );
     if (definition.name === 'msHttp') {
       this.options.serverHeartbeat.addMiniserver(connection, this.options.configPort);
     }

@@ -445,8 +445,13 @@ export class AdminApiHandler {
         // the DLNA media server. Empty when nobody does.
         method: 'GET',
         pattern: /^\/listeners$/,
-        handler: (_req, res) =>
-          sendJson(res, 200, { listeners: this.outsideListeners?.list() ?? [] }),
+        handler: (_req, res) => {
+          // And who is connected the Loxone way: the Miniserver on its port, the apps on theirs.
+          sendJson(res, 200, {
+            listeners: this.outsideListeners?.list() ?? [],
+            loxone: this.loxoneNotifier.clients(),
+          });
+        },
       },
       ...buildMqttRoutes({
         log: this.log,
