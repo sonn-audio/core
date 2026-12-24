@@ -10,6 +10,7 @@ import { MiniserverAuthError } from '@/adapters/http/adminApi/auth/types';
 import { SubsonicError, SubsonicErrorCode } from '@/adapters/subsonic/subsonicResponse';
 import {
   constantTimeEquals,
+  findUser,
   hasUsers,
   rememberLoxoneUser,
   storedPassword,
@@ -33,8 +34,18 @@ const POSITIVE_TTL_MS = 5 * 60 * 1000;
  */
 const NEGATIVE_TTL_MS = 30 * 1000;
 
+/**
+ * How long a recorded Miniserver account is let in on our own copy of its password after the
+ * Miniserver could not be reached, before it is asked again. Without this every request during
+ * an outage would wait for its own timeout.
+ */
+const UNREACHABLE_GRACE_MS = 30 * 1000;
+
 /** Bound on the cache, so a hostile caller cannot grow it without limit. */
 const MAX_CACHE_ENTRIES = 256;
+
+/** What the Miniserver says of a credential; `unreachable` is no answer at all. */
+type MiniserverVerdict = 'accepted' | 'rejected' | 'unreachable';
 
 export type SubsonicCredentials =
   | { kind: 'password'; username: string; password: string }
@@ -70,10 +81,19 @@ export type AuthAvailability = {
  * answerable only from local credentials. That is exactly the situation Subsonic
  * error 41 exists for, so token logins that can only be served by the Miniserver
  * get that code with an actionable message.
+ *
+ * A Miniserver account whose password was recorded at an earlier login can use
+ * the token form, but the record does not vouch for the account: the Miniserver
+ * is asked again whether that password still holds. Otherwise a removed user or
+ * an old password would keep working here for good.
  */
 export class SubsonicAuthenticator {
   private readonly log = createLogger('Subsonic', 'Auth');
   private readonly cache = new Map<string, { ok: boolean; expiresAt: number }>();
+  /** Checks under way, so a burst of requests asks the Miniserver once. */
+  private readonly inflight = new Map<string, Promise<MiniserverVerdict>>();
+  /** Recorded accounts let in during an outage, until when. Only ever holds stored accounts. */
+  private readonly graceUntil = new Map<string, number>();
 
   constructor(
     private readonly config: ConfigPort,
@@ -128,6 +148,10 @@ export class SubsonicAuthenticator {
     // login. A local mismatch still falls through to the Miniserver, because a
     // Loxone account may legitimately share the username.
     if (availability.local && this.matchesLocal(credentials)) {
+      if (availability.loxone && !(await this.recordStillHolds(credentials.username))) {
+        this.reject(credentials, client, 'miniserver-revoked');
+        throw new SubsonicError(SubsonicErrorCode.WrongCredentials, 'Wrong username or password');
+      }
       this.log.debug('login accepted', { username: credentials.username, via: 'local', client });
       return;
     }
@@ -148,8 +172,8 @@ export class SubsonicAuthenticator {
       );
     }
 
-    const ok = await this.verifyWithMiniserver(credentials.username, credentials.password);
-    if (!ok) {
+    const verdict = await this.verifyWithMiniserver(credentials.username, credentials.password);
+    if (verdict !== 'accepted') {
       this.reject(credentials, client, 'miniserver-rejected');
       throw new SubsonicError(SubsonicErrorCode.WrongCredentials, 'Wrong username or password');
     }
@@ -170,7 +194,7 @@ export class SubsonicAuthenticator {
   private reject(
     credentials: SubsonicCredentials,
     client: string,
-    reason: 'local-mismatch' | 'token-not-delegatable' | 'miniserver-rejected',
+    reason: 'local-mismatch' | 'token-not-delegatable' | 'miniserver-rejected' | 'miniserver-revoked',
   ): void {
     this.log.info('login rejected', {
       username: credentials.username,
@@ -195,17 +219,60 @@ export class SubsonicAuthenticator {
     return constantTimeEquals(credentials.token.toLowerCase(), expected);
   }
 
-  private async verifyWithMiniserver(username: string, password: string): Promise<boolean> {
-    const key = cacheKey(username, password);
-    const now = Date.now();
-    const cached = this.cache.get(key);
-    if (cached && cached.expiresAt > now) {
-      return cached.ok;
+  /**
+   * Whether a matching stored account may still be used. One made by hand always may. One
+   * recorded from a Miniserver login may as long as the Miniserver accepts its password; while
+   * the Miniserver cannot be reached it may too, so a reboot does not stop the music.
+   */
+  private async recordStillHolds(username: string): Promise<boolean> {
+    if (findUser(this.config, username)?.source !== 'loxone') {
+      return true;
     }
+    const password = storedPassword(this.config, username);
+    if (!password) {
+      return false;
+    }
+    const key = cacheKey(username, password);
+    if ((this.graceUntil.get(key) ?? 0) > Date.now()) {
+      return true;
+    }
+    this.graceUntil.delete(key);
+    const verdict = await this.verifyWithMiniserver(username, password);
+    if (verdict === 'unreachable') {
+      this.graceUntil.set(key, Date.now() + UNREACHABLE_GRACE_MS);
+    }
+    return verdict !== 'rejected';
+  }
 
+  private async verifyWithMiniserver(
+    username: string,
+    password: string,
+  ): Promise<MiniserverVerdict> {
+    const key = cacheKey(username, password);
+    const cached = this.cache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.ok ? 'accepted' : 'rejected';
+    }
+    const running = this.inflight.get(key);
+    if (running) {
+      return running;
+    }
+    const check = this.askMiniserver(key, username, password).finally(() => {
+      this.inflight.delete(key);
+    });
+    this.inflight.set(key, check);
+    return check;
+  }
+
+  private async askMiniserver(
+    key: string,
+    username: string,
+    password: string,
+  ): Promise<MiniserverVerdict> {
+    const now = Date.now();
     const baseUrl = readMiniserverBaseUrlFromConfig(this.config.getConfig());
     if (!baseUrl) {
-      return false;
+      return 'unreachable';
     }
 
     let ok = false;
@@ -217,19 +284,19 @@ export class SubsonicAuthenticator {
       if (error instanceof MiniserverAuthError && error.code === 'invalid-credentials') {
         ok = false;
       } else {
-        // Unreachable or protocol trouble is not a rejection of the user, but we
-        // still cannot let them in. Do not cache it: the Miniserver coming back
-        // should take effect immediately, not after the TTL.
+        // Unreachable or protocol trouble is not a rejection of the user, but it
+        // does not let a new login in either. Do not cache it: the Miniserver
+        // coming back should take effect immediately, not after the TTL.
         this.log.warn('miniserver verification failed', {
           username,
           message: error instanceof Error ? error.message : String(error),
         });
-        return false;
+        return 'unreachable';
       }
     }
 
     this.cacheVerdict(key, ok, now);
-    return ok;
+    return ok ? 'accepted' : 'rejected';
   }
 
   /** Cache one verification verdict, evicting when the bound is reached. */
@@ -272,6 +339,7 @@ export class SubsonicAuthenticator {
   /** Drop cached verifications, e.g. after the Miniserver config changed. */
   public invalidate(): void {
     this.cache.clear();
+    this.graceUntil.clear();
   }
 }
 

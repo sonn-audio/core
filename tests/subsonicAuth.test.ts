@@ -14,7 +14,7 @@ function makeAuth(options: {
   mode?: Mode;
   paired?: boolean;
   miniserverIp?: string | null;
-  local?: { username: string; password: string } | null;
+  local?: { username: string; password: string; source?: 'loxone' } | null;
   /** Miniserver accounts the fake will accept. */
   loxoneUsers?: Record<string, string>;
   /** Make every Miniserver call fail with this error instead. */
@@ -32,7 +32,7 @@ function makeAuth(options: {
           ? {}
           : { ip: options.miniserverIp ?? '192.168.1.200', port: 80, protocol: 'http' },
       // Server-local accounts live in the shared user store, not under content.subsonic.
-      users: options.local ? [{ username: options.local.username, password: options.local.password }] : [],
+      users: options.local ? [{ ...options.local }] : [],
     },
     content: {
       streamingServices: [],
@@ -174,6 +174,46 @@ test('subsonic auth: a local-name mismatch still falls through to the Miniserver
   });
   await auth.authenticate(passwordParams('anna', 'huis123'));
   assert.equal(calls.length, 1, 'must retry against the Miniserver');
+});
+
+// ── Accounts recorded from a Miniserver login ───────────────────────────────
+
+const RECORDED = { username: 'anna', password: 'huis123', source: 'loxone' as const };
+
+test('subsonic auth: a recorded Miniserver account keeps token login, checked once', async () => {
+  const { auth, calls } = makeAuth({ local: RECORDED, loxoneUsers: { anna: 'huis123' } });
+  // A burst, as a client opening a page of covers sends it, then a later request.
+  await Promise.all(
+    Array.from({ length: 10 }, () => auth.authenticate(tokenParams('anna', 'huis123'))),
+  );
+  await auth.authenticate(passwordParams('anna', 'huis123'));
+  assert.deepEqual(calls, [{ username: 'anna', password: 'huis123' }]);
+});
+
+test('subsonic auth: a recorded account the Miniserver no longer accepts is refused', async () => {
+  // Removed there, or its password changed: our own copy still matches in both cases.
+  const nowAtMiniserver: Array<Record<string, string>> = [{}, { anna: 'nieuw456' }];
+  for (const loxoneUsers of nowAtMiniserver) {
+    const { auth } = makeAuth({ local: RECORDED, loxoneUsers });
+    await expectError(auth.authenticate(passwordParams('anna', 'huis123')), 40, 'password form');
+    await expectError(auth.authenticate(tokenParams('anna', 'huis123')), 40, 'token form');
+  }
+});
+
+test('subsonic auth: a recorded account keeps playing while the Miniserver is away', async () => {
+  const { auth, calls } = makeAuth({
+    local: RECORDED,
+    miniserverError: new MiniserverAuthError('miniserver-unreachable', 'down'),
+  });
+  await auth.authenticate(tokenParams('anna', 'huis123'));
+  await auth.authenticate(tokenParams('anna', 'huis123'));
+  assert.equal(calls.length, 1, 'must not wait for a timeout on every request');
+});
+
+test('subsonic auth: a recorded account needs no Miniserver on a standalone server', async () => {
+  const { auth, calls } = makeAuth({ mode: 'standalone', local: RECORDED });
+  await auth.authenticate(tokenParams('anna', 'huis123'));
+  assert.equal(calls.length, 0);
 });
 
 // ── Standalone ──────────────────────────────────────────────────────────────
