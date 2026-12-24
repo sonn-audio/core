@@ -12,13 +12,14 @@ import {
   type SubsonicSong,
 } from '@/adapters/content/providers/subsonic/subsonicSourceClient';
 import {
-  coverUrlFor,
+  SourceRoutes,
   encodeSourceId,
   parseSourceRef,
   type SourceRefKind,
-} from '@/adapters/content/providers/subsonic/subsonicSourceIds';
+} from '@/adapters/content/providers/ownServer/sourceIds';
 
 const SERVICE = 'subsonic';
+const ROUTES = new SourceRoutes(SERVICE);
 const DEFAULT_PAGE = 50;
 /** The most albums a server hands out in one call. */
 const MAX_ALBUM_PAGE = 500;
@@ -260,7 +261,7 @@ export class SubsonicSourceProvider implements ContentProvider {
   }
 
   private cover(coverArt: string | undefined): string {
-    return coverArt ? coverUrlFor(this.coverHost, this.serviceId, coverArt) : '';
+    return coverArt ? ROUTES.coverUrl(this.coverHost, this.serviceId, coverArt) : '';
   }
 
   private row(kind: SourceRefKind, id: string, name: string, coverArt: string | undefined): ContentFolderItem {

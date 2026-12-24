@@ -10,18 +10,14 @@ import {
 } from '../src/adapters/content/providers/subsonic/subsonicSourceClient';
 import { SubsonicSourceProvider } from '../src/adapters/content/providers/subsonic/subsonicSourceProvider';
 import { SubsonicSourceStream, nativeFormatOf } from '../src/adapters/content/providers/subsonic/subsonicSourceStream';
-import {
-  coverUrlFor,
-  encodeSourceId,
-  parseSourceRef,
-  trackUrlFor,
-} from '../src/adapters/content/providers/subsonic/subsonicSourceIds';
+import { SourceRoutes, encodeSourceId, parseSourceRef } from '../src/adapters/content/providers/ownServer/sourceIds';
 import { detectServiceFromAudiopath, parseTrackAudiopath } from '../src/domain/zones/audiopath';
 import { normalizeSpotifyAudiopath } from '../src/application/zones/helpers/queueHelpers';
 import type { ConfigPort } from '../src/ports/ConfigPort';
 
 /** The shape of a Navidrome id, which is also the shape of a Spotify one. */
 const SONG_ID = '4uLU6hMCjMI75M1A2tKUQC';
+const routes = new SourceRoutes('subsonic');
 const PASSWORD = 'sésame ';
 const AUDIO = Buffer.from('0123456789abcdef');
 
@@ -173,7 +169,7 @@ test('subsonic source: browsing pages through sections and opens what they list'
     const track = album?.items[0];
     assert.equal(track?.audiopath, `subsonic:track:${encodeSourceId(SONG_ID)}`);
     assert.equal(track?.place?.albumId, `subsonic:album:${encodeSourceId('al:1/x')}`);
-    assert.equal(track?.coverurl, coverUrlFor('192.0.2.1', 'bridge-subsonic-ab12', 'mf-1'));
+    assert.equal(track?.coverurl, routes.coverUrl('192.0.2.1', 'bridge-subsonic-ab12', 'mf-1'));
     assert.equal((await provider.getTrack(track!.id))?.title, 'Song');
     assert.equal(await provider.getTrack(`track:${encodeSourceId('gone')}`), null);
   });
@@ -209,12 +205,12 @@ test('subsonic source: playing hands out no credentials, and the route passes ra
     const { playbackSource } = await stream.startStreamForAudiopath(1, `subsonic:track:${encodeSourceId(SONG_ID)}`);
     assert.ok(playbackSource?.kind === 'url');
     assert.equal(playbackSource.knownDurationSec, 200);
-    const trackUrl = trackUrlFor('127.0.0.1', 'bridge-subsonic-ab12', SONG_ID);
+    const trackUrl = routes.trackUrl('127.0.0.1', 'bridge-subsonic-ab12', SONG_ID);
     assert.equal(new URL(playbackSource.url).searchParams.get('u'), trackUrl);
 
     const route = stream.getProxyRoute();
     const trackPath = new URL(trackUrl).pathname;
-    const coverPath = (id: string) => new URL(coverUrlFor('h', 'bridge-subsonic-ab12', id)).pathname;
+    const coverPath = (id: string) => new URL(routes.coverUrl('h', 'bridge-subsonic-ab12', id)).pathname;
     assert.equal(route.servesLan?.(trackPath), false);
     assert.equal(route.servesLan?.(coverPath('mf-1')), true);
 
