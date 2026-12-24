@@ -494,6 +494,17 @@ test('subsonic api: format=raw is not held to the bitrate limit of the client', 
   assert.notEqual(await stream('maxBitRate=96&format=raw'), '96k');
 });
 
+test('subsonic api: an album list by star, genre or year is empty, not everything', async () => {
+  const { api } = makeHarness();
+  for (const type of ['starred', 'byGenre&genre=Jazz', 'byYear&fromYear=1990&toYear=1999']) {
+    for (const [method, key] of [['getAlbumList', 'albumList'], ['getAlbumList2', 'albumList2']] as const) {
+      assert.deepEqual((await call(api, method, `type=${type}`))[key].album, [], type);
+    }
+  }
+  const newest = await call(api, 'getAlbumList2', 'type=newest');
+  assert.ok(newest.albumList2.album.length > 0, 'an ordering still lists the collection');
+});
+
 test('subsonic api: search3 fans out across services and merges results', async () => {
   const { api, searchCalls } = makeHarness();
   const body = await call(api, 'search3', 'query=radio&songCount=5&artistCount=5&albumCount=5');

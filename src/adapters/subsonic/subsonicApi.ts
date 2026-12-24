@@ -33,6 +33,9 @@ import {
 /** Base path of the Subsonic REST surface. */
 const BASE = '/rest';
 
+/** `getAlbumList` types that select on something we do not know: stars, genres and years. */
+const UNANSWERABLE_ALBUM_FILTERS: ReadonlySet<string> = new Set(['starred', 'byGenre', 'byYear']);
+
 /** Max body we read from a POSTing client before giving up. */
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -589,10 +592,17 @@ export class SubsonicApi {
   /**
    * `getAlbumList`/`getAlbumList2` over each service's collection albums. The
    * `type` parameter's orderings (newest/frequent/recent/…) need play statistics
-   * or release dates we do not have, so every type returns the collection in the
+   * or release dates we do not have, so those return the collection in the
    * content layer's own order, paged by offset/size.
+   *
+   * A type that *selects* albums is another matter: answering with everything would
+   * say that every album is a favourite, or of the genre asked for. We keep none of
+   * that, so the honest answer is no albums.
    */
   private async buildAlbumList(params: URLSearchParams): Promise<SubsonicNode[]> {
+    if (UNANSWERABLE_ALBUM_FILTERS.has((params.get('type') ?? '').trim())) {
+      return [];
+    }
     const requested = this.catalog.serviceByMusicFolderId(params.get('musicFolderId'));
     const services = requested ? [requested] : this.catalog.services();
     const size = clampInt(params.get('size'), 10, 500, 10);
