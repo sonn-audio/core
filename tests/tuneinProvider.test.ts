@@ -34,3 +34,16 @@ test('the stations remembered from searches stay within their limit, the newest 
   assert.ok(provider.searchCache.has('https://stream.example/499'));
   assert.ok(!provider.searchCache.has('https://stream.example/299'));
 });
+
+test('the radio menu lists the presets in the order of the account', async () => {
+  const preset = (n: number) => ({ type: 'audio', guide_id: `s${n}`, text: `Station ${n}`, preset_number: String(n) });
+  const provider = providerWith(
+    {
+      browsePresets: async () => ({ title: 'x', outlines: [preset(3), preset(1), preset(2)] }),
+      tune: async (id: string) => [{ url: `https://stream.example/${id}` }],
+    },
+    { username: 'x' },
+  );
+  const folder = await provider.getFolder('local', 'start', 0, 50);
+  assert.deepEqual(folder.items.map((item: { id: string }) => item.id), ['s1', 's2', 's3']);
+});

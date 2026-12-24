@@ -129,13 +129,19 @@ export async function expandPresetOutlines(
  * order its owner chose, and folders are walked in whatever sequence they came back in.
  */
 export function listPlayablePresets(outlines: unknown[]): TuneInPreset[] {
-  return outlines
+  return inPresetOrder(outlines)
     .map((raw) => (raw ?? {}) as PresetOutline)
     .filter((outline) => outline.type === 'audio' && outline.key !== 'unavailable')
-    .map((outline, index) => ({ outline, order: presetOrder(outline, index) }))
-    .sort((a, b) => a.order - b.order)
-    .map(({ outline }) => toPreset(outline))
+    .map(toPreset)
     .filter((preset): preset is TuneInPreset => preset !== null);
+}
+
+/** The outlines in the order the account arranged them, the ones without a number behind the rest. */
+export function inPresetOrder(outlines: unknown[]): unknown[] {
+  return outlines
+    .map((raw, index) => ({ raw, order: presetOrder((raw ?? {}) as PresetOutline, index) }))
+    .sort((a, b) => a.order - b.order)
+    .map(({ raw }) => raw);
 }
 
 /** A preset's place in the account, or its place in the listing when it has no number. */

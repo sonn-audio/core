@@ -8,7 +8,7 @@ import type {
 } from '@/ports/ContentTypes';
 import { TuneInClient } from '@/adapters/content/providers/tunein/tuneinClient';
 import { pickTuneInStream } from '@/adapters/content/providers/tunein/tuneinStreams';
-import { expandPresetOutlines } from '@/adapters/content/providers/tunein/tuneinPresets';
+import { expandPresetOutlines, inPresetOrder } from '@/adapters/content/providers/tunein/tuneinPresets';
 import { resizeTuneInCoverUrl, COVER_ART_BROWSE_SIZE } from '@/shared/coverArt';
 
 const DEFAULT_ICON =
@@ -171,7 +171,7 @@ export class TuneInProvider {
         const expanded = await expandPresetOutlines(this.api, outlines, username, (id, message) =>
           log.debug('tunein preset folder failed', { id, message }),
         );
-        const items = await this.mapTuneInItems(expanded);
+        const items = await this.mapTuneInItems(inPresetOrder(expanded));
         // An account with a name TuneIn knows keeps whatever it has, empty included.
         // Substituting the demo list here is what made a configured-but-unparsed
         // account indistinguishable from an unconfigured one (issue #362).
