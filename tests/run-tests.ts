@@ -93,6 +93,7 @@ import './sendspinGroupController.test';
 import './appleMusicStreamHelpers.test';
 import './amazonMusic.test';
 import './widevineArtifacts.test';
+import './amazonMusicCommunityPlaylists.test';
 import './amazonMusicServiceSave.test';
 import './tidalAuth.test';
 import './oauthHelpers.test';

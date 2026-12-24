@@ -5,6 +5,8 @@ import { DEFAULT_MIN_SEARCH_LIMIT } from '@/adapters/content/utils/searchLimits'
 import type { ContentProvider, ProviderSearchCategories, ProviderSearchResult } from '@/adapters/content/ContentProvider';
 import { AmazonMusicClient } from './amazonMusicClient';
 import { AmazonMusicMapper, coverOf, isCatalogPlaylistId } from './amazonMusicParsers';
+import { amazonRegion } from './amazonMusicRegions';
+import { AmazonMusicWebPlayer } from './amazonMusicWebPlayer';
 
 const enum FileType {
   Folder = 1,
@@ -31,11 +33,23 @@ const SEARCH_TYPES: Record<string, { type: string; key: string }> = {
 };
 
 /**
+ * Catalogue playlists first, then the ones other people made.
+ *
+ * The catalogue alone can fill any limit, so up to half of it is kept for community playlists;
+ * whatever either side leaves unused goes to the other.
+ */
+export function mergePlaylists<T>(catalog: T[], community: T[], limit: number): T[] {
+  const reserved = Math.min(community.length, Math.floor(limit / 2));
+  const first = catalog.slice(0, limit - reserved);
+  return [...first, ...community.slice(0, limit - first.length)];
+}
+
+/**
  * Amazon Music, browsed and searched as its Android app does it.
  *
  * The root offers the account's own and followed playlists — the parts of an Amazon library its
  * API lists — and everything else is reached through search: albums, artists, catalogue
- * playlists. Every request is signed with the device registration made at sign-in; without one
+ * and community playlists. Every request to the account's API is signed with the device registration made at sign-in; without one
  * the provider answers empty rather than failing, so a half-configured account just looks empty.
  */
 export class AmazonMusicProvider implements ContentProvider {
@@ -43,6 +57,7 @@ export class AmazonMusicProvider implements ContentProvider {
   private readonly log = createLogger('Content', 'AmazonMusic');
   private readonly label: string;
   private readonly client: AmazonMusicClient | null;
+  private readonly web: AmazonMusicWebPlayer | null;
   private readonly map: AmazonMusicMapper;
   private readonly containers = new Map<string, { at: number; value: Promise<Container | null> }>();
 
@@ -64,6 +79,8 @@ export class AmazonMusicProvider implements ContentProvider {
       this.log.info('amazon music account not signed in', { providerId: this.providerId });
     }
     this.client = client;
+    const region = amazonRegion(options.credentials?.country);
+    this.web = client && region ? new AmazonMusicWebPlayer(region) : null;
   }
 
   public get accountId(): string {
@@ -164,6 +181,7 @@ export class AmazonMusicProvider implements ContentProvider {
     const kinds = requested.length ? requested : Object.keys(SEARCH_TYPES);
     const values = Object.values(limits);
     const limit = Math.min(Math.max(...(values.length ? values : [maxLimit]), DEFAULT_MIN_SEARCH_LIMIT), maxLimit);
+    const communityPlaylists = kinds.includes('playlist') ? this.communityPlaylists(query) : Promise.resolve([]);
     try {
       const docs = await this.client.search(
         query,
@@ -187,6 +205,10 @@ export class AmazonMusicProvider implements ContentProvider {
       }
     } catch (err) {
       this.warn('search failed', err, { query });
+    }
+    const community = await communityPlaylists;
+    if (community.length) {
+      result.playlists = mergePlaylists(result.playlists ?? [], community, limits.playlist ?? limit);
     }
     // See AppleMusicProvider.search: the search `user` must equal the account
     // segment in the audiopaths so the native client can browse searched albums.
@@ -248,6 +270,35 @@ export class AmazonMusicProvider implements ContentProvider {
     }
   }
 
+  /** Playlists other people made public; an extra, so a failure leaves the search as it was. */
+  private async communityPlaylists(query: string): Promise<ContentFolderItem[]> {
+    try {
+      const found = (await this.web?.searchPlaylists(query)) ?? [];
+      return found.map((entry) => this.map.playlist(entry)).filter((item): item is ContentFolderItem => item !== null);
+    } catch (err) {
+      this.warn('community playlist search failed', err, { query });
+      return [];
+    }
+  }
+
+  /** A user playlist from the account's API, or from the web player when that has no tracks for it. */
+  private async userPlaylist(id: string): Promise<any | null> {
+    let playlist: any = null;
+    try {
+      playlist = (await this.client?.playlistsById([id]))?.[0] ?? null;
+    } catch (err) {
+      this.warn('user playlist fetch failed', err, { id });
+    }
+    if (Array.isArray(playlist?.tracks) && playlist.tracks.length > 0) return playlist;
+    try {
+      return (await this.web?.playlist(id)) ?? playlist;
+    } catch (err) {
+      // An own playlist that is empty or private ends here too: the account's answer stands.
+      if (!playlist) throw err;
+      return playlist;
+    }
+  }
+
   private container(kind: 'album' | 'artist' | 'playlist', id: string): Promise<Container | null> {
     const key = `${kind}:${id}`;
     const now = Date.now();
@@ -286,7 +337,7 @@ export class AmazonMusicProvider implements ContentProvider {
       return { name, items };
     }
     // Playlist: a catalogue ASIN expands through a lookup (or the playlist service when the lookup
-    // comes back without tracks); a user playlist is a UUID only the playlist service knows.
+    // comes back without tracks); a user playlist has a longer id of its own.
     let playlist: any = null;
     if (isCatalogPlaylistId(id)) {
       playlist = (await this.client.lookup([id])).playlistList?.[0] ?? null;
@@ -294,7 +345,7 @@ export class AmazonMusicProvider implements ContentProvider {
         playlist = (await this.client.catalogPlaylist(id)) ?? playlist;
       }
     } else {
-      playlist = (await this.client.playlistsById([id]))[0] ?? null;
+      playlist = await this.userPlaylist(id);
     }
     if (!playlist) return null;
     const meta = playlist.metadata && typeof playlist.metadata === 'object' ? playlist.metadata : playlist;
