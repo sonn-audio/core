@@ -128,24 +128,22 @@ async function handleAuthLogin(
   // deployment, and in integrated mode they work alongside Miniserver users.
   // Only admin accounts may reach the admin UI; a stream-only account exists for
   // the Subsonic API and must not become a configuration login.
+  //
+  // An account recorded from a Miniserver login is not one of them while there is a Miniserver
+  // to ask: that one decides, or a removed admin would keep getting in on our own copy of the
+  // password. The copy only counts when the Miniserver does not answer; see the catch below.
   const localUser = verifyUser(deps.configPort, username, password);
-  if (localUser) {
+  const miniserverBaseUrl = cfg.system.audioserver.loxoneEnabled
+    ? miniserverBaseUrlForLogin(cfg)
+    : '';
+  const recorded = localUser?.source === 'loxone' && miniserverBaseUrl !== '';
+  if (localUser && !recorded) {
     if (!localUser.admin) {
       deps.log.warn('local login refused: not an admin account', { username });
       deps.sendJson(res, 403, { error: 'insufficient-permissions' });
       return;
     }
-    const session = deps.sessionStore.create(username);
-    res.setHeader('Set-Cookie', deps.sessionStore.buildCookie(req, session));
-    deps.sendJson(res, 200, {
-      ok: true,
-      username,
-      source: 'local',
-      tokenRights: null,
-      loginAt: session.createdAt,
-      expiresAt: session.expiresAt,
-      token: session.id,
-    });
+    signInFromStore(req, res, deps, username);
     return;
   }
 
@@ -155,7 +153,6 @@ async function handleAuthLogin(
     deps.sendJson(res, 401, { error: 'invalid-credentials' });
     return;
   }
-  const miniserverBaseUrl = miniserverBaseUrlForLogin(cfg);
   if (!miniserverBaseUrl) {
     deps.sendJson(res, 409, { error: 'miniserver-not-configured' });
     return;
@@ -198,6 +195,13 @@ async function handleAuthLogin(
       token: session.id,
     });
   } catch (err) {
+    const unreachable = !(err instanceof MiniserverAuthError) || err.code === 'miniserver-unreachable';
+    if (recorded && localUser?.admin && unreachable) {
+      // Without this the server could not be managed while the Miniserver is down.
+      deps.log.warn('miniserver does not answer; admin let in on the recorded account', { username });
+      signInFromStore(req, res, deps, username);
+      return;
+    }
     if (err instanceof MiniserverAuthError) {
       deps.log.warn('miniserver auth failed', { code: err.code, message: err.message, username, miniserverBaseUrl });
       if (err.code === 'invalid-credentials') {
@@ -219,6 +223,26 @@ async function handleAuthLogin(
     deps.log.warn('miniserver auth failed', { message, username });
     deps.sendJson(res, 502, { error: 'miniserver-unreachable', miniserverHost: miniserverBaseUrl });
   }
+}
+
+/** Open a session for an account the user store vouches for. */
+function signInFromStore(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: AuthHandlerDeps,
+  username: string,
+): void {
+  const session = deps.sessionStore.create(username);
+  res.setHeader('Set-Cookie', deps.sessionStore.buildCookie(req, session));
+  deps.sendJson(res, 200, {
+    ok: true,
+    username,
+    source: 'local',
+    tokenRights: null,
+    loginAt: session.createdAt,
+    expiresAt: session.expiresAt,
+    token: session.id,
+  });
 }
 
 async function handleAuthMe(

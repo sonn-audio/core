@@ -15,6 +15,7 @@ import './coreUpdate.test';
 import './coreLauncher.test';
 import './hostLogLevel.test';
 import './authSetup.test';
+import './adminLogin.test';
 import './hostMiniserver.test';
 import './somaFmProvider.test';
 import './startWithTimeout.test';
