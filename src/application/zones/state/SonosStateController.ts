@@ -729,9 +729,17 @@ export class SonosStateController implements ZoneStateController {
       }
     }
 
-    if ((audiotype === AudioType.LineIn || audiotype === AudioType.Bluetooth) && !artist && !album) {
-      patch.station = '';
-      patch.title = sourceName;
+    if (audiotype === AudioType.LineIn || audiotype === AudioType.Bluetooth) {
+      // An input has no length and seldom a cover, and saying nothing of either kept the last
+      // track's: the TV went on under a Spotify song's cover, its time running up to the song's
+      // 319 s and stopping there (#524). Only the speaker itself switches to an input, so this is
+      // never our own stream between two tracks.
+      patch.duration = trackDurationSec ?? 0;
+      patch.coverurl = coverurl;
+      if (!artist && !album) {
+        patch.station = '';
+        patch.title = sourceName;
+      }
     }
 
     return patch;

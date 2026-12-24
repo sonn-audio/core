@@ -80,3 +80,35 @@ test('a radio stream changing song under the same station is not a new item', ()
   at('Radio Paradise', null, 305, { artist: { name: 'Song two' } });
   assert.equal(snapshot().time, 305);
 });
+
+test('a speaker going to its TV input drops the length and cover of the track before it (#524)', () => {
+  const patches: Array<Partial<ZoneState>> = [];
+  const controller = new SonosStateController({
+    zone: { id: 5, name: 'Wohnzimmer', output: { host: '192.168.20.34' } } as unknown as ZoneConfig,
+    configPort,
+    onStatePatch: (_zoneId: number, patch: Partial<ZoneState>) => patches.push(patch),
+  }) as any;
+  const group: any = { playbackState: 'PLAYBACK_STATE_PLAYING', positionSeconds: 35, name: 'Wohnzimmer' };
+  controller.client = { player: { group } };
+  group.playbackMetadataStatus = {
+    container: { name: 'Spotify', type: 'trackList' },
+    currentItem: {
+      track: {
+        name: 'Jessie',
+        mediaUrl: 'x-sonos-spotify:spotify:track:Jessie',
+        durationMillis: 319_000,
+        images: [{ url: 'https://i.scdn.co/image/jessie' }],
+      },
+    },
+  };
+  controller.emitSnapshotPatch();
+  assert.equal(patches.at(-1)?.duration, 319);
+
+  group.positionSeconds = 0;
+  group.playbackMetadataStatus = { container: { name: 'TV Audio', type: 'linein.homeTheater.hdmi' } };
+  controller.emitSnapshotPatch();
+  const tv = patches.at(-1) ?? {};
+  assert.equal(tv.title, 'TV Audio');
+  assert.equal(tv.duration, 0);
+  assert.equal(tv.coverurl, '');
+});
