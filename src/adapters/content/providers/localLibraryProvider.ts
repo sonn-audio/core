@@ -27,6 +27,7 @@ import type {
 import type { SearchLimits } from '@/adapters/content/utils/searchLimits';
 import { waitForMusicBrainzSlot } from '@/adapters/content/enrichment/musicBrainz';
 import { ensureNasMounts, listStorages } from '@/adapters/content/storage/storageManager';
+import { standingConditions } from '@/shared/conditions/standingConditions';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { NotifierPort } from '@/ports/NotifierPort';
 import {
@@ -223,6 +224,7 @@ export class LocalLibraryProvider {
   private notifier: NotifierPort;
   private readonly configPort: ConfigPort;
   private scanStatus: ScanStatus = 0;
+  private lastScanAt: number | null = null;
   private scanning = false;
   private initialized = false;
   private stats: LibraryStats | null = null;
@@ -257,6 +259,11 @@ export class LocalLibraryProvider {
       const message = error instanceof Error ? error.message : String(error);
       this.log.warn('initial library scan failed', { message });
     });
+  }
+
+  /** When the last scan that ran to its end finished, in Unix milliseconds; null before the first. */
+  public getLastScanAt(): number | null {
+    return this.lastScanAt;
   }
 
   public getScanStatus(): ScanStatus {
@@ -453,12 +460,15 @@ export class LocalLibraryProvider {
       const stats: LibraryStats = this.store.getStats();
       this.stats = stats;
       this.log.info('library scan complete', { ...stats });
+      this.lastScanAt = Date.now();
+      standingConditions.clear('library-scan', 'library');
       this.updateScanStatus(2, silent, stats);
       this.updateScanStatus(2, silent, stats); // audio server emits duplicated "finished" events
       this.updateScanStatus(0, silent, stats);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.log.error('library scan failed', { message });
+      standingConditions.raise('library-scan', 'library', '', message);
       this.stats = null;
       this.updateScanStatus(0, silent);
     } finally {
@@ -1404,6 +1414,8 @@ export class LocalLibraryProvider {
         relRoot,
         message,
       });
+      // The local folder is the server's own; only a share can be away.
+      if (storageId !== 'local') standingConditions.raise('share', storageId, '', message);
       return;
     }
 
@@ -1413,6 +1425,7 @@ export class LocalLibraryProvider {
       this.log.warn('storage became unreadable mid-scan; keeping its existing index', {
         storageId,
       });
+      if (storageId !== 'local') standingConditions.raise('share', storageId, '', 'became unreadable during the scan');
       return;
     }
 

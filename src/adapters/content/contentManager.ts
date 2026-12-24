@@ -738,6 +738,11 @@ export class ContentManager {
     this.library.queuePathSync(relPath);
   }
 
+  /** When the library was last scanned to the end; null when it has not been since the start. */
+  public getLastScanAt(): number | null {
+    return this.library.getLastScanAt();
+  }
+
   public getScanStatus(): ScanStatus {
     return this.library.getScanStatus();
   }

@@ -370,6 +370,16 @@ export class AdminApiHandler {
         onLoxoneToggle: this.onLoxoneToggle,
         loxoneNotifier: this.loxoneNotifier,
         sonnCorePeers: this.sonnCorePeers,
+        accountsRefused: () =>
+          this.spotifyManagerProvider
+            .get()
+            .listServiceEntries()
+            .filter((entry) => entry.configerror === true)
+            .map((entry) => ({
+              id: String(entry.id ?? ''),
+              provider: String(entry.provider ?? 'spotify'),
+              name: String(entry.user ?? ''),
+            })),
         sonnClientVersions: () =>
           this.sonnClientApi
             .listForAdmin()

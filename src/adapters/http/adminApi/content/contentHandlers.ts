@@ -162,6 +162,7 @@ function handleLibraryStatus(res: ServerResponse, deps: ContentHandlerDeps): voi
       trackCount: stats?.tracks ?? null,
       albumCount: stats?.albums ?? null,
       artistCount: stats?.artists ?? null,
+      lastScanAt: deps.contentManager.getLastScanAt(),
     });
   } catch (err) {
     deps.log.warn('library status fetch failed', { err });

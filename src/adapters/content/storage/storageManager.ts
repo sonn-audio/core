@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createLogger } from '@/shared/logging/logger';
 import { bestEffort } from '@/shared/bestEffort';
+import { standingConditions } from '@/shared/conditions/standingConditions';
 import { ensureDir, readJson, resolveDataDir, writeJson } from '@/shared/utils/file';
 import { explainMountFailure } from './mountDiagnostics';
 
@@ -340,6 +341,7 @@ export async function deleteStorage(id: string): Promise<void> {
 
   const updated = file.storages.filter((entry) => entry.id !== id);
   await saveStorageFile(updated);
+  standingConditions.clear('share', String(storage.id));
   log.info('deleted storage', { id: storage.id, name: storage.name });
 }
 
@@ -352,6 +354,9 @@ export async function ensureNasMounts(baseDir: string): Promise<void> {
     label: 'list storages failed',
   });
 
+  // A share that is gone from the list has nothing left to be wrong with.
+  standingConditions.keepOnly('share', storages.map((storage) => String(storage.id)));
+
   for (const storage of storages) {
     const mountRoot = path.join(baseDir, 'nas', String(storage.id));
     const meta = { id: storage.id, name: storage.name, mountRoot };
@@ -360,6 +365,7 @@ export async function ensureNasMounts(baseDir: string): Promise<void> {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       log.warn('nas mount dir unavailable; skipping', { ...meta, message });
+      standingConditions.raise('share', String(storage.id), storage.name, message);
       continue;
     }
 
@@ -368,6 +374,7 @@ export async function ensureNasMounts(baseDir: string): Promise<void> {
       const healthy = await probeMount(mountRoot);
       if (healthy) {
         log.info('storage already mounted', { id: storage.id, name: storage.name });
+        standingConditions.clear('share', String(storage.id));
         continue;
       }
       log.warn('stale NAS mount detected; remounting', { id: storage.id, name: storage.name });
@@ -385,9 +392,11 @@ export async function ensureNasMounts(baseDir: string): Promise<void> {
     try {
       await mountStorage(storage, mountRoot);
       log.info('mounted NAS storage', { id: storage.id, name: storage.name, mountRoot });
+      standingConditions.clear('share', String(storage.id));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       log.error('failed to mount NAS storage', { id: storage.id, name: storage.name, message });
+      standingConditions.raise('share', String(storage.id), storage.name, message);
     }
   }
 }

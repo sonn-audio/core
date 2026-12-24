@@ -16,6 +16,7 @@ import './coreLauncher.test';
 import './hostLogLevel.test';
 import './problemLog.test';
 import './outputDeviceLink.test';
+import './standingConditions.test';
 import './authSetup.test';
 import './adminLogin.test';
 import './hostMiniserver.test';

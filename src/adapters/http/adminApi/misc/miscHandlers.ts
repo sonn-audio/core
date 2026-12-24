@@ -38,7 +38,9 @@ import { logBuffer } from '@/shared/logging/logBuffer';
 import { problemLog } from '@/shared/logging/problemLog';
 import type { LogLevel } from '@/types/logLevel';
 import type { ConfigPort } from '@/ports/ConfigPort';
-import { hasAdminUser, isAdminLoginRequired } from '@/application/auth/localUsers';
+import { hasAdminUser, hasUsers, isAdminLoginRequired } from '@/application/auth/localUsers';
+import { standingConditions, type StandingCondition } from '@/shared/conditions/standingConditions';
+import { lastMiniserverConfig } from '@/shared/conditions/miniserverConfigRecord';
 import { extractSessionId } from '@/adapters/http/adminApi/auth/adminSessionStore';
 import type { GroupManagerReadPort } from '@/application/groups/groupManager';
 import type { SnapcastCore } from '@/adapters/outputs/snapcast/snapcastCore';
@@ -152,6 +154,11 @@ export type MiscHandlerDeps = {
    * thing nobody goes looking for.
    */
   sonnClientVersions?: () => string[];
+  /**
+   * The streaming accounts whose service refuses their sign-in. Asked when the list is, since an
+   * account's state is the provider's to know and is not raised anywhere.
+   */
+  accountsRefused?: () => Array<{ id: string; provider: string; name: string }>;
   /** Whether this request carries a valid admin session; see handleInfo. */
   isAuthenticated: (req: IncomingMessage) => boolean;
   readJsonBody: (req: IncomingMessage, res: ServerResponse, maxBytes?: number) => Promise<unknown>;
@@ -405,6 +412,12 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
       handler: (_req, res) => handleAudioServers(res, deps),
     },
     { method: 'GET', pattern: /^\/logs$/, handler: (_req, res) => handleLogsSnapshot(res, deps) },
+    {
+      // What is wrong now and stays wrong until someone does something about it.
+      method: 'GET',
+      pattern: /^\/conditions$/,
+      handler: (_req, res) => handleConditions(res, deps),
+    },
     {
       // What went wrong lately: every warning and error, kept whatever the log level is.
       method: 'GET',
@@ -662,6 +675,30 @@ function handleProblems(req: IncomingMessage, res: ServerResponse, deps: MiscHan
     ...(query.has('zone') && Number.isInteger(zone) ? { zoneId: zone } : {}),
   });
   deps.sendJson(res, 200, { now: Date.now(), problems });
+}
+
+/**
+ * What stands in the way right now: what was raised by whoever found it, and what only shows
+ * when asked, which is put in the same form here so a reader has one list.
+ */
+export function collectConditions(deps: Pick<MiscHandlerDeps, 'configPort' | 'accountsRefused'>, now = Date.now()): StandingCondition[] {
+  const asked: StandingCondition[] = [];
+  for (const account of deps.accountsRefused?.() ?? []) {
+    asked.push({ kind: 'account', id: account.id, subject: account.name, detail: account.provider, since: now });
+  }
+  // The drive is opened with a local account, so with none it refuses everybody.
+  if (deps.configPort.getConfig().content?.webdav?.enabled === true && !hasUsers(deps.configPort)) {
+    asked.push({ kind: 'webdav', id: 'webdav', subject: '', detail: 'no account to open it with', since: now });
+  }
+  return [...standingConditions.list(), ...asked];
+}
+
+function handleConditions(res: ServerResponse, deps: MiscHandlerDeps): void {
+  deps.sendJson(res, 200, {
+    now: Date.now(),
+    conditions: collectConditions(deps),
+    miniserverConfig: lastMiniserverConfig(),
+  });
 }
 
 function handleLogsStream(req: IncomingMessage, res: ServerResponse): void {
