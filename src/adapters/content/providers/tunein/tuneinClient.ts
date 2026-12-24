@@ -80,6 +80,11 @@ export class TuneInClient {
     return (await this.request('/Tune.ashx', { id })).outlines;
   }
 
+  /** What TuneIn knows of one station: its name and logo. */
+  public async describe(id: string): Promise<unknown[]> {
+    return (await this.request('/Describe.ashx', { id })).outlines;
+  }
+
   public async search(query: string, username?: string): Promise<unknown[]> {
     return (await this.request('/Search.ashx', { query, username })).outlines;
   }

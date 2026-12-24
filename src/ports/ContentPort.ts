@@ -18,6 +18,11 @@ export interface ContentPort {
   getBridgeRegistry(): BridgeRegistry;
   resolveMetadata(audiopath: string): Promise<ContentItemMetadata | null>;
   resolvePlaybackSource(args: PlaybackSourceResolveArgs): Promise<StreamResolution>;
+  /**
+   * The url a station audiopath plays from right now, or null when its service gives none. Only
+   * for a path that names the station by id: its url expires, so it is asked for at each start.
+   */
+  resolveStationStream(audiopath: string): Promise<string | null>;
   /** Re-read every content service's configuration (accounts, tokens, cookies). */
   configureProviders(): void;
   /** Which service owns this audiopath — `applemusic`, `ytmusic`, … — or null. */

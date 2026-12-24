@@ -1,3 +1,4 @@
+import { decodeAudiopath } from '../src/domain/zones/audiopath';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from './testHarness';
@@ -527,6 +528,7 @@ class FakeQueueController {
 }
 
 const noopContentPort: ContentPort = {
+  resolveStationStream: async () => null,
   getDefaultSpotifyAccountId: () => null,
   listBrowsableServices: () => [],
   getBridgeRegistry: () => ({
@@ -2344,4 +2346,43 @@ test('play after a radio paradise pause starts the station once the song\'s bloc
   coordinator.handleCommand(ctx.id, 'play');
   await flushAsync();
   assert.deepEqual(starts.map((s) => s.audiopath), ['radioparadise:0']);
+});
+
+test('a tunein station asks for its stream at the start and keeps its own path', async () => {
+  const url = 'https://stream.example/live?accessKey=1';
+  const { coordinator, ctx } = createHarness({
+    contentPort: { ...noopContentPort, resolveStationStream: async () => url },
+  });
+  const started: Array<{ uri: string; metadata?: { audiopath?: string } }> = [];
+  (ctx.player as any).playUri = (uri: string, metadata?: { audiopath?: string }) => {
+    started.push({ uri, metadata });
+    return null;
+  };
+  await coordinator.startQueuePlayback(ctx, 'tunein:station:s6707', { title: 'NPO 3FM', artist: '', album: '' });
+  assert.equal(started.length, 1);
+  assert.equal(decodeAudiopath(started[0]!.uri), url);
+  assert.equal(started[0]!.metadata?.audiopath, 'tunein:station:s6707');
+});
+
+test('a tunein station without a stream says so', async () => {
+  const { coordinator, ctx } = createHarness();
+  const session = await coordinator.startQueuePlayback(ctx, 'tunein:station:s6707');
+  assert.equal(session, null);
+  assert.equal(ctx.lastPlaybackErrorReason, 'TuneIn stream unavailable');
+});
+
+test('a stop while a tunein station is asked for its stream keeps it from starting (#483)', async () => {
+  let ctxRef: ZoneContext | undefined;
+  const { coordinator, ctx } = createHarness({
+    contentPort: {
+      ...noopContentPort,
+      resolveStationStream: async () => {
+        ctxRef!.stopCount = (ctxRef!.stopCount ?? 0) + 1;
+        return 'https://stream.example/live';
+      },
+    },
+  });
+  ctxRef = ctx;
+  (ctx.player as any).playUri = () => assert.fail('the zone was stopped');
+  assert.equal(await coordinator.startQueuePlayback(ctx, 'tunein:station:s6707'), null);
 });

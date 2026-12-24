@@ -12,6 +12,7 @@ import type {
   ContentServiceEntry,
   PlaylistEntry,
   RadioMenuEntry,
+  RadioStation,
   ScanStatus,
 } from '@/ports/ContentTypes';
 import {
@@ -19,6 +20,7 @@ import {
   detectServiceFromAudiopath,
   metadataKeyVariants,
   parseServiceNativeAudiopath,
+  parseTuneInStationId,
 } from '@/domain/zones/audiopath';
 import { buildBridgeRegistry, type BridgeRegistry } from '@/domain/zones/bridgeIdentity';
 import {
@@ -379,6 +381,12 @@ export class ContentManager {
       return this.tunein.getFolder('custom', 'start', offset, limit);
     }
     return null;
+  }
+
+  /** The url a TuneIn station plays from right now; see `ContentPort.resolveStationStream`. */
+  public async resolveStationStream(audiopath: string): Promise<string | null> {
+    const id = parseTuneInStationId(audiopath);
+    return id ? this.tunein.resolveStream(id) : null;
   }
 
   /** Add a manually-defined custom radio stream (native `audio/cfg/radios/add`). */
@@ -1085,22 +1093,17 @@ export class ContentManager {
       return this.library.resolveItem(audiopath);
     }
 
+    const stationId = parseTuneInStationId(audiopath);
+    if (stationId) {
+      return toStationMetadata(await this.tunein.resolveStationById(stationId));
+    }
+
     const httpCandidate =
       /^https?:\/\//i.test(audiopath) ? audiopath : /^https?:\/\//i.test(decodedPath) ? decodedPath : '';
     if (httpCandidate) {
-      const station = await this.tunein.resolveStationByStream(httpCandidate);
+      const station = toStationMetadata(await this.tunein.resolveStationByStream(httpCandidate));
       if (station) {
-        return {
-          title: station.name || '',
-          artist: '',
-          album: '',
-          // The station's own cover is sized for a browse list; this one is going to be
-          // shown as the now-playing art, so ask TuneIn for its larger variant.
-          coverurl: station.coverurl
-            ? resizeTuneInCoverUrl(station.coverurl, COVER_ART_NOW_PLAYING_SIZE)
-            : '',
-          station: station.name || '',
-        };
+        return station;
       }
     }
 
@@ -1218,6 +1221,21 @@ export class ContentManager {
     }
     return this.spotify;
   }
+}
+
+function toStationMetadata(station: RadioStation | null): ContentItemMetadata | null {
+  if (!station) {
+    return null;
+  }
+  return {
+    title: station.name || '',
+    artist: '',
+    album: '',
+    // The station's own cover is sized for a browse list; this one is going to be
+    // shown as the now-playing art, so ask TuneIn for its larger variant.
+    coverurl: station.coverurl ? resizeTuneInCoverUrl(station.coverurl, COVER_ART_NOW_PLAYING_SIZE) : '',
+    station: station.name || '',
+  };
 }
 
 type ContentManagerDeps = {

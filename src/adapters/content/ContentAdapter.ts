@@ -8,7 +8,8 @@ import type {
   ContentItemMetadata,
 } from '@/ports/ContentTypes';
 import type { PlaybackSourceResolveArgs, StreamResolution } from '@/ports/types/StreamResolution';
-import { decodeAudiopath, detectServiceFromAudiopath } from '@/domain/zones/audiopath';
+import { decodeAudiopath, detectServiceFromAudiopath, parseTuneInStationId } from '@/domain/zones/audiopath';
+import { buildProxyUrl } from '@/shared/urlProxy';
 import type { QueueItem } from '@/ports/types/queueTypes';
 
 /**
@@ -49,6 +50,10 @@ export class ContentAdapter implements ContentPort {
 
   public resolveMetadata(audiopath: string): Promise<ContentItemMetadata | null> {
     return this.contentManager.resolveMetadata(audiopath);
+  }
+
+  public resolveStationStream(audiopath: string): Promise<string | null> {
+    return this.contentManager.resolveStationStream(audiopath);
   }
 
   /** Re-read every stream provider's configuration after a config change. */
@@ -137,6 +142,13 @@ export class ContentAdapter implements ContentPort {
     args: PlaybackSourceResolveArgs,
   ): Promise<StreamResolution> {
     const { audiopath } = args;
+    if (parseTuneInStationId(audiopath)) {
+      const url = await this.resolveStationStream(audiopath);
+      return {
+        playbackSource: url ? { kind: 'url', url: buildProxyUrl(url) ?? url } : null,
+        provider: 'tunein',
+      };
+    }
     // Only a real zone routes stream-resolution errors; ephemeral requesters
     // (DLNA) have no zone to notify, so they pass undefined and stay silent.
     const zoneId = args.requester?.kind === 'zone' ? args.requester.zoneId : undefined;

@@ -49,6 +49,19 @@ function stripRoutingSuffix(path: string): string {
   return working;
 }
 
+/** The audiopath of a TuneIn station: its id, as the stream url TuneIn gives for it expires. */
+export function tuneInStationAudiopath(id: string): string {
+  return `tunein:station:${id}`;
+}
+
+/**
+ * The TuneIn id (`s6707`) a station audiopath names, or null. The older form, which wraps the
+ * stream url itself (`tunein:station:b64_…`), names none.
+ */
+export function parseTuneInStationId(audiopath: string | undefined): string | null {
+  return /^tunein:station:([a-z]\d+)$/i.exec(stripRoutingSuffix((audiopath ?? '').trim()))?.[1]?.toLowerCase() ?? null;
+}
+
 /**
  * Normalises a provider-scoped Loxone audiopath to its provider-less canonical
  * form, mirroring how room favourites are stored. Strips a leading

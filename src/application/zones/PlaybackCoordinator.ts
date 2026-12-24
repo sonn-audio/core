@@ -4,7 +4,7 @@ import type { OutputProfile, PlaybackSource } from '@/ports/EngineTypes';
 import type { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPreferences';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { toServiceNative } from '@/domain/zones/bridgeIdentity';
-import { hasSlowStreamResolution } from '@/domain/zones/audiopath';
+import { encodeAudiopath, hasSlowStreamResolution, parseTuneInStationId } from '@/domain/zones/audiopath';
 import type { QueueAuthority, ZoneContext } from '@/application/zones/internal/zoneTypes';
 import type { ZoneOutput } from '@/ports/OutputsTypes';
 import type { InputsPort, MusicAssistantInputHandlers } from '@/ports/InputsPort';
@@ -550,6 +550,24 @@ export class PlaybackCoordinator {
         station: base.station ?? resolved.stationLabel,
         audiopath,
       };
+    }
+    if (parseTuneInStationId(audiopath)) {
+      const stopsAtStart = options?.stopsAtStart ?? ctx.stopCount ?? 0;
+      const yieldsAtStart = ctx.yieldCount ?? 0;
+      const url = await this.contentPort.resolveStationStream(audiopath);
+      if ((ctx.stopCount ?? 0) !== stopsAtStart || (ctx.yieldCount ?? 0) !== yieldsAtStart) {
+        this.log.info('station start dropped; the zone was stopped or its speaker taken meanwhile', { zoneId: ctx.id, audiopath });
+        return null;
+      }
+      if (!url) {
+        this.log.warn('tunein gave no stream for the station', { zoneId: ctx.id, audiopath });
+        this.handlePlaybackError(ctx.id, 'TuneIn stream unavailable', 'output');
+        this.audioManager.clearPlayRequest(ctx.id);
+        return null;
+      }
+      // Wrapped as a station, so what plays still says it is one; the zone keeps the lasting path.
+      resolvedAudiopath = encodeAudiopath(url, 'station', 'tunein');
+      resolvedMetadata = { ...(resolvedMetadata ?? { title: '', artist: '', album: '' }), audiopath };
     }
     const radioContextAudiopath = resolvedMetadata?.audiopath ?? audiopath;
     const isRadioAudiopath = this.audioHelpers.isRadioAudiopath(radioContextAudiopath);

@@ -9,6 +9,7 @@ import type {
 import { TuneInClient } from '@/adapters/content/providers/tunein/tuneinClient';
 import { pickTuneInStream } from '@/adapters/content/providers/tunein/tuneinStreams';
 import { expandPresetOutlines, inPresetOrder } from '@/adapters/content/providers/tunein/tuneinPresets';
+import { parseTuneInStationId, tuneInStationAudiopath } from '@/domain/zones/audiopath';
 import { resizeTuneInCoverUrl, COVER_ART_BROWSE_SIZE } from '@/shared/coverArt';
 
 const DEFAULT_ICON =
@@ -65,6 +66,23 @@ export class TuneInProvider {
       (s) => this.normalizeStreamUrl(s.stream) === normalized,
     );
     return match ?? null;
+  }
+
+  /** A station by its TuneIn id: from what was listed or searched, or else from TuneIn itself. */
+  public async resolveStationById(id: string): Promise<RadioStation | null> {
+    const known = await this.resolveStationByStream(tuneInStationAudiopath(id));
+    if (known) return known;
+    try {
+      const [raw] = await this.api.describe(id);
+      const found = raw as { name?: string; logo?: string } | undefined;
+      const station = this.mapTuneInItem({ type: 'audio', guide_id: id, text: found?.name, image: found?.logo });
+      if (!found?.name || !station) return null;
+      this.cacheStations([station]);
+      return station;
+    } catch (error) {
+      log.debug('tunein describe failed', { id, message: error instanceof Error ? error.message : String(error) });
+      return null;
+    }
   }
 
   public async getMenuEntries(): Promise<RadioMenuEntry[]> {
@@ -127,14 +145,9 @@ export class TuneInProvider {
       log.warn('tunein search failed', { message, query: normalizedQuery });
     }
 
-    // Avoid resolving streams for an unbounded number of outlines.
-    // Overfetch a bit because some entries are filtered out as unavailable/non-audio.
-    const outlineCap = Math.max(25, stationLimit * 3);
-    const stations = await this.mapTuneInItems(outlines.slice(0, outlineCap));
+    const stations = this.mapTuneInItems(outlines).slice(0, stationLimit);
     this.cacheStations(stations);
-    const stationItems = stations
-      .slice(0, stationLimit)
-      .map<ContentFolderItem>((station) => this.toSearchItem(station));
+    const stationItems = stations.map<ContentFolderItem>((station) => this.toSearchItem(station));
 
     const customStations = await this.getCustomStations();
     this.cacheStations(customStations);
@@ -171,7 +184,7 @@ export class TuneInProvider {
         const expanded = await expandPresetOutlines(this.api, outlines, username, (id, message) =>
           log.debug('tunein preset folder failed', { id, message }),
         );
-        const items = await this.mapTuneInItems(inPresetOrder(expanded));
+        const items = this.mapTuneInItems(inPresetOrder(expanded));
         // An account with a name TuneIn knows keeps whatever it has, empty included.
         // Substituting the demo list here is what made a configured-but-unparsed
         // account indistinguishable from an unconfigured one (issue #362).
@@ -205,33 +218,30 @@ export class TuneInProvider {
     }));
   }
 
+  /** A url of the account's own among its presets, as opposed to TuneIn's address for a station. */
   private isDirectStreamUrl(url: string | undefined): boolean {
     const raw = (url ?? '').trim();
     if (!/^https?:\/\//i.test(raw)) return false;
     try {
-      const u = new URL(raw);
-      const host = u.hostname.toLowerCase();
-      // TuneIn uses radiotime endpoints that require a Tune call to resolve to the real stream.
-      if (host.endsWith('radiotime.com')) return false;
-      if (host.endsWith('tunein.com')) return false;
-      return true;
+      const host = new URL(raw).hostname.toLowerCase();
+      return !host.endsWith('radiotime.com') && !host.endsWith('tunein.com');
     } catch {
       return false;
     }
   }
 
-  private async resolveStreamUrlCached(id: string, fallback?: string): Promise<string | null> {
-    if (this.isDirectStreamUrl(fallback)) {
-      return fallback ?? null;
-    }
-
+  /**
+   * The url a station plays from right now. TuneIn signs some with a token that runs out (Apple's
+   * after six hours, the BBC's after two days), so it is asked for when a station starts and only
+   * the station's id is ever stored.
+   */
+  public async resolveStream(id: string): Promise<string | null> {
     const cached = this.tuneCache.get(id);
     if (cached && Date.now() - cached.fetchedAt <= this.tuneCacheTtlMs) {
-      return cached.url ?? fallback ?? null;
+      return cached.url;
     }
     if (cached?.inFlight) {
-      const url = await cached.inFlight;
-      return url ?? fallback ?? null;
+      return cached.inFlight;
     }
 
     const state = cached ?? { url: null, fetchedAt: 0 };
@@ -254,22 +264,16 @@ export class TuneInProvider {
     })();
 
     this.tuneCache.set(id, state);
-    const url = await state.inFlight;
-    return url ?? fallback ?? null;
+    return state.inFlight;
   }
 
-  private async mapTuneInItems(outlines: unknown[]): Promise<RadioStation[]> {
-    const concurrency = 8;
-    const out: Array<RadioStation | null> = [];
-    for (let i = 0; i < outlines.length; i += concurrency) {
-      const batch = outlines.slice(i, i + concurrency);
-      const resolved = await Promise.all(batch.map((raw) => this.mapTuneInItem(raw)));
-      out.push(...resolved);
-    }
-    return out.filter((station): station is RadioStation => Boolean(station));
+  private mapTuneInItems(outlines: unknown[]): RadioStation[] {
+    return outlines
+      .map((raw) => this.mapTuneInItem(raw))
+      .filter((station): station is RadioStation => station !== null);
   }
 
-  private async mapTuneInItem(raw: unknown): Promise<RadioStation | null> {
+  private mapTuneInItem(raw: unknown): RadioStation | null {
     const item = raw as {
       type?: string;
       preset_id?: string;
@@ -289,9 +293,9 @@ export class TuneInProvider {
     if (!id) {
       return null;
     }
-
-    const stream = await this.resolveStreamUrlCached(id, item.URL);
-    if (!stream) {
+    const stream = this.isDirectStreamUrl(item.URL) ? item.URL?.trim() : tuneInStationAudiopath(id);
+    // A station is asked for again by its id when it starts, so one without such an id cannot play.
+    if (!stream || (stream.startsWith('tunein:') && !parseTuneInStationId(stream))) {
       return null;
     }
 
@@ -393,8 +397,7 @@ export class TuneInProvider {
       tag: 'radio',
       provider: 'tunein',
       items: 0,
-      // Keep a "station" field similar to legacy payloads so clients can show the stream URL.
-      ...(station.stream ? { station: station.stream } : {}),
+      ...(station.name ? { station: station.name } : {}),
       contentType: 'audio/mpeg',
     } as ContentFolderItem;
   }

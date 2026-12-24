@@ -64,6 +64,7 @@ const noopConfigPort: ConfigPort = {
   },
 };
 const noopContentPort: ContentPort = {
+  resolveStationStream: async () => null,
   getDefaultSpotifyAccountId: () => null,
   listBrowsableServices: () => [],
   getBridgeRegistry: () => ({
