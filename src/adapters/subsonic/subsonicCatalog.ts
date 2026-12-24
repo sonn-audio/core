@@ -251,7 +251,11 @@ export class SubsonicCatalog {
       }
     }
 
-    this.id3ProbeCache.set(service.key, { roots, expiresAt: now + ID3_PROBE_TTL_MS });
+    // A service that could not answer is not a service without a collection. Remembering that
+    // would show an empty library long after the service is back, so it is asked again instead.
+    if (folder?.items?.length) {
+      this.id3ProbeCache.set(service.key, { roots, expiresAt: now + ID3_PROBE_TTL_MS });
+    }
     this.log.debug('probed id3 roots', { service: service.key, ...roots });
     return roots;
   }

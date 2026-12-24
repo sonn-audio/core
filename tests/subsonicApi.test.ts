@@ -41,7 +41,14 @@ function folder(id: string, name: string, items: ContentFolderItem[], total?: nu
  * A content layer with one local library and one Apple Music bridge, so the
  * tests exercise the bridge path — the reason this API exists alongside DLNA.
  */
-function makeHarness(options: { directoryLimit?: number; bigFolderSize?: number } = {}) {
+function makeHarness(
+  options: {
+    directoryLimit?: number;
+    bigFolderSize?: number;
+    /** Answers the Apple Music root, when a test wants it to fail. */
+    serviceRoot?: () => ContentFolder | null;
+  } = {},
+) {
   const browseCalls: BrowseCall[] = [];
   const searchCalls: Array<{ source: string; query: string }> = [];
 
@@ -97,6 +104,9 @@ function makeHarness(options: { directoryLimit?: number; bigFolderSize?: number 
       browseCalls.push({ service, user, folderId, offset, limit });
       if (service === 'radioparadise') {
         return folder('start', 'Radio', []);
+      }
+      if (folderId === 'root' && options.serviceRoot) {
+        return options.serviceRoot();
       }
       if (folderId === 'root') {
         return folder('root', 'Apple Music', [
@@ -337,6 +347,32 @@ test('subsonic api: getArtists builds the ID3 view from each service collection'
   const names = body.artists.index.flatMap((entry: any) => entry.artist.map((a: any) => a.name));
   // Library contributes from library-local-artists, the bridge from its Artists folder.
   assert.ok(names.includes('Aphex Twin'), `expected library artist in ${JSON.stringify(names)}`);
+});
+
+test('subsonic api: a service that fails once shows its albums as soon as it is back', async () => {
+  const answers: Array<() => ContentFolder | null> = [
+    () => {
+      throw new Error('timeout');
+    },
+    () => null,
+    () => folder('root', 'Apple Music', []),
+  ];
+  const back = folder('root', 'Apple Music', [folderItem({ id: 'albums', name: 'Albums' })]);
+  const { api, browseCalls } = makeHarness({
+    serviceRoot: () => (answers.shift() ?? (() => back))(),
+  });
+  const query = `musicFolderId=${musicFolderId(SERVICE_KEY)}`;
+
+  for (let i = 0; i < 3; i += 1) {
+    const failed = await call(api, 'getAlbumList2', query);
+    assert.deepEqual(failed.albumList2.album, []);
+  }
+  for (let i = 0; i < 3; i += 1) {
+    const body = await call(api, 'getAlbumList2', query);
+    assert.deepEqual(body.albumList2.album.map((a: any) => a.name), ['Kid A']);
+  }
+  const probes = browseCalls.filter((c) => c.service === SERVICE_KEY && c.folderId === 'root');
+  assert.equal(probes.length, 4, 'a real answer is still remembered');
 });
 
 test('subsonic api: search3 fans out across services and merges results', async () => {
