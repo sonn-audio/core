@@ -717,8 +717,9 @@ export class RadioParadiseBlockService {
     params.set('action', 'play');
     params.set('bitrate', String(DEFAULT_BITRATE));
     params.set('info', 'true');
-    if (stationId && stationId !== '0') {
-      params.set('chan', stationId);
+    const channel = RADIO_PARADISE_STREAMS.get(stationId)?.channel ?? stationId;
+    if (channel && channel !== '0') {
+      params.set('chan', channel);
     }
     if (eventId) {
       params.set('event', eventId);

@@ -1,5 +1,8 @@
 export type RadioParadiseStation = {
+  /** Our own id, as stored in favourites and recents (`radioparadise:<id>`): it never changes. */
   id: string;
+  /** The channel number the Radio Paradise API knows the station by, which is not always our id. */
+  channel: string;
   name: string;
   description: string;
   streamUrl: string;
@@ -15,6 +18,7 @@ export type RadioParadiseStation = {
 export const RADIO_PARADISE_STATIONS: RadioParadiseStation[] = [
   {
     id: '0',
+    channel: '0',
     name: 'Radio Paradise - Main Mix',
     description: 'Eclectic mix of music - hand-picked by real humans',
     streamUrl: 'https://stream.radioparadise.com/flacm',
@@ -24,6 +28,7 @@ export const RADIO_PARADISE_STATIONS: RadioParadiseStation[] = [
   },
   {
     id: '1',
+    channel: '1',
     name: 'Radio Paradise - Mellow Mix',
     description: 'A mellower selection from the RP music library',
     streamUrl: 'https://stream.radioparadise.com/mellow-flacm',
@@ -33,6 +38,7 @@ export const RADIO_PARADISE_STATIONS: RadioParadiseStation[] = [
   },
   {
     id: '2',
+    channel: '2',
     name: 'Radio Paradise - Rock Mix',
     description: 'Heavier selections from the RP music library',
     streamUrl: 'https://stream.radioparadise.com/rock-flacm',
@@ -42,6 +48,7 @@ export const RADIO_PARADISE_STATIONS: RadioParadiseStation[] = [
   },
   {
     id: '3',
+    channel: '3',
     name: 'Radio Paradise - Global',
     description: 'Global music and experimental selections',
     streamUrl: 'https://stream.radioparadise.com/global-flacm',
@@ -51,20 +58,22 @@ export const RADIO_PARADISE_STATIONS: RadioParadiseStation[] = [
   },
   {
     id: '4',
+    channel: '5',
     name: 'Radio Paradise - Beyond',
     description: 'Exploring the frontiers of improvisational music',
     streamUrl: 'https://stream.radioparadise.com/beyond-flacm',
     contentType: 'audio/flac',
-    apiUrl: 'https://api.radioparadise.com/api/now_playing?chan=4',
+    apiUrl: 'https://api.radioparadise.com/api/now_playing?chan=5',
     icon: 'radioparadise-logo-beyond.png',
   },
   {
     id: '5',
+    channel: '42',
     name: 'Radio Paradise - Serenity',
     description: "Don't panic, and don't forget your towel",
     streamUrl: 'https://stream.radioparadise.com/serenity',
     contentType: 'audio/aac',
-    apiUrl: 'https://api.radioparadise.com/api/now_playing?chan=5',
+    apiUrl: 'https://api.radioparadise.com/api/now_playing?chan=42',
     icon: 'radioparadise-logo-serenity.png',
   },
 ];
@@ -73,12 +82,13 @@ export const RADIO_PARADISE_LABELS = new Map<string, string>(
   RADIO_PARADISE_STATIONS.map((station) => [station.id, station.name]),
 );
 
-export const RADIO_PARADISE_STREAMS = new Map<string, { streamUrl: string; nowPlayingUrl: string }>(
+export const RADIO_PARADISE_STREAMS = new Map<string, { streamUrl: string; nowPlayingUrl: string; channel: string }>(
   RADIO_PARADISE_STATIONS.map((station) => [
     station.id,
     {
       streamUrl: station.streamUrl,
       nowPlayingUrl: station.apiUrl,
+      channel: station.channel,
     },
   ]),
 );
