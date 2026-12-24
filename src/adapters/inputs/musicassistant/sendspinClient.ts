@@ -43,6 +43,8 @@ export class SendspinClient {
   private allowReconnect = true;
   private stream: PassThrough | null = null;
   private streamFormat: StreamFormat | null = null;
+  /** The format of a cleared stream: a clear does not end it, so its audio resumes without a stream/start. */
+  private clearedFormat: StreamFormat | null = null;
   private streamGen = 0;
   private firstChunkLogged = false;
   private bytesSinceLog = 0;
@@ -170,6 +172,7 @@ export class SendspinClient {
     }
     this.stream = null;
     this.streamFormat = null;
+    this.clearedFormat = null;
     if (this.timeSyncTimer) clearInterval(this.timeSyncTimer);
     if (this.stateTimer) clearInterval(this.stateTimer);
     this.timeSyncTimer = null;
@@ -187,9 +190,18 @@ export class SendspinClient {
     return this.ready;
   }
 
-  public awaitStream(timeoutMs = 5000): Promise<{ stream: PassThrough; format: StreamFormat } | null> {
+  /** Counts the streams started so far; hand it to `awaitStream` to wait for the one after it. */
+  public getStreamGeneration(): number {
+    return this.streamGen;
+  }
+
+  /** The running stream, or the next one. With `afterGeneration`, a stream up to that one is not taken. */
+  public awaitStream(
+    timeoutMs = 5000,
+    afterGeneration?: number,
+  ): Promise<{ stream: PassThrough; format: StreamFormat } | null> {
     const existing = this.getActiveStream();
-    if (existing) return Promise.resolve(existing);
+    if (existing && this.streamGen !== afterGeneration) return Promise.resolve(existing);
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         const idx = this.pendingStreamResolvers.indexOf(resolve);
@@ -353,6 +365,11 @@ export class SendspinClient {
     }
     if (msg.type === 'stream/clear' || msg.type === 'stream/end') {
       this.resetStreamState();
+      // Both messages mean the buffered audio must not be played. MA sends some 30 s ahead, so a
+      // stream that is kept plays that backlog in front of the next track. It is let go rather than
+      // destroyed: the running session reads it until the next stream or the stop takes over.
+      this.clearedFormat = msg.type === 'stream/clear' ? this.streamFormat ?? this.clearedFormat : null;
+      this.stream = null;
       this.streamFormat = null;
       this.log.info('sendspin stream cleared', { playerId: this.playerId, type: msg.type });
       // MA signals pause/stop by ending the stream (there is no player pause command).
@@ -433,6 +450,7 @@ export class SendspinClient {
   /** Allocate (or reuse) the PassThrough and notify pending awaiters. */
   private activateStream(fmt: StreamFormat, implicit: boolean): void {
     this.streamFormat = fmt;
+    this.clearedFormat = null;
     if (!this.stream || this.stream.destroyed || this.stream.writableEnded) {
       this.stream = new PassThrough();
     }
@@ -464,6 +482,9 @@ export class SendspinClient {
   }
 
   private handleBinaryMessage(buf: Buffer): void {
+    if (!this.streamFormat && this.clearedFormat) {
+      this.activateStream(this.clearedFormat, false);
+    }
     if (!this.streamFormat) {
       // Fallback: assume PCM 44.1k/16-bit stereo when audio arrives before a stream/start.
       this.activateStream({ codec: 'pcm', sampleRate: 44100, channels: 2, bitDepth: 16 }, true);

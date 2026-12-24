@@ -602,7 +602,8 @@ export class MusicAssistantStreamService {
     void this.enrichMetadataFromApi(zoneId, mediaId);
 
     const sendspin = this.sendspinClients.get(zoneId);
-    const activeSendspin = sendspin?.getActiveStream() ?? null;
+    // A stream that is already running carries the previous track, and MA replaces it for this one.
+    const previousGeneration = sendspin?.getActiveStream() ? sendspin.getStreamGeneration() : undefined;
     const requestToken = this.markPendingStreamRequest(zoneId);
     const playMedia = async () => {
       try {
@@ -624,23 +625,6 @@ export class MusicAssistantStreamService {
       }
     };
 
-    if (activeSendspin) {
-      void playMedia().finally(() => this.clearPendingStreamRequest(zoneId, requestToken));
-      const fmt = activeSendspin.format;
-      this.playingState.set(zoneId, true);
-      this.startKeepAlive(zoneId, entry.playerId);
-      return {
-        playbackSource: {
-          kind: 'pipe',
-          path: `sendspin:${entry.playerId}`,
-          format: fmt.bitDepth && fmt.bitDepth > 16 ? 's32le' : 's16le',
-          sampleRate: fmt.sampleRate || 48000,
-          channels: fmt.channels || 2,
-          stream: activeSendspin.stream,
-        },
-      };
-    }
-
     try {
       if (sendspin && !sendspin.isReady()) {
         try {
@@ -651,7 +635,7 @@ export class MusicAssistantStreamService {
         }
       }
       await playMedia();
-      const sendspinStream = sendspin ? await this.waitForSendspinStream(zoneId, sendspin) : null;
+      const sendspinStream = sendspin ? await this.waitForSendspinStream(zoneId, sendspin, previousGeneration) : null;
       if (sendspinStream) {
         const fmt = sendspinStream.format;
         this.playingState.set(zoneId, true);
@@ -1360,6 +1344,10 @@ export class MusicAssistantStreamService {
     this.cancelPendingStreamStop(zoneId);
     const timer = setTimeout(() => {
       this.pendingStreamStopTimers.delete(zoneId);
+      // A play request is waiting for its stream: this was the previous track ending, not a pause.
+      if (this.pendingStreamRequests.has(zoneId)) {
+        return;
+      }
       this.playingState.set(zoneId, false);
       this.log.info('music assistant input stream stop', { zoneId, playerId });
       this.inputHandlers?.stopPlayback?.(zoneId);
@@ -1546,13 +1534,14 @@ export class MusicAssistantStreamService {
   private async waitForSendspinStream(
     zoneId: number,
     client: SendspinClient,
+    afterGeneration?: number,
     baseTimeoutMs = 8000,
   ): Promise<{ stream: PassThrough; format: StreamFormat } | null> {
     const maxWaitMs = this.playingState.get(zoneId) === true ? Math.max(15000, baseTimeoutMs) : baseTimeoutMs;
     const deadline = Date.now() + maxWaitMs;
     while (Date.now() < deadline) {
       const remaining = Math.max(1000, deadline - Date.now());
-      const chunk = await client.awaitStream(Math.min(5000, remaining));
+      const chunk = await client.awaitStream(Math.min(5000, remaining), afterGeneration);
       if (chunk) {
         return chunk;
       }
@@ -1561,7 +1550,8 @@ export class MusicAssistantStreamService {
       }
     }
     this.log.warn('sendspin stream await exceeded max wait', { zoneId, maxWaitMs, playing: this.playingState.get(zoneId) });
-    return null;
+    // Nothing replaced the running stream, so it is still the one MA plays on.
+    return client.getActiveStream();
   }
 
   private recentPlayIntent(zoneId: number, ms: number): boolean {
