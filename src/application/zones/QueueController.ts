@@ -146,7 +146,8 @@ export class QueueController {
       authority === 'amazonmusic' ||
       authority === 'ytmusic' ||
       authority === 'soundcloud' ||
-      authority === 'subsonic'
+      authority === 'subsonic' ||
+      authority === 'jellyfin'
     );
   }
 

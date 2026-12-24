@@ -21,6 +21,7 @@ export type QueueAuthority =
   | 'youtube'
   | 'soundcloud'
   | 'subsonic'
+  | 'jellyfin'
   | 'airplay'
   | `external:${string}`;
 

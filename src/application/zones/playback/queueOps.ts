@@ -28,6 +28,7 @@ const FORCE_LOCAL_QUEUE_SERVICES: ReadonlySet<string> = new Set([
   'amazonmusic',
   'soundcloud',
   'subsonic',
+  'jellyfin',
 ]);
 
 /**

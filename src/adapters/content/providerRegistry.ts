@@ -10,6 +10,7 @@ import { scheduleYtMusicCookieCheck } from '@/adapters/content/providers/ytmusic
 import { YoutubeProvider } from '@/adapters/content/providers/youtube/youtubeProvider';
 import { SoundCloudProvider } from '@/adapters/content/providers/soundcloud/soundcloudProvider';
 import { AmazonMusicProvider } from '@/adapters/content/providers/amazonmusic/amazonMusicProvider';
+import { JellyfinSourceProvider } from '@/adapters/content/providers/jellyfin/jellyfinSourceProvider';
 import { SubsonicSourceProvider } from '@/adapters/content/providers/subsonic/subsonicSourceProvider';
 
 /**
@@ -163,6 +164,13 @@ export const CONTENT_PROVIDERS: readonly ProviderDefinition[] = [
     icon: '/admin/providers/subsonic.svg',
     create: ({ providerId, serviceNativePrefix, label, bridge, coverHost }) =>
       new SubsonicSourceProvider({ providerId, serviceNativePrefix, label, bridge, coverHost }),
+  },
+  {
+    id: 'jellyfin',
+    title: 'Jellyfin',
+    icon: '/admin/providers/jellyfin.svg',
+    create: ({ providerId, serviceNativePrefix, label, bridge, coverHost }) =>
+      new JellyfinSourceProvider({ providerId, serviceNativePrefix, label, bridge, coverHost }),
   },
 ];
 

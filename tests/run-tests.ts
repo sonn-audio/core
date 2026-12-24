@@ -80,6 +80,7 @@ import './folderCover.test';
 import './rateLimit.test';
 import './soundcloudTranscodings.test';
 import './subsonicSource.test';
+import './jellyfinSource.test';
 import './groupVolumeBalance.test';
 import './sourceRatePolicy.test';
 import './tidalNativeFormat.test';

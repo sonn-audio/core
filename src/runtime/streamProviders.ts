@@ -17,6 +17,7 @@ import { SoundCloudStreamService } from '@/adapters/content/providers/soundcloud
 import { SoundCloudStreamResolver } from '@/adapters/content/providers/soundcloud/soundcloudStreamResolver';
 import { AmazonMusicStreamService } from '@/adapters/content/providers/amazonmusic/amazonMusicStreamService';
 import { AmazonMusicStreamResolver } from '@/adapters/content/providers/amazonmusic/amazonMusicStreamResolver';
+import { JellyfinSourceStream } from '@/adapters/content/providers/jellyfin/jellyfinSourceStream';
 import { SubsonicSourceStream } from '@/adapters/content/providers/subsonic/subsonicSourceStream';
 
 /** How a stream service says a zone's playback failed. */
@@ -31,13 +32,13 @@ export type StreamProviders = {
   /**
    * The services that hand the player a URL on our own host instead of the
    * service's — DRM manifests and segment fetches that need our credentials.
-   * Five of the eight do.
+   * Six of the nine do.
    */
   proxyRoutes: StreamProxyRoute[];
 };
 
 /**
- * Build the eight bridged streaming services and the resolvers that front them.
+ * Build the nine bridged streaming services and the resolvers that front them.
  *
  * They are constructed identically — an error callback and the config port —
  * and the composition root has nothing to say about any of them individually,
@@ -64,6 +65,7 @@ export function createStreamProviders(
   const soundcloud = new SoundCloudStreamService(onOutputError, configPort);
   const amazonMusic = new AmazonMusicStreamService(onOutputError, configPort);
   const subsonic = new SubsonicSourceStream(onOutputError, configPort);
+  const jellyfin = new JellyfinSourceStream(onOutputError, configPort);
 
   return {
     resolvers: [
@@ -75,6 +77,7 @@ export function createStreamProviders(
       new SoundCloudStreamResolver(soundcloud),
       new AmazonMusicStreamResolver(amazonMusic),
       subsonic,
+      jellyfin,
     ],
     proxyRoutes: [
       tidal.getProxyRoute(),
@@ -82,6 +85,7 @@ export function createStreamProviders(
       appleMusic.getProxyRoute(),
       amazonMusic.getProxyRoute(),
       subsonic.getProxyRoute(),
+      jellyfin.getProxyRoute(),
     ],
   };
 }

@@ -104,6 +104,17 @@ const SLOT_NODES: Record<string, ServiceSlots> = {
     },
     projectRoot: true,
   },
+  // Jellyfin has no list of what is played most, so that row stays empty.
+  jellyfin: {
+    nodes: {
+      '0': 'newest',
+      '3': 'playlists',
+      '4': 'favorites',
+      '5': 'albums',
+      '6': 'artists',
+    },
+    projectRoot: true,
+  },
   // Amazon Music's library is its playlists: the account's own in My Playlists, the ones it
   // follows beside them in the slot the app shows as liked. Everything else is search.
   amazonmusic: {

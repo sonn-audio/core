@@ -11,6 +11,7 @@ import type { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInput
 import type { SpotifyServiceManagerProvider } from '@/adapters/content/providers/spotifyServiceManager';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { MusicAssistantStreamService } from '@/adapters/inputs/musicassistant/musicAssistantStreamService';
+import { signInToJellyfin, signOutOfJellyfin, type JellyfinAccount } from '@/adapters/content/providers/jellyfin/jellyfinSourceClient';
 import { checkSubsonicSource, normalizeSubsonicUrl } from '@/adapters/content/providers/subsonic/subsonicSourceClient';
 import type { StreamingServiceConfig, TidalQuality } from '@/domain/config/types';
 import {
@@ -357,6 +358,33 @@ async function handleStreamingServiceCreate(
       return;
     }
   }
+  // A Jellyfin account is the session that signing in gives. Re-saving an account without a
+  // password (a new label, say) keeps the session it has.
+  let jellyfin: JellyfinAccount = {};
+  if (provider === 'jellyfin') {
+    const password = (body as { jellyfinPassword?: unknown } | null)?.jellyfinPassword;
+    const input = {
+      url: typeof body?.jellyfinUrl === 'string' ? body.jellyfinUrl.trim() : '',
+      username: typeof body?.jellyfinUsername === 'string' ? body.jellyfinUsername.trim() : '',
+      password: typeof password === 'string' ? password : '',
+    };
+    const existing = (deps.configPort.getConfig().content?.streamingServices ?? []).find(
+      (b) => b?.id?.toLowerCase() === id.toLowerCase(),
+    );
+    const keepsSession =
+      !input.password &&
+      Boolean(existing?.jellyfinToken) &&
+      (!input.url || input.url === existing?.jellyfinUrl) &&
+      (!input.username || input.username === existing?.jellyfinUsername);
+    if (!keepsSession) {
+      const signedIn = await signInToJellyfin(id, input);
+      if ('problem' in signedIn) {
+        deps.sendJson(res, 400, signedIn.problem);
+        return;
+      }
+      jellyfin = signedIn.account;
+    }
+  }
   const defaultLabel =
     provider === 'applemusic'
       ? 'Apple Music'
@@ -372,7 +400,9 @@ async function handleStreamingServiceCreate(
                 ? 'YouTube Music'
                 : provider === 'subsonic'
                   ? 'Subsonic'
-                  : id;
+                  : provider === 'jellyfin'
+                    ? 'Jellyfin'
+                    : id;
 
   const bridge: StreamingServiceConfig = {
     id,
@@ -436,6 +466,7 @@ async function handleStreamingServiceCreate(
         ? body.soundcloudClientId.trim()
         : undefined,
     ...subsonic,
+    ...jellyfin,
   };
 
   // Only when there is a new one: the update below merges over the stored account, and an
@@ -513,6 +544,10 @@ async function handleStreamingServiceDelete(
     deps.musicAssistantStreamService.configureFromConfig();
     const cfg = deps.configPort.getConfig();
     await deps.musicAssistantStreamService.registerZones(cfg.zones ?? []);
+    if (existing?.provider === 'jellyfin') {
+      // Not waited for: a server that is away would hold up the answer.
+      void signOutOfJellyfin(existing);
+    }
     if (existing) {
       deps.notifier.notifyReloadMusicApp('userdel', existing.provider || 'spotify', existing.id);
     }

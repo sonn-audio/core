@@ -125,6 +125,11 @@ const STREAM_FAILURE_REPORTS: ReadonlyArray<StreamFailureReport> = [
     label: 'subsonic',
     reasonAlreadyRecorded: (lastError) => lastError?.startsWith('subsonic') === true,
   },
+  {
+    provider: 'jellyfin',
+    label: 'jellyfin',
+    reasonAlreadyRecorded: (lastError) => lastError?.startsWith('jellyfin') === true,
+  },
 ];
 
 /** Music Assistant is selected by its external label, not by a provider kind. */

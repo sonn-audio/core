@@ -11,6 +11,7 @@ export type ProviderKind =
   | 'youtube'
   | 'soundcloud'
   | 'subsonic'
+  | 'jellyfin'
   | null;
 
 export type PlaybackPlan = {

@@ -513,6 +513,14 @@ export interface StreamingServiceConfig {
   subsonicUrl?: string;
   subsonicUsername?: string;
   subsonicPassword?: string;
+  /**
+   * Address of the server when provider === 'jellyfin', path included for one behind a reverse
+   * proxy, and the session that signing in gave. The password itself is not kept.
+   */
+  jellyfinUrl?: string;
+  jellyfinUsername?: string;
+  jellyfinUserId?: string;
+  jellyfinToken?: string;
   /** Device registration when provider === 'amazonmusic'; written by the sign-in flow. */
   amazonMusic?: AmazonMusicCredentials;
   /** Optional Apple Music input pacing toggle (true keeps ffmpeg -re; false disables pacing). */
