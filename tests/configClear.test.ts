@@ -46,3 +46,73 @@ test('clearing the configuration drops sections the defaults do not name', async
     'AA:BB:CC:DD:EE:FF',
   );
 });
+
+/**
+ * A cleared server is a fresh one, and a fresh one is not connected to Loxone.
+ *
+ * The Loxone side kept running after a clear. The Miniserver still knew the server by its address,
+ * paired again and sent its zones before the restart that follows, so the server came back with
+ * the Miniserver's zones and never showed its first run.
+ */
+test('clearing the configuration disconnects Loxone before it empties anything', async () => {
+  const order: string[] = [];
+  let stored: Record<string, unknown> = {
+    system: { audioserver: { macId: 'AA:BB:CC:DD:EE:FF', paired: true, loxoneEnabled: true, setupComplete: true } },
+    zones: [{ id: 1, name: 'Kitchen' }],
+  };
+
+  const routes = buildConfigRoutes({
+    log: { warn: () => {} },
+    configPort: {
+      getConfig: () => stored,
+      updateConfig: async (mutate: (cfg: Record<string, unknown>) => void) => {
+        order.push('emptied');
+        mutate(stored);
+        return stored;
+      },
+    },
+    zoneManager: { replaceAll: async () => {} },
+    onLoxoneToggle: async (enabled: boolean) => {
+      order.push(enabled ? 'connected' : 'disconnected');
+    },
+    sendJson: () => {},
+  } as never);
+
+  const clear = routes.find(
+    (route) => route.method === 'POST' && route.pattern.source.includes('clear'),
+  );
+  await clear!.handler({} as never, {} as never, [] as never, '/config/clear');
+
+  assert.deepEqual(order, ['disconnected', 'emptied'], 'nothing can arrive while it is empty');
+  const audioserver = (stored.system as { audioserver: Record<string, unknown> }).audioserver;
+  assert.equal(audioserver.paired, false, 'it is not paired');
+  assert.notEqual(audioserver.loxoneEnabled, true, 'the Loxone side stays off at the next start');
+  assert.notEqual(audioserver.setupComplete, true, 'and the first run is shown again');
+});
+
+test('clearing the configuration goes through when Loxone cannot be disconnected', async () => {
+  let stored: Record<string, unknown> = {
+    system: { audioserver: { macId: 'AA:BB:CC:DD:EE:FF' } },
+    zones: [{ id: 1, name: 'Kitchen' }],
+  };
+  const routes = buildConfigRoutes({
+    log: { warn: () => {} },
+    configPort: {
+      getConfig: () => stored,
+      updateConfig: async (mutate: (cfg: Record<string, unknown>) => void) => {
+        mutate(stored);
+        return stored;
+      },
+    },
+    zoneManager: { replaceAll: async () => {} },
+    onLoxoneToggle: async () => {
+      throw new Error('port still in use');
+    },
+    sendJson: () => {},
+  } as never);
+  const clear = routes.find(
+    (route) => route.method === 'POST' && route.pattern.source.includes('clear'),
+  );
+  await clear!.handler({} as never, {} as never, [] as never, '/config/clear');
+  assert.deepEqual(stored.zones, [], 'the configuration is emptied all the same');
+});

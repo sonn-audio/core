@@ -422,6 +422,7 @@ export class AdminApiHandler {
         dlnaLineInService: this.dlnaLineInService,
         zoneManager: this.zoneManager,
         syncMediaServer: this.syncMediaServer,
+        onLoxoneToggle: this.onLoxoneToggle,
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),

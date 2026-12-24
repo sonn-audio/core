@@ -31,6 +31,8 @@ export type ConfigHandlerDeps = {
   /** Start/stop the DLNA MediaServer advertisement to match its current enabled
    *  flag, so a runtime toggle takes effect without a server restart. */
   syncMediaServer?: () => Promise<void>;
+  /** Connect or disconnect the Loxone side while the server runs. */
+  onLoxoneToggle?: (enabled: boolean) => Promise<void>;
   readJsonBody: (req: IncomingMessage, res: ServerResponse, maxBytes?: number) => Promise<unknown>;
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
 };
@@ -111,6 +113,19 @@ function handleGetConfig(res: ServerResponse, deps: ConfigHandlerDeps): void {
 
 async function handleClear(res: ServerResponse, deps: ConfigHandlerDeps): Promise<void> {
   const currentMacId = deps.configPort.getConfig()?.system?.audioserver?.macId;
+  // A cleared server is a fresh one, and a fresh one is not connected to Loxone. The Loxone side
+  // is a running subsystem, so emptying the stored configuration did not stop it: the Miniserver,
+  // which still knows this server by the address kept below, paired again and sent its zones
+  // before the restart that follows a clear, and that start then read a paired server and skipped
+  // the first run. Disconnected first, nothing can arrive while the configuration is empty.
+  if (deps.onLoxoneToggle) {
+    try {
+      await deps.onLoxoneToggle(false);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      deps.log.warn('could not disconnect loxone before clearing the configuration', { message });
+    }
+  }
   await deps.configPort.updateConfig((cfg) => {
     // Emptied first, then filled with the defaults. Assigning the defaults on top only replaces the
     // sections they name, so every section added since — Sonn client devices, and whatever comes
