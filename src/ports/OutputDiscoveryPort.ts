@@ -108,7 +108,8 @@ export interface BluOsDiscoveredDevice {
 export interface OutputDiscoveryPort {
   /** The output kinds this server can drive, for the admin UI's picker. */
   readonly definitions: readonly OutputConfigDefinition[];
-  airplay(timeoutMs?: number): Promise<AirplayDeviceDescriptor[]>;
+  /** Browse mDNS, or, with `host`, read the one AirPlay 2 receiver at that address. */
+  airplay(options?: DeviceDiscoveryOptions): Promise<AirplayDeviceDescriptor[]>;
   googleCast(timeoutMs?: number, explicitHosts?: string[]): Promise<GoogleCastDeviceDescriptor[]>;
   dlna(options?: DeviceDiscoveryOptions): Promise<DlnaDiscoveredDevice[]>;
   sonos(options?: SonosDiscoveryOptions): Promise<SonosDiscoveredDevice[]>;

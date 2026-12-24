@@ -15,6 +15,7 @@ import { sendspinCore } from '@sonn-audio/node-sendspin';
 import type { SendspinPairingRequiredReason } from '@sonn-audio/node-sendspin';
 import { bluetoothClientId } from '@/domain/inputs/bluetoothIdentity';
 import { bluOsOrigin } from '@/shared/bluos/bluosHttp';
+import { isAirplayHost } from '@/shared/airplay/airplayEndpoint';
 import { SONOS_UPNP_PORT, readSonosPort } from '@/shared/sonos/sonosEndpoint';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
 
@@ -50,7 +51,7 @@ export function buildTransportsRoutes(deps: TransportsHandlerDeps): Route[] {
     {
       method: 'GET',
       pattern: /^\/transports\/airplay\/devices$/,
-      handler: async (_req, res) => handleAirplayDiscovery(res, deps),
+      handler: async (req, res) => handleAirplayDiscovery(req, res, deps),
     },
     {
       method: 'GET',
@@ -141,9 +142,21 @@ function handleTransportDefinitions(res: ServerResponse, deps: TransportsHandler
   deps.sendJson(res, 200, { transports: payload, stateControllers: deps.stateControllerDefinitions });
 }
 
-async function handleAirplayDiscovery(res: ServerResponse, deps: TransportsHandlerDeps): Promise<void> {
+/**
+ * AirPlay devices on the network (mDNS), or, with `host`, the one AirPlay 2 receiver at that
+ * address, read directly: how a speaker on another subnet, which no search reaches, is picked.
+ * Reads only. A `host` that is no host name or address is refused, so that the answer is never a
+ * false "nothing there".
+ */
+async function handleAirplayDiscovery(req: IncomingMessage, res: ServerResponse, deps: TransportsHandlerDeps): Promise<void> {
   try {
-    const devices = await deps.discovery.airplay();
+    const url = new URL(req.url ?? '', 'http://localhost');
+    const host = url.searchParams.get('host')?.trim() || undefined;
+    if (host && !isAirplayHost(host)) {
+      deps.sendJson(res, 400, { error: 'invalid-host' });
+      return;
+    }
+    const devices = await deps.discovery.airplay({ host });
     deps.sendJson(res, 200, { devices });
   } catch (err) {
     deps.log.warn('airplay discovery failed', { err });

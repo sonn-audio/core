@@ -1,4 +1,4 @@
-import { discoverAirplayDevices } from '@/adapters/outputs/airplay/airplayDiscovery';
+import { findAirplayDevices } from '@/adapters/outputs/airplay/airplayDiscovery';
 import { discoverDlnaDevices } from '@/adapters/outputs/dlna/dlnaDiscovery';
 import { discoverGoogleCastDevices } from '@/adapters/outputs/googleCast/googleCastDiscovery';
 import { discoverSonosDevices } from '@/adapters/outputs/sonos/sonosDiscovery';
@@ -15,7 +15,7 @@ import type { OutputDiscoveryPort } from '@/ports/OutputDiscoveryPort';
  */
 export const outputDiscovery: OutputDiscoveryPort = {
   definitions: OUTPUT_DEFINITIONS,
-  airplay: (timeoutMs) => discoverAirplayDevices(timeoutMs),
+  airplay: (options) => findAirplayDevices(options),
   googleCast: (timeoutMs, explicitHosts) => discoverGoogleCastDevices(timeoutMs, explicitHosts),
   dlna: (options) => discoverDlnaDevices(options),
   sonos: (options) => discoverSonosDevices(options),

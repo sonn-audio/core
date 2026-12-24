@@ -68,6 +68,39 @@ test('a device scan answers with what discovery found', async () => {
   );
 });
 
+// A speaker on another subnet is never found by searching: the picker asks for it by address.
+test('an airplay scan with a host asks discovery for that one address', async () => {
+  const asked: unknown[] = [];
+  const h = harness(
+    makeOutputDiscoveryFake({
+      airplay: async (options) => {
+        asked.push(options);
+        return [{ id: 'a2', name: 'Tv Kamer', host: '192.168.20.10', port: 7000, protocol: 'airplay' }];
+      },
+    }),
+  );
+  await call(h.routes, '/transports/airplay/devices?host=192.168.20.10');
+  assert.deepEqual(asked, [{ host: '192.168.20.10' }]);
+  assert.equal(h.sent[0]!.status, 200);
+  assert.equal(h.sent[0]!.body.devices[0].name, 'Tv Kamer');
+});
+
+test('an airplay host typed with its port is refused, not answered with nothing found', async () => {
+  let asked = 0;
+  const h = harness(
+    makeOutputDiscoveryFake({
+      airplay: async () => {
+        asked += 1;
+        return [];
+      },
+    }),
+  );
+  await call(h.routes, '/transports/airplay/devices?host=192.168.20.10%3A7000');
+  assert.equal(asked, 0);
+  assert.equal(h.sent[0]!.status, 400);
+  assert.equal(h.sent[0]!.body.error, 'invalid-host');
+});
+
 // A protocol that throws must not take the admin screen down with it: the route reports its own
 // failure and names which scan it was.
 test('a scan that throws is reported as that protocol failing, not as a crash', async () => {

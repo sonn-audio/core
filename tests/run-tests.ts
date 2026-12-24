@@ -114,6 +114,7 @@ import './airplayPcmStream.test';
 import './airplayVolumeAssert.test';
 import './airplayReceiverVolume.test';
 import './airplayCover.test';
+import './airplayByAddress.test';
 import './airplayPauseFlush.test';
 import './airplayStreamSession.test';
 import './airplayHardwareAddress.test';
