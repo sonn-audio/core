@@ -156,10 +156,18 @@ function toTrack(state: ZoneState): ApiTrack | null {
  * clears everything else, which is what the Loxone app renders. That combination — stopped,
  * a title, no artist or album, and nothing loaded — is the signature, and it cannot be
  * produced by an actual track.
+ *
+ * One thing else leaves a lone title on a stopped zone: a speaker that reports its own input.
+ * Its state controller writes the input's name as the title, since that is all there is to show,
+ * and a television switched off on "Apple TV" was then reported as a failure called "Apple TV".
+ * That title is the source's own name; a failure names the server as its source.
  */
 function playbackError(state: ZoneState): string | null {
   const title = (state.title ?? '').trim();
   if (!title || state.mode !== 'stop') {
+    return null;
+  }
+  if (title === (state.sourceName ?? '').trim()) {
     return null;
   }
   const loaded = (state.audiopath ?? '').trim() || (state.artist ?? '').trim() || (state.album ?? '').trim();

@@ -1929,6 +1929,25 @@ test('a failed play reports an error, not a track', () => {
   assert.equal(api.source, null);
 });
 
+test('the input a speaker stands on is not an error', () => {
+  // A state controller has only the input's name to show, and writes it as the title. The
+  // television was switched off on that input: stopped, a lone title, nothing loaded.
+  const api = toApiZoneState(
+    zoneState({
+      mode: 'stop',
+      title: 'Apple TV',
+      sourceName: 'Apple TV',
+      artist: '',
+      album: '',
+      audiopath: '',
+      duration: 0,
+      time: 0,
+    }),
+  );
+  assert.ok(!('error' in api), 'the name of an input is not a failure');
+  assert.equal(api.track?.title, 'Apple TV');
+});
+
 test('a real track is never mistaken for an error', () => {
   const api = toApiZoneState(zoneState({ mode: 'play' }));
   assert.ok(!('error' in api), 'absent, so `if (zone.error)` is the whole check');
