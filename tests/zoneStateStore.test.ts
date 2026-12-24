@@ -325,6 +325,17 @@ test('ZoneStateStore.getTechnicalSnapshot returns transports and active output',
   assert.deepEqual(snap?.outputs, ['sonos']);
 });
 
+// Spotify reaches a zone two ways under the one input `spotify`; who owns the queue is what
+// tells a queue of our own from the Spotify app having picked the room (Spotify Connect).
+test('ZoneStateStore.getTechnicalSnapshot says who decides what plays next', () => {
+  const { store, fakes } = buildStore();
+  fakes.ctx.inputMode = 'spotify';
+  (fakes.ctx as any).queue = { authority: 'local' };
+  assert.equal(store.getTechnicalSnapshot(1)?.queueAuthority, 'local');
+  (fakes.ctx as any).queue = { authority: 'spotify' };
+  assert.equal(store.getTechnicalSnapshot(1)?.queueAuthority, 'spotify');
+});
+
 // Throttling boundary: after 1100 ms the time-only broadcast must go through again.
 test('ZoneStateStore.patch time-only throttle releases after the 1s window', async () => {
   const { store, fakes } = buildStore({ initialState: { time: 0 } });

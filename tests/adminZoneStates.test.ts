@@ -24,7 +24,7 @@ class FakeResponse extends EventEmitter {
   }
 }
 
-function deps(mode: 'play' | 'pause' | 'stop' | null) {
+function deps(mode: 'play' | 'pause' | 'stop' | null, snapshot: Record<string, unknown> = {}) {
   const state =
     mode === null
       ? undefined
@@ -67,7 +67,7 @@ function deps(mode: 'play' | 'pause' | 'stop' | null) {
       },
       zoneManager: {
         getState: () => state,
-        getTechnicalSnapshot: () => ({ activeOutput: 'sendspin', transports: ['sendspin'] }),
+        getTechnicalSnapshot: () => ({ activeOutput: 'sendspin', transports: ['sendspin'], ...snapshot }),
       },
       favoritesManager: {},
       recentsManager: {},
@@ -81,8 +81,8 @@ function deps(mode: 'play' | 'pause' | 'stop' | null) {
   };
 }
 
-async function fetchStates(mode: 'play' | 'pause' | 'stop' | null) {
-  const { sent, deps: d } = deps(mode);
+async function fetchStates(mode: 'play' | 'pause' | 'stop' | null, snapshot: Record<string, unknown> = {}) {
+  const { sent, deps: d } = deps(mode, snapshot);
   const route = buildZonesRoutes(d).find(
     (r) => r.method === 'GET' && r.pattern.source === /^\/zones\/states$/.source,
   );
@@ -121,6 +121,17 @@ test('admin zone states reports playback in the same words as /api/zones', async
   assert.equal((await fetchStates('play')).body.zones[0].state, 'playing');
   assert.equal((await fetchStates('pause')).body.zones[0].state, 'paused');
   assert.equal((await fetchStates('stop')).body.zones[0].state, 'stopped');
+});
+
+test('admin zone states tells spotify from a loxone app and spotify connect apart', async () => {
+  // Both are the input `spotify`. The Admin UI draws the first as the Spotify source and the
+  // second as the Spotify Connect receiver, and can only do so if it is told who owns the queue.
+  const ours = await fetchStates('play', { inputMode: 'spotify', queueAuthority: 'local' });
+  assert.equal(ours.body.zones[0].tech.inputProvider, 'spotify');
+  assert.equal(ours.body.zones[0].tech.queueAuthority, 'local');
+  const connect = await fetchStates('play', { inputMode: 'spotify', queueAuthority: 'spotify' });
+  assert.equal(connect.body.zones[0].tech.inputProvider, 'spotify');
+  assert.equal(connect.body.zones[0].tech.queueAuthority, 'spotify');
 });
 
 test('admin zone states reports a zone with no live state as stopped', async () => {

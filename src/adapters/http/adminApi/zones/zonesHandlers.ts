@@ -233,6 +233,10 @@ async function handleZoneStates(res: ServerResponse, deps: ZonesHandlerDeps): Pr
                 httpFallbackSeconds: effectiveOutput.httpFallbackSeconds,
               },
               inputProvider: techSnapshot?.inputMode ?? techSnapshot?.activeInput ?? null,
+              // Who decides what plays next. Spotify is one input with two ways in, and this is
+              // what tells them apart: `local` is a queue of our own, started from a Loxone app,
+              // `spotify` is the Spotify app having picked the room, which is Spotify Connect.
+              queueAuthority: techSnapshot?.queueAuthority ?? null,
               outputTarget: techSnapshot?.activeOutput ?? null,
               outputs: techSnapshot?.outputs ?? [],
               transports: techSnapshot?.transports ?? [],

@@ -4,7 +4,7 @@ import type { NotifierPort } from '@/ports/NotifierPort';
 import type { AudioManager } from '@/application/playback/audioManager';
 import { normalizeSpotifyAudiopath } from '@/application/zones/helpers/queueHelpers';
 import { AudioType, FileType } from '@/domain/zones/enums';
-import type { ZoneContext } from '@/application/zones/internal/zoneTypes';
+import type { QueueAuthority, ZoneContext } from '@/application/zones/internal/zoneTypes';
 import { ZoneRepository } from '@/application/zones/ZoneRepository';
 
 type ZoneStateStoreDeps = {
@@ -55,6 +55,12 @@ export class ZoneStateStore {
 
   public getTechnicalSnapshot(zoneId: number): {
     inputMode: ZoneContext['inputMode'];
+    /**
+     * Who decides what the zone plays next. It is what tells the two ways Spotify reaches a
+     * zone apart, as both are the input `spotify`: a queue of our own, started from a Loxone
+     * app, is `local`; the Spotify app picking the room, which is Spotify Connect, is `spotify`.
+     */
+    queueAuthority: QueueAuthority | null;
     activeInput: string | null;
     activeOutput: string | null;
     transports: string[];
@@ -71,6 +77,7 @@ export class ZoneStateStore {
         : [];
     return {
       inputMode: ctx.inputMode,
+      queueAuthority: ctx.queue?.authority ?? null,
       activeInput: ctx.activeInput,
       activeOutput: ctx.activeOutput,
       transports,

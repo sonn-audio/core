@@ -33,6 +33,7 @@ import type { MemberPauseControl, OutputSyncStatus, ZoneOutput } from '@/ports/O
 import type { InputsPort } from '@/ports/InputsPort';
 import type { PlaybackErrorOrigin, PlaybackMetadata, PlaybackSession } from '@/ports/types/playback';
 import type {
+  QueueAuthority,
   QueueItem,
   QueueState,
   ZoneContext,
@@ -1743,6 +1744,7 @@ export class ZoneManager {
 
   public getTechnicalSnapshot(zoneId: number): {
     inputMode: ZoneContext['inputMode'];
+    queueAuthority: QueueAuthority | null;
     activeInput: string | null;
     activeOutput: string | null;
     transports: string[];
