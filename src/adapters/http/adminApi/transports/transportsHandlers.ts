@@ -18,6 +18,7 @@ import { bluOsOrigin } from '@/shared/bluos/bluosHttp';
 import { isAirplayHost } from '@/shared/airplay/airplayEndpoint';
 import { SONOS_UPNP_PORT, readSonosPort } from '@/shared/sonos/sonosEndpoint';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
+import { mergeSpeakers } from '@/adapters/http/adminApi/transports/speakers';
 
 /** Browser tabs are ephemeral local destinations, not physical output devices. */
 const isBrowserClient = (clientId: unknown): boolean =>
@@ -48,6 +49,12 @@ export type TransportsHandlerDeps = {
 export function buildTransportsRoutes(deps: TransportsHandlerDeps): Route[] {
   return [
     { method: 'GET', pattern: /^\/transports$/, handler: (_req, res) => handleTransportDefinitions(res, deps) },
+    {
+      // Every speaker on the network once, whatever it answers to; see speakers.ts.
+      method: 'GET',
+      pattern: /^\/transports\/speakers$/,
+      handler: (_req, res) => handleSpeakerDiscovery(res, deps),
+    },
     {
       method: 'GET',
       pattern: /^\/transports\/airplay\/devices$/,
@@ -148,6 +155,46 @@ function handleTransportDefinitions(res: ServerResponse, deps: TransportsHandler
  * Reads only. A `host` that is no host name or address is refused, so that the answer is never a
  * false "nothing there".
  */
+/** How long the Cast search listens here; the others end by themselves. */
+const SPEAKER_CAST_SEARCH_MS = 5000;
+
+/**
+ * Runs every network search at once and answers with the speakers they found, each once.
+ *
+ * A search that fails is a protocol with nothing found and is named in `failed`: one that cannot
+ * run on this host (no multicast in a bridged container, say) must not hide what the others see.
+ */
+async function handleSpeakerDiscovery(res: ServerResponse, deps: TransportsHandlerDeps): Promise<void> {
+  const failed: string[] = [];
+  const search = async <T>(protocol: string, run: () => Promise<T[]>): Promise<T[]> => {
+    try {
+      return await run();
+    } catch (err) {
+      failed.push(protocol);
+      deps.log.debug('speaker search failed for one protocol', { protocol, err });
+      return [];
+    }
+  };
+  const [airplay, googleCast, dlna, sonos, bluos] = await Promise.all([
+    search('airplay', () => deps.discovery.airplay({})),
+    search('googleCast', () => deps.discovery.googleCast(SPEAKER_CAST_SEARCH_MS, [])),
+    search('dlna', () => deps.discovery.dlna({})),
+    search('sonos', () => deps.discovery.sonos({})),
+    search('bluos', () => deps.discovery.bluos({})),
+  ]);
+  deps.sendJson(res, 200, {
+    speakers: mergeSpeakers({
+      airplay,
+      googleCast,
+      dlna,
+      // As the Sonos search itself answers: with the id and the port a zone's output is set up from.
+      sonos: sonos.map((device) => ({ ...device, id: device.udn || device.host, port: device.port ?? SONOS_UPNP_PORT, name: device.name ?? device.roomName })),
+      bluos,
+    }),
+    failed,
+  });
+}
+
 async function handleAirplayDiscovery(req: IncomingMessage, res: ServerResponse, deps: TransportsHandlerDeps): Promise<void> {
   try {
     const url = new URL(req.url ?? '', 'http://localhost');
