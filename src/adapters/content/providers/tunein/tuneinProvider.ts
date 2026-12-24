@@ -353,21 +353,13 @@ export class TuneInProvider {
     for (const station of stations) {
       const key = this.normalizeStreamUrl(station.stream);
       if (!key) continue;
+      this.searchCache.delete(key);
       this.searchCache.set(key, { station, seenAt: now });
     }
-    if (this.searchCache.size <= this.searchCacheMaxSize) {
-      return;
-    }
-    let oldestKey: string | null = null;
-    let oldestSeenAt = Number.POSITIVE_INFINITY;
-    for (const [key, value] of this.searchCache.entries()) {
-      if (value.seenAt < oldestSeenAt) {
-        oldestSeenAt = value.seenAt;
-        oldestKey = key;
-      }
-    }
-    if (oldestKey) {
-      this.searchCache.delete(oldestKey);
+    // A map keeps the order things were put in, so the first ones are the oldest.
+    for (const key of this.searchCache.keys()) {
+      if (this.searchCache.size <= this.searchCacheMaxSize) break;
+      this.searchCache.delete(key);
     }
   }
 
