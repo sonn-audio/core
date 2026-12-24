@@ -2407,6 +2407,36 @@ test('content started on a zone is announced first, so a fixed group can follow 
   }
 });
 
+test('an item picked in the queue of a fixed group player hands the group to it (#524)', async () => {
+  // After a restart a fixed group is led by its first player again. A Spotify track picked
+  // again on the other player is a pick in that player's own queue; left with the old leader,
+  // its speaker joined the old leader's, which played nothing.
+  const FIRST = 33;
+  const SECOND = 34;
+  const { zoneManager, groupManager, groupTracker } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(FIRST, 'Guest WC'), createZoneConfig(SECOND, 'Living')], {
+    spotify: {},
+  });
+  zoneManager.setContentStartHook((zoneId) => {
+    groupManager.leadFixedGroup(zoneId, { endPreviousLeader: true });
+  });
+  try {
+    groupManager.reconcileFixedGroups([
+      { externalId: 'fixed-524', leader: FIRST, members: [FIRST, SECOND] },
+    ]);
+    assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, FIRST);
+
+    zoneManager.handleCommand(SECOND, 'next');
+    assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, FIRST, 'stepping the queue starts nothing new');
+
+    zoneManager.handleCommand(SECOND, 'queueplaycurrent');
+    assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, SECOND);
+  } finally {
+    zoneManager.setContentStartHook(null);
+    groupManager.reconcileFixedGroups([]);
+  }
+});
+
 test('a zone asked to play counts as starting until its session starts or the request is cleared', () => {
   const { AudioManager } = require('../src/application/playback/audioManager') as typeof import('../src/application/playback/audioManager');
   const { ZoneAudioPreferences } = require('../src/application/playback/ZoneAudioPreferences') as typeof import('../src/application/playback/ZoneAudioPreferences');

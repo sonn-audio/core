@@ -783,12 +783,7 @@ export class ZoneManager {
     }
     const started = this.zoneRepo.get(zoneId);
     if (started) started.queueHeld = false;
-    try {
-      this.contentStartHook?.(zoneId);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.log.warn('content start hook failed', { zoneId, message });
-    }
+    this.announceContentStart(zoneId);
     // Music started in a room that follows its leader's stream is music for the group. Started
     // on the member it became a session of the member's own, which its speaker never played:
     // the room showed a track the group was not playing until the leader moved on (#409).
@@ -798,6 +793,15 @@ export class ZoneManager {
       return this.playbackCoordinator.playContent(leader, uri, type, metadata, options);
     }
     return this.playbackCoordinator.playContent(zoneId, uri, type, metadata, options);
+  }
+
+  private announceContentStart(zoneId: number): void {
+    try {
+      this.contentStartHook?.(zoneId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.log.warn('content start hook failed', { zoneId, message });
+    }
   }
 
   private async playPresetOnBluOsPlayer(zoneId: number, preset: { zoneId: number; presetId: number }): Promise<void> {
@@ -946,6 +950,14 @@ export class ZoneManager {
       }
       if (this.forwardToFollowedLeader(ctx, command, payload, context?.groupedTargets)) {
         return;
+      }
+      if (command === 'queueplaycurrent') {
+        // An item picked in the zone's own queue is content started on it, as `playContent` is:
+        // a fixed group is handed to it first. Left with the leader it had, the zone played its
+        // own stream while its speaker joined the leader's, which played nothing: a Spotify
+        // track picked again after a restart, which puts the group back on its first player,
+        // stayed silent (#524).
+        this.announceContentStart(zoneId);
       }
       if (this.routeDeviceGroupMemberTransport(ctx, command, payload, context?.groupedTargets)) {
         return;
