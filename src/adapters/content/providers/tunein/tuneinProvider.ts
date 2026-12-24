@@ -245,9 +245,9 @@ export class TuneInProvider {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         log.debug('tunein tune failed', { id, message });
-        state.url = null;
-        state.fetchedAt = Date.now();
-        return null;
+        // Not remembered: a hiccup must not hold the station for the rest of the hour. What was
+        // found before stays, as the best answer there is until TuneIn gives another.
+        return state.url;
       } finally {
         state.inFlight = undefined;
       }

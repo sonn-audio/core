@@ -328,6 +328,7 @@ import './bundleCompat.test';
 import './updateCheck.test';
 import './coverArtTuneIn.test';
 import './tuneinPresets.test';
+import './tuneinProvider.test';
 import './tuneinStreams.test';
 import './mountDiagnostics.test';
 import './groupingCoordinator.test';
