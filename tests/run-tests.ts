@@ -97,6 +97,7 @@ import './transportsDiscovery.test';
 import './ytMusicAdminRoutes.test';
 import './integrationAdminRoutes.test';
 import './sendspinGroupController.test';
+import './sonosGroupController.test';
 import './appleMusicStreamHelpers.test';
 import './amazonMusic.test';
 import './widevineArtifacts.test';

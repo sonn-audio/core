@@ -19,7 +19,7 @@ export type SonosGroupCoordinator = {
   syncGroupMembers: (leader: SonosGroupParticipant) => Promise<void>;
 };
 
-class SonosGroupController {
+export class SonosGroupController {
   private readonly log = createLogger('Output', 'SonosGroups');
   private readonly outputs = new Map<number, SonosGroupParticipant>();
   private readonly lastMembersByLeader = new Map<number, Set<number>>();
@@ -155,7 +155,14 @@ class SonosGroupController {
     this.lastMembersByLeader.delete(record.leader);
     const members = previous ?? new Set<number>(record.members);
     members.delete(record.leader);
+    // A group taken down to be put up again around another leader, as a fixed group is when its
+    // music is started on another of its rooms, is back by the next tick. Its rooms belong to the
+    // new group then, which joins them itself. The new leader leaving reached its speaker after
+    // the old leader had joined it, and split the speakers the new group had just put together
+    // (#524).
+    await Promise.resolve();
     for (const memberId of members) {
+      if (getGroupByZone(memberId)) continue;
       const output = this.outputs.get(memberId);
       if (!output) continue;
       try {
