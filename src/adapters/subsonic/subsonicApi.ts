@@ -672,9 +672,11 @@ export class SubsonicApi {
   // ── Search ────────────────────────────────────────────────────────────────
 
   /**
-   * search2/search3 across every searchable service, merged. Clients rarely set
-   * `musicFolderId`, so the default really is "search everything the server can
-   * reach" — which for a bridge means that provider's own search API.
+   * search2/search3 across every searchable service, merged in turns: the best hit of each, then
+   * the second of each. One after the other, the first service filled the page on its own.
+   *
+   * Clients rarely set `musicFolderId`, so the default really is "search everything the server
+   * can reach" — which for a bridge means that provider's own search API.
    *
    * An empty query is not a search: OpenSubsonic has it list everything, and clients copy the
    * library that way, page by page. See {@link listCollection}.
@@ -698,10 +700,6 @@ export class SubsonicApi {
     const upTo = ({ offset, count }: ListWindow, max: number): number =>
       Math.min(max, offset + count);
 
-    const artists: SubsonicNode[] = [];
-    const albums: SubsonicNode[] = [];
-    const songs: SubsonicNode[] = [];
-
     const results = await Promise.all(
       services.map(async (service) => ({
         service,
@@ -713,7 +711,10 @@ export class SubsonicApi {
       })),
     );
 
-    for (const { service, result } of results) {
+    const found = results.map(({ service, result }) => {
+      const artists: SubsonicNode[] = [];
+      const albums: SubsonicNode[] = [];
+      const songs: SubsonicNode[] = [];
       const parentId = encodeContainerId('dir', service.key, service.rootFolderId);
       for (const [category, items] of Object.entries(result)) {
         // Providers name their buckets in the plural (`tracks`/`albums`/
@@ -732,14 +733,17 @@ export class SubsonicApi {
           }
         }
       }
-    }
+      return { artists, albums, songs };
+    });
 
-    const cut = (nodes: SubsonicNode[], { offset, count }: ListWindow): SubsonicNode[] =>
-      nodes.slice(offset, offset + count);
+    // Every service was asked for as much as the page reaches, so a longer answer for a later page
+    // leaves the order of the pages before it as it was.
+    const page = (lists: SubsonicNode[][], { offset, count }: ListWindow): SubsonicNode[] =>
+      inTurns(lists).slice(offset, offset + count);
     return {
-      artist: cut(artists, windows.artist),
-      album: cut(albums, windows.album),
-      song: cut(songs, windows.song),
+      artist: page(found.map((of) => of.artists), windows.artist),
+      album: page(found.map((of) => of.albums), windows.album),
+      song: page(found.map((of) => of.songs), windows.song),
     };
   }
 
@@ -1109,4 +1113,18 @@ function shuffle<T>(items: T[]): T[] {
     [out[i], out[j]] = [out[j] as T, out[i] as T];
   }
   return out;
+}
+
+/** The first of every list, then the second of every list, and so on; an empty one is passed over. */
+function inTurns<T>(lists: T[][]): T[] {
+  const longest = Math.max(0, ...lists.map((list) => list.length));
+  const mixed: T[] = [];
+  for (let turn = 0; turn < longest; turn += 1) {
+    for (const list of lists) {
+      if (turn < list.length) {
+        mixed.push(list[turn]!);
+      }
+    }
+  }
+  return mixed;
 }

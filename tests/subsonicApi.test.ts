@@ -50,6 +50,8 @@ function makeHarness(
     /** Adds a NAS share beside the server's own disk, with one artist and one album. */
     nas?: boolean;
     providers?: string[];
+    /** The songs each service finds, best first; it hands out as many as it is asked for. */
+    hits?: { local: string[]; service: string[] };
   } = {},
 ) {
   const browseCalls: BrowseCall[] = [];
@@ -182,6 +184,14 @@ function makeHarness(
     // contract rather than a convenient one.
     globalSearch: async (source: string, query: string) => {
       searchCalls.push({ source, query });
+      if (options.hits) {
+        const names = source.startsWith('local') ? options.hits.local : options.hits.service;
+        const limit = Number(/track#(\d+)/.exec(source)?.[1]);
+        const tracks = names
+          .slice(0, limit)
+          .map((name) => trackItem(name, name, `applemusic:track:${name}`));
+        return { result: { tracks }, user: 'u', providerId: 'x' };
+      }
       if (source.startsWith('local')) {
         return {
           result: {
@@ -607,6 +617,19 @@ test('subsonic api: the next page of a search does not repeat the first', async 
     (await call(api, 'search3', `query=idio&songCount=1&songOffset=${offset}`)).searchResult3.song
       .map((song: any) => song.title);
   assert.deepEqual([await page(0), await page(1), await page(2)], [['Local Hit'], ['Idioteque'], []]);
+});
+
+test('subsonic api: every service gets its turn in a search, on every page', async () => {
+  const hits = { local: ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'], service: ['S1', 'S2'] };
+  const { api } = makeHarness({ hits });
+  const page = async (count: number, offset: number): Promise<string[]> =>
+    (
+      await call(api, 'search3', `query=x&songCount=${count}&songOffset=${offset}`)
+    ).searchResult3.song.map((song: any) => song.title);
+  const mixed = ['L1', 'S1', 'L2', 'S2', 'L3', 'L4', 'L5', 'L6'];
+  assert.deepEqual(await page(3, 0), mixed.slice(0, 3), 'the first service does not fill the page');
+  assert.deepEqual(await page(20, 0), mixed);
+  assert.deepEqual([...(await page(3, 0)), ...(await page(3, 3)), ...(await page(3, 6))], mixed);
 });
 
 test('subsonic api: a directory larger than one page is walked to completion', async () => {
