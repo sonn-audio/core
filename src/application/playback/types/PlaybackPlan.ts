@@ -10,6 +10,7 @@ export type ProviderKind =
   | 'ytmusic'
   | 'youtube'
   | 'soundcloud'
+  | 'subsonic'
   | null;
 
 export type PlaybackPlan = {

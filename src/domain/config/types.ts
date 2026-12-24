@@ -505,6 +505,14 @@ export interface StreamingServiceConfig {
    * automatically from the public web player; set this only to pin a value.
    */
   soundcloudClientId?: string;
+  /**
+   * Address of the server when provider === 'subsonic' (Navidrome, Gonic, …), path included for one
+   * behind a reverse proxy. It signs in with the user name and password, or with {@link apiKey} on
+   * a server that hands those out.
+   */
+  subsonicUrl?: string;
+  subsonicUsername?: string;
+  subsonicPassword?: string;
   /** Device registration when provider === 'amazonmusic'; written by the sign-in flow. */
   amazonMusic?: AmazonMusicCredentials;
   /** Optional Apple Music input pacing toggle (true keeps ffmpeg -re; false disables pacing). */

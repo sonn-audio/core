@@ -79,6 +79,7 @@ import './trackPosition.test';
 import './folderCover.test';
 import './rateLimit.test';
 import './soundcloudTranscodings.test';
+import './subsonicSource.test';
 import './groupVolumeBalance.test';
 import './sourceRatePolicy.test';
 import './tidalNativeFormat.test';

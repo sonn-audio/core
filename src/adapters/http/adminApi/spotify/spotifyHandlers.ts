@@ -11,6 +11,7 @@ import type { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInput
 import type { SpotifyServiceManagerProvider } from '@/adapters/content/providers/spotifyServiceManager';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { MusicAssistantStreamService } from '@/adapters/inputs/musicassistant/musicAssistantStreamService';
+import { checkSubsonicSource, normalizeSubsonicUrl } from '@/adapters/content/providers/subsonic/subsonicSourceClient';
 import type { StreamingServiceConfig, TidalQuality } from '@/domain/config/types';
 import {
   buildSpotifyAuthLink,
@@ -341,6 +342,21 @@ async function handleStreamingServiceCreate(
       return;
     }
   }
+  let subsonic: Pick<StreamingServiceConfig, 'subsonicUrl' | 'subsonicUsername' | 'subsonicPassword'> = {};
+  if (provider === 'subsonic') {
+    const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+    subsonic = {
+      subsonicUrl: normalizeSubsonicUrl(text(body?.subsonicUrl)) ?? undefined,
+      subsonicUsername: text(body?.subsonicUsername) || undefined,
+      // As typed: a password may begin or end with a space.
+      subsonicPassword: typeof body?.subsonicPassword === 'string' ? body.subsonicPassword || undefined : undefined,
+    };
+    const problem = await checkSubsonicSource({ ...subsonic, apiKey: text(body?.apiKey) || undefined });
+    if (problem) {
+      deps.sendJson(res, 400, problem);
+      return;
+    }
+  }
   const defaultLabel =
     provider === 'applemusic'
       ? 'Apple Music'
@@ -354,7 +370,9 @@ async function handleStreamingServiceCreate(
               ? 'Amazon Music'
               : provider === 'ytmusic'
                 ? 'YouTube Music'
-                : id;
+                : provider === 'subsonic'
+                  ? 'Subsonic'
+                  : id;
 
   const bridge: StreamingServiceConfig = {
     id,
@@ -417,6 +435,7 @@ async function handleStreamingServiceCreate(
       typeof body?.soundcloudClientId === 'string' && body.soundcloudClientId.trim()
         ? body.soundcloudClientId.trim()
         : undefined,
+    ...subsonic,
   };
 
   // Only when there is a new one: the update below merges over the stored account, and an

@@ -129,6 +129,7 @@ export const BRIDGE_STREAMING_SERVICES = new Set([
   'soundcloud',
   'ytmusic',
   'youtube',
+  'subsonic',
 ]);
 
 /**
@@ -147,6 +148,7 @@ export const BRIDGE_QUEUE_SERVICES = [
   'amazonmusic',
   'ytmusic',
   'soundcloud',
+  'subsonic',
 ] as const;
 
 const BRIDGE_QUEUE_SERVICE_SET: ReadonlySet<string> = new Set(BRIDGE_QUEUE_SERVICES);
@@ -229,6 +231,16 @@ export function parseTrackAudiopath(audiopath: string): ParsedTrackAudiopath | n
 }
 
 /**
+ * Whether a lower-cased audiopath belongs to a Subsonic source, in either of its forms.
+ *
+ * Anchored rather than searched for, and asked first: a folder in the local library may well be
+ * called `subsonic`, and an id of this service is arbitrary text that may spell another's name.
+ */
+function isSubsonicPath(lower: string): boolean {
+  return /^(?:spotify@bridge-subsonic-|subsonic:)/.test(lower);
+}
+
+/**
  * Lightweight provider detection for Loxone audiopaths.
  */
 export function detectServiceFromAudiopath(
@@ -243,8 +255,12 @@ export function detectServiceFromAudiopath(
   | 'tidal'
   | 'amazonmusic'
   | 'ytmusic'
-  | 'soundcloud' {
+  | 'soundcloud'
+  | 'subsonic' {
   const raw = (p || '').toLowerCase();
+  if (isSubsonicPath(raw)) {
+    return 'subsonic';
+  }
   if (
     raw.includes('musicassistant') ||
     raw.startsWith('musicassistant://') ||
@@ -437,6 +453,7 @@ export function inferAudiotype(uri: string): number {
     lower.includes('tidal') ||
     lower.includes('amazonmusic') ||
     lower.includes('soundcloud') ||
+    isSubsonicPath(lower) ||
     lower.startsWith('spotify:') ||
     lower.startsWith('spotify@')
   ) {

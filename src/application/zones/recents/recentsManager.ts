@@ -64,6 +64,7 @@ const BRIDGE_RECENT_TYPES: ReadonlyArray<{ service: string; container: RegExp }>
   { service: 'deezer', container: /album/ },
   { service: 'tidal', container: /album/ },
   { service: 'amazonmusic', container: /album/ },
+  { service: 'subsonic', container: /album|playlist|artist/ },
   { service: 'soundcloud', container: /playlist|artist/ },
 ];
 

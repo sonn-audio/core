@@ -9,6 +9,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 export interface StreamProxyRoute {
   /** True when this route should handle the given (query-stripped) pathname. */
   matches(pathname: string): boolean;
+  /** True for a path other devices on the network may fetch too, such as a cover; none when absent. */
+  servesLan?(pathname: string): boolean;
   /** Serve the proxied stream. Thrown errors are turned into a 500 by the gateway. */
   handle(req: IncomingMessage, res: ServerResponse): Promise<void>;
 }

@@ -20,6 +20,7 @@ export type QueueAuthority =
   | 'ytmusic'
   | 'youtube'
   | 'soundcloud'
+  | 'subsonic'
   | 'airplay'
   | `external:${string}`;
 

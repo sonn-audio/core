@@ -91,6 +91,19 @@ const SLOT_NODES: Record<string, ServiceSlots> = {
     },
     projectRoot: true,
   },
+  // A Subsonic server's sections line up with the app's own; the two rows above them get what was
+  // added last and what is played most.
+  subsonic: {
+    nodes: {
+      '0': 'newest',
+      '1': 'frequent',
+      '3': 'playlists',
+      '4': 'starred',
+      '5': 'albums',
+      '6': 'artists',
+    },
+    projectRoot: true,
+  },
   // Amazon Music's library is its playlists: the account's own in My Playlists, the ones it
   // follows beside them in the slot the app shows as liked. Everything else is search.
   amazonmusic: {

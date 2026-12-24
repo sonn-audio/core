@@ -375,12 +375,12 @@ export class HttpService {
     // Per-provider stream proxies (Tidal/Deezer/Apple Music) registered by the
     // content services. These replace per-service ephemeral http.Servers; they
     // are consumed only by local ffmpeg, so reject non-local clients even though
-    // the gateway binds 0.0.0.0.
+    // the gateway binds 0.0.0.0, except for what a route says is for the whole network.
     for (const route of this.streamProxyRoutes) {
       if (!route.matches(pathname)) {
         continue;
       }
-      if (!isLocalRequest(req)) {
+      if (!route.servesLan?.(pathname) && !isLocalRequest(req)) {
         res.writeHead(403, { 'Content-Type': 'text/plain' });
         res.end();
         return;

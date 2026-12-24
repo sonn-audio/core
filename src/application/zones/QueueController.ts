@@ -145,7 +145,8 @@ export class QueueController {
       authority === 'tidal' ||
       authority === 'amazonmusic' ||
       authority === 'ytmusic' ||
-      authority === 'soundcloud'
+      authority === 'soundcloud' ||
+      authority === 'subsonic'
     );
   }
 

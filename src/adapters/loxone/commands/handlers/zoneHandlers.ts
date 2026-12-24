@@ -241,8 +241,8 @@ async function audioServicePlay(
       // resolution for album/playlist/artist container playback).
       if (
         maybeUser &&
-        /^(?:bridge-)?(?:applemusic|deezer|tidal|amazonmusic|soundcloud|ytmusic|youtube|musicassistant)\b/i.test(maybeUser) &&
-        /^(?:applemusic|deezer|tidal|amazonmusic|soundcloud|ytmusic|youtube|musicassistant):/i.test(rest)
+        /^(?:bridge-)?(?:applemusic|deezer|tidal|amazonmusic|soundcloud|ytmusic|youtube|subsonic|musicassistant)\b/i.test(maybeUser) &&
+        /^(?:applemusic|deezer|tidal|amazonmusic|soundcloud|ytmusic|youtube|subsonic|musicassistant):/i.test(rest)
       ) {
         // Strip the service prefix from the native rest so the envelope carries
         // the kind:id tail, matching the legacy `spotify@<account>:kind:id` shape.

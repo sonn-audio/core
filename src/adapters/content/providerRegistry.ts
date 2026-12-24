@@ -10,6 +10,7 @@ import { scheduleYtMusicCookieCheck } from '@/adapters/content/providers/ytmusic
 import { YoutubeProvider } from '@/adapters/content/providers/youtube/youtubeProvider';
 import { SoundCloudProvider } from '@/adapters/content/providers/soundcloud/soundcloudProvider';
 import { AmazonMusicProvider } from '@/adapters/content/providers/amazonmusic/amazonMusicProvider';
+import { SubsonicSourceProvider } from '@/adapters/content/providers/subsonic/subsonicSourceProvider';
 
 /**
  * What a provider needs to know about the account it is being built for.
@@ -155,6 +156,13 @@ export const CONTENT_PROVIDERS: readonly ProviderDefinition[] = [
     icon: '/admin/providers/amazon-music.svg',
     create: ({ providerId, serviceNativePrefix, label, bridge }) =>
       new AmazonMusicProvider({ providerId, serviceNativePrefix, label, credentials: bridge.amazonMusic }),
+  },
+  {
+    id: 'subsonic',
+    title: 'Subsonic',
+    icon: '/admin/providers/subsonic.svg',
+    create: ({ providerId, serviceNativePrefix, label, bridge, coverHost }) =>
+      new SubsonicSourceProvider({ providerId, serviceNativePrefix, label, bridge, coverHost }),
   },
 ];
 

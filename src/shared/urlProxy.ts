@@ -1,7 +1,7 @@
 import { createLogger } from '@/shared/logging/logger';
 
 const log = createLogger('Audio', 'UrlProxy');
-const DEFAULT_HTTP_PORT = 7090;
+export const DEFAULT_HTTP_PORT = 7090;
 const DEFAULT_PROXY_HOST = '127.0.0.1';
 
 export function buildProxyUrl(

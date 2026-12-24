@@ -17,6 +17,7 @@ import { SoundCloudStreamService } from '@/adapters/content/providers/soundcloud
 import { SoundCloudStreamResolver } from '@/adapters/content/providers/soundcloud/soundcloudStreamResolver';
 import { AmazonMusicStreamService } from '@/adapters/content/providers/amazonmusic/amazonMusicStreamService';
 import { AmazonMusicStreamResolver } from '@/adapters/content/providers/amazonmusic/amazonMusicStreamResolver';
+import { SubsonicSourceStream } from '@/adapters/content/providers/subsonic/subsonicSourceStream';
 
 /** How a stream service says a zone's playback failed. */
 type OutputErrorHandler = (zoneId: number, reason?: string) => void;
@@ -30,13 +31,13 @@ export type StreamProviders = {
   /**
    * The services that hand the player a URL on our own host instead of the
    * service's — DRM manifests and segment fetches that need our credentials.
-   * Four of the seven do.
+   * Five of the eight do.
    */
   proxyRoutes: StreamProxyRoute[];
 };
 
 /**
- * Build the seven bridged streaming services and the resolvers that front them.
+ * Build the eight bridged streaming services and the resolvers that front them.
  *
  * They are constructed identically — an error callback and the config port —
  * and the composition root has nothing to say about any of them individually,
@@ -62,6 +63,7 @@ export function createStreamProviders(
   const youtube = new YoutubeStreamService(onOutputError, configPort);
   const soundcloud = new SoundCloudStreamService(onOutputError, configPort);
   const amazonMusic = new AmazonMusicStreamService(onOutputError, configPort);
+  const subsonic = new SubsonicSourceStream(onOutputError, configPort);
 
   return {
     resolvers: [
@@ -72,12 +74,14 @@ export function createStreamProviders(
       new YoutubeStreamResolver(youtube),
       new SoundCloudStreamResolver(soundcloud),
       new AmazonMusicStreamResolver(amazonMusic),
+      subsonic,
     ],
     proxyRoutes: [
       tidal.getProxyRoute(),
       deezer.getProxyRoute(),
       appleMusic.getProxyRoute(),
       amazonMusic.getProxyRoute(),
+      subsonic.getProxyRoute(),
     ],
   };
 }

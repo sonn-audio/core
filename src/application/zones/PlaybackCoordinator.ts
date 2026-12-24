@@ -120,6 +120,11 @@ const STREAM_FAILURE_REPORTS: ReadonlyArray<StreamFailureReport> = [
     label: 'soundcloud',
     reasonAlreadyRecorded: (lastError) => lastError?.startsWith('soundcloud') === true,
   },
+  {
+    provider: 'subsonic',
+    label: 'subsonic',
+    reasonAlreadyRecorded: (lastError) => lastError?.startsWith('subsonic') === true,
+  },
 ];
 
 /** Music Assistant is selected by its external label, not by a provider kind. */

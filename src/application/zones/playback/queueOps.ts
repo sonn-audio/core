@@ -27,6 +27,7 @@ const FORCE_LOCAL_QUEUE_SERVICES: ReadonlySet<string> = new Set([
   'tidal',
   'amazonmusic',
   'soundcloud',
+  'subsonic',
 ]);
 
 /**

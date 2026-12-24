@@ -33,6 +33,7 @@ export type MediaServerService =
   | 'ytmusic'
   | 'youtube'
   | 'soundcloud'
+  | 'subsonic'
   | 'musicassistant';
 
 export type ContainerRef = {

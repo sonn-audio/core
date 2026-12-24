@@ -38,6 +38,8 @@ const CAPABILITIES: Record<string, ProviderCapabilities> = {
   youtube: { browse: true, search: ['track'], catalogueExceedsLibrary: true },
   // Music Assistant fronts its own providers, so its catalogue is whatever it has synced.
   musicassistant: { browse: true, search: MUSIC, catalogueExceedsLibrary: false },
+  // A Subsonic server holds the listener's own files: there is no catalogue beyond them.
+  subsonic: { browse: true, search: MUSIC, catalogueExceedsLibrary: false },
   // The local library is the one place the catalogue *is* the collection. Its search
   // declares playlists and folders, but both return empty today, so they are omitted:
   // advertising a category that never yields anything is the mistake this table fixes.
