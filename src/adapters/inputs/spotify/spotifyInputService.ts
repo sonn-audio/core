@@ -3,9 +3,12 @@ import { bestEffort } from '@/shared/bestEffort';
 import type { GlobalSpotifyConfig, ZoneConfig } from '@/domain/config/types';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import type { SpotifyConnectController } from '@/ports/InputsPort';
+import type { OutsidePlayerPort, OutsideTrack } from '@/ports/OutsidePlayerPort';
+import { decodeAudiopath } from '@/domain/zones/audiopath';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { SoloistPlaybackService } from '@/adapters/inputs/spotify/soloist/soloistPlaybackService';
 import { isBrowserZoneId } from '@/application/zones/browserZoneRegistry';
+import { normalizeSpotifyAudiopath, resolveSpotifyAccountId } from '@/application/zones/helpers/queueHelpers';
 
 /**
  * Spotify playback for every zone, through the user's own Soloist build.
@@ -20,7 +23,7 @@ import { isBrowserZoneId } from '@/application/zones/browserZoneRegistry';
  * store — and everything upstream of here (queue, metadata, session tracking) never knew which
  * client produced the audio in the first place.
  */
-export class SpotifyInputService {
+export class SpotifyInputService implements OutsidePlayerPort {
   private readonly log = createLogger('Audio', 'SpotifyService');
   private controller: SpotifyConnectController | null = null;
   /**
@@ -202,6 +205,20 @@ export class SpotifyInputService {
     accountId?: string,
   ): Promise<PlaybackSource | null> {
     return this.soloist.getPlaybackSource(zoneId, spotifyUri, seekPositionMs, accountId);
+  }
+
+  /** Tracks of Spotify itself; the older `spotify@bridge-…` form names another service's. */
+  public playsOutside(audiopath: string): boolean {
+    return /^spotify[:@](?!bridge-)/i.test(decodeAudiopath(audiopath) || audiopath);
+  }
+
+  /** One track for a listener that is not a zone, from the account its audiopath names. */
+  public openOutsideTrack(audiopath: string, signal: AbortSignal): Promise<OutsideTrack> {
+    return this.soloist.openOutsideTrack(
+      normalizeSpotifyAudiopath(audiopath),
+      resolveSpotifyAccountId(audiopath),
+      signal,
+    );
   }
 
   /**

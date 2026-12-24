@@ -5,6 +5,7 @@ import type { ConfigPort } from '@/ports/ConfigPort';
 import type { ContentManager } from '@/adapters/content/contentManager';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { EnginePort } from '@/ports/EnginePort';
+import type { OutsideTracks } from '@/application/playback/outsideTracks';
 import type { BrowsableService, ContentFolderItem } from '@/ports/ContentTypes';
 import { SubsonicCatalog, type Id3Roots, type ServiceFolder } from '@/adapters/subsonic/subsonicCatalog';
 import { SubsonicStreamHandler } from '@/adapters/subsonic/subsonicStreamHandler';
@@ -78,9 +79,10 @@ export class SubsonicApi {
     engine: EnginePort,
     /** Where a stream that plays outside the zones is reported; see OutsideListeners. */
     private readonly listeners?: OutsideListeners,
+    tracks?: OutsideTracks,
   ) {
     this.catalog = new SubsonicCatalog(config, contentManager);
-    this.stream = new SubsonicStreamHandler(engine, content);
+    this.stream = new SubsonicStreamHandler(engine, content, tracks);
     this.auth = new SubsonicAuthenticator(config);
   }
 
@@ -911,6 +913,7 @@ export class SubsonicApi {
       maxBitRateKbps: isDownload ? 0 : maxBitRate,
       transcodeOnly,
       estimateLength: (params.get('estimateContentLength') ?? '').trim().toLowerCase() === 'true',
+      download: isDownload,
       // A download is a copy for later, not someone listening.
       listen: isDownload
         ? undefined

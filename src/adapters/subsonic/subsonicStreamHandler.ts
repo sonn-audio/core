@@ -6,6 +6,8 @@ import { LIBRARY_AUDIO_MIME_TYPES } from '@/shared/audio/libraryAudioFiles';
 import type { EnginePort, EngineLocalSession } from '@/ports/EnginePort';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { PlaybackSource } from '@/ports/EngineTypes';
+import { OutsideTracks, untilClosed } from '@/application/playback/outsideTracks';
+import { SubsonicError, SubsonicErrorCode } from '@/adapters/subsonic/subsonicResponse';
 import { audioOutputSettings, mp3BitrateToBps } from '@/ports/types/audioFormat';
 import { allocateEphemeralSessionKey } from '@/ports/types/SessionKey';
 import { resolvePlaybackSource as resolveDirectSource } from '@/application/playback/sourceResolver';
@@ -13,7 +15,7 @@ import { resolvePlaybackSource as resolveDirectSource } from '@/application/play
 /**
  * Serves the audio bytes for `stream` / `download`.
  *
- * Two paths, chosen by what the track actually is:
+ * Three paths, chosen by what the track actually is:
  *
  *   - **Local file** → served straight from disk with real byte ranges. Nothing
  *     is transcoded, so the client gets the original container and working seek.
@@ -23,9 +25,9 @@ import { resolvePlaybackSource as resolveDirectSource } from '@/application/play
  *     the content layer and pulled through a self-owned engine session as MP3,
  *     the same mechanism the DLNA track endpoint uses. No ranges: the bytes do
  *     not exist until the transcode produces them.
- *
- * Spotify resolves to no PlaybackSource and 404s: it only plays through a zone's
- * own Connect host, never pulled through a zone-less engine session.
+ *   - **A track its service has to play** (Spotify) → the same engine session, on
+ *     audio that arrives at the speed of the music and holds the account meanwhile.
+ *     Refused for a download, and with the reason when the account is in use.
  */
 /** See `serve`'s `listen` option. */
 export type StreamListen = (delivery: { direct: boolean; output?: string }) => (() => void) | void;
@@ -36,6 +38,7 @@ export class SubsonicStreamHandler {
   constructor(
     private readonly engine: EnginePort,
     private readonly content: ContentPort,
+    private readonly tracks: OutsideTracks = new OutsideTracks(content),
   ) {}
 
   /**
@@ -51,6 +54,8 @@ export class SubsonicStreamHandler {
       transcodeOnly?: boolean;
       /** The client asked for a guessed `Content-Length` on a transcode (`estimateContentLength`). */
       estimateLength?: boolean;
+      /** The client wants a copy to keep rather than something to play. */
+      download?: boolean;
       /**
        * Called once bytes start to flow, with how they are delivered; the function it returns
        * is called when the connection closes. A HEAD probe and a refused range call neither.
@@ -68,11 +73,25 @@ export class SubsonicStreamHandler {
       // resolve it (and will fail cleanly if it cannot).
     }
 
-    const source = direct ?? (await this.resolveProviderSource(audiopath));
-    if (!source) {
-      return false;
+    if (this.tracks.isPlayedLive(audiopath)) {
+      if (options.download) {
+        throw new SubsonicError(SubsonicErrorCode.NotAuthorized, 'This service has no downloads');
+      }
+      // A probe is answered without a track starting for it.
+      if (isHead(req)) {
+        await this.answerProbe(res, audiopath, options);
+        return true;
+      }
     }
-    await this.serveTranscoded(req, res, audiopath, source, options);
+
+    const track = await this.tracks.open(audiopath, untilClosed(res));
+    if (!track.ok) {
+      if (track.reason === 'unavailable') {
+        return false;
+      }
+      throw new SubsonicError(SubsonicErrorCode.Generic, track.message);
+    }
+    await this.serveTranscoded(req, res, audiopath, track.source, options);
     return true;
   }
 
@@ -98,7 +117,6 @@ export class SubsonicStreamHandler {
 
     const range = parseRange(req.headers.range, size);
     const contentType = mimeForPath(filePath);
-    const isHead = (req.method ?? 'GET').toUpperCase() === 'HEAD';
 
     if (range === 'unsatisfiable') {
       res.writeHead(416, {
@@ -121,7 +139,7 @@ export class SubsonicStreamHandler {
       ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
     });
 
-    if (isHead || length === 0) {
+    if (isHead(req) || length === 0) {
       res.end();
       return true;
     }
@@ -156,23 +174,6 @@ export class SubsonicStreamHandler {
 
   // ── Provider tracks via the engine ────────────────────────────────────────
 
-  private async resolveProviderSource(audiopath: string): Promise<PlaybackSource | null> {
-    try {
-      const resolution = await this.content.resolvePlaybackSource({
-        audiopath,
-        // A non-zone requester: no zone to scope the cache or route errors to.
-        requester: { kind: 'ephemeral' },
-      });
-      return resolution.playbackSource ?? null;
-    } catch (error) {
-      this.log.debug('content resolve failed', {
-        audiopath,
-        message: error instanceof Error ? error.message : String(error),
-      });
-      return null;
-    }
-  }
-
   private async serveTranscoded(
     req: IncomingMessage,
     res: ServerResponse,
@@ -182,14 +183,13 @@ export class SubsonicStreamHandler {
   ): Promise<void> {
     const { listen } = options;
     const settings = this.outputSettings(options.maxBitRateKbps);
-    const contentLength = options.estimateLength
-      ? estimateBytes(await this.resolveDuration(audiopath), settings.mp3Bitrate)
-      : null;
-
     // Clients probe with HEAD before streaming; answer headers and spin up nothing.
-    if ((req.method ?? 'GET').toUpperCase() === 'HEAD') {
-      this.writeStreamHeaders(res, contentLength);
-      res.end();
+    if (isHead(req)) {
+      await this.answerProbe(res, audiopath, options);
+      return;
+    }
+    const contentLength = await this.promisedLength(audiopath, options);
+    if (res.destroyed) {
       return;
     }
 
@@ -275,6 +275,26 @@ export class SubsonicStreamHandler {
     res.on('close', dispose);
   }
 
+  private async answerProbe(
+    res: ServerResponse,
+    audiopath: string,
+    options: { maxBitRateKbps?: number; estimateLength?: boolean },
+  ): Promise<void> {
+    this.writeStreamHeaders(res, await this.promisedLength(audiopath, options));
+    res.end();
+  }
+
+  private async promisedLength(
+    audiopath: string,
+    options: { maxBitRateKbps?: number; estimateLength?: boolean },
+  ): Promise<number | null> {
+    if (!options.estimateLength) {
+      return null;
+    }
+    const { mp3Bitrate } = this.outputSettings(options.maxBitRateKbps);
+    return estimateBytes(await this.resolveDuration(audiopath), mp3Bitrate);
+  }
+
   /** Honour the client's `maxBitRate` cap by lowering the engine's MP3 bitrate. */
   private outputSettings(maxBitRateKbps?: number): typeof audioOutputSettings {
     if (!maxBitRateKbps || !Number.isFinite(maxBitRateKbps) || maxBitRateKbps <= 0) {
@@ -322,6 +342,10 @@ export class SubsonicStreamHandler {
     }
     res.end('engine-unavailable');
   }
+}
+
+function isHead(req: IncomingMessage): boolean {
+  return (req.method ?? 'GET').toUpperCase() === 'HEAD';
 }
 
 type ParsedRange = { start: number; end: number };

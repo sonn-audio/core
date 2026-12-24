@@ -157,6 +157,16 @@ export class PulseSoundCard {
   }
 
   /**
+   * End the stream once what the player sent has been handed on, for a track nothing follows.
+   *
+   * The player is on its way out by now, but its last audio may still be in the socket, so this
+   * waits for the connection to close.
+   */
+  public endStream(id: number): void {
+    this.cards.get(id)?.endStream();
+  }
+
+  /**
    * What comes out of this card, once the player has said what it plays.
    *
    * Not always what the player sends: a decoder hands over float, and float cannot reach a 24-bit
@@ -402,6 +412,8 @@ const CONVERTERS: Record<string, (chunk: Buffer) => Buffer> = {
 const TARGET_BUFFER_SEC = 1;
 /** Never ask for less than this at a time; a stream of tiny grants is all overhead. */
 const MIN_REQUEST_SEC = 0.125;
+/** How long a stream that is to end waits for its player to hang up. */
+const STREAM_END_WAIT_MS = 1000;
 
 /** One card: its socket, the player on it, and the stream its audio is going to. */
 class CardSocket {
@@ -525,6 +537,29 @@ class CardSocket {
     // nothing; and if it were something, it would be the previous player's.
     this.discardPending();
     return stream;
+  }
+
+  public endStream(): void {
+    const stream = this.stream;
+    if (!stream || stream.destroyed) {
+      return;
+    }
+    const finish = (): void => {
+      clearTimeout(timer);
+      if (this.stream === stream) {
+        this.stream = null;
+      }
+      if (!stream.destroyed && !stream.readableEnded) {
+        stream.push(null);
+      }
+    };
+    const timer = setTimeout(finish, STREAM_END_WAIT_MS);
+    timer.unref?.();
+    if (this.socket) {
+      this.socket.once('close', finish);
+    } else {
+      finish();
+    }
   }
 
   public carryOn(stream: Readable): boolean {

@@ -17,6 +17,7 @@ import { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
 import { MediaServer } from '@/adapters/mediaserver/mediaServer';
 import { SubsonicApi } from '@/adapters/subsonic/subsonicApi';
 import { OutsideListeners } from '@/application/playback/outsideListeners';
+import { OutsideTracks } from '@/application/playback/outsideTracks';
 import { WebdavServer } from '@/adapters/webdav/webdavServer';
 import { SsdpAdvertiser } from '@sonn-audio/node-upnp';
 import { DlnaInputService } from '@/adapters/inputs/dlna/dlnaInputService';
@@ -745,6 +746,9 @@ export function createRuntime(): Runtime {
     // Who plays outside the zones: the Subsonic API and the DLNA media server both hand tracks
     // to players this server does not drive, and report here so the admin can show them.
     const outsideListeners = new OutsideListeners();
+    // Where both get their audio. A service that has to play a track to get at it goes in this
+    // list, and is then heard through each of them.
+    const outsideTracks = new OutsideTracks(contentAdapter, [spotifyInputService]);
     mediaServer = new MediaServer(
       configPort,
       contentManager,
@@ -753,6 +757,7 @@ export function createRuntime(): Runtime {
       config.http.port,
       ssdpAdvertiser,
       outsideListeners,
+      outsideTracks,
     );
 
     // MQTT: pushes zone state to a broker so home automation stops polling us. Taps
@@ -801,6 +806,7 @@ export function createRuntime(): Runtime {
       contentAdapter,
       engine,
       outsideListeners,
+      outsideTracks,
     );
 
     // WebDAV share at /dav: the music folder as a mountable network drive, so an

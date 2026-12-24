@@ -4,6 +4,7 @@ import type { Readable } from 'node:stream';
 import { createLogger } from '@/shared/logging/logger';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { PlaybackSource } from '@/ports/EngineTypes';
+import type { OutsideTrack } from '@/ports/OutsidePlayerPort';
 import type { PlaybackMetadata } from '@/ports/types/playback';
 import { PulseSoundCard } from '@/adapters/inputs/pulse/pulseSoundCard';
 import type { SampleSpec } from '@/adapters/inputs/pulse/pulseProtocol';
@@ -23,6 +24,7 @@ import {
   type TrackRunEnd,
   type TrackRunFailure,
 } from '@/adapters/inputs/spotify/soloist/soloistTrackRun';
+import { SoloistOutsidePlayback } from '@/adapters/inputs/spotify/soloist/soloistOutsidePlayback';
 import { fetchBuild } from '@/adapters/inputs/spotify/soloist/soloistUpdater';
 import {
   activateKept,
@@ -410,6 +412,33 @@ export class SoloistPlaybackService {
 
   /** When each account was last let go of by a run of this server's; see `LET_GO_RECENTLY_MS`. */
   private readonly letGo = new Map<string, number>();
+  /**
+   * Rooms whose track has been played out by its run and is still being heard, with the account it
+   * was on. No run holds the account then, but the room's next track is about to want it.
+   */
+  private readonly playedOut = new Map<number, { account: string; at: number }>();
+  /** Tracks for listeners that are not a room; see {@link openOutsideTrack}. */
+  private readonly outside = new SoloistOutsidePlayback({
+    audio: this.audio,
+    settings: () => this.settings,
+    ready: async (account) => (await this.readiness(account)).ready,
+    takeStartTurn: (account) => this.takeStartTurn(account),
+    roomPlaying: (account) => this.roomPlaying(account),
+    playingElsewhere: (account) => this.playingElsewhere(null, account),
+    drained: (account) => this.drained(account),
+    letGo: (account, gone) => {
+      this.draining.set(account, gone);
+      this.letGo.set(account, Date.now());
+    },
+    played: () => this.markPlayed(),
+    failed: (failure) => {
+      this.lastFailure = failure;
+      if (failure === 'expired') void this.updateBuild('expired');
+    },
+    storeWaitMs: STORE_WAIT_MS,
+    streamWaitMs: STREAM_WAIT_MS,
+  });
+
   /** The last refusal per account, while it still answers; see `ELSEWHERE_KEPT_MS`. */
   private readonly elsewhere = new Map<string, { device: string; at: number }>();
   /** Each store's Connect device id, read once: it is made when a store is first used and kept. */
@@ -852,6 +881,7 @@ export class SoloistPlaybackService {
 
   /** Stop every zone's Soloist, for when the backend is switched off. */
   public async stopAllZones(): Promise<void> {
+    this.outside.releaseAll();
     for (const run of this.orphanRuns.values()) {
       run.stop();
     }
@@ -1632,6 +1662,7 @@ export class SoloistPlaybackService {
    * held by a room that has stopped listening is an account the next room cannot have.
    */
   private finishTrack(zoneId: number): void {
+    this.playedOut.delete(zoneId);
     this.finishes.set(zoneId, (this.finishes.get(zoneId) ?? 0) + 1);
     const runner = this.runners.get(zoneId);
     // A room playing without a Connect daemon of its own still has a run to put down, so this is
@@ -1789,7 +1820,9 @@ export class SoloistPlaybackService {
     try {
       // A track of this account playing in another room is a listener there, and following on here
       // would take it from them: the ordinary start makes that call, not a line-up.
-      const elsewhere = [...this.trackRuns()].some(([zone, r]) => zone !== zoneId && r.accountId === account);
+      const elsewhere =
+        this.outside.holds(account) ||
+        [...this.trackRuns()].some(([zone, r]) => zone !== zoneId && r.accountId === account);
       if (elsewhere || !wanted()) {
         return null;
       }
@@ -2122,6 +2155,9 @@ export class SoloistPlaybackService {
       if (end.reason === 'taken') this.letGo.delete(current.accountId);
       else this.letGo.set(current.accountId, Date.now());
     }
+    if (end.reason === 'ended' && current) {
+      this.playedOut.set(zoneId, { account: current.accountId, at: Date.now() });
+    }
     if (end.reason === 'ended' || end.reason === 'stopped') {
       this.log.debug('the soloist run for this track is done', { zoneId, uri, reason: end.reason });
       return;
@@ -2183,11 +2219,68 @@ export class SoloistPlaybackService {
       // it is told. Nobody else is going to: this is not a stop it asked for.
       this.controller?.transport(zoneId, 'stop');
     }
+    // A listener outside the rooms gives way to one.
+    this.outside.release(accountId);
+    await this.drained(accountId);
+  }
+
+  /** Until the last run of this account that was put down has let go of its store. */
+  private async drained(accountId: string): Promise<void> {
     const draining = this.draining.get(accountId);
     if (draining) {
       this.draining.delete(accountId);
       await draining;
     }
+  }
+
+  /**
+   * One track for a listener that is not a room, such as an app or a DLNA renderer.
+   *
+   * Refused while a room plays on the account: an app fetches tracks on its own, and that must not
+   * stop the music in the house. The other way round a room does take the account.
+   */
+  public async openOutsideTrack(
+    uri: string,
+    accountId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<OutsideTrack> {
+    return this.outside.open(uri, accountId ?? (await this.defaultAccount()), signal);
+  }
+
+  /** The room playing on this account, whoever started it there; null when none is. */
+  private async roomPlaying(account: string): Promise<string | null> {
+    for (const [zoneId, run] of this.trackRuns()) {
+      if (run.accountId === account) return this.zoneName(zoneId);
+    }
+    for (const [zoneId, last] of this.playedOut) {
+      if (last.account === account && Date.now() - last.at < LET_GO_RECENTLY_MS) {
+        return this.zoneName(zoneId);
+      }
+    }
+    const fromApp = [...this.runners].filter(([, runner]) => runner.owner === 'connect' && !runner.paused);
+    const [first] = fromApp;
+    if (!first) {
+      return null;
+    }
+    // A room driven from the Spotify app does not say whose account it is on, so Spotify is asked
+    // where this one plays. Without an answer the room is taken to be on it.
+    const playback = await this.lookUpPlayback(account);
+    if (!playback) {
+      return this.zoneName(first[0]);
+    }
+    if (!playback.isPlaying) {
+      return null;
+    }
+    const name = playback.deviceName.trim().toLowerCase();
+    for (const [zoneId] of fromApp) {
+      if (
+        this.zoneName(zoneId).toLowerCase() === name ||
+        (await this.deviceIdIn(zoneStore(zoneId).data)) === playback.deviceId
+      ) {
+        return this.zoneName(zoneId);
+      }
+    }
+    return null;
   }
 
   /** Every track run this server is holding, whichever of the two places it is kept in. */
@@ -2394,6 +2487,7 @@ export class SoloistPlaybackService {
       clearInterval(this.buildTimer);
       this.buildTimer = null;
     }
+    this.outside.releaseAll();
     for (const run of this.orphanRuns.values()) {
       run.stop();
     }
@@ -2435,13 +2529,16 @@ export class SoloistPlaybackService {
    * on, whichever room it moves to. Spotify not answering in time starts the room, as it would have
    * without the setting: a room that stays silent because a lookup was slow is the worse mistake.
    */
-  private async playingElsewhere(zoneId: number, account: string): Promise<string | null> {
+  private async playingElsewhere(zoneId: number | null, account: string): Promise<string | null> {
     const lookup = this.playbackLookup;
     if (this.settings.takeOver !== false || !lookup) {
       return null;
     }
     for (const [, run] of this.trackRuns()) {
       if (run.accountId === account) return null;
+    }
+    if (this.outside.holds(account)) {
+      return null;
     }
     const letGoAt = this.letGo.get(account);
     if (letGoAt !== undefined && Date.now() - letGoAt < LET_GO_RECENTLY_MS) {
@@ -2451,13 +2548,7 @@ export class SoloistPlaybackService {
     if (kept && Date.now() - kept.at < ELSEWHERE_KEPT_MS) {
       return kept.device;
     }
-    let timer: NodeJS.Timeout | undefined;
-    const playback = await Promise.race([
-      lookup(account).catch(() => null),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), PLAYBACK_LOOKUP_TIMEOUT_MS);
-      }),
-    ]).finally(() => clearTimeout(timer));
+    const playback = await this.lookUpPlayback(account);
     if (!playback?.isPlaying || (await this.isOwnDevice(account, playback))) {
       this.elsewhere.delete(account);
       return null;
@@ -2470,6 +2561,20 @@ export class SoloistPlaybackService {
     });
     this.elsewhere.set(account, { device: playback.deviceName, at: Date.now() });
     return playback.deviceName;
+  }
+
+  /** Where Spotify says the account is playing; null when it does not say, or not in time. */
+  private async lookUpPlayback(account: string): ReturnType<SpotifyPlaybackLookup> {
+    if (!this.playbackLookup) {
+      return null;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      this.playbackLookup(account).catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), PLAYBACK_LOOKUP_TIMEOUT_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
   }
 
   /**

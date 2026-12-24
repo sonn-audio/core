@@ -256,6 +256,8 @@ function makeRes(): { res: ServerResponse; json(): any; status(): number } {
   const res = {
     headersSent: false,
     writableEnded: false,
+    destroyed: false,
+    once: () => undefined,
     writeHead(code: number) {
       status = code;
       (this as { headersSent: boolean }).headersSent = true;

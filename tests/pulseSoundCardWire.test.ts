@@ -490,3 +490,21 @@ test('a held stream is not given back once the card has handed out another', asy
     player.close();
   });
 });
+
+test('a stream told to end does so after the last of the audio, once its player has gone', async () => {
+  // For a listener outside the rooms: its request ends with the track, where a room's stream waits.
+  await withCard(async (card, socketPath) => {
+    const player = await WirePlayer.connect(socketPath);
+    await player.handshake();
+    await player.createStream();
+    const stream = card.takeStream(1)!;
+    const received = { bytes: 0 };
+    drain(stream, received);
+    const ended = new Promise<void>((resolve) => stream.once('end', resolve));
+    await settle(150);
+    player.close();
+    card.endStream(1);
+    await Promise.race([ended, settle(3000).then(() => assert.fail('the stream never ended'))]);
+    assert.ok(received.bytes >= player.sent * 0.75 - 4, `${received.bytes} of ${player.sent * 0.75}`);
+  });
+});

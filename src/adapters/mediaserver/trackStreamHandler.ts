@@ -3,10 +3,9 @@ import { createLogger } from '@/shared/logging/logger';
 import { LIBRARY_AUDIO_MIME_TYPES } from '@/shared/audio/libraryAudioFiles';
 import type { EnginePort, EngineLocalSession } from '@/ports/EnginePort';
 import type { ContentPort } from '@/ports/ContentPort';
-import type { PlaybackSource } from '@/ports/EngineTypes';
 import { audioOutputSettings, mp3BitrateToBps } from '@/ports/types/audioFormat';
 import { allocateEphemeralSessionKey } from '@/ports/types/SessionKey';
-import { resolvePlaybackSource as resolveDirectSource } from '@/application/playback/sourceResolver';
+import { OutsideTracks, untilClosed } from '@/application/playback/outsideTracks';
 import { decodeObjectId } from '@/adapters/mediaserver/objectId';
 import { buildId3v2Tag } from '@sonn-audio/node-upnp';
 import { AUDIO_DLNA_FEATURES } from '@/adapters/mediaserver/mediaContentProvider';
@@ -24,8 +23,8 @@ import { plainAddress, type OutsideListeners } from '@/application/playback/outs
  *   3. spin up a self-owned local engine session (no zone-id coupling),
  *   4. pipe its MP3 subscriber to the response and tear the session down on close.
  *
- * Spotify resolves to no PlaybackSource and returns 404: it only plays through a
- * zone's own Connect host, so there is nothing to pull through a zone-less engine.
+ * A track its service has to play to get its audio (Spotify) holds the account
+ * meanwhile. It is refused with a 503 while that account is in use, by a room above all.
  */
 export class TrackStreamHandler {
   private readonly log = createLogger('MediaServer', 'Track');
@@ -35,6 +34,7 @@ export class TrackStreamHandler {
     private readonly content: ContentPort,
     /** Where a stream that plays outside the zones is reported; see OutsideListeners. */
     private readonly listeners?: OutsideListeners,
+    private readonly tracks: OutsideTracks = new OutsideTracks(content),
   ) {}
 
   public matches(pathname: string): boolean {
@@ -55,10 +55,18 @@ export class TrackStreamHandler {
     }
     const audiopath = ref.audiopath;
 
-    const source = await this.resolveSource(audiopath);
-    if (!source) {
-      this.log.debug('no playable source for dlna track', { audiopath });
-      this.notFound(res);
+    const isHead = (req.method ?? 'GET').toUpperCase() === 'HEAD';
+    // A probe does not start a track that has to be played to be had.
+    const probe = isHead && this.tracks.isPlayedLive(audiopath);
+    const track = probe ? null : await this.tracks.open(audiopath, untilClosed(res));
+    if (track && !track.ok) {
+      this.log.debug('no playable source for dlna track', { audiopath, reason: track.reason });
+      if (track.reason === 'unavailable') {
+        this.notFound(res);
+      } else {
+        res.writeHead(503, { 'Content-Type': 'text/plain' });
+        res.end(track.message);
+      }
       return;
     }
 
@@ -81,9 +89,13 @@ export class TrackStreamHandler {
     const contentLength = audioBytes ? audioBytes + id3.length : null;
 
     // HEAD: renderers probe before the GET. Answer headers, spin up nothing.
-    if ((req.method ?? 'GET').toUpperCase() === 'HEAD') {
+    if (isHead || !track) {
       this.writeStreamHeaders(res, contentLength);
       res.end();
+      return;
+    }
+
+    if (res.destroyed) {
       return;
     }
 
@@ -95,7 +107,7 @@ export class TrackStreamHandler {
     try {
       session = this.engine.createLocalSession(
         sessionKey,
-        source,
+        track.source,
         'mp3',
         audioOutputSettings,
         () => {
@@ -287,29 +299,6 @@ export class TrackStreamHandler {
       return await this.content.resolveMetadata(audiopath);
     } catch (error) {
       this.log.debug('metadata resolve failed', {
-        audiopath,
-        message: error instanceof Error ? error.message : String(error),
-      });
-      return null;
-    }
-  }
-
-  private async resolveSource(audiopath: string): Promise<PlaybackSource | null> {
-    // Direct sources (library://, http(s)://, alerts) resolve without a provider.
-    const direct = resolveDirectSource(audiopath);
-    if (direct) {
-      return direct;
-    }
-    // Otherwise ask the content layer (Apple/Deezer/Tidal/YT/SoundCloud) as an
-    // ephemeral (non-zone) requester: no zone to scope the cache or route errors.
-    try {
-      const resolution = await this.content.resolvePlaybackSource({
-        audiopath,
-        requester: { kind: 'ephemeral' },
-      });
-      return resolution.playbackSource ?? null;
-    } catch (error) {
-      this.log.debug('content resolve failed', {
         audiopath,
         message: error instanceof Error ? error.message : String(error),
       });
