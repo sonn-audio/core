@@ -40,6 +40,7 @@ import type { LogLevel } from '@/types/logLevel';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { hasAdminUser, hasUsers, isAdminLoginRequired } from '@/application/auth/localUsers';
 import { standingConditions, type StandingCondition } from '@/shared/conditions/standingConditions';
+import { readHostSettings } from '@/shared/hostSettings';
 import { lastMiniserverConfig } from '@/shared/conditions/miniserverConfigRecord';
 import { extractSessionId } from '@/adapters/http/adminApi/auth/adminSessionStore';
 import type { GroupManagerReadPort } from '@/application/groups/groupManager';
@@ -544,6 +545,8 @@ function handleInfo(
       // version that was chosen but did not start, so the UI can say why it is not running.
       coreBase: readBaseVersion(),
       coreUpdateFailed: readFailedCoreVersion(),
+      // What the host fixes from outside, so a setting that will not change says why.
+      hostSettings: readHostSettings(),
       // What it runs on, for the server's own page and for a bug report: the questions support
       // otherwise has to ask. Sizes in bytes; the load is the one-minute average, which Windows
       // does not keep and reports as zero.
