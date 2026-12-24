@@ -163,6 +163,14 @@ export interface MemberPauseControl {
   release(leaderPlaying: boolean): Promise<void>;
 }
 
+/** The standing connection between an output and its device. */
+export interface OutputDeviceLink {
+  connected: boolean;
+  /** The device's own id on its protocol, when it has one. */
+  id?: string | null;
+  name?: string | null;
+}
+
 export interface ZoneOutput {
   readonly type: string;
   play(session: PlaybackSession): Promise<void> | void;
@@ -252,6 +260,15 @@ export interface ZoneOutput {
    * just hands bytes to a renderer has nothing to say and should not implement it.
    */
   getSyncStatus?(): OutputSyncStatus | null;
+  /**
+   * Whether the device this output plays to is connected right now.
+   *
+   * Only for a protocol that holds a connection to its device also when nothing plays: a Sendspin
+   * or a Squeezelite client is there or it is not. A protocol that reaches out to a renderer when
+   * it has something to play has no connection to report while it rests, and "not connected"
+   * would be said of every speaker that is merely silent; such an output does not implement it.
+   */
+  getDeviceLink?(): OutputDeviceLink | null;
   /** Optional HTTP streaming preferences for outputs that pull via HTTP (e.g. DLNA/Cast). */
   getHttpPreferences?(): HttpPreferences | null;
   /**

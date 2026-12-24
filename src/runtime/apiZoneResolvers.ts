@@ -55,7 +55,8 @@ export function createApiZoneResolvers(deps: ApiZoneResolverDeps): ApiZoneResolv
     /**
      * Reuses the squeezelite identity resolver the admin API already had, so the
      * MAC reported here is the one that endpoint reports (sonn-audio/core#247).
-     * Only squeezelite identifies a device today; other protocols report none.
+     * Squeezelite identifies its device by MAC; an output that holds a connection of its own
+     * says whether it stands, and a protocol that only reaches out to play reports none.
      */
     resolveOutputDevice: (zoneId) => {
       const zone = deps.configPort().getConfig().zones?.find((z) => z.id === zoneId);
@@ -66,9 +67,12 @@ export function createApiZoneResolvers(deps: ApiZoneResolverDeps): ApiZoneResolv
         primaryZoneOutput(zone),
         deps.squeezeliteCore().players,
       );
-      return snapshot
-        ? { id: snapshot.mac ?? null, name: snapshot.name ?? null, connected: snapshot.connected }
-        : undefined;
+      if (snapshot) {
+        return { id: snapshot.mac ?? null, name: snapshot.name ?? null, connected: snapshot.connected };
+      }
+      // Any other output that holds a connection to its device says so itself.
+      const link = deps.zoneManager().getOutputDeviceLink(zoneId);
+      return link ? { id: link.id ?? null, name: link.name ?? null, connected: link.connected } : undefined;
     },
 
     resolveVolumeLimits: (zoneId) => {

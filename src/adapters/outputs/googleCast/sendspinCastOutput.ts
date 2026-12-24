@@ -1,7 +1,7 @@
 import { createLogger } from '@/shared/logging/logger';
 import { bestEffort } from '@/shared/bestEffort';
 import type { PlaybackSession } from '@/ports/types/playback';
-import type { OutputConfigDefinition, ZoneOutput } from '@/ports/OutputsTypes';
+import type { OutputConfigDefinition, OutputSyncStatus, ZoneOutput } from '@/ports/OutputsTypes';
 import { buildBaseUrl } from '@/shared/streamUrl';
 import {
   SendspinOutput,
@@ -131,6 +131,20 @@ export class SendspinCastOutput implements ZoneOutput {
 
   public isClientConnected(): boolean {
     return this.base.isClientConnected();
+  }
+
+  /**
+   * No device link is reported here: the receiver app is started on the Cast device when there
+   * is something to play, so a client that is away at rest says nothing about the speaker.
+   */
+
+  /** The clock and the formats are the Sendspin client's own, whatever started it. */
+  public getSyncStatus(): OutputSyncStatus | null {
+    return this.base.getSyncStatus();
+  }
+
+  public getProtocolCapabilities(): Record<string, unknown> | null {
+    return this.base.getProtocolCapabilities();
   }
 
   public async ensureClientReady(): Promise<void> {

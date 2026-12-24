@@ -26,6 +26,7 @@ import {
 import type {
   PreferredOutput,
   OutputConfigDefinition,
+  OutputDeviceLink,
   OutputSyncStatus,
   ZoneOutput,
 } from '@/ports/OutputsTypes';
@@ -2900,6 +2901,11 @@ export class SendspinOutput implements ZoneOutput {
   /** Indicates whether the configured Sendspin client is currently connected. */
   public isClientConnected(): boolean {
     return this.clientConnected;
+  }
+
+  /** A Sendspin client holds its connection also when nothing plays: it is there or it is not. */
+  public getDeviceLink(): OutputDeviceLink {
+    return { connected: this.clientConnected, id: this.activeClientId() || null };
   }
 
   private activeClientId(): string {

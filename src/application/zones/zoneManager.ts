@@ -29,7 +29,7 @@ import type { MixedGroupCoordinator } from '@/application/groups/mixedGroupContr
 import { getGroupByZone } from '@/application/groups/groupTracker';
 import { followsLeaderStream } from '@/application/zones/helpers/groupFollower';
 import type { OutputsPort } from '@/ports/OutputsPort';
-import type { MemberPauseControl, OutputSyncStatus, ZoneOutput } from '@/ports/OutputsTypes';
+import type { MemberPauseControl, OutputDeviceLink, OutputSyncStatus, ZoneOutput } from '@/ports/OutputsTypes';
 import type { InputsPort } from '@/ports/InputsPort';
 import type { PlaybackErrorOrigin, PlaybackMetadata, PlaybackSession } from '@/ports/types/playback';
 import type {
@@ -1803,6 +1803,18 @@ export class ZoneManager {
     const output =
       ctx.outputs.find((candidate) => candidate.type === ctx.activeOutput) ?? ctx.outputs[0];
     return output?.getSyncStatus?.() ?? null;
+  }
+
+  /**
+   * Whether the active output's device is connected, or null when the protocol holds no
+   * connection to speak of. See [[OutputDeviceLink]].
+   */
+  public getOutputDeviceLink(zoneId: number): OutputDeviceLink | null {
+    const ctx = this.zoneRepo.get(zoneId);
+    if (!ctx) return null;
+    const output =
+      ctx.outputs.find((candidate) => candidate.type === ctx.activeOutput) ?? ctx.outputs[0];
+    return output?.getDeviceLink?.() ?? null;
   }
 
   private registerZone(config: ZoneConfig): void {

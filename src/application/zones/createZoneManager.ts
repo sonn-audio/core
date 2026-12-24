@@ -26,6 +26,7 @@ export type ZoneManagerFacade = Pick<
   | 'getTechnicalSnapshot'
   | 'getOutputCapabilities'
   | 'getOutputSyncStatus'
+  | 'getOutputDeviceLink'
   | 'supportsNativeGrouping'
   | 'getGroupMembership'
   | 'getZoneVolumes'
