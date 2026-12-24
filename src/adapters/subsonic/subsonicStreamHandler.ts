@@ -27,6 +27,9 @@ import { resolvePlaybackSource as resolveDirectSource } from '@/application/play
  * Spotify resolves to no PlaybackSource and 404s: it only plays through a zone's
  * own Connect host, never pulled through a zone-less engine session.
  */
+/** See `serve`'s `listen` option. */
+export type StreamListen = (delivery: { direct: boolean; output?: string }) => (() => void) | void;
+
 export class SubsonicStreamHandler {
   private readonly log = createLogger('Subsonic', 'Stream');
 
@@ -43,11 +46,19 @@ export class SubsonicStreamHandler {
     req: IncomingMessage,
     res: ServerResponse,
     audiopath: string,
-    options: { maxBitRateKbps?: number; transcodeOnly?: boolean } = {},
+    options: {
+      maxBitRateKbps?: number;
+      transcodeOnly?: boolean;
+      /**
+       * Called once bytes start to flow, with how they are delivered; the function it returns
+       * is called when the connection closes. A HEAD probe and a refused range call neither.
+       */
+      listen?: StreamListen;
+    } = {},
   ): Promise<boolean> {
     const direct = resolveDirectSource(audiopath);
     if (direct?.kind === 'file' && !options.transcodeOnly && !options.maxBitRateKbps) {
-      const served = await this.serveFile(req, res, direct.path);
+      const served = await this.serveFile(req, res, direct.path, options.listen);
       if (served) {
         return true;
       }
@@ -59,7 +70,7 @@ export class SubsonicStreamHandler {
     if (!source) {
       return false;
     }
-    await this.serveTranscoded(req, res, audiopath, source, options.maxBitRateKbps);
+    await this.serveTranscoded(req, res, audiopath, source, options.maxBitRateKbps, options.listen);
     return true;
   }
 
@@ -70,6 +81,7 @@ export class SubsonicStreamHandler {
     req: IncomingMessage,
     res: ServerResponse,
     filePath: string,
+    listen?: StreamListen,
   ): Promise<boolean> {
     let size: number;
     try {
@@ -110,6 +122,11 @@ export class SubsonicStreamHandler {
     if (isHead || length === 0) {
       res.end();
       return true;
+    }
+
+    const heard = listen?.({ direct: true });
+    if (heard) {
+      res.on('close', heard);
     }
 
     await new Promise<void>((resolve) => {
@@ -160,6 +177,7 @@ export class SubsonicStreamHandler {
     audiopath: string,
     source: PlaybackSource,
     maxBitRateKbps?: number,
+    listen?: StreamListen,
   ): Promise<void> {
     const settings = this.outputSettings(maxBitRateKbps);
     const duration = await this.resolveDuration(audiopath);
@@ -211,6 +229,11 @@ export class SubsonicStreamHandler {
     }
 
     this.writeStreamHeaders(res, contentLength);
+
+    const heard = listen?.({ direct: false, output: `MP3 ${settings.mp3Bitrate}` });
+    if (heard) {
+      res.on('close', heard);
+    }
 
     let disposed = false;
     const dispose = () => {

@@ -16,6 +16,7 @@ import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
 import { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
 import { MediaServer } from '@/adapters/mediaserver/mediaServer';
 import { SubsonicApi } from '@/adapters/subsonic/subsonicApi';
+import { OutsideListeners } from '@/application/playback/outsideListeners';
 import { WebdavServer } from '@/adapters/webdav/webdavServer';
 import { SsdpAdvertiser } from '@sonn-audio/node-upnp';
 import { DlnaInputService } from '@/adapters/inputs/dlna/dlnaInputService';
@@ -741,6 +742,9 @@ export function createRuntime(): Runtime {
     // bridges) as ContentDirectory and serves tracks statelessly at
     // /dlna/track/<id>. Gated on content.mediaServer.enabled; its SSDP advertiser
     // is started/stopped alongside the gateway below.
+    // Who plays outside the zones: the Subsonic API and the DLNA media server both hand tracks
+    // to players this server does not drive, and report here so the admin can show them.
+    const outsideListeners = new OutsideListeners();
     mediaServer = new MediaServer(
       configPort,
       contentManager,
@@ -748,6 +752,7 @@ export function createRuntime(): Runtime {
       engine,
       config.http.port,
       ssdpAdvertiser,
+      outsideListeners,
     );
 
     // MQTT: pushes zone state to a broker so home automation stops polling us. Taps
@@ -790,7 +795,13 @@ export function createRuntime(): Runtime {
     // Subsonic API: exposes the same browsable content (library, radio, bridges)
     // over the Subsonic REST protocol at /rest/*. Stateless and gated on
     // content.subsonic.enabled, so it needs no lifecycle of its own.
-    const subsonicApi = new SubsonicApi(configPort, contentManager, contentAdapter, engine);
+    const subsonicApi = new SubsonicApi(
+      configPort,
+      contentManager,
+      contentAdapter,
+      engine,
+      outsideListeners,
+    );
 
     // WebDAV share at /dav: the music folder as a mountable network drive, so an
     // album can be dragged in instead of uploaded a file at a time. Authenticates
@@ -876,6 +887,7 @@ export function createRuntime(): Runtime {
       mqttPublisher,
       alerts: alertsPort,
       subsonic: subsonicApi,
+      outsideListeners,
       webdav: webdavServer,
       dlnaInput: dlnaInputService,
       dlnaLineIn: dlnaLineInService,

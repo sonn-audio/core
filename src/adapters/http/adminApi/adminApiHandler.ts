@@ -64,6 +64,8 @@ export type AdminApiOptions = {
   sendspinLineInService: SendspinLineInService;
   dlnaLineInService?: DlnaLineInService;
   syncMediaServer?: () => Promise<void>;
+  /** Who plays outside the zones, for /listeners. */
+  outsideListeners?: OutsideListeners;
   /** Drives /mqtt/status and applies a saved broker change without a restart. */
   mqttPublisher?: MqttPublisher;
   musicAssistantStreamService: MusicAssistantStreamService;
@@ -97,6 +99,7 @@ import { buildAppleMusicRoutes } from '@/adapters/http/adminApi/applemusic/apple
 import { buildAmazonMusicRoutes } from '@/adapters/http/adminApi/amazonmusic/amazonMusicHandlers';
 import { buildTidalRoutes } from '@/adapters/http/adminApi/tidal/tidalHandlers';
 import { buildAlertsRoutes } from '@/adapters/http/adminApi/alerts/alertsHandlers';
+import type { OutsideListeners } from '@/application/playback/outsideListeners';
 import { buildSubsonicRoutes } from '@/adapters/http/adminApi/subsonic/subsonicHandlers';
 import { buildMqttRoutes } from '@/adapters/http/adminApi/mqtt/mqttHandlers';
 import { isAdminLoginRequired } from '@/application/auth/localUsers';
@@ -212,6 +215,7 @@ export class AdminApiHandler {
   private readonly sendspinLineInService: SendspinLineInService;
   private readonly dlnaLineInService?: DlnaLineInService;
   private readonly syncMediaServer?: () => Promise<void>;
+  private readonly outsideListeners?: OutsideListeners;
   private readonly mqttPublisher?: MqttPublisher;
   private readonly musicAssistantStreamService: MusicAssistantStreamService;
   private readonly webdav?: WebdavServer;
@@ -256,6 +260,7 @@ export class AdminApiHandler {
     this.sendspinLineInService = options.sendspinLineInService;
     this.dlnaLineInService = options.dlnaLineInService;
     this.syncMediaServer = options.syncMediaServer;
+    this.outsideListeners = options.outsideListeners;
     this.mqttPublisher = options.mqttPublisher;
     this.musicAssistantStreamService = options.musicAssistantStreamService;
     this.webdav = options.webdav;
@@ -435,6 +440,14 @@ export class AdminApiHandler {
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),
+      {
+        // Who plays outside the zones: a phone on the Subsonic API, a renderer pulling from
+        // the DLNA media server. Empty when nobody does.
+        method: 'GET',
+        pattern: /^\/listeners$/,
+        handler: (_req, res) =>
+          sendJson(res, 200, { listeners: this.outsideListeners?.list() ?? [] }),
+      },
       ...buildMqttRoutes({
         log: this.log,
         configPort: this.configPort,

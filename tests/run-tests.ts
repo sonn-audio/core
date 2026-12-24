@@ -151,6 +151,7 @@ import './localUsers.test';
 import './subsonicAuth.test';
 import './subsonicApi.test';
 import './subsonicAdminApi.test';
+import './outsideListeners.test';
 import './localLibraryStore.search.test';
 import './localLibraryStore.delete.test';
 import './localLibraryStore.sourceFormat.test';

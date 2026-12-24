@@ -1,3 +1,4 @@
+import type { OutsideListeners } from '@/application/playback/outsideListeners';
 import type { AppleMusicAdminPort } from '@/ports/AppleMusicAdminPort';
 import type { AmazonMusicAdminPort } from '@/ports/AmazonMusicAdminPort';
 import type { TidalAdminPort } from '@/ports/TidalAdminPort';
@@ -68,6 +69,7 @@ export type AdminSurfaceDeps = {
     loxoneNotifier: LoxoneWsNotifier;
     mdnsPort: MdnsPort;
     mediaServer?: MediaServer;
+    outsideListeners?: OutsideListeners;
     mqttPublisher?: MqttPublisher;
     musicAssistantStreamService: MusicAssistantStreamService;
     notifier: NotifierPort;
@@ -134,6 +136,7 @@ export function createAdminApiDeps(
     // Lets the admin UI's drop zone write through the same streaming path the
     // WebDAV share uses, instead of its own base64 endpoint.
     webdav: deps.webdav,
+    outsideListeners: deps.outsideListeners,
     snapcastCore: deps.snapcastCore,
     squeezeliteCore: deps.squeezeliteCore,
     recentsManager: deps.recentsManager,

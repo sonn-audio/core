@@ -9,6 +9,11 @@ import { SubsonicCatalog } from '@/adapters/subsonic/subsonicCatalog';
 import { SubsonicStreamHandler } from '@/adapters/subsonic/subsonicStreamHandler';
 import { SubsonicAuthenticator } from '@/adapters/subsonic/subsonicAuthenticator';
 import {
+  plainAddress,
+  type OutsideClient,
+  type OutsideListeners,
+} from '@/application/playback/outsideListeners';
+import {
   decodeEntityId,
   encodeContainerId,
   musicFolderId,
@@ -62,8 +67,10 @@ export class SubsonicApi {
   constructor(
     private readonly config: ConfigPort,
     private readonly contentManager: ContentManager,
-    content: ContentPort,
+    private readonly content: ContentPort,
     engine: EnginePort,
+    /** Where a stream that plays outside the zones is reported; see OutsideListeners. */
+    private readonly listeners?: OutsideListeners,
   ) {
     this.catalog = new SubsonicCatalog(config, contentManager);
     this.stream = new SubsonicStreamHandler(engine, content);
@@ -257,10 +264,13 @@ export class SubsonicApi {
         return;
 
       // ── Annotations: accepted, not persisted (no annotation store yet) ──
+      case 'scrobble':
+        this.noteScrobble(req, params);
+        sendSubsonic(res, fmt);
+        return;
       case 'star':
       case 'unstar':
       case 'setRating':
-      case 'scrobble':
         this.log.debug('annotation accepted without persisting', { method });
         sendSubsonic(res, fmt);
         return;
@@ -763,6 +773,60 @@ export class SubsonicApi {
     };
   }
 
+  // ── Who is listening ──────────────────────────────────────────────────────
+
+  private clientOf(req: IncomingMessage, params: URLSearchParams): OutsideClient {
+    return {
+      via: 'subsonic',
+      client: (params.get('c') ?? '').trim() || 'Subsonic client',
+      user: (params.get('u') ?? '').trim() || undefined,
+      address: plainAddress(req.socket?.remoteAddress),
+    };
+  }
+
+  /** What is known about a track; empty when the content layer cannot say. */
+  private async describe(
+    audiopath: string,
+  ): Promise<{ title?: string; artist?: string; album?: string; coverurl?: string; duration?: number }> {
+    try {
+      const meta = await this.contentManager.resolveMetadata(audiopath);
+      return {
+        title: meta?.title,
+        artist: meta?.artist,
+        album: meta?.album,
+        coverurl: meta?.coverurl,
+        duration: meta?.duration,
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * `scrobble` with `submission=false` is a client saying "this is playing now". There is still
+   * no store for the play counts a real submission asks for, so that half stays accepted and
+   * dropped.
+   */
+  private noteScrobble(req: IncomingMessage, params: URLSearchParams): void {
+    if (!this.listeners || (params.get('submission') ?? 'true').trim().toLowerCase() !== 'false') {
+      this.log.debug('annotation accepted without persisting', { method: 'scrobble' });
+      return;
+    }
+    const ref = decodeEntityId(params.get('id') ?? '');
+    if (!ref || ref.kind !== 'song') {
+      return;
+    }
+    const audiopath = ref.audiopath;
+    const client = this.clientOf(req, params);
+    void this.describe(audiopath).then((track) =>
+      this.listeners?.report(client, {
+        audiopath,
+        provider: this.content.providerForAudiopath(audiopath),
+        ...track,
+      }),
+    );
+  }
+
   // ── Media retrieval ───────────────────────────────────────────────────────
 
   private async handleStream(
@@ -782,9 +846,25 @@ export class SubsonicApi {
     // bitrate cap means the client wants us to transcode.
     const transcodeOnly = !isDownload && format !== '' && format !== 'raw';
 
-    const served = await this.stream.serve(req, res, ref.audiopath, {
+    const audiopath = ref.audiopath;
+    const served = await this.stream.serve(req, res, audiopath, {
       maxBitRateKbps: isDownload ? 0 : maxBitRate,
       transcodeOnly,
+      // A download is a copy for later, not someone listening.
+      listen: isDownload
+        ? undefined
+        : (delivery) => {
+            const heard = this.listeners?.begin(
+              this.clientOf(req, params),
+              { audiopath, provider: this.content.providerForAudiopath(audiopath) },
+              delivery,
+            );
+            if (!heard) {
+              return undefined;
+            }
+            void this.describe(audiopath).then((track) => heard.describe(track));
+            return heard.end;
+          },
     });
     if (!served) {
       this.log.debug('no playable source', { audiopath: ref.audiopath });

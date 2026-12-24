@@ -13,6 +13,7 @@ import {
 } from '@/adapters/mediaserver/mediaContentProvider';
 import type { MediaServerService } from '@/adapters/mediaserver/objectId';
 import { TrackStreamHandler } from '@/adapters/mediaserver/trackStreamHandler';
+import type { OutsideListeners } from '@/application/playback/outsideListeners';
 
 /** Base path under the shared HTTP server that this MediaServer serves. */
 const DLNA_BASE = '/dlna';
@@ -52,6 +53,7 @@ export class MediaServer {
     private readonly httpPort: number,
     // Shared SSDP advertiser (one UDP socket on :1900 for all our UPnP devices).
     private readonly ssdp: SsdpAdvertiser,
+    listeners?: OutsideListeners,
   ) {
     const provider = new MediaContentProvider(
       contentManager,
@@ -69,7 +71,7 @@ export class MediaServer {
       searchCapabilities: 'dc:title,upnp:artist,upnp:album',
       logger: this.log,
     });
-    this.track = new TrackStreamHandler(engine, content);
+    this.track = new TrackStreamHandler(engine, content, listeners);
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────

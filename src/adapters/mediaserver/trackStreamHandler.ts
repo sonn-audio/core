@@ -11,6 +11,7 @@ import { decodeObjectId } from '@/adapters/mediaserver/objectId';
 import { buildId3v2Tag } from '@sonn-audio/node-upnp';
 import { AUDIO_DLNA_FEATURES } from '@/adapters/mediaserver/mediaContentProvider';
 import type { ContentItemMetadata } from '@/ports/ContentTypes';
+import { plainAddress, type OutsideListeners } from '@/application/playback/outsideListeners';
 
 /**
  * Serves the zone-less track endpoint `/dlna/track/<objectId>.mp3`.
@@ -32,6 +33,8 @@ export class TrackStreamHandler {
   constructor(
     private readonly engine: EnginePort,
     private readonly content: ContentPort,
+    /** Where a stream that plays outside the zones is reported; see OutsideListeners. */
+    private readonly listeners?: OutsideListeners,
   ) {}
 
   public matches(pathname: string): boolean {
@@ -129,6 +132,24 @@ export class TrackStreamHandler {
     }
 
     this.writeStreamHeaders(res, contentLength);
+
+    const address = plainAddress(req.socket?.remoteAddress);
+    const heard = this.listeners?.begin(
+      { via: 'dlna', client: rendererName(req.headers['user-agent']) ?? address ?? 'Renderer', address },
+      {
+        audiopath,
+        provider: this.content.providerForAudiopath(audiopath),
+        title: metadata?.title,
+        artist: metadata?.artist,
+        album: metadata?.album,
+        coverurl: metadata?.coverurl,
+        duration: metadata?.duration,
+      },
+      { direct: false, output: `MP3 ${audioOutputSettings.mp3Bitrate}` },
+    );
+    if (heard) {
+      res.on('close', heard.end);
+    }
 
     // The ID3 tag counts toward Content-Length (it is the first body bytes).
     if (id3.length && !res.writableEnded) {
@@ -330,6 +351,24 @@ export class TrackStreamHandler {
     }
     res.end('engine-unavailable');
   }
+}
+
+/**
+ * The product a renderer names in its User-Agent: `BeoSound` out of
+ * `Linux/4.4 UPnP/1.0 BeoSound/1.2`, with the platform and UPnP tokens every stack sends left
+ * out. Nothing usable gives undefined, and the caller falls back to the address.
+ */
+export function rendererName(userAgent: string | string[] | undefined): string | undefined {
+  const raw = (Array.isArray(userAgent) ? userAgent[0] : userAgent)?.trim();
+  if (!raw) {
+    return undefined;
+  }
+  const generic = /^(linux|windows|darwin|android|upnp|dlnadoc|portable|sdk|libupnp|lavf|mozilla|applewebkit|safari|chrome)$/i;
+  const products = [...raw.matchAll(/([^\s/()]+)\/[^\s]+/g)]
+    .map((match) => match[1] ?? '')
+    .filter((name) => name && !generic.test(name));
+  const name = products[products.length - 1] ?? (raw.includes('/') ? undefined : raw);
+  return name?.slice(0, 40) || undefined;
 }
 
 function safeDecodeURIComponent(value: string): string {
