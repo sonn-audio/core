@@ -1,3 +1,4 @@
+import { catalogPlace } from '@/adapters/content/providers/catalogPlace';
 import { createHash } from 'node:crypto';
 import type { Dirent, Stats } from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -19,6 +20,7 @@ import {
 import type {
   ContentFolder,
   ContentFolderItem,
+  CatalogPlace,
   ContentItemMetadata,
   ScanStatus,
 } from '@/ports/ContentTypes';
@@ -105,6 +107,8 @@ interface LocalTrack {
   audiopath: string;
   cover?: string | null;
   duration?: number;
+  /** Set for an indexed track only: the ids lead to albums and artists made from the index. */
+  place?: CatalogPlace;
 }
 
 interface SafeTags {
@@ -1066,6 +1070,7 @@ export class LocalLibraryProvider {
       album: track.album ?? '',
       duration: typeof track.duration === 'number' ? Math.round(track.duration) : undefined,
       tag: track.storageId === 'local' ? 'sd' : 'nas',
+      ...(track.place ? { place: track.place } : {}),
     };
   }
 
@@ -1197,6 +1202,10 @@ export class LocalLibraryProvider {
       kind: 'album',
       coverurl: firstTrack ? this.buildCoverUrl(firstTrack) : '',
       items: album.track_count,
+      ...catalogPlace({
+        artistId: album.artist && buildArtistId(album.storage_id, album.artist),
+        albumArtist: album.artist,
+      }),
     };
   }
 
@@ -1248,6 +1257,15 @@ export class LocalLibraryProvider {
       audiopath: track.audiopath,
       cover: track.cover ?? undefined,
       duration: typeof track.duration === 'number' ? Math.round(track.duration) : undefined,
+      ...catalogPlace({
+        // Grouped the way the store groups an album, or the id would name one that is not there.
+        albumId:
+          track.album &&
+          buildAlbumId(track.storage_id, track.album_artist?.trim() || track.artist, track.album),
+        artistId: track.artist && buildArtistId(track.storage_id, track.artist),
+        track: track.track_no,
+        disc: track.disc_no,
+      }),
     };
   }
 
@@ -2295,6 +2313,7 @@ export class LocalLibraryProvider {
       album: normalized.album,
       coverurl: this.buildCoverUrl(normalized),
       duration: normalized.duration,
+      ...(normalized.place ? { place: normalized.place } : {}),
     };
   }
 }

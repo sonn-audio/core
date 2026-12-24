@@ -1,3 +1,4 @@
+import { catalogPlace } from '@/adapters/content/providers/catalogPlace';
 import type { ContentFolder, ContentFolderItem, ContentServiceAccount, PlaylistEntry } from '@/ports/ContentTypes';
 import { createLogger } from '@/shared/logging/logger';
 import { DEFAULT_MIN_SEARCH_LIMIT } from '@/adapters/content/utils/searchLimits';
@@ -361,6 +362,7 @@ export class DeezerProvider implements ContentProvider {
     const artist = track?.artist?.name ?? '';
     const album = track?.album?.title ?? '';
     const cover = track?.album?.cover_xl ?? track?.album?.cover_medium ?? '';
+    const artistId = track?.artist?.id;
     return {
       id: this.makeUri('track', id),
       audiopath: this.makeUri('track', id),
@@ -375,6 +377,12 @@ export class DeezerProvider implements ContentProvider {
       duration: typeof track?.duration === 'number' ? track.duration : undefined,
       hasCover: !!cover,
       provider: 'deezer',
+      ...catalogPlace({
+        albumId: track?.album?.id && this.makeUri('album', String(track.album.id)),
+        artistId: artistId && this.makeUri('artist', String(artistId)),
+        track: track?.track_position,
+        disc: track?.disk_number,
+      }),
     };
   }
 
@@ -383,6 +391,7 @@ export class DeezerProvider implements ContentProvider {
     const name = String(album?.title ?? 'Album');
     const artist = album?.artist?.name ?? '';
     const cover = album?.cover_xl ?? album?.cover_medium ?? '';
+    const artistId = album?.artist?.id;
     return {
       id: this.makeUri('album', id),
       audiopath: this.makeUri('album', id),
@@ -394,6 +403,7 @@ export class DeezerProvider implements ContentProvider {
       kind: 'album',
       tag: 'album',
       provider: 'deezer',
+      ...catalogPlace({ artistId: artistId && this.makeUri('artist', String(artistId)) }),
     };
   }
 

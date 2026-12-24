@@ -418,6 +418,7 @@ export class SubsonicApi {
             this.catalog.song(
               item,
               encodeContainerId('dir', service.key, service.rootFolderId),
+              service,
             ),
           );
           continue;
@@ -532,10 +533,14 @@ export class SubsonicApi {
       items: items.length,
     };
     const albumItems = containers.length ? containers : items.length ? [selfTitled] : [];
-    const albums = albumItems.map((item) => this.catalog.album(item, service));
+    const selfId = encodeContainerId('artist', service.key, ref.folderId);
+    const albums = albumItems.map((item) => ({
+      ...this.catalog.album(item, service),
+      artistId: selfId,
+    }));
 
     return {
-      id: encodeContainerId('artist', service.key, ref.folderId),
+      id: selfId,
       name,
       albumCount: albums.length,
       album: albums,
@@ -547,9 +552,16 @@ export class SubsonicApi {
     const { items } = await this.catalog.collectChildren(service, ref.folderId);
     const selfId = encodeContainerId('album', service.key, ref.folderId);
     const name = await this.folderTitle(service, ref.folderId);
-    const songs = items
+    const listed = items
       .filter((item) => this.catalog.isTrack(item))
-      .map((item) => this.catalog.song(item, selfId));
+      // The album they were asked from, also where a track names another edition of it.
+      .map((item): SubsonicNode => ({ ...this.catalog.song(item, selfId, service), albumId: selfId }));
+    // The listing is in album order, so where a number is missing the place in it is the number.
+    const numbered = listed.every((song) => song.track !== undefined);
+    const songs: SubsonicNode[] = numbered
+      ? listed
+      : listed.map((song, index) => ({ ...song, track: index + 1, discNumber: undefined }));
+    const artistId = songs[0]?.artistId;
     const duration = songs.reduce(
       (sum, song) => sum + (typeof song.duration === 'number' ? song.duration : 0),
       0,
@@ -560,6 +572,8 @@ export class SubsonicApi {
       name,
       album: name,
       artist: songs.length ? String(songs[0]?.artist ?? service.title) : service.title,
+      // On a compilation no single one of them is the album's artist.
+      artistId: songs.every((song) => song.artistId === artistId) ? artistId : undefined,
       coverArt: selfId,
       songCount: songs.length,
       duration,
@@ -571,10 +585,6 @@ export class SubsonicApi {
     const ref = this.requireSong(params, 'Not a song id');
     // Normally a harvest-cache hit from the browse that produced this id.
     const meta = await this.contentManager.resolveMetadata(ref.audiopath);
-    const service = this.catalog.services()[0];
-    if (!service) {
-      throw new SubsonicError(SubsonicErrorCode.NotFound, 'No services configured');
-    }
     return this.catalog.song(
       {
         id: '',
@@ -585,8 +595,10 @@ export class SubsonicApi {
         album: meta?.album,
         coverurl: meta?.coverurl,
         duration: meta?.duration,
+        place: meta?.place,
       },
       '',
+      this.serviceOf(ref.audiopath),
     );
   }
 
@@ -646,7 +658,7 @@ export class SubsonicApi {
         const parentId = encodeContainerId('album', service.key, folderId);
         for (const item of tracks?.items ?? []) {
           if (this.catalog.isTrack(item)) {
-            songs.push(this.catalog.song(item, parentId));
+            songs.push(this.catalog.song(item, parentId, service));
             taken += 1;
           }
         }
@@ -711,10 +723,10 @@ export class SubsonicApi {
           } else if (bucket === 'album') {
             albums.push(this.catalog.album(item, service));
           } else if (bucket === 'track' || bucket === 'song') {
-            songs.push(this.catalog.song(item, parentId));
+            songs.push(this.catalog.song(item, parentId, service));
           } else if (this.catalog.isTrack(item)) {
             // playlist/station/episode buckets still hold playable items.
-            songs.push(this.catalog.song(item, parentId));
+            songs.push(this.catalog.song(item, parentId, service));
           }
         }
       }
@@ -756,7 +768,11 @@ export class SubsonicApi {
       song: songs
         .filter(({ item }) => this.catalog.isTrack(item))
         .map(({ service, item }) =>
-          this.catalog.song(item, encodeContainerId('dir', service.key, service.rootFolderId)),
+          this.catalog.song(
+            item,
+            encodeContainerId('dir', service.key, service.rootFolderId),
+            service,
+          ),
         ),
     };
   }
@@ -802,7 +818,7 @@ export class SubsonicApi {
     const selfId = encodeContainerId('playlist', service.key, ref.folderId);
     const songs = items
       .filter((item) => this.catalog.isTrack(item))
-      .map((item) => this.catalog.song(item, selfId));
+      .map((item) => this.catalog.song(item, selfId, service));
     const duration = songs.reduce(
       (sum, song) => sum + (typeof song.duration === 'number' ? song.duration : 0),
       0,
@@ -1014,15 +1030,28 @@ export class SubsonicApi {
    * the service the path names.
    */
   private isExposed(audiopath: string): boolean {
+    return this.servicesFor(audiopath).length > 0;
+  }
+
+  /** The one service a song is of, or undefined when several accounts could have it. */
+  private serviceOf(audiopath: string): BrowsableService | undefined {
+    const candidates = this.servicesFor(audiopath);
+    // `applemusic:p0gngd:track:…` names its account; a single-account service needs no name.
+    return candidates.length === 1
+      ? candidates[0]
+      : candidates.find((service) => audiopath.startsWith(`${service.key}:`));
+  }
+
+  private servicesFor(audiopath: string): BrowsableService[] {
     const decoded = decodeAudiopath(audiopath);
     if (/^https?:/i.test(decoded)) {
-      return false;
+      return [];
     }
     const prefix = audiopath.split(':')[0] ?? '';
     const owner = /^(library|alerts|alerts-loop):\/\//.test(decoded)
       ? 'library'
       : (this.content.providerForAudiopath(prefix) ?? detectServiceFromAudiopath(audiopath));
-    return this.catalog.services().some((service) => service.provider === owner);
+    return this.catalog.services().filter((service) => service.provider === owner);
   }
 
   /**

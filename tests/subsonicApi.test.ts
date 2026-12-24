@@ -198,7 +198,12 @@ function makeHarness(
       return {
         result: {
           artists: [folderItem({ id: 'ar1', name: 'Radiohead' })],
-          tracks: [trackItem('s9', 'Idioteque', 'applemusic:track:9')],
+          tracks: [
+            {
+              ...trackItem('s9', 'Idioteque', 'applemusic:track:9'),
+              place: { albumId: 'album-1', artistId: 'artist-1', track: 7, disc: 2 },
+            },
+          ],
         },
         user: 'u',
         providerId: 'applemusic',
@@ -515,6 +520,32 @@ test('subsonic api: an album list is as long as the client asks', async () => {
   const { api } = makeHarness({ nas: true });
   const list = await call(api, 'getAlbumList2', `size=5&musicFolderId=${musicFolderId('library')}`);
   assert.equal(list.albumList2.album.length, 5);
+});
+
+test('subsonic api: a song leads to its album and artist, and knows its number', async () => {
+  const { api } = makeHarness();
+  const query = `query=x&musicFolderId=${musicFolderId(SERVICE_KEY)}`;
+  const [found] = (await call(api, 'search3', query)).searchResult3.song;
+  assert.equal(found.track, 7);
+  assert.equal(found.discNumber, 2);
+
+  const album = (await call(api, 'getAlbum', `id=${found.albumId}`)).album;
+  assert.equal(album.name, 'Kid A');
+  assert.equal(album.id, found.albumId);
+  const artist = (await call(api, 'getArtist', `id=${found.artistId}`)).artist;
+  assert.equal(artist.id, found.artistId);
+});
+
+test('subsonic api: songs of an album without numbers are numbered in its order', async () => {
+  const { api } = makeHarness();
+  const list = await call(api, 'getAlbumList2', `musicFolderId=${musicFolderId(SERVICE_KEY)}`);
+  const id = list.albumList2.album[0].id;
+  const { song } = (await call(api, 'getAlbum', `id=${id}`)).album;
+  assert.deepEqual(song.map((s: any) => [s.title, s.track]), [
+    ['Everything', 1],
+    ['The National Anthem', 2],
+  ]);
+  assert.ok(song.every((s: any) => s.albumId === id));
 });
 
 test('subsonic api: search3 fans out across services and merges results', async () => {

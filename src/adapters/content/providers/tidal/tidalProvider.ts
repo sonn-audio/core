@@ -1,3 +1,4 @@
+import { catalogPlace } from '@/adapters/content/providers/catalogPlace';
 import type { ContentFolder, ContentFolderItem, ContentFolderSection, ContentServiceAccount, PlaylistEntry } from '@/ports/ContentTypes';
 import { FileType } from '@/domain/zones/enums';
 import { createLogger } from '@/shared/logging/logger';
@@ -407,6 +408,7 @@ export class TidalProvider implements ContentProvider {
     const artist = track?.artist?.name ?? artistNames(track?.artists);
     const album = track?.album?.title ?? '';
     const cover = track?.coverUrl || buildImageUrl(track?.album?.cover, 320);
+    const artistId = track?.artist?.id ?? track?.artists?.[0]?.id;
     return {
       id: this.makeUri('track', id),
       audiopath: this.makeUri('track', id),
@@ -421,6 +423,12 @@ export class TidalProvider implements ContentProvider {
       duration: typeof track?.duration === 'number' ? track.duration : undefined,
       hasCover: !!cover,
       provider: 'tidal',
+      ...catalogPlace({
+        albumId: track?.album?.id && this.makeUri('album', String(track.album.id)),
+        artistId: artistId && this.makeUri('artist', String(artistId)),
+        track: track?.trackNumber,
+        disc: track?.volumeNumber,
+      }),
     };
   }
 
@@ -429,6 +437,7 @@ export class TidalProvider implements ContentProvider {
     const name = String(album?.title ?? 'Album');
     const artist = album?.artist?.name ?? artistNames(album?.artists);
     const cover = album?.coverUrl || buildImageUrl(album?.cover, 320);
+    const artistId = album?.artist?.id ?? album?.artists?.[0]?.id;
     return {
       id: this.makeUri('album', id),
       audiopath: this.makeUri('album', id),
@@ -440,6 +449,7 @@ export class TidalProvider implements ContentProvider {
       kind: 'album',
       tag: 'album',
       provider: 'tidal',
+      ...catalogPlace({ artistId: artistId && this.makeUri('artist', String(artistId)) }),
     };
   }
 

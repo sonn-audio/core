@@ -6,6 +6,7 @@
  * audiopaths/ids stay scoped to that provider instance.
  */
 
+import { catalogPlace } from '@/adapters/content/providers/catalogPlace';
 import type { ContentFolderItem } from '@/ports/ContentTypes';
 import { resizeCoverUrl, COVER_ART_NOW_PLAYING_SIZE } from '@/shared/coverArt';
 
@@ -104,6 +105,24 @@ function findVideoUrl(value: unknown, depth = 0): string {
   return '';
 }
 
+/**
+ * Where a song sits in the catalogue. Apple names the album only in the relationships, which a
+ * listing leaves out, or in the song's own web address: `…/album/<name>/<album id>?i=<song id>`.
+ */
+function songPlace(providerId: string, song: any, attrs: any): ReturnType<typeof catalogPlace> {
+  const relations = song?.relationships;
+  const albumId =
+    relations?.albums?.data?.[0]?.id ??
+    /\/album\/(?:[^/?]+\/)?(\d+)(?:[?#]|$)/.exec(String(attrs?.url ?? ''))?.[1];
+  const artistId = relations?.artists?.data?.[0]?.id;
+  return catalogPlace({
+    albumId: albumId && makeUri(providerId, 'album', encodeId(String(albumId))),
+    artistId: artistId && makeUri(providerId, 'artist', encodeId(String(artistId))),
+    track: attrs?.trackNumber,
+    disc: attrs?.discNumber,
+  });
+}
+
 export function mapTrack(providerId: string, track: any): ContentFolderItem {
   const attrs = track?.attributes ?? track;
   const id = encodeId(track?.id ?? attrs?.id ?? '');
@@ -130,6 +149,7 @@ export function mapTrack(providerId: string, track: any): ContentFolderItem {
       : undefined,
     hasCover: !!cover,
     provider: 'applemusic',
+    ...songPlace(providerId, track, attrs),
   };
 }
 
@@ -163,6 +183,8 @@ export function mapLibraryTrack(providerId: string, track: any): ContentFolderIt
     duration: typeof durationMs === 'number' ? Math.round(durationMs / 1000) : undefined,
     hasCover: !!cover,
     provider: 'applemusic',
+    // The relations of a library song are library ids of another kind, so only the catalogue's.
+    ...songPlace(providerId, track?.relationships?.catalog?.data?.[0], attrs),
   };
 }
 

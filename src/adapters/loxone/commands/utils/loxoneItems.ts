@@ -50,14 +50,14 @@ export function deriveLoxoneFileType(item: ContentFolderItem): FileType {
  * The content layer carries a neutral `kind` ('album', 'artist', …) so consumers that are not
  * Loxone — DLNA, Subsonic, our own player — can tell what an item is. The Loxone apps decide how
  * to render a row from `type` and `tag`: `tag` is passed through untouched, `type` is filled in
- * here when the producer left it out, and `kind` is ours alone and dropped rather than shipped
- * as a field the app does not know.
+ * here when the producer left it out, and `kind` and `place` are ours alone and dropped rather
+ * than shipped as fields the app does not know.
  */
 export function stripNeutralItemFields(items: ContentFolderItem[]): ContentFolderItem[] {
   return items.map((item) => {
     // Resolved before `kind` is dropped, since that is what the resolution reads first.
     const type = deriveLoxoneFileType(item);
-    const { kind: _kind, ...wire } = item;
+    const { kind: _kind, place: _place, ...wire } = item;
     return { ...wire, type };
   });
 }
@@ -101,7 +101,7 @@ export function shapeServiceItemsForLoxone(items: ContentFolderItem[]): ContentF
   return items.map((item) => {
     const kind = resolveItemKind(item);
     const type = deriveLoxoneFileType(item);
-    const { kind: _kind, ...wire } = item;
+    const { kind: _kind, place: _place, ...wire } = item;
     switch (kind) {
       case 'track':
         return {

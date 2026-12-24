@@ -17,6 +17,22 @@ export interface ContentServiceEntry {
   accounts?: ContentServiceAccount[];
 }
 
+/**
+ * Where a track or an album sits in the catalogue it came from.
+ *
+ * `albumId` and `artistId` are folder ids: the same ones the album and the artist are listed
+ * under, so a consumer can open them. Every field is there only when the service said so.
+ */
+export type CatalogPlace = {
+  albumId?: string;
+  artistId?: string;
+  /** The artist an album is filed under, where the row itself does not name one. */
+  albumArtist?: string;
+  /** Position on the album, and which disc of it; both from 1. */
+  track?: number;
+  disc?: number;
+};
+
 export interface ContentFolderItem {
   id: string;
   name: string;
@@ -66,6 +82,8 @@ export interface ContentFolderItem {
   duration?: number;
   hasCover?: boolean;
   owner_id?: string;
+  /** Neutral, like {@link kind}: the Loxone adapter drops it. */
+  place?: CatalogPlace;
 }
 
 export interface ContentFolder {
@@ -205,6 +223,7 @@ export interface ContentItemMetadata {
   animatedCoverUrl?: string;
   duration?: number;
   station?: string;
+  place?: CatalogPlace;
 }
 
 export interface GlobalSearchResult {

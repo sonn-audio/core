@@ -647,6 +647,7 @@ export class ContentManager {
       coverurl: item.coverurl ?? '',
       ...(item.animatedCoverUrl ? { animatedCoverUrl: item.animatedCoverUrl } : {}),
       duration: typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : undefined,
+      ...(item.place ? { place: item.place } : {}),
     };
     const expiresAt = Date.now() + this.metadataTtlMs;
     for (const keyPath of keyPaths) {

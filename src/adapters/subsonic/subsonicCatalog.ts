@@ -416,7 +416,7 @@ export class SubsonicCatalog {
     parentId: string,
   ): SubsonicNode {
     return this.isTrack(item)
-      ? this.song(item, parentId)
+      ? this.song(item, parentId, service)
       : this.directoryChild(item, service, parentId);
   }
 
@@ -449,8 +449,14 @@ export class SubsonicCatalog {
    * A playable song. Deliberately service-agnostic: the audiopath is the track's
    * full identity, so a song id keeps resolving no matter which service surfaced
    * it — and keeps working after a rescan or a bridge being re-added.
+   *
+   * The service is only needed for the way to its album and artist, whose ids do name one.
    */
-  public song(item: ContentFolderItem, parentId: string): SubsonicNode {
+  public song(
+    item: ContentFolderItem,
+    parentId: string,
+    service: BrowsableService | undefined,
+  ): SubsonicNode {
     const audiopath = item.audiopath ?? '';
     const id = encodeSongId(audiopath);
     const title = item.name || item.title || 'Track';
@@ -464,6 +470,9 @@ export class SubsonicCatalog {
       title,
       album: item.album || undefined,
       artist: item.artist || undefined,
+      ...placeIds(item, service),
+      track: item.place?.track,
+      discNumber: item.place?.disc,
       coverArt: item.coverurl || item.thumbnail ? id : undefined,
       duration,
       // Local files stream byte-for-byte, so their real container is honest.
@@ -491,7 +500,9 @@ export class SubsonicCatalog {
       name,
       title: name,
       album: name,
-      artist: item.artist || service.title,
+      // Some services name the artist of an album as its owner.
+      artist: item.artist || item.place?.albumArtist || item.owner || service.title,
+      artistId: placeIds(item, service).artistId,
       coverArt: item.coverurl || item.thumbnail ? id : undefined,
       songCount: typeof item.items === 'number' && item.items > 0 ? item.items : 0,
       duration: 0,
@@ -538,6 +549,18 @@ export class SubsonicCatalog {
     const raw = first?.coverurl || first?.thumbnail;
     return raw?.trim() || null;
   }
+}
+
+/** The ids getAlbum and getArtist take for where an item sits, as far as that is known. */
+function placeIds(
+  item: ContentFolderItem,
+  service: BrowsableService | undefined,
+): { albumId?: string; artistId?: string } {
+  const { albumId, artistId } = item.place ?? {};
+  return {
+    albumId: service && albumId ? encodeContainerId('album', service.key, albumId) : undefined,
+    artistId: service && artistId ? encodeContainerId('artist', service.key, artistId) : undefined,
+  };
 }
 
 function normaliseDuration(duration?: number): number | undefined {

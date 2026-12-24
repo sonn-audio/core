@@ -1,3 +1,4 @@
+import { catalogPlace } from '@/adapters/content/providers/catalogPlace';
 import type { SpotifyAccountConfig } from '@/domain/config/types';
 import type { ContentItemKind } from '@/domain/media/contentKind';
 import type {
@@ -1336,6 +1337,9 @@ export class SpotifyAccountProvider implements ContentProvider {
       owner,
       tag: 'album',
       followed,
+      ...catalogPlace({
+        artistId: album?.artists?.[0]?.id && this.makeUri('artist', String(album.artists[0].id)),
+      }),
     };
   }
 
@@ -1448,6 +1452,13 @@ export class SpotifyAccountProvider implements ContentProvider {
         album: entry.album ?? '',
         duration: entry.durationSec,
         tag: entry.kind,
+        ...catalogPlace({
+          albumId: entry.albumUri && this.makeUri('album', entry.albumUri.split(':').pop() ?? ''),
+          artistId:
+            entry.artistUri && this.makeUri('artist', entry.artistUri.split(':').pop() ?? ''),
+          track: entry.trackNumber,
+          disc: entry.discNumber,
+        }),
       } as ContentFolderItem;
     }
     if (entry.kind === 'artist') {
@@ -1490,6 +1501,12 @@ export class SpotifyAccountProvider implements ContentProvider {
       album,
       duration: durationSec,
       tag: 'track',
+      ...catalogPlace({
+        albumId: track?.album?.id && this.makeUri('album', String(track.album.id)),
+        artistId: track?.artists?.[0]?.id && this.makeUri('artist', String(track.artists[0].id)),
+        track: track?.track_number,
+        disc: track?.disc_number,
+      }),
     } as ContentFolderItem;
   }
 

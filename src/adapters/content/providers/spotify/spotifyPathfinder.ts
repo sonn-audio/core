@@ -253,6 +253,11 @@ export interface MediaEntry {
   owner?: string; // playlist owner / album+track artists
   album?: string; // for tracks
   durationSec?: number; // for tracks
+  // For tracks, when the answer names them.
+  albumUri?: string;
+  artistUri?: string;
+  trackNumber?: number;
+  discNumber?: number;
 }
 
 // --- browse (Genres & Moods) ---
@@ -383,8 +388,10 @@ export async function fetchCategoryEntries(session: PathfinderSession, browseUri
 interface TrackData {
   uri?: string;
   name?: string;
-  artists?: { items?: Array<{ profile?: { name?: string } }> };
-  albumOfTrack?: { name?: string; coverArt?: { sources?: ArtworkSource[] } };
+  trackNumber?: number;
+  discNumber?: number;
+  artists?: { items?: Array<{ uri?: string; profile?: { name?: string } }> };
+  albumOfTrack?: { uri?: string; name?: string; coverArt?: { sources?: ArtworkSource[] } };
   trackDuration?: { totalMilliseconds?: number };
   duration?: { totalMilliseconds?: number };
 }
@@ -402,6 +409,10 @@ function mapTrack(t: TrackData | undefined, albumName?: string, albumCover?: str
     album: t.albumOfTrack?.name ?? albumName,
     cover: firstSource(t.albumOfTrack?.coverArt?.sources) ?? albumCover,
     durationSec: Number.isFinite(ms) ? Math.max(1, Math.round((ms as number) / 1000)) : undefined,
+    albumUri: t.albumOfTrack?.uri,
+    artistUri: t.artists?.items?.[0]?.uri,
+    trackNumber: t.trackNumber,
+    discNumber: t.discNumber,
   };
 }
 
