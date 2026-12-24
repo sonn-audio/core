@@ -128,6 +128,17 @@ test('info still reports everything to an authenticated caller', () => {
   assert.equal(sent.body.miniserverIp, MINISERVER_IP);
 });
 
+test('info says what the server runs on, to a caller who is signed in and to nobody else', () => {
+  const host = fetchInfo(true).body.host as Record<string, unknown>;
+  assert.equal(host.node, process.version);
+  assert.equal(host.platform, process.platform);
+  assert.equal(host.arch, process.arch);
+  assert.equal(typeof host.hostname, 'string');
+  assert.ok((host.cpus as number) >= 1);
+  assert.ok((host.memoryUsed as number) > 0 && (host.memoryTotal as number) >= (host.memoryUsed as number));
+  assert.ok(!('host' in fetchInfo(false).body), 'the host name is nobody else\'s business');
+});
+
 // The admin API is authenticated by default; anything reachable without a session is
 // an exemption, and each one needs a reason. This pins the list so a route cannot be
 // added to it without the test being changed too.

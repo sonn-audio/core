@@ -524,6 +524,20 @@ function handleInfo(
       // version that was chosen but did not start, so the UI can say why it is not running.
       coreBase: readBaseVersion(),
       coreUpdateFailed: readFailedCoreVersion(),
+      // What it runs on, for the server's own page and for a bug report: the questions support
+      // otherwise has to ask. Sizes in bytes; the load is the one-minute average, which Windows
+      // does not keep and reports as zero.
+      host: {
+        hostname: os.hostname(),
+        platform: process.platform,
+        arch: process.arch,
+        release: os.release(),
+        node: process.version,
+        cpus: os.cpus().length,
+        load: os.loadavg()[0] ?? 0,
+        memoryUsed: process.memoryUsage().rss,
+        memoryTotal: os.totalmem(),
+      },
     };
 
     deps.sendJson(res, 200, payload);
