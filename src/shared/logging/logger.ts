@@ -1,4 +1,5 @@
 import { logBuffer } from '@/shared/logging/logBuffer';
+import { problemLog } from '@/shared/logging/problemLog';
 import type { LogLevel } from '@/types/logLevel';
 
 /**
@@ -37,8 +38,17 @@ export function effectiveLogLevel(level: LogLevel): LogLevel {
   return floor && WEIGHTS[floor] < WEIGHTS[level] ? floor : level;
 }
 
+/**
+ * What the admin screen's log keeps when nobody has asked for anything: enough to read back what
+ * the server did, without the debug lines that would push it out again in seconds.
+ */
+const KEPT_LEVEL: LogLevel = 'info';
+
 interface LoggerConfig {
+  /** What is written to the console. */
   level: LogLevel;
+  /** How many are reading the log as it comes. While anyone is, every line is kept for them. */
+  watchers: number;
   json: boolean;
   stdout: NodeJS.WritableStream;
   stderr: NodeJS.WritableStream;
@@ -56,6 +66,7 @@ export type LogContext = Record<string, unknown>;
 class LogManager {
   private readonly config: LoggerConfig = {
     level: 'info',
+    watchers: 0,
     json: false,
     stdout: process.stdout,
     stderr: process.stderr,
@@ -70,6 +81,21 @@ class LogManager {
 
   public create(component: string, ...scopes: string[]): ComponentLogger {
     return new ComponentLogger(this.config, [component, ...scopes]);
+  }
+
+  /**
+   * Someone opens the log to read along. Until they let go, every line reaches the log's buffer,
+   * down to the noisiest: what they see is theirs to filter. The saved level is not touched, so
+   * the server goes back to what it was the moment the last reader leaves.
+   */
+  public watch(): () => void {
+    this.config.watchers += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.config.watchers = Math.max(0, this.config.watchers - 1);
+    };
   }
 }
 
@@ -112,11 +138,26 @@ export class ComponentLogger {
   }
 
   public isEnabled(level: LogLevel): boolean {
+    return this.toConsole(level) || this.toBuffer(level);
+  }
+
+  private toConsole(level: LogLevel): boolean {
     return WEIGHTS[level] >= WEIGHTS[this.config.level];
   }
 
+  /** The log the admin screen shows keeps its own counsel: see `KEPT_LEVEL` and `watch`. */
+  private toBuffer(level: LogLevel): boolean {
+    return this.config.watchers > 0 || WEIGHTS[level] >= WEIGHTS[KEPT_LEVEL];
+  }
+
   private write(level: LogLevel, message: string, context?: LogContext): void {
-    if (WEIGHTS[level] < WEIGHTS[this.config.level]) {
+    // What went wrong is kept whatever the level is: see `problemLog`.
+    if (level === 'warn' || level === 'error') {
+      problemLog.record(level, this.scopes.join('|'), message, context, this.formatContext(context).trim());
+    }
+    const toConsole = this.toConsole(level);
+    const toBuffer = this.toBuffer(level);
+    if (!toConsole && !toBuffer) {
       return;
     }
 
@@ -124,9 +165,13 @@ export class ComponentLogger {
       ? this.formatJson(level, message, context)
       : this.formatLine(level, message, context);
 
-    const stream = level === 'error' ? this.config.stderr : this.config.stdout;
-    stream.write(`${payload}\n`);
-    logBuffer.append(payload);
+    if (toConsole) {
+      const stream = level === 'error' ? this.config.stderr : this.config.stdout;
+      stream.write(`${payload}\n`);
+    }
+    if (toBuffer) {
+      logBuffer.append(payload);
+    }
   }
 
   private formatLine(level: LogLevel, message: string, context?: LogContext): string {
@@ -162,6 +207,10 @@ export class ComponentLogger {
       if (value.length === 0) return '""';
       if (/[\s"\\[\]]/.test(value)) return JSON.stringify(value);
       return value;
+    }
+    // An error has no fields of its own to list: without this it was written as `{}`.
+    if (value instanceof Error) {
+      return this.stringifyValue(value.message || value.name);
     }
     if (typeof value === 'object') {
       try {

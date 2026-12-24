@@ -35,6 +35,7 @@ import {
 import type { ComponentLogger } from '@/shared/logging/logger';
 import { effectiveLogLevel, logManager } from '@/shared/logging/logger';
 import { logBuffer } from '@/shared/logging/logBuffer';
+import { problemLog } from '@/shared/logging/problemLog';
 import type { LogLevel } from '@/types/logLevel';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { hasAdminUser, isAdminLoginRequired } from '@/application/auth/localUsers';
@@ -405,6 +406,12 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
     },
     { method: 'GET', pattern: /^\/logs$/, handler: (_req, res) => handleLogsSnapshot(res, deps) },
     {
+      // What went wrong lately: every warning and error, kept whatever the log level is.
+      method: 'GET',
+      pattern: /^\/problems$/,
+      handler: (req, res) => handleProblems(req, res, deps),
+    },
+    {
       method: 'GET',
       pattern: /^\/logs\/stream$/,
       handler: (req, res) => handleLogsStream(req, res),
@@ -642,6 +649,21 @@ function handleLogsSnapshot(res: ServerResponse, deps: MiscHandlerDeps): void {
   }
 }
 
+/** How far back a problem is still told when the caller names no moment of its own. */
+const PROBLEMS_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function handleProblems(req: IncomingMessage, res: ServerResponse, deps: MiscHandlerDeps): void {
+  const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+  const zone = Number(query.get('zone'));
+  const sinceMs = Number(query.get('sinceMs'));
+  const since = Date.now() - (Number.isFinite(sinceMs) && sinceMs > 0 ? sinceMs : PROBLEMS_WINDOW_MS);
+  const problems = problemLog.list({
+    since,
+    ...(query.has('zone') && Number.isInteger(zone) ? { zoneId: zone } : {}),
+  });
+  deps.sendJson(res, 200, { now: Date.now(), problems });
+}
+
 function handleLogsStream(req: IncomingMessage, res: ServerResponse): void {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -663,8 +685,11 @@ function handleLogsStream(req: IncomingMessage, res: ServerResponse): void {
     }
     res.write(`data: ${JSON.stringify(entry)}\n\n`);
   });
+  // While this reader is here every line is kept, down to the noisiest; the saved level stays.
+  const unwatch = logManager.watch();
 
   const cleanup = () => {
+    unwatch();
     unsubscribe();
     clearInterval(heartbeat);
     if (!res.writableEnded) {
