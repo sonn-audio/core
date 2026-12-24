@@ -730,7 +730,8 @@ async function handleCustomRadioDelete(
   deps: ContentHandlerDeps,
 ): Promise<void> {
   try {
-    const removed = await deps.customRadioStore.remove(stationId);
+    // Through the content manager: it removes an uploaded picture along with the station.
+    const removed = await deps.contentManager.removeCustomRadio(stationId);
     if (!removed) {
       deps.sendJson(res, 404, { error: 'station-not-found' });
       return;

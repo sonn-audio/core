@@ -54,3 +54,10 @@ test('a custom stream that is not a web address is refused by the admin api', as
   assert.equal((await call('POST', PATH, { name: ' Mine ', stream: ' https://stream.example/live ' })).status, 201);
   assert.equal(saved[0]?.stream, 'https://stream.example/live');
 });
+
+test('a custom stream removed in the admin interface takes its picture along', async () => {
+  const { call, removed } = admin();
+  assert.equal((await call('DELETE', `${PATH}/known`)).status, 204);
+  assert.equal((await call('DELETE', `${PATH}/other`)).status, 404);
+  assert.deepEqual(removed, ['known', 'other']);
+});
