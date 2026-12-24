@@ -607,8 +607,12 @@ async function handleCustomRadioAdd(
   if (res.writableEnded) {
     return;
   }
-  if (!body || typeof body !== 'object' || !body.name || !body.stream) {
+  if (typeof body?.name !== 'string' || typeof body.stream !== 'string' || !body.name || !body.stream) {
     deps.sendJson(res, 400, { error: 'invalid-radio-payload' });
+    return;
+  }
+  if (!body.name.trim() || !/^https?:\/\//i.test(body.stream.trim())) {
+    deps.sendJson(res, 400, { error: body.name.trim() ? 'invalid-stream-url' : 'invalid-radio-payload' });
     return;
   }
   // A hand-typed station has no origin, and a claimed one that names an index we do not

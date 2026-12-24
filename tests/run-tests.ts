@@ -293,6 +293,7 @@ import './loxoneClientCommands.test';
 import './loudness.test';
 import './loxoneClientLists.test';
 import './customRadioCover.test';
+import './adminCustomRadio.test';
 import './loxoneDefaultAccount.test';
 import './loxonePlayContext.test';
 import './loxoneDialogs.test';
