@@ -281,18 +281,20 @@ export class SubsonicAuthenticator {
       await this.miniserver.verifyCredentials(baseUrl, username, password);
       ok = true;
     } catch (error) {
-      if (error instanceof MiniserverAuthError && error.code === 'invalid-credentials') {
-        ok = false;
-      } else {
-        // Unreachable or protocol trouble is not a rejection of the user, but it
-        // does not let a new login in either. Do not cache it: the Miniserver
-        // coming back should take effect immediately, not after the TTL.
+      const code = error instanceof MiniserverAuthError ? error.code : 'miniserver-unreachable';
+      if (code !== 'invalid-credentials') {
         this.log.warn('miniserver verification failed', {
           username,
           message: error instanceof Error ? error.message : String(error),
         });
+      }
+      if (code === 'miniserver-unreachable') {
+        // Not a rejection of the user, but it does not let a new login in either. Do not
+        // cache it: the Miniserver coming back should take effect immediately.
         return 'unreachable';
       }
+      // Anything else is an answer, and an answer that is not a yes counts as a no: how a
+      // Miniserver words it for a user it does not know is not ours to rely on.
     }
 
     this.cacheVerdict(key, ok, now);

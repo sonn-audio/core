@@ -443,7 +443,9 @@ export class MiniserverAuthClient {
     if (res.status === 401 || res.status === 403) {
       throw new MiniserverAuthError('invalid-credentials', 'invalid miniserver credentials');
     }
-    if (!res.ok && !text) {
+    // Starting up, or a proxy in front of it with nothing behind: no answer about anyone.
+    const notReady = res.status >= 502 && res.status <= 504;
+    if (notReady || (!res.ok && !text)) {
       throw new MiniserverAuthError('miniserver-unreachable', `miniserver http ${res.status}`);
     }
     return text;

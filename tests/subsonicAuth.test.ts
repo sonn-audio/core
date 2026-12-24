@@ -200,6 +200,15 @@ test('subsonic auth: a recorded account the Miniserver no longer accepts is refu
   }
 });
 
+test('subsonic auth: an answer other than yes refuses a recorded account', async () => {
+  // Such as an error for a user the Miniserver does not know. Only silence is an outage.
+  const { auth } = makeAuth({
+    local: RECORDED,
+    miniserverError: new MiniserverAuthError('miniserver-protocol', 'rejected command (500)'),
+  });
+  await expectError(auth.authenticate(tokenParams('anna', 'huis123')), 40, 'odd answer');
+});
+
 test('subsonic auth: a recorded account keeps playing while the Miniserver is away', async () => {
   const { auth, calls } = makeAuth({
     local: RECORDED,
