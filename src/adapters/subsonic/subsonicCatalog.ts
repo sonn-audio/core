@@ -71,6 +71,9 @@ export type Id3Roots = {
   playlists: string[];
 };
 
+/** One folder of one service. */
+export type ServiceFolder = { service: BrowsableService; folderId: string };
+
 export type CollectedChildren = {
   items: ContentFolderItem[];
   /** True when the listing hit the directory cap and is therefore incomplete. */
@@ -217,6 +220,70 @@ export class SubsonicCatalog {
       });
     }
     return { items, truncated, total: total || items.length };
+  }
+
+  /**
+   * `count` rows from `offset` on, over several folders read as one list.
+   *
+   * Asked in pages every provider accepts, for the reason at {@link COLLECT_PAGE_SIZE}: a client
+   * asks for up to 500 at a time, and one page of that size comes back short or empty from some
+   * of them, which the client takes for the end of the list.
+   */
+  public async window(
+    folders: ServiceFolder[],
+    offset: number,
+    count: number,
+  ): Promise<Array<{ service: BrowsableService; item: ContentFolderItem }>> {
+    const rows: Array<{ service: BrowsableService; item: ContentFolderItem }> = [];
+    let skip = offset;
+    for (const [index, { service, folderId }] of folders.entries()) {
+      const before = rows.length;
+      let cursor = skip;
+      while (rows.length < count) {
+        const asked = Math.min(COLLECT_PAGE_SIZE, count - rows.length);
+        const folder = await this.page(service, folderId, cursor, asked);
+        const items = folder?.items ?? [];
+        // A page can hold more than was asked for; the next one starts after what is used.
+        const used = items.slice(0, asked);
+        rows.push(...used.map((item) => ({ service, item })));
+        cursor += used.length;
+        const more = folder?.totalKnown !== false && cursor < (folder?.totalitems ?? 0);
+        if (!used.length || (used.length < asked && !more)) {
+          break;
+        }
+      }
+      if (rows.length >= count) {
+        break;
+      }
+      if (rows.length > before) {
+        skip = 0;
+      } else if (skip > 0 && index < folders.length - 1) {
+        // The window starts past this folder, so its length has to come off.
+        skip = Math.max(0, skip - (await this.lengthOf(service, folderId, skip)));
+      }
+    }
+    return rows;
+  }
+
+  /** How many rows a folder holds, counted when its own total is only a guess. */
+  private async lengthOf(
+    service: BrowsableService,
+    folderId: string,
+    atMost: number,
+  ): Promise<number> {
+    let length = 0;
+    while (length < atMost) {
+      const folder = await this.page(service, folderId, length, COLLECT_PAGE_SIZE);
+      const got = folder?.items.length ?? 0;
+      if (got > 0 && folder && folder.totalKnown !== false && folder.totalitems > 0) {
+        return Math.min(atMost, Math.max(folder.totalitems, length + got));
+      }
+      length += got;
+      if (got < COLLECT_PAGE_SIZE) {
+        break;
+      }
+    }
+    return Math.min(atMost, length);
   }
 
   /**

@@ -505,6 +505,12 @@ test('subsonic api: an album list by star, genre or year is empty, not everythin
   assert.ok(newest.albumList2.album.length > 0, 'an ordering still lists the collection');
 });
 
+test('subsonic api: an album list is as long as the client asks', async () => {
+  const { api } = makeHarness({ nas: true });
+  const list = await call(api, 'getAlbumList2', `size=5&musicFolderId=${musicFolderId('library')}`);
+  assert.equal(list.albumList2.album.length, 5);
+});
+
 test('subsonic api: search3 fans out across services and merges results', async () => {
   const { api, searchCalls } = makeHarness();
   const body = await call(api, 'search3', 'query=radio&songCount=5&artistCount=5&albumCount=5');

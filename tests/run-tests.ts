@@ -154,6 +154,7 @@ import './subsonicStreamLength.test';
 import './localUsers.test';
 import './subsonicAuth.test';
 import './subsonicApi.test';
+import './subsonicWindow.test';
 import './subsonicAdminApi.test';
 import './outsideListeners.test';
 import './localLibraryStore.search.test';

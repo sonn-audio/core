@@ -6,7 +6,7 @@ import type { ContentManager } from '@/adapters/content/contentManager';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { EnginePort } from '@/ports/EnginePort';
 import type { BrowsableService, ContentFolderItem } from '@/ports/ContentTypes';
-import { SubsonicCatalog, type Id3Roots } from '@/adapters/subsonic/subsonicCatalog';
+import { SubsonicCatalog, type Id3Roots, type ServiceFolder } from '@/adapters/subsonic/subsonicCatalog';
 import { SubsonicStreamHandler } from '@/adapters/subsonic/subsonicStreamHandler';
 import { SubsonicAuthenticator } from '@/adapters/subsonic/subsonicAuthenticator';
 import {
@@ -504,8 +504,8 @@ export class SubsonicApi {
   private async collectionOf(
     services: BrowsableService[],
     part: keyof Id3Roots,
-  ): Promise<Array<{ service: BrowsableService; folderId: string }>> {
-    const folders: Array<{ service: BrowsableService; folderId: string }> = [];
+  ): Promise<ServiceFolder[]> {
+    const folders: ServiceFolder[] = [];
     for (const service of services) {
       const roots = await this.catalog.id3Roots(service);
       folders.push(...roots[part].map((folderId) => ({ service, folderId })));
@@ -605,25 +605,14 @@ export class SubsonicApi {
     }
     const requested = this.catalog.serviceByMusicFolderId(params.get('musicFolderId'));
     const services = requested ? [requested] : this.catalog.services();
-    const size = clampInt(params.get('size'), 10, 500, 10);
+    const size = clampInt(params.get('size'), 1, 500, 10);
     const offset = clampInt(params.get('offset'), 0, Number.MAX_SAFE_INTEGER, 0);
 
-    // One folder is paged straight through. Across several the offset applies to the merged
-    // list, so collect then slice.
     const folders = await this.collectionOf(services, 'albums');
-    const single = folders.length === 1;
-    const albums: SubsonicNode[] = [];
-    for (const { service, folderId } of folders) {
-      const folder = single
-        ? await this.catalog.page(service, folderId, offset, size)
-        : await this.catalog.page(service, folderId, 0, offset + size);
-      for (const item of folder?.items ?? []) {
-        if (!this.catalog.isTrack(item)) {
-          albums.push(this.catalog.album(item, service));
-        }
-      }
-    }
-    return single ? albums : albums.slice(offset, offset + size);
+    const rows = await this.catalog.window(folders, offset, size);
+    return rows
+      .filter(({ item }) => !this.catalog.isTrack(item))
+      .map(({ service, item }) => this.catalog.album(item, service));
   }
 
   /**
