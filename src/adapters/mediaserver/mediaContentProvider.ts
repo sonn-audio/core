@@ -282,7 +282,8 @@ export class MediaContentProvider implements ContentProvider {
     // The source syntax carries per-category limits (same as the Subsonic adapter).
     const filters = [`track#${perCategory}`, `album#${perCategory}`, `artist#${perCategory}`].join(',');
     const { result } = await this.contentManager.globalSearch(`${def.searchSource}:${filters}`, query);
-    return result ?? {};
+    // Some services put a `_totals` record of counts next to their lists.
+    return Object.fromEntries(Object.entries(result ?? {}).filter(([, items]) => Array.isArray(items)));
   }
 
   private searchHitToObject(

@@ -215,6 +215,7 @@ import './soloistLineUp.test';
 import './soloistTakeOver.test';
 import './soloistOutsidePlayback.test';
 import './outsideTracks.test';
+import './mediaServerSearch.test';
 import './soloistProcessHost.test';
 import './radioParadiseBlockTicker.test';
 import './radioParadiseChannels.test';
