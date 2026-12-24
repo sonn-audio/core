@@ -7,6 +7,7 @@ import type {
   RadioStation,
 } from '@/ports/ContentTypes';
 import { TuneInClient } from '@/adapters/content/providers/tunein/tuneinClient';
+import { pickTuneInStream } from '@/adapters/content/providers/tunein/tuneinStreams';
 import { expandPresetOutlines } from '@/adapters/content/providers/tunein/tuneinPresets';
 import { resizeTuneInCoverUrl, COVER_ART_BROWSE_SIZE } from '@/shared/coverArt';
 
@@ -237,10 +238,7 @@ export class TuneInProvider {
     state.inFlight = (async () => {
       try {
         const outlines = await this.api.tune(id);
-        const match = outlines.find((entry) => entry && typeof (entry as { url?: unknown }).url === 'string') as
-          | { url?: string }
-          | undefined;
-        const resolved = match?.url ?? null;
+        const resolved = pickTuneInStream(outlines);
         state.url = resolved;
         state.fetchedAt = Date.now();
         return resolved;
