@@ -204,7 +204,9 @@ export class RadioParadiseBlockService {
       }
       if (delta === 1 && block.eventId) {
         const baseTrack = block.tracks[session.currentTrackIndex];
-        const elapsedBase = baseTrack?.startSec ?? 0;
+        // Counted from the block's own event, which is its first listed song: a block joined midway
+        // leaves out the songs already played, and its times still count from the block's start.
+        const elapsedBase = (baseTrack?.startSec ?? 0) - (block.tracks[0]?.startSec ?? 0);
         const skipElapsed = Math.max(0, Math.floor(elapsedBase + currentTimeSec));
         const skipBlock = await this.fetchBlock(session.stationId, block.eventId, skipElapsed);
         if (skipBlock) {
@@ -237,6 +239,9 @@ export class RadioParadiseBlockService {
           };
         }
       }
+      // The position is one within the song, so it cannot say which of the block's songs plays:
+      // read as such it went back to the start of the block. On to the next block instead.
+      if (delta === 1) return this.nextPlayableBlock(zoneId, session);
     }
     const currentIndex = this.findTrackIndex(block.tracks, currentTimeSec);
     let nextIndex = currentIndex + delta;

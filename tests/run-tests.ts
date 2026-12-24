@@ -205,6 +205,7 @@ import './soloistTakeOver.test';
 import './soloistProcessHost.test';
 import './radioParadiseBlockTicker.test';
 import './radioParadiseChannels.test';
+import './radioParadiseSkipLast.test';
 import './urlForLog.test';
 import './sendspinStartWhileStarting.test';
 import './localLibraryCoverReadOnly.test';
