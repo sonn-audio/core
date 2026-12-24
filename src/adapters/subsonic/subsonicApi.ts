@@ -850,6 +850,7 @@ export class SubsonicApi {
     const served = await this.stream.serve(req, res, audiopath, {
       maxBitRateKbps: isDownload ? 0 : maxBitRate,
       transcodeOnly,
+      estimateLength: (params.get('estimateContentLength') ?? '').trim().toLowerCase() === 'true',
       // A download is a copy for later, not someone listening.
       listen: isDownload
         ? undefined

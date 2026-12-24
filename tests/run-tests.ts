@@ -148,6 +148,7 @@ import './deezerRetryStream.test';
 import './subsonicIds.test';
 import './subsonicResponse.test';
 import './subsonicStreamRange.test';
+import './subsonicStreamLength.test';
 import './localUsers.test';
 import './subsonicAuth.test';
 import './subsonicApi.test';

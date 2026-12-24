@@ -49,6 +49,8 @@ export class SubsonicStreamHandler {
     options: {
       maxBitRateKbps?: number;
       transcodeOnly?: boolean;
+      /** The client asked for a guessed `Content-Length` on a transcode (`estimateContentLength`). */
+      estimateLength?: boolean;
       /**
        * Called once bytes start to flow, with how they are delivered; the function it returns
        * is called when the connection closes. A HEAD probe and a refused range call neither.
@@ -70,7 +72,7 @@ export class SubsonicStreamHandler {
     if (!source) {
       return false;
     }
-    await this.serveTranscoded(req, res, audiopath, source, options.maxBitRateKbps, options.listen);
+    await this.serveTranscoded(req, res, audiopath, source, options);
     return true;
   }
 
@@ -176,12 +178,13 @@ export class SubsonicStreamHandler {
     res: ServerResponse,
     audiopath: string,
     source: PlaybackSource,
-    maxBitRateKbps?: number,
-    listen?: StreamListen,
+    options: { maxBitRateKbps?: number; estimateLength?: boolean; listen?: StreamListen },
   ): Promise<void> {
-    const settings = this.outputSettings(maxBitRateKbps);
-    const duration = await this.resolveDuration(audiopath);
-    const contentLength = estimateBytes(duration, settings.mp3Bitrate);
+    const { listen } = options;
+    const settings = this.outputSettings(options.maxBitRateKbps);
+    const contentLength = options.estimateLength
+      ? estimateBytes(await this.resolveDuration(audiopath), settings.mp3Bitrate)
+      : null;
 
     // Clients probe with HEAD before streaming; answer headers and spin up nothing.
     if ((req.method ?? 'GET').toUpperCase() === 'HEAD') {
@@ -304,9 +307,11 @@ export class SubsonicStreamHandler {
       'Accept-Ranges': 'none',
     };
     if (contentLength && contentLength > 0) {
-      // An estimated length (bitrate × duration) is what lets a client show a
-      // seekbar and a finite track instead of treating this as a live stream.
+      // Only for a client that asked: the length is a guess (bitrate × duration), and HTTP takes
+      // it as a promise. A transcode that comes out shorter leaves the client waiting for the
+      // rest until the connection closes, so the connection is not kept open after it.
       headers['Content-Length'] = contentLength;
+      headers['Connection'] = 'close';
     }
     res.writeHead(200, headers);
   }
