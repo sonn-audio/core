@@ -64,10 +64,11 @@ export function collectionNoun(name: string): string {
   return name.trim().replace(COLLECTION_PREFIX, '').trim();
 }
 
+/** The folders of each kind: usually one, and one per storage for the local library. */
 export type Id3Roots = {
-  albums: string | null;
-  artists: string | null;
-  playlists: string | null;
+  albums: string[];
+  artists: string[];
+  playlists: string[];
 };
 
 export type CollectedChildren = {
@@ -234,30 +235,52 @@ export class SubsonicCatalog {
       return cached.roots;
     }
 
-    const roots: Id3Roots = { albums: null, artists: null, playlists: null };
-    const folder = await this.page(service, service.id3Probe, 0, COLLECT_PAGE_SIZE);
-    for (const item of folder?.items ?? []) {
-      const noun = collectionNoun(item.name || item.title || '');
-      const folderId = item.id || item.audiopath;
-      if (!noun || !folderId) {
-        continue;
+    const roots: Id3Roots = { albums: [], artists: [], playlists: [] };
+    let answered = true;
+    let probed = 0;
+    for (const probe of await this.collectionFolders(service)) {
+      const folder = await this.page(service, probe, 0, COLLECT_PAGE_SIZE);
+      const found: { [K in keyof Id3Roots]?: string } = {};
+      for (const item of folder?.items ?? []) {
+        const noun = collectionNoun(item.name || item.title || '');
+        const folderId = item.id || item.audiopath;
+        if (!noun || !folderId) {
+          continue;
+        }
+        if (!found.albums && ALBUM_ROOT_PATTERN.test(noun)) {
+          found.albums = folderId;
+        } else if (!found.artists && ARTIST_ROOT_PATTERN.test(noun)) {
+          found.artists = folderId;
+        } else if (!found.playlists && PLAYLIST_ROOT_PATTERN.test(noun)) {
+          found.playlists = folderId;
+        }
       }
-      if (!roots.albums && ALBUM_ROOT_PATTERN.test(noun)) {
-        roots.albums = folderId;
-      } else if (!roots.artists && ARTIST_ROOT_PATTERN.test(noun)) {
-        roots.artists = folderId;
-      } else if (!roots.playlists && PLAYLIST_ROOT_PATTERN.test(noun)) {
-        roots.playlists = folderId;
-      }
+      if (found.albums) roots.albums.push(found.albums);
+      if (found.artists) roots.artists.push(found.artists);
+      if (found.playlists) roots.playlists.push(found.playlists);
+      answered &&= !!folder?.items?.length;
+      probed += 1;
     }
 
     // A service that could not answer is not a service without a collection. Remembering that
     // would show an empty library long after the service is back, so it is asked again instead.
-    if (folder?.items?.length) {
+    if (answered && probed > 0) {
       this.id3ProbeCache.set(service.key, { roots, expiresAt: now + ID3_PROBE_TTL_MS });
     }
-    this.log.debug('probed id3 roots', { service: service.key, ...roots });
+    this.log.debug('probed id3 roots', { service: service.key, roots });
     return roots;
+  }
+
+  private async collectionFolders(service: BrowsableService): Promise<string[]> {
+    try {
+      return await service.collectionFolders();
+    } catch (error) {
+      this.log.warn('collection lookup failed', {
+        service: service.key,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
   }
 
   public invalidateProbes(): void {

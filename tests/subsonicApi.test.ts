@@ -47,6 +47,8 @@ function makeHarness(
     bigFolderSize?: number;
     /** Answers the Apple Music root, when a test wants it to fail. */
     serviceRoot?: () => ContentFolder | null;
+    /** Adds a NAS share beside the server's own disk, with one artist and one album. */
+    nas?: boolean;
   } = {},
 ) {
   const browseCalls: BrowseCall[] = [];
@@ -79,7 +81,39 @@ function makeHarness(
     getMediaFolder: async (folderId: string, offset: number, limit: number) => {
       browseCalls.push({ service: 'library', user: 'local', folderId, offset, limit });
       if (folderId === 'root') {
-        return folder('root', 'Local Media', [folderItem({ id: 'library-local', name: 'Local Media' })]);
+        return folder('root', 'Local Media', [
+          folderItem({ id: 'library-local', name: 'Local Media' }),
+          folderItem({ id: 'sd-alerts', name: 'alerts' }),
+          ...(options.nas ? [folderItem({ id: 'library-nas-7', name: 'NAS' })] : []),
+        ]);
+      }
+      if (folderId === 'library-nas-7') {
+        return folder('library-nas-7', 'NAS', [
+          folderItem({ id: 'library-nas-7-albums', name: 'Albums' }),
+          folderItem({ id: 'library-nas-7-artists', name: 'Artists' }),
+        ]);
+      }
+      if (folderId === 'library-nas-7-artists') {
+        return folder(folderId, 'NAS Artists', [
+          folderItem({ id: 'library:artist:y', name: 'Autechre', items: 1 }),
+        ]);
+      }
+      if (folderId === 'library-nas-7-albums') {
+        return folder(folderId, 'NAS Albums', [folderItem({ id: 'nas-album', name: 'Amber' })]);
+      }
+      if (folderId === 'nas-album') {
+        return folder(folderId, 'Amber', [trackItem('n1', 'Foil', 'library://nas/7/foil.flac')]);
+      }
+      if (folderId === 'library-local-albums' && options.nas) {
+        const albums = Array.from({ length: 12 }, (_, i) =>
+          folderItem({ id: `local-album-${i}`, name: `Local ${i}` }),
+        );
+        return folder(folderId, 'Albums', albums.slice(offset, offset + limit), albums.length);
+      }
+      if (folderId.startsWith('local-album-')) {
+        return folder(folderId, 'Local', [
+          trackItem(folderId, folderId, `library://${folderId}.flac`),
+        ]);
       }
       if (folderId === 'library-local') {
         return folder('library-local', 'Local Media', [
@@ -373,6 +407,29 @@ test('subsonic api: a service that fails once shows its albums as soon as it is 
   }
   const probes = browseCalls.filter((c) => c.service === SERVICE_KEY && c.folderId === 'root');
   assert.equal(probes.length, 4, 'a real answer is still remembered');
+});
+
+test('subsonic api: music on a NAS is in the artists, albums and random songs', async () => {
+  const { api } = makeHarness({ nas: true });
+  const query = `musicFolderId=${musicFolderId('library')}`;
+
+  const artists = await call(api, 'getArtists', query);
+  assert.deepEqual(
+    artists.artists.index.flatMap((entry: any) => entry.artist).map((a: any) => a.name),
+    ['Aphex Twin', 'Autechre'],
+  );
+
+  // The pages run on from one storage into the next.
+  const first = await call(api, 'getAlbumList2', `${query}&size=10`);
+  const second = await call(api, 'getAlbumList2', `${query}&size=10&offset=10`);
+  const names = [...first.albumList2.album, ...second.albumList2.album].map((a: any) => a.name);
+  assert.equal(names.length, 13);
+  assert.equal(new Set(names).size, 13);
+  assert.equal(names.at(-1), 'Amber');
+
+  // More than there is, so nothing is left to chance: the local disk must not crowd it out.
+  const random = await call(api, 'getRandomSongs', `${query}&size=20`);
+  assert.ok(random.randomSongs.song.some((s: any) => s.title === 'Foil'));
 });
 
 test('subsonic api: search3 fans out across services and merges results', async () => {

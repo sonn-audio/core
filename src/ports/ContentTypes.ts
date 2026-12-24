@@ -126,9 +126,10 @@ export interface ContentFolder {
  * service and asks it, rather than being handed a function and having to supply the backend.
  * That is what lets this type live in a port at all.
  *
- * `id3Probe` is the folder whose children carry the collection entry points
- * ("Albums"/"Artists"/"Playlists"). For a streaming bridge that is its root; for
- * the local library the root lists storages, so it points one level deeper.
+ * `collectionFolders` answers the folders whose children carry the collection entry points
+ * ("Albums"/"Artists"/"Playlists"). For a streaming bridge that is its root; the local library
+ * lists storages there, so it answers one folder per storage: the server's own disk and every
+ * NAS share. Asked per call, since a share can be added while the server runs.
  */
 export type BrowsableService = {
   key: string;
@@ -137,8 +138,8 @@ export type BrowsableService = {
   title: string;
   /** Native folder id for this service's own top level. */
   rootFolderId: string;
-  /** Folder to probe for collection entry points, when different from the root. */
-  id3Probe: string;
+  /** The folders that hold the collection entry points; rejects when they cannot be listed. */
+  collectionFolders: () => Promise<string[]>;
   /** `globalSearch` source for this service, or null when it cannot search. */
   searchSource: string | null;
   /**

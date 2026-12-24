@@ -5,7 +5,7 @@ import type { ContentManager } from '@/adapters/content/contentManager';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { EnginePort } from '@/ports/EnginePort';
 import type { BrowsableService, ContentFolderItem } from '@/ports/ContentTypes';
-import { SubsonicCatalog } from '@/adapters/subsonic/subsonicCatalog';
+import { SubsonicCatalog, type Id3Roots } from '@/adapters/subsonic/subsonicCatalog';
 import { SubsonicStreamHandler } from '@/adapters/subsonic/subsonicStreamHandler';
 import { SubsonicAuthenticator } from '@/adapters/subsonic/subsonicAuthenticator';
 import {
@@ -473,12 +473,8 @@ export class SubsonicApi {
     const services = requested ? [requested] : this.catalog.services();
 
     const buckets = new Map<string, SubsonicNode[]>();
-    for (const service of services) {
-      const roots = await this.catalog.id3Roots(service);
-      if (!roots.artists) {
-        continue;
-      }
-      const { items } = await this.catalog.collectChildren(service, roots.artists);
+    for (const { service, folderId } of await this.collectionOf(services, 'artists')) {
+      const { items } = await this.catalog.collectChildren(service, folderId);
       for (const item of items) {
         if (this.catalog.isTrack(item)) {
           continue;
@@ -498,6 +494,19 @@ export class SubsonicApi {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, artist]) => ({ name, artist }));
     return { ignoredArticles: '', index };
+  }
+
+  /** Every folder that holds this part of the given services' collections. */
+  private async collectionOf(
+    services: BrowsableService[],
+    part: keyof Id3Roots,
+  ): Promise<Array<{ service: BrowsableService; folderId: string }>> {
+    const folders: Array<{ service: BrowsableService; folderId: string }> = [];
+    for (const service of services) {
+      const roots = await this.catalog.id3Roots(service);
+      folders.push(...roots[part].map((folderId) => ({ service, folderId })));
+    }
+    return folders;
   }
 
   private async buildArtist(params: URLSearchParams): Promise<SubsonicNode> {
@@ -591,27 +600,22 @@ export class SubsonicApi {
     const size = clampInt(params.get('size'), 10, 500, 10);
     const offset = clampInt(params.get('offset'), 0, Number.MAX_SAFE_INTEGER, 0);
 
+    // One folder is paged straight through. Across several the offset applies to the merged
+    // list, so collect then slice.
+    const folders = await this.collectionOf(services, 'albums');
+    const single = folders.length === 1;
     const albums: SubsonicNode[] = [];
-    for (const service of services) {
-      const roots = await this.catalog.id3Roots(service);
-      if (!roots.albums) {
-        continue;
-      }
-      // Paged straight through when a single service was asked for; across
-      // services the offset applies to the merged list, so collect then slice.
-      const folder = requested
-        ? await this.catalog.page(service, roots.albums, offset, size)
-        : await this.catalog.page(service, roots.albums, 0, offset + size);
+    for (const { service, folderId } of folders) {
+      const folder = single
+        ? await this.catalog.page(service, folderId, offset, size)
+        : await this.catalog.page(service, folderId, 0, offset + size);
       for (const item of folder?.items ?? []) {
         if (!this.catalog.isTrack(item)) {
           albums.push(this.catalog.album(item, service));
         }
       }
-      if (requested) {
-        return albums;
-      }
     }
-    return albums.slice(offset, offset + size);
+    return single ? albums : albums.slice(offset, offset + size);
   }
 
   /**
@@ -623,15 +627,15 @@ export class SubsonicApi {
     const services = requested ? [requested] : this.catalog.services();
     const size = clampInt(params.get('size'), 1, 500, 10);
 
+    const folders = await this.collectionOf(services, 'albums');
+    // Each folder gets its share, or the first one would fill the sample on its own.
+    const share = Math.max(size, Math.ceil((size * 3) / Math.max(1, folders.length)));
     const songs: SubsonicNode[] = [];
-    for (const service of services) {
-      const roots = await this.catalog.id3Roots(service);
-      if (!roots.albums) {
-        continue;
-      }
-      const albums = await this.catalog.page(service, roots.albums, 0, 20);
+    for (const { service, folderId: root } of folders) {
+      const albums = await this.catalog.page(service, root, 0, 20);
+      let taken = 0;
       for (const album of albums?.items ?? []) {
-        if (songs.length >= size * 3) {
+        if (taken >= share) {
           break;
         }
         const folderId = album.id || album.audiopath;
@@ -643,6 +647,7 @@ export class SubsonicApi {
         for (const item of tracks?.items ?? []) {
           if (this.catalog.isTrack(item)) {
             songs.push(this.catalog.song(item, parentId));
+            taken += 1;
           }
         }
       }
@@ -720,12 +725,11 @@ export class SubsonicApi {
   /** Every service's playlist collection, flattened into one Subsonic list. */
   private async buildPlaylists(params: URLSearchParams): Promise<SubsonicNode[]> {
     const playlists: SubsonicNode[] = [];
-    for (const service of this.catalog.services()) {
-      const roots = await this.catalog.id3Roots(service);
-      if (!roots.playlists) {
-        continue;
-      }
-      const { items } = await this.catalog.collectChildren(service, roots.playlists);
+    for (const { service, folderId: root } of await this.collectionOf(
+      this.catalog.services(),
+      'playlists',
+    )) {
+      const { items } = await this.catalog.collectChildren(service, root);
       for (const item of items) {
         if (this.catalog.isTrack(item)) {
           continue;

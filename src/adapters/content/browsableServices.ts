@@ -7,7 +7,11 @@ import {
   serviceNativeKey,
 } from '@/domain/media/serviceIdentity';
 
+/** A storage in the library root, as opposed to the alert and event sound folders beside it. */
+const STORAGE_FOLDER = /^library-(local|nas-.+)$/;
 
+/** The library root is a handful of folders; this asks for all of them in one page. */
+const MAX_LIBRARY_ROOT_ITEMS = 500;
 
 /**
  * What the catalogue needs from the content layer to bind each service's `browse`.
@@ -72,7 +76,10 @@ export function buildBrowsableServices(
       // The library root lists storages; the collection categories live under
       // each storage folder. Both local and NAS storage expose albums, artists
       // and tracks; Local Media also exposes the user-managed playlists.
-      id3Probe: 'library-local',
+      collectionFolders: async () => {
+        const root = await backend.getMediaFolder('root', 0, MAX_LIBRARY_ROOT_ITEMS);
+        return (root?.items ?? []).map((item) => item.id).filter((id) => STORAGE_FOLDER.test(id));
+      },
       searchSource: 'local',
       capabilities: capabilitiesFor('library'),
       browse: (folderId, offset, limit) => backend.getMediaFolder(folderId, offset, limit),
@@ -87,7 +94,7 @@ export function buildBrowsableServices(
       provider: 'radio',
       title: providerTitle('radio'),
       rootFolderId: 'start',
-      id3Probe: 'start',
+      collectionFolders: async () => ['start'],
       // Radio is a stream directory, not a searchable track catalogue.
       searchSource: null,
       // Radio is browsable but its providers do not answer a general search.
@@ -118,7 +125,7 @@ export function buildBrowsableServices(
         provider: 'spotify',
         title: accounts.length > 1 ? `${providerTitle('spotify')} — ${label}` : providerTitle('spotify'),
         rootFolderId: 'root',
-        id3Probe: 'root',
+        collectionFolders: async () => ['root'],
         // Named down to the account, unlike the bridge services above: the internal provider
         // map is keyed `spotify@<accountId>`, so a bare `spotify` source matches nothing and
         // the search would silently answer empty.
@@ -152,7 +159,7 @@ export function buildBrowsableServices(
       provider,
       title: bridge.label?.trim() || providerTitle(provider),
       rootFolderId: 'root',
-      id3Probe: 'root',
+      collectionFolders: async () => ['root'],
       searchSource: searchSourceFromServiceKey(key),
       capabilities: capabilitiesFor(provider),
       browse: (folderId, offset, limit) =>
