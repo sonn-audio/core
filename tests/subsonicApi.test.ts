@@ -204,6 +204,8 @@ function makeHarness(
               place: { albumId: 'album-1', artistId: 'artist-1', track: 7, disc: 2 },
             },
           ],
+          // Spotify counts its hits next to the lists; read as a list it failed every search.
+          _totals: { tracks: 1, artists: 1 },
         },
         user: 'u',
         providerId: 'applemusic',

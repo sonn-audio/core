@@ -390,7 +390,10 @@ export class SubsonicCatalog {
         `${service.searchSource}:${filters}`,
         query,
       );
-      return result ?? {};
+      // Some services put a `_totals` record of counts next to their lists.
+      return Object.fromEntries(
+        Object.entries(result ?? {}).filter(([, items]) => Array.isArray(items)),
+      );
     } catch (error) {
       this.log.debug('search failed', {
         service: service.key,
