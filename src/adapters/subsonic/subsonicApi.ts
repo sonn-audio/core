@@ -840,7 +840,9 @@ export class SubsonicApi {
   ): Promise<void> {
     const ref = this.requireSong(params, 'Not a streamable id');
     const format = (params.get('format') ?? '').trim().toLowerCase();
-    const maxBitRate = clampInt(params.get('maxBitRate'), 0, 320, 0);
+    // `raw` asks for the file itself, whatever else the request says: clients send their
+    // configured bitrate limit along with every stream.
+    const maxBitRate = format === 'raw' ? 0 : clampInt(params.get('maxBitRate'), 0, 320, 0);
     // `download` means "give me the file as-is"; a requested non-raw format or a
     // bitrate cap means the client wants us to transcode.
     const transcodeOnly = !isDownload && format !== '' && format !== 'raw';

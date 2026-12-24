@@ -210,6 +210,7 @@ function makeHarness(
 
   /** What playback was asked for; the stream itself is left unplayable. */
   const resolved: string[] = [];
+  const transcodedAt: string[] = [];
   const content = {
     providerForAudiopath: (path: string) => (path.startsWith('applemusic') ? 'applemusic' : null),
     resolveMetadata: async () => null,
@@ -219,13 +220,19 @@ function makeHarness(
     },
   } as unknown as ContentPort;
   const engine = {
-    createLocalSession: (_key: unknown, source: { url?: string }) => {
+    createLocalSession: (
+      _key: unknown,
+      source: { url?: string },
+      _profile: unknown,
+      settings: { mp3Bitrate: string },
+    ) => {
+      transcodedAt.push(settings.mp3Bitrate);
       resolved.push(source.url ?? 'file');
       throw new Error('no engine in this test');
     },
   } as unknown as EnginePort;
   const api = new SubsonicApi(configPort, contentManager, content, engine);
-  return { api, browseCalls, searchCalls, resolved };
+  return { api, browseCalls, searchCalls, resolved, transcodedAt };
 }
 
 function makeReq(url: string): IncomingMessage {
@@ -472,6 +479,19 @@ test('subsonic api: a made-up id does not have the server fetch a web address', 
     assert.equal(body.error.code, 70, path);
   }
   assert.deepEqual(resolved, []);
+});
+
+test('subsonic api: format=raw is not held to the bitrate limit of the client', async () => {
+  // No such file on disk, so both end at the engine; the bitrate tells whether the limit counted.
+  const id = encodeSongId('library://no-such-file.flac');
+  const stream = async (query: string): Promise<string | undefined> => {
+    const { api, transcodedAt } = makeHarness();
+    const url = `/rest/stream?${auth}&id=${id}&${query}`;
+    await api.handle(makeReq(url), makeRes().res, '/rest/stream');
+    return transcodedAt[0];
+  };
+  assert.equal(await stream('maxBitRate=96'), '96k');
+  assert.notEqual(await stream('maxBitRate=96&format=raw'), '96k');
 });
 
 test('subsonic api: search3 fans out across services and merges results', async () => {
