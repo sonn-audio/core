@@ -5,6 +5,7 @@ import type { CoverArtPayload, PlaybackMetadata } from '@/ports/types/playback';
 import type { PlayerRegistryPort } from '@/ports/PlayerRegistryPort';
 import type { MdnsBrowser, MdnsPort, MdnsRegistration } from '@/ports/MdnsPort';
 import { advertisableIpv4Addresses } from '@/shared/utils/net';
+import { deviceNameFromHost, type InputSenders } from '@/application/playback/inputSenders';
 import os from 'node:os';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
@@ -124,6 +125,8 @@ export class AirplayInstance {
     private readonly controller: AirplayInstanceController,
     private readonly playerRegistry: PlayerRegistryPort,
     private readonly mdns: MdnsPort,
+    /** Told who is sending, for the admin to show. */
+    private readonly senders?: InputSenders,
   ) {
     this.zoneName = zoneName;
     this.log = createLogger('Input', `AirPlay][${zoneName}`);
@@ -310,6 +313,7 @@ export class AirplayInstance {
     this.advertisement = null;
     this.dacpId = null;
     this.activeRemote = null;
+    this.senders?.clear(this.zoneId, 'airplay');
     this.stopHttpStream();
     this.httpPort = undefined;
     this.httpHost = undefined;
@@ -366,6 +370,7 @@ export class AirplayInstance {
         this.dacpId = event.dacpId;
         this.activeRemote = event.activeRemote;
         this.log.debug('airplay remote identity', { zoneId: this.zoneId, dacpId: event.dacpId });
+        this.nameSender(event.dacpId);
         break;
       case 'play':
         this.handlePlaybackStart();
@@ -383,6 +388,7 @@ export class AirplayInstance {
         this.log.debug('airplay flush', { zoneId: this.zoneId });
         break;
       case 'stop':
+        this.senders?.clear(this.zoneId, 'airplay');
         this.handlePlaybackStop();
         break;
       case 'volume':
@@ -481,7 +487,7 @@ export class AirplayInstance {
           return;
         }
         const sent = await sendRemoteCommand(
-          endpoint.host,
+          endpoint.address,
           endpoint.port,
           this.activeRemote as string,
           remoteCommand,
@@ -499,16 +505,40 @@ export class AirplayInstance {
       });
   }
 
+  /**
+   * Say who is sending. RAOP does not hand a receiver the sender's name; the remote-control
+   * service the sender publishes does, in the host it answers on. A sender without one stays
+   * unnamed.
+   */
+  private nameSender(dacpId: string): void {
+    if (!this.senders) {
+      return;
+    }
+    void this.resolveDacpEndpoint(dacpId).then((endpoint) => {
+      const name = deviceNameFromHost(endpoint?.host);
+      // The session may have ended, or another sender taken over, while the lookup ran.
+      if (!endpoint || !name || this.dacpId !== dacpId) {
+        return;
+      }
+      this.senders?.report({
+        zoneId: this.zoneId,
+        input: 'airplay',
+        name,
+        ...(endpoint.address.includes('.') ? { address: endpoint.address } : {}),
+      });
+    });
+  }
+
   /** Find the sender's `_dacp._tcp` service, or null when it does not answer in time. */
   private async resolveDacpEndpoint(
     dacpId: string,
-  ): Promise<{ host: string; port: number } | null> {
+  ): Promise<{ address: string; host: string; port: number } | null> {
     const wanted = `iTunes_Ctrl_${dacpId}`.toLowerCase();
-    return await new Promise<{ host: string; port: number } | null>((resolve) => {
+    return await new Promise<{ address: string; host: string; port: number } | null>((resolve) => {
       let browser: MdnsBrowser | null = null;
       let timer: NodeJS.Timeout | null = null;
       let settled = false;
-      const finish = (endpoint: { host: string; port: number } | null): void => {
+      const finish = (endpoint: { address: string; host: string; port: number } | null): void => {
         if (settled) {
           return;
         }
@@ -526,7 +556,7 @@ export class AirplayInstance {
         const address =
           (service.addresses ?? []).find((value) => value.includes('.')) ?? service.host;
         if (address && service.port) {
-          finish({ host: address, port: service.port });
+          finish({ address, host: service.host ?? '', port: service.port });
         }
       });
       if (settled) {

@@ -168,6 +168,7 @@ import './subsonicWindow.test';
 import './catalogPlace.test';
 import './subsonicAdminApi.test';
 import './outsideListeners.test';
+import './inputSenders.test';
 import './localLibraryStore.search.test';
 import './localLibraryStore.delete.test';
 import './localLibraryStore.sourceFormat.test';

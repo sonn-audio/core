@@ -1,4 +1,5 @@
 import type { OutsideListeners } from '@/application/playback/outsideListeners';
+import type { InputSenders } from '@/application/playback/inputSenders';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import type { AppleMusicAdminPort } from '@/ports/AppleMusicAdminPort';
 import type { AmazonMusicAdminPort } from '@/ports/AmazonMusicAdminPort';
@@ -71,6 +72,7 @@ export type AdminSurfaceDeps = {
     mdnsPort: MdnsPort;
     mediaServer?: MediaServer;
     outsideListeners?: OutsideListeners;
+    inputSenders?: InputSenders;
     apiEventHub?: ApiEventHub;
     mqttPublisher?: MqttPublisher;
     musicAssistantStreamService: MusicAssistantStreamService;
@@ -139,6 +141,7 @@ export function createAdminApiDeps(
     // WebDAV share uses, instead of its own base64 endpoint.
     webdav: deps.webdav,
     outsideListeners: deps.outsideListeners,
+    inputSenders: deps.inputSenders,
     apiEventHub: deps.apiEventHub,
     snapcastCore: deps.snapcastCore,
     squeezeliteCore: deps.squeezeliteCore,

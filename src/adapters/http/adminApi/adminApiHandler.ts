@@ -66,6 +66,8 @@ export type AdminApiOptions = {
   syncMediaServer?: () => Promise<void>;
   /** Who plays outside the zones, for /listeners. */
   outsideListeners?: OutsideListeners;
+  /** Who plays into a zone through an input, for /listeners. */
+  inputSenders?: InputSenders;
   /** Who follows the public API's event stream, for /listeners. */
   apiEventHub?: ApiEventHub;
   /** Drives /mqtt/status and applies a saved broker change without a restart. */
@@ -102,6 +104,7 @@ import { buildAmazonMusicRoutes } from '@/adapters/http/adminApi/amazonmusic/ama
 import { buildTidalRoutes } from '@/adapters/http/adminApi/tidal/tidalHandlers';
 import { buildAlertsRoutes } from '@/adapters/http/adminApi/alerts/alertsHandlers';
 import type { OutsideListeners } from '@/application/playback/outsideListeners';
+import type { InputSenders } from '@/application/playback/inputSenders';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import { buildJellyfinAccessRoutes } from '@/adapters/http/adminApi/jellyfin/jellyfinAccessHandlers';
 import { buildSubsonicRoutes } from '@/adapters/http/adminApi/subsonic/subsonicHandlers';
@@ -220,6 +223,7 @@ export class AdminApiHandler {
   private readonly dlnaLineInService?: DlnaLineInService;
   private readonly syncMediaServer?: () => Promise<void>;
   private readonly outsideListeners?: OutsideListeners;
+  private readonly inputSenders?: InputSenders;
   private readonly apiEventHub?: ApiEventHub;
   private readonly mqttPublisher?: MqttPublisher;
   private readonly musicAssistantStreamService: MusicAssistantStreamService;
@@ -266,6 +270,7 @@ export class AdminApiHandler {
     this.dlnaLineInService = options.dlnaLineInService;
     this.syncMediaServer = options.syncMediaServer;
     this.outsideListeners = options.outsideListeners;
+    this.inputSenders = options.inputSenders;
     this.apiEventHub = options.apiEventHub;
     this.mqttPublisher = options.mqttPublisher;
     this.musicAssistantStreamService = options.musicAssistantStreamService;
@@ -472,9 +477,11 @@ export class AdminApiHandler {
         pattern: /^\/listeners$/,
         handler: (_req, res) => {
           // And who is connected the Loxone way, the Miniserver on its port and the apps on
-          // theirs, and who follows the server's own API on its event stream.
+          // theirs, who follows the server's own API on its event stream, and which device
+          // plays into a zone through one of its inputs, where the input can tell.
           sendJson(res, 200, {
             listeners: this.outsideListeners?.list() ?? [],
+            senders: this.inputSenders?.list() ?? [],
             loxone: this.loxoneNotifier.clients(),
             api: this.apiEventHub?.clients() ?? [],
           });

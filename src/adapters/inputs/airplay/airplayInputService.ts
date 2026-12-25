@@ -6,6 +6,7 @@ import { AirplayInstance } from '@/adapters/inputs/airplay/airplayInstance';
 import type { ZonePlayer } from '@/ports/types/zonePlayer';
 import type { PlayerRegistryPort } from '@/ports/PlayerRegistryPort';
 import type { MdnsPort } from '@/ports/MdnsPort';
+import type { InputSenders } from '@/application/playback/inputSenders';
 
 type SpotifySessionStopper = (zoneId: number, reason?: string) => void;
 
@@ -17,6 +18,7 @@ export class AirplayInputService {
     private readonly spotifySessionStopper: SpotifySessionStopper,
     private readonly playerRegistry: PlayerRegistryPort,
     private readonly mdns: MdnsPort,
+    private readonly senders?: InputSenders,
   ) {
     for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       process.on(signal, () => this.markAllInstancesStopping());
@@ -63,6 +65,7 @@ export class AirplayInputService {
         this.controller,
         this.playerRegistry,
         this.mdns,
+        this.senders,
       );
       this.instances.set(zone.id, instance);
       instance.start().catch((error) => {

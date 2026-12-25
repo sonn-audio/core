@@ -18,6 +18,7 @@ import { MediaServer } from '@/adapters/mediaserver/mediaServer';
 import { JellyfinApi } from '@/adapters/jellyfin/jellyfinApi';
 import { SubsonicApi } from '@/adapters/subsonic/subsonicApi';
 import { OutsideListeners } from '@/application/playback/outsideListeners';
+import { InputSenders } from '@/application/playback/inputSenders';
 import { OutsideTracks } from '@/application/playback/outsideTracks';
 import { WebdavServer } from '@/adapters/webdav/webdavServer';
 import { SsdpAdvertiser } from '@sonn-audio/node-upnp';
@@ -345,12 +346,15 @@ export function createRuntime(): Runtime {
   spotifyInputService.soloist.setPlaybackLookup((accountId) =>
     spotifyManagerProvider.get().currentPlayback(accountId),
   );
+  // Who plays into a zone through an input, as far as the input can tell; the admin shows it.
+  const inputSenders = new InputSenders();
   airplayInputService = new AirplayInputService(
     (zoneId, reason) => {
       spotifyInputService.stopActiveSession(zoneId, reason);
     },
     playerRegistry,
     mdnsService,
+    inputSenders,
   );
   if (!airplayInputService) {
     throw new Error('airplay input service not initialized');
@@ -907,6 +911,7 @@ export function createRuntime(): Runtime {
       subsonic: subsonicApi,
       jellyfin: jellyfinApi,
       outsideListeners,
+      inputSenders,
       webdav: webdavServer,
       dlnaInput: dlnaInputService,
       dlnaLineIn: dlnaLineInService,
