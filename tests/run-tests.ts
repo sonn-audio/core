@@ -159,6 +159,7 @@ import './subsonicIds.test';
 import './subsonicResponse.test';
 import './subsonicStreamRange.test';
 import './subsonicStreamLength.test';
+import './seekableMp3.test';
 import './localUsers.test';
 import './subsonicAuth.test';
 import './subsonicApi.test';

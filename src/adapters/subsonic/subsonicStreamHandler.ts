@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { createLogger } from '@/shared/logging/logger';
 import { LIBRARY_AUDIO_MIME_TYPES } from '@/shared/audio/libraryAudioFiles';
 import type { EnginePort, EngineLocalSession } from '@/ports/EnginePort';
@@ -10,6 +12,7 @@ import { OutsideTracks, untilClosed } from '@/application/playback/outsideTracks
 import { SubsonicError, SubsonicErrorCode } from '@/adapters/subsonic/subsonicResponse';
 import { audioOutputSettings, mp3BitrateToBps } from '@/ports/types/audioFormat';
 import { allocateEphemeralSessionKey } from '@/ports/types/SessionKey';
+import { SeekableMp3, mp3BitrateAtMost, mp3Shape } from '@/application/playback/seekableMp3';
 import { resolvePlaybackSource as resolveDirectSource } from '@/application/playback/sourceResolver';
 
 /**
@@ -23,8 +26,8 @@ import { resolvePlaybackSource as resolveDirectSource } from '@/application/play
  *     transcode forced `Accept-Ranges: none`.
  *   - **Provider track** (Apple/Deezer/Tidal/YT/SoundCloud/…) → resolved through
  *     the content layer and pulled through a self-owned engine session as MP3,
- *     the same mechanism the DLNA track endpoint uses. No ranges: the bytes do
- *     not exist until the transcode produces them.
+ *     the same mechanism the DLNA track endpoint uses. With ranges for a client that wants a
+ *     length (see {@link SeekableMp3}); without them for one that takes the stream as it comes.
  *   - **A track its service has to play** (Spotify) → the same engine session, on
  *     audio that arrives at the speed of the music and holds the account meanwhile.
  *     Refused for a download, and with the reason when the account is in use.
@@ -34,12 +37,15 @@ export type StreamListen = (delivery: { direct: boolean; output?: string }) => (
 
 export class SubsonicStreamHandler {
   private readonly log = createLogger('Subsonic', 'Stream');
+  private readonly seekable: SeekableMp3;
 
   constructor(
     private readonly engine: EnginePort,
     private readonly content: ContentPort,
     private readonly tracks: OutsideTracks = new OutsideTracks(content),
-  ) {}
+  ) {
+    this.seekable = new SeekableMp3(engine, tracks);
+  }
 
   /**
    * @param transcodeOnly forces the engine path even for local files, for a
@@ -52,7 +58,10 @@ export class SubsonicStreamHandler {
     options: {
       maxBitRateKbps?: number;
       transcodeOnly?: boolean;
-      /** The client asked for a guessed `Content-Length` on a transcode (`estimateContentLength`). */
+      /**
+       * The client wants the length of a transcode up front (`estimateContentLength`), and with it
+       * comes seeking. A track of unknown length is served without either.
+       */
       estimateLength?: boolean;
       /** The client wants a copy to keep rather than something to play. */
       download?: boolean;
@@ -77,6 +86,11 @@ export class SubsonicStreamHandler {
       if (options.download) {
         throw new SubsonicError(SubsonicErrorCode.NotAuthorized, 'This service has no downloads');
       }
+    }
+    if (options.estimateLength && (await this.serveSeekable(req, res, audiopath, options))) {
+      return true;
+    }
+    if (this.tracks.isPlayedLive(audiopath)) {
       // A probe is answered without a track starting for it.
       if (isHead(req)) {
         await this.answerProbe(res, audiopath, options);
@@ -173,6 +187,62 @@ export class SubsonicStreamHandler {
   }
 
   // ── Provider tracks via the engine ────────────────────────────────────────
+
+  /** A transcode with a length and byte ranges. False when nobody knows how long the track is. */
+  private async serveSeekable(
+    req: IncomingMessage,
+    res: ServerResponse,
+    audiopath: string,
+    options: { maxBitRateKbps?: number; listen?: StreamListen },
+  ): Promise<boolean> {
+    const settings = this.outputSettings(options.maxBitRateKbps);
+    const signal = untilClosed(res);
+    const shape = mp3Shape(await this.resolveDuration(audiopath), settings);
+    if (!shape) {
+      return false;
+    }
+    const { totalBytes } = shape;
+    const range = parseRange(req.headers.range, totalBytes);
+    if (range === 'unsatisfiable') {
+      res.writeHead(416, { 'Content-Range': `bytes */${totalBytes}`, 'Access-Control-Allow-Origin': '*' });
+      res.end();
+      return true;
+    }
+    const { start, end } = range ?? { start: 0, end: totalBytes - 1 };
+    const audio = isHead(req) ? null : await this.seekable.open(audiopath, settings, shape, { start, end }, signal);
+    if (audio && !audio.ok) {
+      throw new SubsonicError(SubsonicErrorCode.Generic, audio.message);
+    }
+    if (signal.aborted) {
+      return true;
+    }
+    res.writeHead(range ? 206 : 200, {
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': end - start + 1,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-cache',
+      'Access-Control-Allow-Origin': '*',
+      ...(range ? { 'Content-Range': `bytes ${start}-${end}/${totalBytes}` } : {}),
+    });
+    if (!audio) {
+      res.end();
+      return true;
+    }
+    const heard = options.listen?.({ direct: false, output: `MP3 ${settings.mp3Bitrate}` });
+    if (heard) {
+      res.on('close', heard);
+    }
+    try {
+      await pipeline(Readable.from(audio.read(), { objectMode: false, highWaterMark: 64 * 1024 }), res);
+    } catch (error) {
+      // The listener left, or the track broke off: the connection is closed short of its length.
+      this.log.debug('seekable stream ended early', {
+        audiopath,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return true;
+  }
 
   private async serveTranscoded(
     req: IncomingMessage,
@@ -304,7 +374,7 @@ export class SubsonicStreamHandler {
     if (configured > 0 && maxBitRateKbps >= configured) {
       return audioOutputSettings;
     }
-    return { ...audioOutputSettings, mp3Bitrate: `${Math.round(maxBitRateKbps)}k` };
+    return { ...audioOutputSettings, mp3Bitrate: `${mp3BitrateAtMost(maxBitRateKbps)}k` };
   }
 
   private async resolveDuration(audiopath: string): Promise<number | undefined> {

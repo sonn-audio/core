@@ -85,7 +85,7 @@ export class SoloistOutsidePlayback {
     }
   }
 
-  public async open(uri: string, account: string, signal: AbortSignal): Promise<OutsideTrack> {
+  public async open(uri: string, account: string, signal: AbortSignal, startAtSec = 0): Promise<OutsideTrack> {
     if (!(await this.host.ready(account))) {
       this.log.warn('soloist cannot play this track yet', { uri, account });
       return refuse('unavailable');
@@ -99,7 +99,7 @@ export class SoloistOutsidePlayback {
     await this.waitForHandover(account);
     const endTurn = await this.host.takeStartTurn(account);
     try {
-      return await this.start(uri, account, signal, endTurn);
+      return await this.start(uri, account, signal, startAtSec, endTurn);
     } finally {
       endTurn();
     }
@@ -134,6 +134,7 @@ export class SoloistOutsidePlayback {
     uri: string,
     account: string,
     signal: AbortSignal,
+    startAtSec: number,
     endTurn: () => void,
   ): Promise<OutsideTrack> {
     if (signal.aborted) {
@@ -164,7 +165,7 @@ export class SoloistOutsidePlayback {
         deviceName: DEVICE_NAME,
         lossless: settings.lossless !== false,
         normalize: settings.normalize !== false,
-        seekPositionMs: 0,
+        seekPositionMs: Math.round(startAtSec * 1000),
         env: await audio.childEnv(id),
         onEnd: (end) => {
           ended = true;

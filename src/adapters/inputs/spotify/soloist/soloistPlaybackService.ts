@@ -2243,8 +2243,9 @@ export class SoloistPlaybackService {
     uri: string,
     accountId: string | undefined,
     signal: AbortSignal,
+    startAtSec = 0,
   ): Promise<OutsideTrack> {
-    return this.outside.open(uri, accountId ?? (await this.defaultAccount()), signal);
+    return this.outside.open(uri, accountId ?? (await this.defaultAccount()), signal, startAtSec);
   }
 
   /** The room playing on this account, whoever started it there; null when none is. */

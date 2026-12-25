@@ -213,11 +213,12 @@ export class SpotifyInputService implements OutsidePlayerPort {
   }
 
   /** One track for a listener that is not a zone, from the account its audiopath names. */
-  public openOutsideTrack(audiopath: string, signal: AbortSignal): Promise<OutsideTrack> {
+  public openOutsideTrack(audiopath: string, signal: AbortSignal, startAtSec = 0): Promise<OutsideTrack> {
     return this.soloist.openOutsideTrack(
       normalizeSpotifyAudiopath(audiopath),
       resolveSpotifyAccountId(audiopath),
       signal,
+      startAtSec,
     );
   }
 

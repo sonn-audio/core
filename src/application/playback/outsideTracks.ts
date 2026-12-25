@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import { createLogger } from '@/shared/logging/logger';
 import type { ContentPort } from '@/ports/ContentPort';
+import type { PlaybackSource } from '@/ports/EngineTypes';
 import type { OutsidePlayerPort, OutsideTrack } from '@/ports/OutsidePlayerPort';
 import { resolvePlaybackSource } from '@/application/playback/sourceResolver';
 
@@ -28,16 +29,20 @@ export class OutsideTracks {
     return this.playerFor(audiopath) !== undefined;
   }
 
-  /** The audio of one track, for as long as `signal` has not aborted; see {@link untilClosed}. */
-  public async open(audiopath: string, signal: AbortSignal): Promise<OutsideTrack> {
+  /**
+   * The audio of one track, for as long as `signal` has not aborted; see {@link untilClosed}.
+   *
+   * With `startAtSec` it starts part way in, or is refused when its source cannot.
+   */
+  public async open(audiopath: string, signal: AbortSignal, startAtSec = 0): Promise<OutsideTrack> {
     const player = this.playerFor(audiopath);
     if (player) {
-      return player.openOutsideTrack(audiopath, signal);
+      return player.openOutsideTrack(audiopath, signal, startAtSec);
     }
     // Files, web addresses and alerts need no service.
     const direct = resolvePlaybackSource(audiopath);
     if (direct) {
-      return { ok: true, source: direct };
+      return startingAt(direct, startAtSec);
     }
     try {
       const { playbackSource } = await this.content.resolvePlaybackSource({
@@ -46,7 +51,7 @@ export class OutsideTracks {
         requester: { kind: 'ephemeral' },
       });
       if (playbackSource) {
-        return { ok: true, source: playbackSource };
+        return startingAt(playbackSource, startAtSec);
       }
     } catch (error) {
       this.log.debug('content resolve failed', {
@@ -60,6 +65,16 @@ export class OutsideTracks {
   private playerFor(audiopath: string): OutsidePlayerPort | undefined {
     return this.players.find((player) => player.playsOutside(audiopath));
   }
+}
+
+function startingAt(source: PlaybackSource, startAtSec: number): OutsideTrack {
+  if (startAtSec <= 0) {
+    return { ok: true, source };
+  }
+  if (source.kind === 'pipe') {
+    return { ok: false, reason: 'unavailable', message: 'This track only plays from its start' };
+  }
+  return { ok: true, source: { ...source, startAtSec: (source.startAtSec ?? 0) + startAtSec } };
 }
 
 /** Aborts once a response is over, however it ended: the lifetime of a track opened for it. */

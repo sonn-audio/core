@@ -27,7 +27,7 @@ export interface OutsidePlayerPort {
   playsOutside(audiopath: string): boolean;
   /**
    * Start one track. It is let go of when `signal` aborts, which is how the listener says it has
-   * gone: while the track starts, half way, or after its end.
+   * gone: while the track starts, half way, or after its end. `startAtSec` starts it part way in.
    */
-  openOutsideTrack(audiopath: string, signal: AbortSignal): Promise<OutsideTrack>;
+  openOutsideTrack(audiopath: string, signal: AbortSignal, startAtSec?: number): Promise<OutsideTrack>;
 }
