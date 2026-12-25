@@ -2398,7 +2398,11 @@ test('the players of a Loxone fixed group follow the leader the app drives (#434
       { externalId: '2197102c-0107-dfc5-ffff4decce15e82a', leader: LEADER, members: [LEADER, MEMBER] },
     ]);
     assert.equal(groupTracker.getGroupByZone(MEMBER)?.source, 'fixed');
-    assert.deepEqual(zoneManager.getGroupMembership(MEMBER), { leader: LEADER, members: [LEADER, MEMBER] });
+    assert.deepEqual(zoneManager.getGroupMembership(MEMBER), {
+      id: '2197102c-0107-dfc5-ffff4decce15e82a',
+      leader: LEADER,
+      members: [LEADER, MEMBER],
+    });
 
     zoneManager.applyPatch(LEADER, { mode: 'play', title: 'One', artist: 'Someone' });
     assert.equal(zoneManager.getState(MEMBER)?.mode, 'play', 'the member plays with the leader');

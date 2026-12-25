@@ -150,7 +150,7 @@ export type ApiHandlerDeps = {
    */
   getWaveform: (audiopath: string) => { buckets: number[]; durationMs: number | null } | null;
   /** Which zones play as one, leader first. Not derivable from zone state; see toGroup. */
-  getGroup: (zoneId: number) => { leader: number; members: number[] } | null;
+  getGroup: (zoneId: number) => { id?: string; leader: number; members: number[] } | null;
   /**
    * Persist and apply a zone's output delay. `clientId` targets one Sendspin satellite instead of
    * the zone's own output. `applied` is false when no live output took it — the value is still

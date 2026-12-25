@@ -139,7 +139,7 @@ host and port you already know, which is what a Docker setup on another network 
     }
   },
   "source": { "kind": "track", "name": "Library", "id": "library://track/9", "seekable": true },
-  "group": { "leader": 3, "members": [3, 7] },
+  "group": { "id": "grp-3-sendspin-m4k2x9", "leader": 3, "members": [3, 7] },
   "output": {
     "protocol": "sendspin",
     "capabilities": {
@@ -170,7 +170,7 @@ host and port you already know, which is what a Docker setup on another network 
 | `shuffle` | boolean | |
 | `track` | object \| **null** | `null` when the zone has nothing loaded. |
 | `source` | object \| **null** | Where the audio comes from. |
-| `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. |
+| `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. `id` is the group's own id, or `group-<leader>` when it has none; a group has no name. |
 | `output` | object \| **null** | `protocol` is e.g. `sendspin`, `snapcast`, `googlecast`, `dlna`, `sonos`, `airplay`. |
 | `format` | object \| **null** | The source audio and output audio format. |
 | `session` | object \| **null** | Counters for the current run of playback: `startedAt` (Unix ms), `tracks`, `bitPerfect` (how many of those reached the output untouched), `formatChanges`, `clockResyncs`. A run survives a pause and ends at a stop. |

@@ -101,6 +101,11 @@ export interface ApiVolumeLimits {
 
 /** Sync-group membership. `null` when the zone plays on its own. */
 export interface ApiGroup {
+  /**
+   * The group's id: the one it was made with (the Loxone app's, a fixed group's uuid, or the one
+   * the server made for it), or `group-<leader>` for a group that has none. A group has no name.
+   */
+  id: string;
   /** Zone id of the group leader. */
   leader: number;
   /** Zone ids of all members, leader first. */

@@ -43,7 +43,7 @@ export type ApiZoneLookups = {
   outputProtocol?: OutputProtocolLookup;
   outputCapabilities?: (zoneId: number) => ApiOutputCapabilities | null;
   outputSync?: (zoneId: number) => ApiOutputSync | null;
-  group?: (zoneId: number) => { leader: number; members: number[] } | null;
+  group?: (zoneId: number) => { id?: string; leader: number; members: number[] } | null;
   serviceLabel?: ServiceLabelLookup;
   inputLabel?: InputLabelLookup;
   streamFormat?: (zoneId: number) => ApiAudioFormat | null;

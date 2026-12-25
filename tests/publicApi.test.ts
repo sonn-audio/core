@@ -471,7 +471,7 @@ test('an idle zone reports no source instead of leaking the routing MAC', () => 
 
 test('projection surfaces the sync group with the leader first', () => {
   const api = toApiZoneState(zoneState({ syncedzones: [3, 7, 9] }));
-  assert.deepEqual(api.group, { leader: 3, members: [3, 7, 9] });
+  assert.deepEqual(api.group, { id: 'group-3', leader: 3, members: [3, 7, 9] });
 });
 
 test('the group comes from the group tracker, because zone state never carries it', () => {
@@ -484,7 +484,13 @@ test('the group comes from the group tracker, because zone state never carries i
   const grouped = toApiZoneState(zoneState({ id: 3 }), {
     group: (zoneId) => (zoneId === 3 ? { leader: 28, members: [28, 27] } : null),
   });
-  assert.deepEqual(grouped.group, { leader: 28, members: [28, 27] }, 'leader first, as the tracker has it');
+  assert.deepEqual(grouped.group, { id: 'group-28', leader: 28, members: [28, 27] }, 'leader first, as the tracker has it');
+
+  // The group's own id is what it is known by; a group without one is named for its leader.
+  const named = toApiZoneState(zoneState({ id: 3 }), {
+    group: () => ({ id: 'grp-28-sendspin-abc', leader: 28, members: [28, 27] }),
+  });
+  assert.equal(named.group?.id, 'grp-28-sendspin-abc');
 
   // A lone zone is not a group of one: `if (zone.group)` has to mean "playing with others".
   assert.equal(

@@ -1768,12 +1768,12 @@ export class ZoneManager {
    * It is deliberately not read off `ZoneState`: `syncedzones` is typed there but never assigned, so
    * anything trusting it reports "not grouped" for every zone forever.
    */
-  public getGroupMembership(zoneId: number): { leader: number; members: number[] } | null {
+  public getGroupMembership(zoneId: number): { id: string; leader: number; members: number[] } | null {
     const group = getGroupByZone(zoneId);
     if (!group || group.members.length <= 1) {
       return null;
     }
-    return { leader: group.leader, members: [...group.members] };
+    return { id: group.externalId ?? `group-${group.leader}`, leader: group.leader, members: [...group.members] };
   }
 
   /**

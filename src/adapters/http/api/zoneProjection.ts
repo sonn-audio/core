@@ -265,18 +265,18 @@ function withoutRoutingTag(sourceName: string | undefined): string {
 function toGroup(state: ZoneState, groupLookup?: GroupLookup): ApiGroup | null {
   const group = groupLookup?.(state.id);
   if (group && group.members.length > 1) {
-    return { leader: group.leader, members: [...group.members] };
+    return { id: group.id ?? `group-${group.leader}`, leader: group.leader, members: [...group.members] };
   }
   // Kept as a fallback for any caller that does hand a state carrying it.
   const members = state.syncedzones ?? [];
   if (members.length === 0) {
     return null;
   }
-  return { leader: members[0]!, members: [...members] };
+  return { id: `group-${members[0]!}`, leader: members[0]!, members: [...members] };
 }
 
 /** A zone's group, leader first, or null/undefined when it plays on its own. */
-export type GroupLookup = (zoneId: number) => { leader: number; members: number[] } | null | undefined;
+export type GroupLookup = (zoneId: number) => { id?: string; leader: number; members: number[] } | null | undefined;
 
 /**
  * The device identity is not in ZoneState — it comes from the zone's output config
