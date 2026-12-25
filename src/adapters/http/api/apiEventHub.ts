@@ -12,6 +12,12 @@ import { createLogger } from '@/shared/logging/logger';
 
 export type ApiEventSubscriber = (event: ApiEvent) => void;
 
+/**
+ * Someone following the event stream from outside: where they are, what they call themselves if
+ * they said, what they run and since when (epoch milliseconds).
+ */
+export type ApiClient = { address?: string; name?: string; agent?: string; since: number };
+
 /** What was last published for a zone, reduced to what it takes to classify the next one. */
 type LastPublished = {
   position: number;
@@ -22,18 +28,35 @@ type LastPublished = {
 export class ApiEventHub {
   private readonly log = createLogger('Api', 'Events');
   private readonly subscribers = new Set<ApiEventSubscriber>();
+  /** The subscribers that are a client on the network, with who each is. */
+  private readonly followers = new Map<ApiEventSubscriber, ApiClient>();
   /** Last zone published per id, to tell a progress tick from a real change. */
   private readonly lastPublished = new Map<number, LastPublished>();
 
-  /** Returns an unsubscribe function; callers must invoke it on disconnect. */
-  public subscribe(subscriber: ApiEventSubscriber): () => void {
+  /**
+   * Returns an unsubscribe function; callers must invoke it on disconnect.
+   *
+   * A transport that serves one client on the network says who that is, so the admin can show
+   * who follows the server. One that is the server's own, the MQTT publisher, says nothing and
+   * is not counted as a client.
+   */
+  public subscribe(subscriber: ApiEventSubscriber, client?: Omit<ApiClient, 'since'>): () => void {
     this.subscribers.add(subscriber);
+    if (client) {
+      this.followers.set(subscriber, { ...client, since: Date.now() });
+    }
     this.log.debug('subscriber attached', { total: this.subscribers.size });
     return () => {
+      this.followers.delete(subscriber);
       if (this.subscribers.delete(subscriber)) {
         this.log.debug('subscriber detached', { total: this.subscribers.size });
       }
     };
+  }
+
+  /** Who follows the event stream now, the longest connected first. */
+  public clients(): ApiClient[] {
+    return [...this.followers.values()].sort((a, b) => a.since - b.since);
   }
 
   public get subscriberCount(): number {
@@ -89,6 +112,7 @@ export class ApiEventHub {
         const message = error instanceof Error ? error.message : String(error);
         this.log.warn('subscriber threw, dropping it', { message });
         this.subscribers.delete(subscriber);
+        this.followers.delete(subscriber);
       }
     }
   }

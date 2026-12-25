@@ -14,6 +14,7 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createHash } from 'node:crypto';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
+import { plainAddress } from '@/application/playback/outsideListeners';
 import type {
   AudioAnalysisEvent,
   AudioAnalysisSubscription,
@@ -373,6 +374,22 @@ function callerClientId(req: IncomingMessage, url: URL): string | undefined {
   return (fromHeader ?? url.searchParams.get('clientId') ?? undefined) || undefined;
 }
 
+/**
+ * Who opened the event stream, for the admin's list of who follows the server.
+ *
+ * A client may say what it is with `?client=`, in the query string because an EventSource cannot
+ * set a header. It is a label and nothing is decided on it, so it is only cut to a sane length.
+ */
+function streamClient(req: IncomingMessage, url: URL): { address?: string; name?: string; agent?: string } {
+  const agent = req.headers['user-agent'];
+  const name = (url.searchParams.get('client') ?? '').replace(/[^\w .-]/g, '').trim().slice(0, 40);
+  return {
+    address: plainAddress(req.socket?.remoteAddress),
+    ...(name ? { name } : {}),
+    ...(typeof agent === 'string' && agent ? { agent: agent.slice(0, 160) } : {}),
+  };
+}
+
 /** The alert kinds this API accepts; `url` becomes a custom sound. */
 const ALERT_KINDS: ApiAlertKind[] = ['tts', 'bell', 'alarm', 'fire', 'buzzer', 'url'];
 
@@ -531,7 +548,7 @@ export class ApiHandler {
     }
 
     if (pathname === '/events' && method === 'GET') {
-      this.streamEvents(req, res);
+      this.streamEvents(req, res, url);
       return;
     }
 
@@ -1993,7 +2010,7 @@ export class ApiHandler {
     req.on('error', close);
   }
 
-  private streamEvents(req: IncomingMessage, res: ServerResponse): void {
+  private streamEvents(req: IncomingMessage, res: ServerResponse, url: URL): void {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
@@ -2022,7 +2039,7 @@ export class ApiHandler {
         return;
       }
       write(event);
-    });
+    }, streamClient(req, url));
     const keepAlive = setInterval(() => res.write(': keep-alive\n\n'), SSE_KEEPALIVE_MS);
 
     const close = (): void => {

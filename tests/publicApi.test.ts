@@ -2172,3 +2172,43 @@ test('a service that would not answer is a 502 with the reason, not an empty lis
   assert.equal(res.json().service, 'spotify@Bianca');
   assert.equal(res.json().reason, 'auth');
 });
+
+/*
+ * Who follows the event stream is known where the stream is subscribed to. A transport that
+ * serves a client on the network says who that is; the server's own, the MQTT publisher, says
+ * nothing and is not a client.
+ */
+test('the event hub lists who follows the stream, and only those who said who they are', () => {
+  const hub = new ApiEventHub();
+  const leaveOwn = hub.subscribe(() => {});
+  const leavePlayer = hub.subscribe(() => {}, { address: '192.168.1.20', name: 'player' });
+  const leaveScript = hub.subscribe(() => {}, { address: '192.168.1.30', agent: 'curl/8.5' });
+
+  assert.equal(hub.subscriberCount, 3);
+  assert.deepEqual(
+    hub.clients().map(({ address, name, agent }) => ({ address, name, agent })),
+    [
+      { address: '192.168.1.20', name: 'player', agent: undefined },
+      { address: '192.168.1.30', name: undefined, agent: 'curl/8.5' },
+    ],
+  );
+  assert.ok(hub.clients().every((client) => client.since > 0));
+
+  leavePlayer();
+  assert.deepEqual(hub.clients().map((client) => client.address), ['192.168.1.30']);
+  leaveScript();
+  leaveOwn();
+  assert.deepEqual(hub.clients(), []);
+});
+
+test('a client whose subscriber throws is dropped from the list with it', () => {
+  const hub = new ApiEventHub();
+  hub.subscribe(
+    () => {
+      throw new Error('gone');
+    },
+    { address: '192.168.1.40' },
+  );
+  hub.publishCollectionChanged({ type: 'favorites.changed' } as never);
+  assert.deepEqual(hub.clients(), []);
+});
