@@ -91,14 +91,29 @@ export function handlePlaybackError(args: {
   coordinator.log.warn('playback error', { zoneId, reason: cleaned || undefined, title, source, ...extraLog });
 }
 
+const PLAYING_ELSEWHERE_TITLE = 'Spotify is playing on ';
+
 function titleFor(reason: string): string {
   // The one title that names something: where Spotify is playing, so the listener knows where to
   // stop it rather than being told only that it did not start here.
   const elsewhere = playingElsewhereDevice(reason);
   if (elsewhere) {
-    return `Spotify is playing on ${elsewhere}`;
+    return `${PLAYING_ELSEWHERE_TITLE}${elsewhere}`;
   }
   return (reason ? PLAYBACK_ERROR_TITLES[reason.toLowerCase()] : undefined) ?? DEFAULT_ERROR_TITLE;
+}
+
+const ERROR_TITLES = new Set([DEFAULT_ERROR_TITLE, ...Object.values(PLAYBACK_ERROR_TITLES)]);
+
+/**
+ * Whether a title is one a failed play writes.
+ *
+ * A failure has no field of its own in a zone's state: it is the title the Loxone app shows.
+ * Every such title is written here, so here is where one is told from any other lone title on a
+ * stopped zone, such as the input a television stands on.
+ */
+export function isPlaybackErrorTitle(title: string): boolean {
+  return ERROR_TITLES.has(title) || title.startsWith(PLAYING_ELSEWHERE_TITLE);
 }
 
 /**

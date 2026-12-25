@@ -12,6 +12,7 @@
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { AudioType, RepeatMode } from '@/domain/zones/enums';
 import { parseServiceNativeAudiopath } from '@/domain/zones/audiopath';
+import { isPlaybackErrorTitle } from '@/application/zones/playback/playbackErrors';
 import type {
   ApiGroup,
   ApiAudioFormat,
@@ -160,14 +161,16 @@ function toTrack(state: ZoneState): ApiTrack | null {
  * One thing else leaves a lone title on a stopped zone: a speaker that reports its own input.
  * Its state controller writes the input's name as the title, since that is all there is to show,
  * and a television switched off on "Apple TV" was then reported as a failure called "Apple TV".
- * That title is the source's own name; a failure names the server as its source.
+ * The source's name does not tell the two apart: it is the input's name while the speaker
+ * reports it, and the server's own again once the zone was reset, as after a failure. So the
+ * title has to be one a failure writes.
  */
 function playbackError(state: ZoneState): string | null {
   const title = (state.title ?? '').trim();
   if (!title || state.mode !== 'stop') {
     return null;
   }
-  if (title === (state.sourceName ?? '').trim()) {
+  if (!isPlaybackErrorTitle(title)) {
     return null;
   }
   const loaded = (state.audiopath ?? '').trim() || (state.artist ?? '').trim() || (state.album ?? '').trim();

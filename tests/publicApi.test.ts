@@ -1948,6 +1948,41 @@ test('the input a speaker stands on is not an error', () => {
   assert.equal(api.track?.title, 'Apple TV');
 });
 
+test('the input a speaker stood on is not an error once the zone names the server again', () => {
+  // The television's input is still the title, but the source's name went back to the server's
+  // own, which is what a failure leaves as well. Only the title tells the two apart.
+  const api = toApiZoneState(
+    zoneState({
+      mode: 'stop',
+      title: 'Spelcomputer',
+      sourceName: '000C29678C56',
+      artist: '',
+      album: '',
+      audiopath: '',
+      duration: 0,
+      time: 0,
+    }),
+  );
+  assert.ok(!('error' in api), 'the name of an input is not a failure');
+  assert.equal(api.track?.title, 'Spelcomputer');
+});
+
+test('a play that failed because Spotify plays elsewhere reports where', () => {
+  const api = toApiZoneState(
+    zoneState({
+      mode: 'stop',
+      title: 'Spotify is playing on Kitchen',
+      artist: '',
+      album: '',
+      audiopath: '',
+      duration: 0,
+      time: 0,
+    }),
+  );
+  assert.equal(api.error, 'Spotify is playing on Kitchen');
+  assert.equal(api.track, null);
+});
+
 test('a real track is never mistaken for an error', () => {
   const api = toApiZoneState(zoneState({ mode: 'play' }));
   assert.ok(!('error' in api), 'absent, so `if (zone.error)` is the whole check');
