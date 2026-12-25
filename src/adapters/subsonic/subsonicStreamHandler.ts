@@ -30,7 +30,8 @@ import { resolvePlaybackSource as resolveDirectSource } from '@/application/play
  *     length (see {@link SeekableMp3}); without them for one that takes the stream as it comes.
  *   - **A track its service has to play** (Spotify) → the same engine session, on
  *     audio that arrives at the speed of the music and holds the account meanwhile.
- *     Refused for a download, and with the reason when the account is in use.
+ *     Refused for a download, and with the reason when the account is in use. A player that wants
+ *     a length can ask for the next track early: it waits for the one the player is being sent.
  */
 /** See `serve`'s `listen` option. */
 export type StreamListen = (delivery: { direct: boolean; output?: string }) => (() => void) | void;
@@ -197,7 +198,7 @@ export class SubsonicStreamHandler {
   ): Promise<boolean> {
     const settings = this.outputSettings(options.maxBitRateKbps);
     const signal = untilClosed(res);
-    const shape = mp3Shape(await this.resolveDuration(audiopath), settings);
+    const shape = mp3Shape(await this.resolveDuration(audiopath), settings, this.tracks.isPlayedLive(audiopath));
     if (!shape) {
       return false;
     }
@@ -209,7 +210,10 @@ export class SubsonicStreamHandler {
       return true;
     }
     const { start, end } = range ?? { start: 0, end: totalBytes - 1 };
-    const audio = isHead(req) ? null : await this.seekable.open(audiopath, settings, shape, { start, end }, signal);
+    const listener = req.socket.remoteAddress;
+    const audio = isHead(req)
+      ? null
+      : await this.seekable.open(audiopath, settings, shape, { start, end }, signal, listener);
     if (audio && !audio.ok) {
       throw new SubsonicError(SubsonicErrorCode.Generic, audio.message);
     }

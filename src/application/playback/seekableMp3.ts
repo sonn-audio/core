@@ -18,11 +18,23 @@ const IDLE_MS = 10_000;
 const IDLE_WHOLE_MS = 60_000;
 /** A track may come out this much shorter than its length said and still count as whole. */
 const SHORTFALL_SEC = 5;
+/** How long a played track nobody reads is kept once the next one waits: a player that seeks closes first. */
+const GIVE_WAY_MS = 500;
+/** The silence in front of a played track, in frames: about a third of a second. */
+const LEAD_FRAMES = 12;
+/** How often a waiting player is sent a byte. Players give a silent connection up after eight seconds or more. */
+const TRICKLE_MS = 5000;
 /** The end of the promised length is only ever filling; players look there for tags. */
 const TAIL_BYTES = 2048;
 
 /** What was promised about a track before any of it exists. */
-export type Mp3Shape = { totalBytes: number; frameBytes: number; frameSec: number };
+export type Mp3Shape = {
+  totalBytes: number;
+  frameBytes: number;
+  frameSec: number;
+  /** Silence in front of the track, part of `totalBytes`; see {@link silence}. */
+  lead: Buffer;
+};
 
 /**
  * The size of a track as constant-bitrate MP3, known from its length alone.
@@ -30,8 +42,15 @@ export type Mp3Shape = { totalBytes: number; frameBytes: number; frameSec: numbe
  * Every frame of such a stream covers the same time in (on average) the same number of bytes, so a
  * byte position is a moment in the track. That is what lets a player seek in audio that has not
  * been made yet.
+ *
+ * `live` is for a track that has to be played to be had. It may have to wait for the one before it,
+ * and gets a moment of silence in front to keep the player waiting with.
  */
-export function mp3Shape(durationSec: number | undefined, settings: AudioOutputSettings): Mp3Shape | null {
+export function mp3Shape(
+  durationSec: number | undefined,
+  settings: AudioOutputSettings,
+  live = false,
+): Mp3Shape | null {
   const bytesPerSec = mp3BitrateToBps(settings.mp3Bitrate) / 8;
   if (!durationSec || !Number.isFinite(durationSec) || durationSec <= 0 || !(bytesPerSec > 0)) {
     return null;
@@ -41,7 +60,34 @@ export function mp3Shape(durationSec: number | undefined, settings: AudioOutputS
   const slackSec = Number.isInteger(durationSec) ? 1 : 0.1;
   const frames = Math.ceil((durationSec + slackSec) / frameSec);
   const frameBytes = bytesPerSec * frameSec;
-  return { totalBytes: Math.round(frames * frameBytes) + TAIL_BYTES, frameBytes, frameSec };
+  const lead = live ? silence(settings, frameBytes) : Buffer.alloc(0);
+  return { totalBytes: lead.length + Math.round(frames * frameBytes) + TAIL_BYTES, frameBytes, frameSec, lead };
+}
+
+const MPEG1_KBPS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+const MPEG1_RATES = [44_100, 48_000, 32_000];
+
+/**
+ * Silent MP3 frames: a header, and nothing in it to decode.
+ *
+ * A player that asks for the next track early gives up on it when no music comes (Apple's after
+ * about two minutes, whatever else it is sent). With a few frames in hand it waits for as long as
+ * more keeps coming, however slowly. Empty for a format this has no header for.
+ */
+function silence(settings: AudioOutputSettings, frameBytes: number): Buffer {
+  const bitrate = MPEG1_KBPS.indexOf(mp3BitrateToBps(settings.mp3Bitrate) / 1000);
+  const rate = MPEG1_RATES.indexOf(settings.sampleRate);
+  if (bitrate < 1 || rate < 0) {
+    return Buffer.alloc(0);
+  }
+  const frames = Array.from({ length: LEAD_FRAMES }, (_, index) => {
+    const size = Math.floor((index + 1) * frameBytes) - Math.floor(index * frameBytes);
+    const padding = size > Math.floor(frameBytes) ? 1 : 0;
+    const frame = Buffer.alloc(size);
+    frame.set([0xff, 0xfb, (bitrate << 4) | (rate << 2) | (padding << 1), settings.channels === 1 ? 0xc4 : 0x64]);
+    return frame;
+  });
+  return Buffer.concat(frames);
 }
 
 /** The highest bitrate MP3 has at or below a limit; a constant stream exists only at these. */
@@ -60,6 +106,10 @@ export type Mp3Range = { ok: true; read(): AsyncGenerator<Buffer> } | Extract<Ou
  * that plays on an account the account as well. So what is made is held in memory for a while, and
  * every request for the same track reads from that; only one that jumps past what there is starts
  * the track again, at the moment it asks for.
+ *
+ * Players also ask for the next track while the current one plays. A service that plays one track
+ * at a time cannot give that yet, so such a track waits for its turn, behind what the same listener
+ * is already being sent.
  */
 export class SeekableMp3 {
   private readonly held = new Set<Rendition>();
@@ -67,48 +117,154 @@ export class SeekableMp3 {
   constructor(
     private readonly engine: EnginePort,
     private readonly tracks: OutsideTracks,
-    private readonly idle: { ms: number; wholeMs: number } = { ms: IDLE_MS, wholeMs: IDLE_WHOLE_MS },
+    private readonly idle: IdleTimes = { ms: IDLE_MS, wholeMs: IDLE_WHOLE_MS, giveWayMs: GIVE_WAY_MS },
+    private readonly trickleMs = TRICKLE_MS,
   ) {}
 
-  /** The bytes `start` up to and including `end`; `signal` aborts when the one asking has gone. */
+  /**
+   * The bytes `start` up to and including `end`; `signal` aborts when the one asking has gone.
+   *
+   * `listener` tells one player from another. Only what the same one is being sent is waited for;
+   * an account that someone else is using is refused.
+   */
   public async open(
     audiopath: string,
     settings: AudioOutputSettings,
     shape: Mp3Shape,
     { start, end }: { start: number; end: number },
     signal: AbortSignal,
+    listener = '',
   ): Promise<Mp3Range> {
     if (start >= shape.totalBytes - TAIL_BYTES) {
       return { ok: true, read: () => filling(end - start + 1) };
     }
+    const { lead } = shape;
+    const from = Math.max(start, lead.length);
     const key = `${settings.mp3Bitrate}|${settings.sampleRate}|${shape.totalBytes}|${audiopath}`;
-    let rendition = [...this.held].find((candidate) => candidate.key === key && candidate.covers(start));
+    let rendition = [...this.held].find((candidate) => candidate.key === key && candidate.covers(from));
+    const isNew = !rendition;
     if (!rendition) {
-      this.makeRoom(this.tracks.isPlayedLive(audiopath));
-      rendition = new Rendition(key, shape, start, this.idle, () => this.held.delete(made));
-      const made = rendition;
+      const made: Rendition = new Rendition(key, shape, from, this.tracks.isPlayedLive(audiopath), listener, {
+        idle: this.idle,
+        begin: () => made.begin(this.engine, this.tracks, audiopath, settings),
+        gone: () => this.held.delete(made),
+        changed: () => this.takeTurns(),
+        wanted: () => this.isWaitedFor(made),
+      });
+      rendition = made;
       this.held.add(made);
-      made.begin(this.engine, this.tracks, audiopath, settings);
     }
-    const reader = rendition.reader(start, signal);
+    const reader = rendition.reader(from, signal);
+    if (isNew) {
+      // Someone who jumps within a track is listening to it, and goes before a track asked for early.
+      if (!rendition.live || from > lead.length) {
+        rendition.start();
+      }
+      this.makeRoom(rendition);
+    }
+    this.takeTurns();
+    if (start < lead.length && rendition.isWaiting) {
+      return { ok: true, read: () => this.readWaiting(lead, start, end, reader) };
+    }
     const refusal = await reader.ready();
     if (refusal) {
       reader.leave();
       return refusal;
     }
-    return { ok: true, read: () => reader.read(end) };
+    return {
+      ok: true,
+      read: async function* () {
+        try {
+          if (start < lead.length) {
+            yield lead.subarray(start, end + 1);
+          }
+          yield* reader.read(end);
+        } finally {
+          reader.leave();
+        }
+      },
+    };
   }
 
-  private makeRoom(live: boolean): void {
-    const idle = [...this.held].filter((rendition) => rendition.isIdle);
-    for (const rendition of idle) {
+  /** The silence in front of a track, spread over the time until the track has its turn. */
+  private async *readWaiting(lead: Buffer, start: number, end: number, reader: RenditionReader): AsyncGenerator<Buffer> {
+    try {
+      if (end < lead.length) {
+        yield lead.subarray(start, end + 1);
+        return;
+      }
+      let at = Math.max(start, lead.length >> 1);
+      if (at > start) {
+        yield lead.subarray(start, at);
+      }
+      let outcome: Awaited<ReturnType<RenditionReader['ready']>> | undefined;
+      const ready = reader.ready().then((result) => (outcome = result));
+      while (outcome === undefined) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([ready, new Promise((resolve) => (timer = setTimeout(resolve, this.trickleMs)))]);
+        clearTimeout(timer);
+        if (outcome === undefined && at < lead.length) {
+          yield lead.subarray(at, ++at);
+        }
+      }
+      if (outcome) {
+        throw new Error(outcome.message);
+      }
+      if (at < lead.length) {
+        yield lead.subarray(at);
+      }
+      yield* reader.read(end);
+    } finally {
+      reader.leave();
+    }
+  }
+
+  /** Start the played tracks nothing is in front of any more, in the order they were asked for. */
+  private takeTurns(): void {
+    for (const rendition of [...this.held]) {
+      // One whose player has gone for now keeps its place, but does not take the account.
+      if (!rendition.isWaiting || rendition.isIdle) {
+        continue;
+      }
+      const inFront = [...this.held].find((other) => other.holdsAccount && other.listener === rendition.listener);
+      if (inFront) {
+        inFront.rest();
+      } else {
+        rendition.start();
+      }
+    }
+  }
+
+  private isWaitedFor(playing: Rendition): boolean {
+    return (
+      playing.holdsAccount &&
+      [...this.held].some(
+        (other) =>
+          other !== playing && other.live && !other.isIdle && other.hasNothing && other.listener === playing.listener,
+      )
+    );
+  }
+
+  private makeRoom(added: Rendition): void {
+    for (const rendition of [...this.held]) {
+      if (rendition === added || !rendition.isIdle) {
+        continue;
+      }
       // A track that is played for its audio holds the account the next one needs.
-      if ((live && rendition.isLive) || this.held.size >= KEPT_RENDITIONS) {
+      if ((added.live && rendition.holdsAccount) || this.held.size > KEPT_RENDITIONS) {
         rendition.stop();
       }
     }
   }
 }
+
+type IdleTimes = { ms: number; wholeMs: number; giveWayMs: number };
+
+type RenditionReader = {
+  ready(): Promise<Extract<OutsideTrack, { ok: false }> | null>;
+  read(end: number): AsyncGenerator<Buffer>;
+  leave(): void;
+};
 
 type Reader = { at: number };
 
@@ -121,9 +277,8 @@ class Rendition {
   private blocks: Buffer[] = [];
   /** The tag in front of the stream, until it is known to be over. */
   private head: Buffer | null = Buffer.alloc(0);
-  private state: 'making' | 'whole' | 'broken' = 'making';
+  private state: 'waiting' | 'making' | 'whole' | 'broken' = 'waiting';
   private refusal: Extract<OutsideTrack, { ok: false }> | null = null;
-  private live = false;
   private readonly readers = new Set<Reader>();
   private readonly waiting = new Set<() => void>();
   private readonly over = new AbortController();
@@ -136,11 +291,21 @@ class Rendition {
     public readonly key: string,
     private readonly shape: Mp3Shape,
     start: number,
-    private readonly idle: { ms: number; wholeMs: number },
-    private readonly gone: () => void,
+    /** Whether its service has to play it, and gives an account to it meanwhile. */
+    public readonly live: boolean,
+    public readonly listener: string,
+    private readonly owner: {
+      idle: IdleTimes;
+      begin(): void;
+      gone(): void;
+      /** It ended, or lost a reader: another may have its turn. */
+      changed(): void;
+      /** Whether another track waits for this one to be over. */
+      wanted(): boolean;
+    },
   ) {
-    const frame = Math.floor(start / shape.frameBytes);
-    this.first = Math.round(frame * shape.frameBytes);
+    const frame = Math.floor((start - shape.lead.length) / shape.frameBytes);
+    this.first = shape.lead.length + Math.round(frame * shape.frameBytes);
     this.made = this.first;
     this.startSec = frame * shape.frameSec;
   }
@@ -149,16 +314,35 @@ class Rendition {
     return this.readers.size === 0;
   }
 
-  public get isLive(): boolean {
-    return this.live;
+  public get isWaiting(): boolean {
+    return this.state === 'waiting';
+  }
+
+  public get holdsAccount(): boolean {
+    return this.live && this.state === 'making';
+  }
+
+  public get hasNothing(): boolean {
+    return this.made === this.first && (this.state === 'waiting' || this.state === 'making');
+  }
+
+  private get isUnderWay(): boolean {
+    return this.state === 'waiting' || this.state === 'making';
   }
 
   public covers(position: number): boolean {
     if (this.state === 'broken' || position < this.first) {
       return false;
     }
-    const reach = this.state === 'making' ? (REACH_SEC / this.shape.frameSec) * this.shape.frameBytes : 0;
+    const reach = this.state !== 'whole' ? (REACH_SEC / this.shape.frameSec) * this.shape.frameBytes : 0;
     return position < this.made + reach || this.state === 'whole';
+  }
+
+  public start(): void {
+    if (this.state === 'waiting') {
+      this.state = 'making';
+      this.owner.begin();
+    }
   }
 
   public begin(
@@ -167,7 +351,6 @@ class Rendition {
     audiopath: string,
     settings: AudioOutputSettings,
   ): void {
-    this.live = tracks.isPlayedLive(audiopath);
     void this.make(engine, tracks, audiopath, settings).catch((error: unknown) => {
       this.log.warn('could not make this track', {
         audiopath,
@@ -211,14 +394,7 @@ class Rendition {
   }
 
   /** Someone reading from a position on; the track is kept going for as long as they do. */
-  public reader(
-    start: number,
-    signal: AbortSignal,
-  ): {
-    ready(): Promise<Extract<OutsideTrack, { ok: false }> | null>;
-    read(end: number): AsyncGenerator<Buffer>;
-    leave(): void;
-  } {
+  public reader(start: number, signal: AbortSignal): RenditionReader {
     const reader: Reader = { at: start };
     this.readers.add(reader);
     clearTimeout(this.idleTimer);
@@ -227,6 +403,8 @@ class Rendition {
       if (this.readers.delete(reader)) {
         this.wake();
         this.settle();
+        this.rest();
+        this.owner.changed();
       }
     };
     signal.addEventListener('abort', leave, { once: true });
@@ -236,7 +414,7 @@ class Rendition {
     return {
       leave,
       ready: async () => {
-        while (this.readers.has(reader) && this.state === 'making' && this.made <= start) {
+        while (this.readers.has(reader) && this.isUnderWay && this.made <= start) {
           await this.change();
         }
         if (this.state === 'broken' && this.made <= start) {
@@ -312,26 +490,29 @@ class Rendition {
     this.state = 'whole';
     this.letGo();
     this.settle();
+    this.rest();
     this.wake();
+    this.owner.changed();
   }
 
   /** The track stopped before its end. What there is can still be read; nothing starts from it. */
   private break(refusal: Extract<OutsideTrack, { ok: false }> | null = null): void {
-    if (this.state !== 'making') {
+    if (!this.isUnderWay) {
       return;
     }
     this.state = 'broken';
     this.refusal = refusal;
     this.letGo();
-    this.gone();
+    this.owner.gone();
     this.wake();
+    this.owner.changed();
   }
 
   public stop(): void {
     clearTimeout(this.idleTimer);
     this.break();
     this.letGo();
-    this.gone();
+    this.owner.gone();
   }
 
   /** Give back the engine, and whatever the track held while it was made. */
@@ -348,15 +529,26 @@ class Rendition {
     }
   }
 
+  /**
+   * Nobody reads this any more: keep it for a while, in case they come back.
+   *
+   * Not called for audio that comes in, or a track would be kept for as long as it is being made.
+   */
+  public rest(): void {
+    if (this.readers.size > 0 || this.state === 'broken') {
+      return;
+    }
+    const { ms, wholeMs, giveWayMs } = this.owner.idle;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(
+      () => this.stop(),
+      this.state === 'whole' ? wholeMs : this.owner.wanted() ? giveWayMs : ms,
+    );
+    this.idleTimer.unref();
+  }
+
   /** After anything moved: drop what was read by all, and make on only while there is room. */
   private settle(): void {
-    if (this.readers.size === 0) {
-      clearTimeout(this.idleTimer);
-      if (this.state !== 'broken') {
-        this.idleTimer = setTimeout(() => this.stop(), this.state === 'whole' ? this.idle.wholeMs : this.idle.ms);
-        this.idleTimer.unref();
-      }
-    }
     const readTo = Math.min(...[...this.readers].map((reader) => reader.at));
     while (this.made - this.first > KEPT_BYTES && this.readers.size > 0 && this.first + BLOCK_BYTES <= readTo) {
       this.blocks.shift();

@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { test } from './testHarness';
-import { mp3BitrateAtMost, mp3Shape } from '../src/application/playback/seekableMp3';
+import { mp3BitrateAtMost, mp3Shape, SeekableMp3 } from '../src/application/playback/seekableMp3';
 import { OutsideTracks } from '../src/application/playback/outsideTracks';
 import { SubsonicStreamHandler } from '../src/adapters/subsonic/subsonicStreamHandler';
 import { audioOutputSettings } from '../src/ports/types/audioFormat';
@@ -172,4 +172,140 @@ test('seekable mp3: only bitrates that exist are asked for', () => {
   assert.equal(mp3BitrateAtMost(200), 192);
   assert.equal(mp3BitrateAtMost(320), 320);
   assert.equal(mp3BitrateAtMost(8), 32);
+});
+
+// ── The next track of a service that plays one at a time ────────────────────
+
+const liveShape = mp3Shape(DURATION, audioOutputSettings, true)!;
+const LEAD = liveShape.lead.length;
+
+/** Played tracks whose audio arrives when the test says so. */
+function playedOneAtATime(idle = { ms: 60, wholeMs: 60, giveWayMs: 30 }) {
+  const started: string[] = [];
+  const streams = new Map<string, PassThrough>();
+  const player: OutsidePlayerPort = {
+    playsOutside: () => true,
+    openOutsideTrack: async (audiopath, signal, startAtSec = 0) => {
+      const name = `${audiopath}@${Math.round(startAtSec)}`;
+      started.push(name);
+      signal.addEventListener('abort', () => started.push(`end ${name}`));
+      return { ok: true, source: { kind: 'url', url: name } };
+    },
+  };
+  const engine = {
+    createLocalSession: (_key: unknown, source: { url: string }) => ({
+      start: () => undefined,
+      stop: () => undefined,
+      createSubscriber: () => {
+        const stream = new PassThrough();
+        streams.set(source.url, stream);
+        return stream;
+      },
+    }),
+  } as unknown as EnginePort;
+  const seekable = new SeekableMp3(engine, new OutsideTracks({} as ContentPort, [player]), idle, 5);
+  const ask = (audiopath: string, start = 0, listener = 'phone') => {
+    const gone = new AbortController();
+    const range = seekable.open(
+      audiopath,
+      audioOutputSettings,
+      liveShape,
+      { start, end: liveShape.totalBytes - 1 },
+      gone.signal,
+      listener,
+    );
+    return { range, leave: () => gone.abort() };
+  };
+  const wholeTrack = Buffer.alloc(liveShape.totalBytes - LEAD, 7);
+  return { ask, started, streams, wholeTrack };
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('seekable mp3: the silence in front is whole frames, and only for a played track', () => {
+  assert.equal(shape.lead.length, 0);
+  assert.equal(liveShape.totalBytes, shape.totalBytes + LEAD);
+  assert.equal(LEAD, Math.floor(12 * liveShape.frameBytes));
+  assert.deepEqual([...liveShape.lead.subarray(0, 2)], [0xff, 0xfb]);
+});
+
+test('seekable mp3: the next track waits with silence until the one playing is over', async () => {
+  const { ask, started, streams, wholeTrack } = playedOneAtATime();
+  const first = ask('a');
+  await pause(5);
+  streams.get('a@0')!.write(wholeTrack.subarray(0, 5000));
+  assert.ok((await first.range).ok);
+  const next = await ask('b').range;
+  assert.ok(next.ok, 'answered before it has any audio');
+  const got: Buffer[] = [];
+  const reading = (async () => {
+    for await (const piece of next.read()) got.push(Buffer.from(piece));
+  })();
+  await pause(40);
+  const early = Buffer.concat(got);
+  assert.ok(early.length > LEAD / 2 && early.length < LEAD, `${early.length} bytes, and still coming`);
+  assert.deepEqual(started, ['a@0']);
+  streams.get('a@0')!.end(wholeTrack.subarray(5000));
+  await pause(20);
+  assert.deepEqual(started, ['a@0', 'end a@0', 'b@0']);
+  streams.get('b@0')!.end(wholeTrack);
+  await reading;
+  const all = Buffer.concat(got);
+  assert.equal(all.length, liveShape.totalBytes);
+  assert.deepEqual(all.subarray(0, LEAD), liveShape.lead);
+  assert.equal(all[LEAD], 7);
+  first.leave();
+});
+
+test('seekable mp3: a skipped track gives way to the one that waits, though its audio keeps coming', async () => {
+  const { ask, started, streams, wholeTrack } = playedOneAtATime({ ms: 5000, wholeMs: 5000, giveWayMs: 30 });
+  const first = ask('a');
+  await pause(5);
+  const next = ask('b');
+  await next.range;
+  const more = setInterval(() => streams.get('a@0')!.write(wholeTrack.subarray(0, 100)), 5);
+  first.leave();
+  await pause(80);
+  clearInterval(more);
+  assert.deepEqual(started, ['a@0', 'end a@0', 'b@0']);
+  next.leave();
+});
+
+test('seekable mp3: a track nobody listens to any more is let go of', async () => {
+  const { ask, started, streams, wholeTrack } = playedOneAtATime();
+  const only = ask('a');
+  await pause(5);
+  const more = setInterval(() => streams.get('a@0')!.write(wholeTrack.subarray(0, 100)), 5);
+  only.leave();
+  await pause(120);
+  clearInterval(more);
+  assert.deepEqual(started, ['a@0', 'end a@0']);
+});
+
+test('seekable mp3: a jump within the playing track goes before the one that waits', async () => {
+  const { ask, started, streams, wholeTrack } = playedOneAtATime();
+  const first = ask('a');
+  await pause(5);
+  const next = ask('b');
+  await next.range;
+  first.leave();
+  const jumped = ask('a', LEAD + Math.round((40 / shape.frameSec) * shape.frameBytes));
+  await pause(60);
+  assert.deepEqual([...started].sort(), ['a@0', 'a@40', 'end a@0']);
+  streams.get('a@40')!.end(wholeTrack);
+  await pause(20);
+  assert.equal(started.at(-1), 'b@0');
+  jumped.leave();
+  next.leave();
+});
+
+test('seekable mp3: someone else is not kept waiting, but told by the service', async () => {
+  const { ask, started } = playedOneAtATime();
+  const first = ask('a');
+  await pause(5);
+  const other = ask('b', 0, 'tablet');
+  await pause(5);
+  assert.deepEqual(started, ['a@0', 'b@0'], 'the service itself refuses it when the account is the same');
+  first.leave();
+  other.leave();
 });
