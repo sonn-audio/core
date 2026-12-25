@@ -534,6 +534,12 @@ export class AudioProxyHandler {
           failures += 1;
           continue;
         }
+        if (res.destroyed) {
+          // The client left while this window was on its way. Its `close` has passed, so piping
+          // now would wait out the stall timer and report upstream for a silence that is ours.
+          await this.discardBody(chunk, 'discarding window nobody waits for', target);
+          return;
+        }
         // Only a partial starting at `pos` continues the body: a 200 is the file again
         // from byte 0, and splicing that in would garble everything after the seam.
         if (chunk.status !== 206 || !chunk.body) {

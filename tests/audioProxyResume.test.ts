@@ -232,3 +232,53 @@ test('audio proxy: a client that leaves mid-window just stops the stream', async
     await upstream.close();
   }
 });
+
+test('audio proxy: a client that leaves while the next window is fetched is noticed at once', async () => {
+  const total = 4 * 1024 * 1024 + 1000;
+  let clientGone: () => void = () => undefined;
+  const gone = new Promise<void>((resolve) => (clientGone = resolve));
+  let leave: () => void = () => undefined;
+  const upstream = http.createServer((req, res) => {
+    const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '');
+    const start = Number(match?.[1]);
+    const end = Math.min(Number(match?.[2]), total - 1);
+    const answer = (): void => {
+      res.writeHead(206, { 'Content-Type': 'audio/flac', 'Content-Range': `bytes ${start}-${end}/${total}` });
+      res.end(Buffer.alloc(end - start + 1));
+    };
+    if (start === 0) {
+      answer();
+      return;
+    }
+    // The second window only comes once the proxy has seen the client go.
+    leave();
+    void gone.then(answer);
+  });
+  const handler = new AudioProxyHandler({} as never);
+  let handled: Promise<void> = Promise.resolve();
+  const proxy = http.createServer((req, res) => {
+    res.once('close', clientGone);
+    handled = handler.handle(req, res);
+  });
+  const portOf = async (server: http.Server): Promise<number> => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return (server.address() as AddressInfo).port;
+  };
+  const target = encodeURIComponent(`http://127.0.0.1:${await portOf(upstream)}/track`);
+  const request = http.get(
+    { port: await portOf(proxy), host: '127.0.0.1', path: `/streams/proxy?u=${target}`, headers: { Range: 'bytes=0-' } },
+    (res) => res.on('error', () => undefined).resume(),
+  );
+  request.on('error', () => undefined);
+  leave = () => request.destroy();
+  try {
+    await gone;
+    const timeout = new Promise<string>((resolve) => setTimeout(() => resolve('still waiting'), 3_000).unref());
+    assert.equal(await Promise.race([handled.then(() => 'done'), timeout]), 'done');
+  } finally {
+    upstream.closeAllConnections();
+    proxy.closeAllConnections();
+    upstream.close();
+    proxy.close();
+  }
+});
