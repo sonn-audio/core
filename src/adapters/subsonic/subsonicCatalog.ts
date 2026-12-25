@@ -110,15 +110,17 @@ export class SubsonicCatalog {
   private readonly id3ProbeCache = new Map<string, { roots: Id3Roots; expiresAt: number }>();
 
   constructor(
-    private readonly config: ConfigPort,
+    config: ConfigPort,
     private readonly contentManager: ContentManager,
+    /** Which services are shown, and how much of one folder; each door has its own setting. */
+    private readonly settings: () => { providers?: string[]; directoryLimit?: number } | undefined = () =>
+      config.getConfig().content.subsonic,
   ) {}
 
   // ── Service catalogue ──────────────────────────────────────────────────────
 
   public services(): BrowsableService[] {
-    const cfg = this.config.getConfig().content.subsonic;
-    return this.contentManager.listBrowsableServices(cfg?.providers);
+    return this.contentManager.listBrowsableServices(this.settings()?.providers);
   }
 
   public serviceByKey(key: string): BrowsableService | undefined {
@@ -138,7 +140,7 @@ export class SubsonicCatalog {
   }
 
   private directoryLimit(): number {
-    const configured = this.config.getConfig().content.subsonic?.directoryLimit;
+    const configured = this.settings()?.directoryLimit;
     if (typeof configured === 'number' && Number.isFinite(configured) && configured > 0) {
       return Math.floor(configured);
     }

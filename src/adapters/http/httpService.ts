@@ -37,6 +37,7 @@ import type { BrowserZoneRegistry } from '@/application/zones/browserZoneRegistr
 import { connection as WebSocketConnection, server as WebSocketServer } from 'websocket';
 import type { LmsCliServer } from '@/adapters/outputs/squeezelite/lmsCliServer';
 import type { MediaServer } from '@/adapters/mediaserver/mediaServer';
+import type { JellyfinApi } from '@/adapters/jellyfin/jellyfinApi';
 import type { SubsonicApi } from '@/adapters/subsonic/subsonicApi';
 import type { WebdavServer } from '@/adapters/webdav/webdavServer';
 import type { DlnaInputService } from '@/adapters/inputs/dlna/dlnaInputService';
@@ -65,6 +66,7 @@ export type TransportSurfaceDeps = {
     streamEvents: StreamEvents;
     streamProxyRoutes: StreamProxyRoute[];
     subsonic?: SubsonicApi;
+    jellyfin?: JellyfinApi;
 };
 
 export type HttpServiceOptions = ApiSurfaceDeps & AdminSurfaceDeps & TransportSurfaceDeps;
@@ -81,6 +83,7 @@ export class HttpService {
   private readonly audioProxy: AudioProxyHandler;
   private readonly mediaServer?: MediaServer;
   private readonly subsonic?: SubsonicApi;
+  private readonly jellyfin?: JellyfinApi;
   private readonly webdav?: WebdavServer;
   private readonly dlnaInput?: DlnaInputService;
   private readonly dlnaLineIn?: DlnaLineInService;
@@ -162,6 +165,7 @@ export class HttpService {
     this.audioProxy = new AudioProxyHandler(options.zoneManager);
     this.mediaServer = options.mediaServer;
     this.subsonic = options.subsonic;
+    this.jellyfin = options.jellyfin;
     this.webdav = options.webdav;
     this.dlnaInput = options.dlnaInput;
     this.dlnaLineIn = options.dlnaLineIn;
@@ -431,6 +435,12 @@ export class HttpService {
     // gateway is, by design — it carries its own credential check.
     if (this.subsonic?.matches(pathname)) {
       await this.subsonic.handle(req, res, pathname);
+      return;
+    }
+
+    // An app made for Jellyfin, at the address it was given. Gated by its own switch.
+    if (this.jellyfin?.matches(pathname)) {
+      await this.jellyfin.handle(req, res, pathname);
       return;
     }
 

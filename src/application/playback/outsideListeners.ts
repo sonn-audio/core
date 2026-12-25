@@ -1,10 +1,10 @@
 /**
  * Who is listening outside the zones.
  *
- * A zone is a player this server drives, and its state says what plays there. The Subsonic API
- * and the DLNA media server are the other way round: a phone or a renderer fetches a track and
+ * A zone is a player this server drives, and its state says what plays there. The Subsonic and
+ * Jellyfin APIs and the DLNA media server are the other way round: a phone or a renderer fetches a track and
  * plays it itself. Nothing in the zone state knows about that, so a server that is feeding three
- * phones looked idle. This is the one place those two doors report to.
+ * phones looked idle. This is the one place those doors report to.
  *
  * It holds no audio and decides nothing; it only remembers, per client, the track last fetched
  * and until when that track can still be playing:
@@ -19,7 +19,7 @@
  * by the fetch alone would show the wrong title for the last half minute of every track.
  */
 
-export type OutsideVia = 'subsonic' | 'dlna';
+export type OutsideVia = 'subsonic' | 'jellyfin' | 'dlna';
 
 export type OutsideTrack = {
   audiopath: string;

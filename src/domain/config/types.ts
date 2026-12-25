@@ -197,6 +197,8 @@ export interface ContentConfig {
   appleMusic?: AppleMusicContentConfig;
   mediaServer?: MediaServerContentConfig;
   subsonic?: SubsonicContentConfig;
+  /** Signing in to this server with an app made for Jellyfin; not to be confused with a Jellyfin source. */
+  jellyfinAccess?: JellyfinAccessConfig;
   webdav?: WebdavContentConfig;
 }
 
@@ -268,6 +270,17 @@ export interface SubsonicContentConfig {
    * truncated. Defaults to 1000.
    */
   directoryLimit?: number;
+}
+
+/**
+ * Exposes the same browsable content to apps made for Jellyfin (Finamp and others), at `/jellyfin`.
+ * Accounts are the same as for the Subsonic API.
+ */
+export interface JellyfinAccessConfig {
+  /** Master switch. When absent/false nothing answers at `/jellyfin`. */
+  enabled?: boolean;
+  /** Which services are exposed, by provider; absent = every browsable service. */
+  providers?: string[];
 }
 
 export interface AppleMusicContentConfig {

@@ -100,6 +100,7 @@ import { buildAmazonMusicRoutes } from '@/adapters/http/adminApi/amazonmusic/ama
 import { buildTidalRoutes } from '@/adapters/http/adminApi/tidal/tidalHandlers';
 import { buildAlertsRoutes } from '@/adapters/http/adminApi/alerts/alertsHandlers';
 import type { OutsideListeners } from '@/application/playback/outsideListeners';
+import { buildJellyfinAccessRoutes } from '@/adapters/http/adminApi/jellyfin/jellyfinAccessHandlers';
 import { buildSubsonicRoutes } from '@/adapters/http/adminApi/subsonic/subsonicHandlers';
 import { buildMqttRoutes } from '@/adapters/http/adminApi/mqtt/mqttHandlers';
 import { isAdminLoginRequired } from '@/application/auth/localUsers';
@@ -442,6 +443,14 @@ export class AdminApiHandler {
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),
+      ...buildJellyfinAccessRoutes({
+        log: this.log,
+        configPort: this.configPort,
+        httpPort: this.httpPort,
+        listBrowsableServices: (providers) => this.contentManager.listBrowsableServices(providers),
+        readJsonBody: (req, res, max) => readJsonBody(req, res, max),
+        sendJson: (res, status, payload) => sendJson(res, status, payload),
+      }),
       ...buildSubsonicRoutes({
         log: this.log,
         configPort: this.configPort,
@@ -452,7 +461,7 @@ export class AdminApiHandler {
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),
       {
-        // Who plays outside the zones: a phone on the Subsonic API, a renderer pulling from
+        // Who plays outside the zones: a phone on the Subsonic or Jellyfin API, a renderer pulling from
         // the DLNA media server. Empty when nobody does.
         method: 'GET',
         pattern: /^\/listeners$/,

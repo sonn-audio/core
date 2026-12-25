@@ -15,6 +15,7 @@ import { ServerLifecycle } from '@/domain/server/lifecycle';
 import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
 import { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
 import { MediaServer } from '@/adapters/mediaserver/mediaServer';
+import { JellyfinApi } from '@/adapters/jellyfin/jellyfinApi';
 import { SubsonicApi } from '@/adapters/subsonic/subsonicApi';
 import { OutsideListeners } from '@/application/playback/outsideListeners';
 import { OutsideTracks } from '@/application/playback/outsideTracks';
@@ -809,6 +810,17 @@ export function createRuntime(): Runtime {
       outsideTracks,
     );
 
+    // The same content for apps made for Jellyfin, at /jellyfin/*; gated on
+    // content.jellyfinAccess.enabled.
+    const jellyfinApi = new JellyfinApi(
+      configPort,
+      contentManager,
+      contentAdapter,
+      engine,
+      outsideListeners,
+      outsideTracks,
+    );
+
     // WebDAV share at /dav: the music folder as a mountable network drive, so an
     // album can be dragged in instead of uploaded a file at a time. Authenticates
     // with the same local accounts over HTTP Basic.
@@ -893,6 +905,7 @@ export function createRuntime(): Runtime {
       mqttPublisher,
       alerts: alertsPort,
       subsonic: subsonicApi,
+      jellyfin: jellyfinApi,
       outsideListeners,
       webdav: webdavServer,
       dlnaInput: dlnaInputService,

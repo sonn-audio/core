@@ -163,6 +163,7 @@ import './seekableMp3.test';
 import './localUsers.test';
 import './subsonicAuth.test';
 import './subsonicApi.test';
+import './jellyfinApi.test';
 import './subsonicWindow.test';
 import './catalogPlace.test';
 import './subsonicAdminApi.test';

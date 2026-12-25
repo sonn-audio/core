@@ -185,6 +185,11 @@ export class SubsonicAuthenticator {
     }
   }
 
+  /** Whether an account that signed in before may still come in; one that is gone or revoked may not. */
+  public async stillHolds(username: string): Promise<boolean> {
+    return this.miniserver.recordStillHolds(username);
+  }
+
   /** Drop cached verifications, e.g. after the Miniserver config changed. */
   public invalidate(): void {
     this.miniserver.invalidate();
