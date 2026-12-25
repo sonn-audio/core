@@ -5,6 +5,7 @@ import { defaultMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
 import { createLogger } from '@/shared/logging/logger';
 import { OPENAI_TTS_FORMATS } from '@/domain/config/types';
+import { defaultServerName, isOwnServerName } from '@/domain/config/serverName';
 import type {
   AudioServerConfig,
   LoxBerryTtsProviderConfig,
@@ -139,14 +140,15 @@ function serializeConfig(config: AudioServerConfig): string {
 }
 
 function defaultConfig(): AudioServerConfig {
+  const macId = defaultMacId();
   return {
     system: {
       miniserver: { ip: '', serial: '', port: 80, protocol: 'http' },
       audioserver: {
         ip: defaultLocalIp(),
-        name: 'Unconfigured',
+        name: defaultServerName(macId),
         uuid: '',
-        macId: defaultMacId(),
+        macId,
         paired: false,
         authEnabled: true,
         extensions: [],
@@ -474,6 +476,15 @@ function normalizeSystem(config: AudioServerConfig): boolean {
   if (config.system.audioserver.authEnabled === undefined) {
     config.system.audioserver.authEnabled = true;
     changed = true;
+  }
+  // A server that nobody has named carries its own name, which follows its serial. That also
+  // renames the installations from before, which were "Unconfigured" until a Miniserver named them.
+  if (isOwnServerName(config.system.audioserver.name)) {
+    const own = defaultServerName(config.system.audioserver.macId);
+    if (config.system.audioserver.name !== own) {
+      config.system.audioserver.name = own;
+      changed = true;
+    }
   }
   // Retire the deployment-mode concept: seed the replacement flags from the old
   // `mode`/`paired` exactly once, so every existing install keeps behaving as it

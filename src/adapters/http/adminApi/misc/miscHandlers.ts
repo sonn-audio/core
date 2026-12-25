@@ -13,6 +13,7 @@ import {
   readGitBranch,
   readPackageVersion,
 } from '@/shared/serverVersion';
+import { defaultServerName } from '@/domain/config/serverName';
 import { compareVersions } from '@/shared/semver';
 import {
   describeBundle,
@@ -513,7 +514,7 @@ function handleInfo(
       // repository.
       gitBranch: containerized ? null : readGitBranch(),
       uptime: Math.floor(process.uptime()),
-      name: cfg.system.audioserver.name ?? 'Unconfigured',
+      name: cfg.system.audioserver.name ?? defaultServerName(cfg.system.audioserver.macId),
       serial: cfg.system.audioserver.macId ?? '',
       firmwareVersion: deps.runtimeConfig.loxone.firmwareVersion,
       apiVersion: deps.runtimeConfig.loxone.apiVersion,

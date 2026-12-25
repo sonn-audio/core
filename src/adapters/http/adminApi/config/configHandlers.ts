@@ -14,6 +14,7 @@ import type {
   ZoneTransportConfig,
   ZoneVolumesConfig,
 } from '@/domain/config/types';
+import { defaultServerName } from '@/domain/config/serverName';
 import { defaultMacId, normalizeMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
@@ -43,14 +44,15 @@ export type ConfigHandlerDeps = {
  *  on first run. Used by config/inputs/system/content handlers, and by
  *  spotify/misc handlers when reseeding their respective sections. */
 export function defaultConfig(): AudioServerConfig {
+  const macId = defaultMacId();
   return {
     system: {
       miniserver: { ip: '', serial: '', port: 80, protocol: 'http' },
       audioserver: {
         ip: defaultLocalIp(),
-        name: 'Unconfigured',
+        name: defaultServerName(macId),
         uuid: '',
-        macId: defaultMacId(),
+        macId,
         paired: false,
         extensions: [],
       },
@@ -137,6 +139,8 @@ async function handleClear(res: ServerResponse, deps: ConfigHandlerDeps): Promis
     Object.assign(cfg, defaultConfig());
     if (currentMacId) {
       cfg.system.audioserver.macId = currentMacId;
+      // Its own name is made from the serial, so it is the kept serial's and not the default one's.
+      cfg.system.audioserver.name = defaultServerName(currentMacId);
     }
   });
   await reloadZones(deps);
@@ -239,13 +243,6 @@ async function handleZonesUpdate(
   });
   await reloadZones(deps, updatedIds);
   deps.sendJson(res, 204, {});
-}
-
-/** Unique default name for a standalone server, derived from its macId (e.g. "sonn core 0E5497"). */
-function standaloneDefaultName(macId: string | undefined): string {
-  const hex = (macId ?? '').replace(/[^0-9a-fA-F]/g, '');
-  const suffix = hex.slice(-6).toUpperCase() || 'SETUP';
-  return `sonn core ${suffix}`;
 }
 
 /** Default volumes for a freshly created zone (mirrors the Loxone extractor). */
@@ -566,15 +563,6 @@ async function handleSystemUpdate(
     }
     if (typeof rawSetupComplete === 'boolean') {
       cfg.system.audioserver.setupComplete = rawSetupComplete;
-    }
-    // A local (non-Loxone) box has no Miniserver to supply a name; seed a unique
-    // default from the (unique) macId once the user is set up, unless already named.
-    if (
-      cfg.system.audioserver.setupComplete &&
-      cfg.system.audioserver.loxoneEnabled !== true &&
-      (!cfg.system.audioserver.name || cfg.system.audioserver.name === 'Unconfigured')
-    ) {
-      cfg.system.audioserver.name = standaloneDefaultName(cfg.system.audioserver.macId);
     }
     if (normalizedMiniserverIp) {
       cfg.system.miniserver.ip = normalizedMiniserverIp;
