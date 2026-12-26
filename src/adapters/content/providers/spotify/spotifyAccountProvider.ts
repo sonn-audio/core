@@ -1335,6 +1335,9 @@ export class SpotifyAccountProvider implements ContentProvider {
       thumbnail: this.extractImage(album?.images, 1) ?? cover,
       audiopath: this.makeUri('album', id),
       owner,
+      // `owner` is where the Loxone app reads an album's byline; everyone else reads `artist`,
+      // and a saved album listed without one could not be told from another of the same title.
+      artist: owner,
       tag: 'album',
       followed,
       ...catalogPlace({
