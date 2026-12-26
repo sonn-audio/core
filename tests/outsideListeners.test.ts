@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
-import { OutsideListeners, plainAddress } from '../src/application/playback/outsideListeners';
+import { OutsideListeners, listeningTabs, plainAddress } from '../src/application/playback/outsideListeners';
 import { ConnectionRegistry } from '../src/adapters/loxone/ws/connectionRegistry';
 import { rendererName } from '../src/adapters/mediaserver/trackStreamHandler';
 
@@ -144,4 +144,18 @@ test('loxone connections: who is connected is listed by kind, closed ones left o
   registry.unregisterConnection(app as never);
   registry.unregisterConnection(miniserver as never);
   assert.deepEqual(registry.list(), []);
+});
+
+test('outside listeners: a browser tab is listed while it plays or was left paused, a room never', () => {
+  const zones = [
+    { id: 1, state: 'playing' },
+    { id: 9000, state: 'playing' },
+    { id: 9001, state: 'paused' },
+    { id: 9002, state: 'stopped' },
+  ];
+  const tabs = listeningTabs(zones, (zoneId) => zoneId >= 9000);
+  assert.deepEqual(
+    tabs.map((zone) => zone.id),
+    [9000, 9001],
+  );
 });

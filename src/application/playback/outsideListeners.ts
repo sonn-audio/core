@@ -201,6 +201,23 @@ export class OutsideListeners {
   }
 }
 
+/**
+ * The browser tabs that listen now.
+ *
+ * A tab that plays the audio itself is a destination of its own, kept out of every listing of
+ * the zones because it is nobody's room. That also kept it from the admin, where a server
+ * playing to a browser looked idle. It is listed there while it plays or was left paused, and
+ * not at rest: every open player registers one, and a tab doing nothing is not a listener.
+ */
+export function listeningTabs<T extends { id: number; state: string }>(
+  zones: readonly T[],
+  isTab: (zoneId: number) => boolean,
+): T[] {
+  return zones.filter(
+    (zone) => isTab(zone.id) && (zone.state === 'playing' || zone.state === 'paused'),
+  );
+}
+
 function keyOf(client: OutsideClient): string {
   return [client.via, client.user ?? '', client.client, client.address ?? ''].join('|');
 }

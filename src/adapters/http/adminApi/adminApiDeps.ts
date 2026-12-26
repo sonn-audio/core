@@ -9,7 +9,7 @@ import type { SoloistAdminPort } from '@/ports/SoloistAdminPort';
 import type { YtMusicAdminPort } from '@/ports/YtMusicAdminPort';
 import type { RadioAdminPort } from '@/ports/RadioAdminPort';
 import type { OutputDiscoveryPort } from '@/ports/OutputDiscoveryPort';
-import type { AdminApiOptions } from '@/adapters/http/adminApi/adminApiHandler';
+import type { AdminApiOptions, ListeningTab } from '@/adapters/http/adminApi/adminApiHandler';
 import { SonnClientApiHandler } from '@/adapters/http/sonnClientApi/sonnClientApiHandler';
 import { BeoremoteApiHandler } from '@/adapters/http/beoremote/beoremoteApiHandler';
 import type { NotifierPort } from '@/ports/NotifierPort';
@@ -72,6 +72,8 @@ export type AdminSurfaceDeps = {
     mdnsPort: MdnsPort;
     mediaServer?: MediaServer;
     outsideListeners?: OutsideListeners;
+    /** The browser tabs that play or were left paused. */
+    listeningTabs?: () => ListeningTab[];
     inputSenders?: InputSenders;
     apiEventHub?: ApiEventHub;
     mqttPublisher?: MqttPublisher;
@@ -141,6 +143,7 @@ export function createAdminApiDeps(
     // WebDAV share uses, instead of its own base64 endpoint.
     webdav: deps.webdav,
     outsideListeners: deps.outsideListeners,
+    listeningTabs: deps.listeningTabs,
     inputSenders: deps.inputSenders,
     apiEventHub: deps.apiEventHub,
     snapcastCore: deps.snapcastCore,

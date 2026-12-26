@@ -34,6 +34,14 @@ import type { MdnsPort } from '@/ports/MdnsPort';
 import type { SonnCorePeerRegistry } from '@/adapters/discovery/sonnCorePeerRegistry';
 import type { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
 
+/**
+ * A browser tab that listens, as the API describes a zone, with what the engine measures of the
+ * stream it makes for it: the admin adds its figures up over the zones, and a tab is in none.
+ */
+export type ListeningTab = ApiZoneState & {
+  streamStats: ReturnType<AudioManager['getStreamStats']>;
+};
+
 export type AdminApiOptions = {
   /** Apple Music's management operations; see AppleMusicAdminPort. */
   appleMusicAdmin: AppleMusicAdminPort;
@@ -66,6 +74,8 @@ export type AdminApiOptions = {
   syncMediaServer?: () => Promise<void>;
   /** Who plays outside the zones, for /listeners. */
   outsideListeners?: OutsideListeners;
+  /** The browser tabs that play or were left paused, for /listeners. */
+  listeningTabs?: () => ListeningTab[];
   /** Who plays into a zone through an input, for /listeners. */
   inputSenders?: InputSenders;
   /** Who follows the public API's event stream, for /listeners. */
@@ -104,6 +114,7 @@ import { buildAmazonMusicRoutes } from '@/adapters/http/adminApi/amazonmusic/ama
 import { buildTidalRoutes } from '@/adapters/http/adminApi/tidal/tidalHandlers';
 import { buildAlertsRoutes } from '@/adapters/http/adminApi/alerts/alertsHandlers';
 import type { OutsideListeners } from '@/application/playback/outsideListeners';
+import type { ApiZoneState } from '@/domain/zones/apiTypes';
 import type { InputSenders } from '@/application/playback/inputSenders';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import { buildJellyfinAccessRoutes } from '@/adapters/http/adminApi/jellyfin/jellyfinAccessHandlers';
@@ -223,6 +234,7 @@ export class AdminApiHandler {
   private readonly dlnaLineInService?: DlnaLineInService;
   private readonly syncMediaServer?: () => Promise<void>;
   private readonly outsideListeners?: OutsideListeners;
+  private readonly listeningTabs?: () => ListeningTab[];
   private readonly inputSenders?: InputSenders;
   private readonly apiEventHub?: ApiEventHub;
   private readonly mqttPublisher?: MqttPublisher;
@@ -270,6 +282,7 @@ export class AdminApiHandler {
     this.dlnaLineInService = options.dlnaLineInService;
     this.syncMediaServer = options.syncMediaServer;
     this.outsideListeners = options.outsideListeners;
+    this.listeningTabs = options.listeningTabs;
     this.inputSenders = options.inputSenders;
     this.apiEventHub = options.apiEventHub;
     this.mqttPublisher = options.mqttPublisher;
@@ -481,6 +494,9 @@ export class AdminApiHandler {
           // plays into a zone through one of its inputs, where the input can tell.
           sendJson(res, 200, {
             listeners: this.outsideListeners?.list() ?? [],
+            // And a browser that plays the audio itself, in the player: a destination of its
+            // own that no listing of the zones holds, so it is said here or nowhere.
+            local: this.listeningTabs?.() ?? [],
             senders: this.inputSenders?.list() ?? [],
             loxone: this.loxoneNotifier.clients(),
             api: this.apiEventHub?.clients() ?? [],

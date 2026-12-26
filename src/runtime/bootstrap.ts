@@ -17,7 +17,7 @@ import { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
 import { MediaServer } from '@/adapters/mediaserver/mediaServer';
 import { JellyfinApi } from '@/adapters/jellyfin/jellyfinApi';
 import { SubsonicApi } from '@/adapters/subsonic/subsonicApi';
-import { OutsideListeners } from '@/application/playback/outsideListeners';
+import { OutsideListeners, listeningTabs } from '@/application/playback/outsideListeners';
 import { InputSenders } from '@/application/playback/inputSenders';
 import { OutsideTracks } from '@/application/playback/outsideTracks';
 import { WebdavServer } from '@/adapters/webdav/webdavServer';
@@ -911,6 +911,13 @@ export function createRuntime(): Runtime {
       subsonic: subsonicApi,
       jellyfin: jellyfinApi,
       outsideListeners,
+      // A browser playing in the player is in no listing of the zones; the admin is told of
+      // it here, as the API describes a zone, for as long as it plays or is left paused.
+      listeningTabs: () =>
+        listeningTabs(
+          zoneManager.getAllZoneStates().map((state) => projectZone(state, apiZoneLookups)),
+          (zoneId) => Boolean(browserZoneRegistry?.ownerOf(zoneId)),
+        ).map((tab) => ({ ...tab, streamStats: audioManager.getStreamStats(tab.id) })),
       inputSenders,
       webdav: webdavServer,
       dlnaInput: dlnaInputService,
