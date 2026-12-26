@@ -334,6 +334,10 @@ export class AirPlayOutput implements ZoneOutput {
     this.sender.pause();
     this.running = false;
     this.starting = false;
+    // The AirPlay 1 lane ends its session on pause, and resuming starts the whole group afresh.
+    if (!this.sender.isRunning()) {
+      this.ports.airplayGroup.onLeaderStopped(this.zoneId);
+    }
   }
 
   public async resume(session: PlaybackSession | null): Promise<void> {

@@ -92,6 +92,7 @@ import './airplayLane.test';
 import './airplayStopWhileOpening.test';
 import './airplayPcmRing.test';
 import './airplayRaopSession.test';
+import './airplayGroupEnd.test';
 import './mdnsAdvertisedAddresses.test';
 import './lineInCommandQueue.test';
 import './lineInActivationService.test';
