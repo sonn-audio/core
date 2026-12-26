@@ -1289,8 +1289,10 @@ A `422` means the alerts layer refused it — most often no text-to-speech provi
 
 ### Favourites, recents and groups
 
-A favourite's `id` is its handle, for renaming, reordering, playing and removing. The
-Loxone clients also carry a `slot` and a `plus` flag — a position in their own button
+A favourite's `id` is its handle, for renaming, reordering, playing and removing. Beside
+its `name` it carries `artist` and `album` as a recent does, so a list of favourites can be
+drawn like a list of recents; both are empty for a station or anything else that has none.
+The Loxone clients also carry a `slot` and a `plus` flag — a position in their own button
 grid — which describe that UI rather than the favourite, so neither appears here.
 Reordering is simply the order you send.
 

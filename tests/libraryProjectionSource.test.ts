@@ -25,6 +25,18 @@ const sourceOf = (item: FavoriteItem) =>
 const recent = (item: Partial<RecentItem>, zoneName = 'Kitchen') =>
   toApiRecents(3, { items: [item as RecentItem] }, 0, 10, REGISTRY, zoneName).items[0]!;
 
+test('a favourite says whose it is and what it is from, like a recent', () => {
+  const stored = { ...favorite('spotify:track:xyz'), artist: 'Foals', album: 'Holy Fire' } as FavoriteItem;
+  const [told] = toApiFavorites(3, { items: [stored], start: 0, totalitems: 1 }, REGISTRY).items;
+  assert.equal(told!.name, 'A Song');
+  assert.equal(told!.artist, 'Foals');
+  assert.equal(told!.album, 'Holy Fire');
+  // A station or a renamed favourite has neither: empty strings, never absent.
+  const [bare] = toApiFavorites(3, { items: [favorite('tunein:s1')], start: 0, totalitems: 1 }, REGISTRY).items;
+  assert.equal(bare!.artist, '');
+  assert.equal(bare!.album, '');
+});
+
 test('a bridge-prefixed favourite is reported service-native', () => {
   assert.equal(
     sourceOf(favorite('spotify@bridge-applemusic-abc123:track:xyz')),

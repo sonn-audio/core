@@ -567,7 +567,11 @@ export interface ApiQueue {
  */
 export interface ApiFavorite {
   id: number;
+  /** What the favourite is called. A client can rename it, so it need not be the item's title. */
   name: string;
+  /** Whose it is and what it is from, as on a recent; empty where the item has none. */
+  artist: string;
+  album: string;
   /** Opaque provider-native id, as on `ApiSource.id`. */
   source: string;
   coverUrl: string;

@@ -92,6 +92,8 @@ function toFavorite(item: FavoriteItem, registry: BridgeRegistry): ApiFavorite {
   return {
     id: item.id,
     name: item.name || item.title || '',
+    artist: item.artist ?? '',
+    album: item.album ?? '',
     source: toPublicSource(item.audiopath, registry, item.owner),
     coverUrl: item.coverurl ?? '',
   };

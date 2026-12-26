@@ -121,7 +121,7 @@ let discoverAsks: unknown[] = [];
 let delaysSet: Array<{ zoneId: number; delayMs: number; clientId: string | null }> = [];
 let lifecycle = new ServerLifecycle();
 let health: HealthReport;
-const favItems = [{ id: 1, name: 'Radio Paradise', source: 'tunein:s1', coverUrl: 'c' }];
+const favItems = [{ id: 1, name: 'Radio Paradise', artist: '', album: '', source: 'tunein:s1', coverUrl: 'c' }];
 const recentItems = [
   { source: 'applemusic:track:1', title: 'One', artist: 'A', album: 'X', coverUrl: 'c', service: 'applemusic' },
 ];
@@ -198,7 +198,7 @@ function harness(): Harness {
         : null,
     addFavorite: async (_zoneId, name, uri) => {
       libOps.push(`addFav:${name || '(auto)'}:${uri}`);
-      return { id: 9, name: name || 'Auto', source: uri, coverUrl: '' };
+      return { id: 9, name: name || 'Auto', artist: '', album: '', source: uri, coverUrl: '' };
     },
     renameFavorite: async (_zoneId, id, name) => {
       libOps.push(`renameFav:${id}:${name}`);

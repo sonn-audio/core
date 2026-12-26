@@ -366,6 +366,8 @@ export function createApiHandlerDeps(
       return {
         id: created.id,
         name: created.name || created.title || '',
+        artist: created.artist ?? '',
+        album: created.album ?? '',
         source: created.audiopath ?? '',
         coverUrl: created.coverurl ?? '',
       };
