@@ -19,6 +19,9 @@ import { toServiceNative, type BridgeRegistry } from '@/domain/zones/bridgeIdent
 import { detectServiceFromAudiopath } from '@/domain/zones/audiopath';
 import type { RecentItem } from '@/application/zones/recents/recentsStore';
 
+/** What follows the account in a real Spotify path: the kind of thing, where a doubled path has a service. */
+const SPOTIFY_KIND_RE = /^(?:track|album|playlist|artist|show|episode|user):/i;
+
 /**
  * The audiopath as this API promises it: service-native, whatever was stored.
  *
@@ -41,7 +44,12 @@ function toPublicSource(
   // here, and what remains of it is already service-native.
   const native = toServiceNative(raw, registry);
   const doubled = /^spotify@(?!bridge-)[^:]+:(?=[a-z]+:)/i.exec(native);
-  const unwrapped = doubled ? native.slice(doubled[0].length) : native;
+  const behind = doubled ? native.slice(doubled[0].length) : native;
+  // A real Spotify account is written the same way (`spotify@<account>:track:…`), and there
+  // what stands behind the prefix is the kind and not a service. Taking the prefix off whole
+  // left a bare `track:…`: a source that names no service, and that is not the `spotify:track:…`
+  // the zone reports while it plays, so a reader could not tell the two were one track.
+  const unwrapped = doubled && SPOTIFY_KIND_RE.test(behind) ? `spotify:${behind}` : behind;
   if (!/^spotify:/i.test(unwrapped)) {
     return unwrapped;
   }

@@ -58,6 +58,19 @@ test('the doubled form recents were stored in is unwrapped', () => {
   assert.equal(recents.items[0]!.source, 'applemusic:track:b64_MTQ0Mw==');
 });
 
+// Seen live: a zone playing `spotify:track:25Dg…` listed the same track in its recents as
+// `track:25Dg…`. A real Spotify account is stored as `spotify@<account>:track:…`, which reads
+// like the doubled form, and the account was taken off with the service.
+test('a real Spotify account comes off, the service stays', () => {
+  const item = recent({ audiopath: 'spotify@md123121:track:25DgjoTlKK8KjstM4cZ8L2', service: 'spotify' });
+  assert.equal(item.source, 'spotify:track:25DgjoTlKK8KjstM4cZ8L2');
+  assert.equal(item.service, 'spotify');
+  assert.equal(
+    sourceOf(favorite('spotify@md123121:playlist:37i9dQZF1DXcBWIGoYBM5M', 'md123121')),
+    'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M',
+  );
+});
+
 test('a bare spotify path is recovered from the account that stored it', () => {
   // The older, harder case: the disguise was applied without the `@bridge-…` marker, so
   // nothing in the path says otherwise. `owner` names the account, which is the only
