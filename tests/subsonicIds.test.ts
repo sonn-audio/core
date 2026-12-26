@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
-import { collectionNoun } from '../src/adapters/subsonic/subsonicCatalog';
+import { collectionNoun } from '../src/adapters/content/collectionRoots';
 import {
   decodeEntityId,
   encodeContainerId,

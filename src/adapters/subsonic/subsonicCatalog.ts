@@ -14,6 +14,7 @@ import {
   type SubsonicContainerKind,
 } from '@/adapters/subsonic/subsonicIds';
 import type { SubsonicNode } from '@/adapters/subsonic/subsonicResponse';
+import { findCollectionRoots } from '@/adapters/content/collectionRoots';
 
 /**
  * Page size used when materialising a directory that the client cannot page.
@@ -46,24 +47,6 @@ const AUDIO_MIME: Record<string, string> = {
   aif: 'audio/aiff',
   aiff: 'audio/aiff',
 };
-
-/**
- * Root-child names that mark a service's collection entry points.
- *
- * Providers all name these folders the same way but decorate them differently —
- * "Albums", "My Playlists", "Your Likes", "Saved Albums" — so a possessive
- * prefix is stripped before matching the bare noun.
- */
-const COLLECTION_PREFIX = /^(my|your|saved|followed|liked)\s+/i;
-const ALBUM_ROOT_PATTERN = /^albums?$/i;
-const ARTIST_ROOT_PATTERN = /^artists?$/i;
-const SONG_ROOT_PATTERN = /^(songs?|tracks?)$/i;
-const PLAYLIST_ROOT_PATTERN = /^(playlists?|likes)$/i;
-
-/** Normalise a root-child name for collection matching. */
-export function collectionNoun(name: string): string {
-  return name.trim().replace(COLLECTION_PREFIX, '').trim();
-}
 
 /** The folders of each kind: usually one, and one per storage for the local library. */
 export type Id3Roots = {
@@ -294,9 +277,7 @@ export class SubsonicCatalog {
 
   /**
    * Probe a service for its collection entry points by matching the names of its
-   * root children. Provider-agnostic on purpose: every bridge names these
-   * folders in the same human way, and hardcoding per-provider folder ids would
-   * rot the moment a provider reorders its root.
+   * root children; see {@link findCollectionRoots} for why by name.
    *
    * A service without a recognisable collection (e.g. Deezer, which exposes only
    * charts) simply gets no ID3 view and stays folder-browsable.
@@ -313,23 +294,7 @@ export class SubsonicCatalog {
     let probed = 0;
     for (const probe of await this.collectionFolders(service)) {
       const folder = await this.page(service, probe, 0, COLLECT_PAGE_SIZE);
-      const found: { [K in keyof Id3Roots]?: string } = {};
-      for (const item of folder?.items ?? []) {
-        const noun = collectionNoun(item.name || item.title || '');
-        const folderId = item.id || item.audiopath;
-        if (!noun || !folderId) {
-          continue;
-        }
-        if (!found.albums && ALBUM_ROOT_PATTERN.test(noun)) {
-          found.albums = folderId;
-        } else if (!found.artists && ARTIST_ROOT_PATTERN.test(noun)) {
-          found.artists = folderId;
-        } else if (!found.playlists && PLAYLIST_ROOT_PATTERN.test(noun)) {
-          found.playlists = folderId;
-        } else if (!found.songs && SONG_ROOT_PATTERN.test(noun)) {
-          found.songs = folderId;
-        }
-      }
+      const found = findCollectionRoots(folder?.items ?? []);
       if (found.albums) roots.albums.push(found.albums);
       if (found.artists) roots.artists.push(found.artists);
       if (found.playlists) roots.playlists.push(found.playlists);

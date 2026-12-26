@@ -360,6 +360,8 @@ data: {"type":"queue.changed","id":3,"size":12}
 data: {"type":"favorites.changed","id":3,"count":4}
 
 data: {"type":"recents.changed","id":3}
+
+data: {"type":"collection.changed","state":"ready","updatedAt":"2026-12-26T12:00:00.000Z"}
 ```
 
 `zone.changed` always carries the **complete zone**, never a patch — you never need to
@@ -378,7 +380,7 @@ What counts as "nothing but the clock" excludes the server's own live *readings*
 new reading on its own does not produce one — read them from `GET /zones` when you want them on
 their own schedule. A snapshot identical to the one before it is not sent at all.
 
-The three collection events carry a **size, not the collection**. A queue is paged and can
+The queue, favourites and recents events carry a **size, not the list**. A queue is paged and can
 hold thousands of entries, so shipping it on every edit would be the wrong trade — re-read
 `GET /zones/{id}/queue` for the page you are showing. They also fire when *another* client
 makes the change, which is the point: two tabs, or a tab and a Loxone panel, stay in step.
@@ -386,6 +388,10 @@ makes the change, which is the point: two tabs, or a tab and a Loxone panel, sta
 Unlike `zone.changed` these are not deduplicated. "The queue changed" is an event rather than
 a value, so two identical ones mean it changed twice — a reorder keeps the size and still
 reports.
+
+`collection.changed` is about the house's music rather than a zone: [the collection](#the-collection)
+was read again, or the reading started or ended. It carries no rows either — ask for the page
+you are showing.
 
 Browser:
 
@@ -501,6 +507,8 @@ GET /api/v1/audio-servers           →  { "selfId": "…", "servers": [ … ] }
 GET /api/v1/services                →  { "services": [ … ] }
 GET /api/v1/browse                  →  the root: one entry per service
 GET /api/v1/browse/{id}             →  { "container": …, "items": [ … ], "start": 0, "total": 42 }
+GET /api/v1/collection              →  what is yours across every service, counted per kind
+GET /api/v1/collection/{kind}       →  { "kind": "album", "items": [ … ], "start": 0, "total": 412 }
                                                                404 not-found · 502 service-unavailable
 GET /api/v1/items/{id}              →  one item                404 not-found
 GET /api/v1/items/{id}/about        →  a biography, related items       404 when there is none
@@ -1025,6 +1033,71 @@ rather than assuming they are alike. `service` narrows which providers are asked
 
 `services` in the response says who answered, with `failed: true` on any that errored — so
 a provider outage looks like a partial answer rather than "no matches".
+
+### The collection
+
+`/browse` walks one service at a time. The collection is what is *yours* across all of them,
+read as one list: your albums, whichever service they sit in, each of them once.
+
+```bash
+# What is there, and how current is it?
+curl -s http://server:7090/api/v1/collection
+
+# A page of one kind
+curl -s "http://server:7090/api/v1/collection/album?start=0&limit=60"
+curl -s "http://server:7090/api/v1/collection/album?service=spotify,library&sort=artist"
+
+# Read every service again
+curl -s -X POST http://server:7090/api/v1/collection/refresh
+```
+
+```json
+{
+  "state": "ready",
+  "updatedAt": "2026-12-26T12:00:00.000Z",
+  "kinds": [
+    { "kind": "album", "total": 412 }, { "kind": "artist", "total": 187 },
+    { "kind": "playlist", "total": 23 }, { "kind": "track", "total": 3120 },
+    { "kind": "radio", "total": 12 }
+  ],
+  "services": [
+    { "service": "applemusic", "name": "Apple Music", "updatedAt": "2026-12-26T12:00:00.000Z",
+      "kinds": { "album": 390, "artist": 187, "playlist": 20, "track": 3100, "radio": 0 } }
+  ]
+}
+```
+
+The kinds are `album`, `artist`, `playlist`, `track` and `radio` (stations). A page is
+`{ "kind", "items", "start", "total", "letters", "state" }`, and an item is the same shape
+`/browse` answers with — its `id` goes straight into `/browse/{id}` or `play`.
+
+- **A record in two services is one row.** The row is the first service's copy — the library
+  before a streaming service, then the services in the order `/services` lists them — and
+  `versions` names every copy, `[{ "service", "id" }]`, first choice first. It is absent when
+  there is only one.
+- **What counts as the same is deliberately narrow.** An album is its title and its artist,
+  compared without case, accents and punctuation. `Brand New Day` and `Brand New Day (Expanded
+  Edition)` are two records and stay two. Playlists and stations are never merged, and neither
+  are two rows of one service: what a service lists twice, it means twice.
+- **`service` narrows before merging**, so with `service=spotify` every row is Spotify's own
+  and `total` counts what Spotify holds.
+- **`sort`** is `name` (the default) or `artist`, the latter for albums and tracks. Leading
+  punctuation and a leading `The`, `A` or `An` are ignored and digits come after letters, so a
+  list opens on A and `The National` stands under N.
+- **`letters`** is the alphabet of the whole list, not of the page:
+  `[{ "letter": "A", "start": 0, "count": 40 }, …]`, in order, only the letters that have rows.
+  `start` is a row's place in the list, so `?start=` of a letter is a page that opens on it —
+  enough to draw dividers and jump to W without reading A to V first. `#` holds what is not
+  filed under a letter: digits and other scripts. Under `sort=artist` the letters are the
+  artists'.
+- **`total` is always a real count**, unlike a browse: the list is the server's own.
+
+The services are read through in the background, the first time the collection is asked for
+and again when what was read is over an hour old. **A read never waits for that.** It answers
+with what there is and says `"state": "building"`; `collection.changed` on the event stream
+tells you when to ask again. A service that would not answer keeps what was read of it before
+and carries `"failed": true` in `services`. What a service merely *offers* — new releases,
+charts, recommendations — is not in the collection; that is what `/browse` is for.
 
 ### Playlists
 

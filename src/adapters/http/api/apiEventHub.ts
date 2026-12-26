@@ -92,7 +92,7 @@ export class ApiEventHub {
   }
 
   /**
-   * Publishes a collection change — the queue, favourites or recents.
+   * Publishes that a collection changed — a queue, favourites, recents, or the music collection.
    *
    * Deliberately not deduplicated the way `publishZoneChanged` is. A zone's state is a value
    * that can be compared against the last one published; "the queue changed" is an event, and

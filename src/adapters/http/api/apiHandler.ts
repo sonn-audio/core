@@ -36,6 +36,9 @@ import type {
   ApiAudioServers,
   ApiBrowseItem,
   ApiBrowseResult,
+  ApiCollection,
+  ApiCollectionKind,
+  ApiCollectionPage,
   ApiInput,
   ApiItemAbout,
   ApiSearchResult,
@@ -61,6 +64,7 @@ import type { ServerLifecycleSnapshot } from '@/domain/server/lifecycle';
 import { serveCover } from '@/adapters/http/streams/serveCover';
 import { COVER_ART_NOW_PLAYING_SIZE, isHttpUrl } from '@/shared/coverArt';
 import { decodeBrowseRef } from '@/domain/media/browseRef';
+import { isCollectionKind } from '@/domain/media/collection';
 import { ProviderUnavailableError } from '@/adapters/content/providerUnavailable';
 
 export type ApiHandlerDeps = {
@@ -234,6 +238,23 @@ export type ApiHandlerDeps = {
    * contract already accounts for: the client reads 404 as "this server cannot tell that story".
    */
   describeAbout?: (id: string) => Promise<ApiItemAbout | null>;
+  /**
+   * The collection: what is the listener's own, across every service, as one list.
+   *
+   * Optional, like `describeAbout`: a server assembled without the index has no such routes,
+   * and a client reads the 404 as "this server keeps no collection".
+   */
+  collection?: {
+    describe: () => Promise<ApiCollection>;
+    list: (request: {
+      kind: ApiCollectionKind;
+      services: string[];
+      sort: 'name' | 'artist';
+      start: number;
+      limit: number;
+    }) => Promise<ApiCollectionPage>;
+    refresh: () => Promise<void>;
+  };
   /** Searches across services, grouped by kind. */
   search: (request: {
     query: string;
@@ -638,6 +659,12 @@ export class ApiHandler {
     }
     if (playlistsMatch) {
       await this.handlePlaylists(req, res, method, playlistsMatch[1], url);
+      return;
+    }
+
+    const collectionMatch = /^\/collection(?:\/([^/]+))?$/.exec(pathname);
+    if (collectionMatch) {
+      await this.handleCollection(res, method, collectionMatch[1], url);
       return;
     }
 
@@ -1322,6 +1349,70 @@ export class ApiHandler {
       return;
     }
     this.sendJson(res, 200, result);
+  }
+
+  /**
+   * The collection: `GET /collection` for what it holds, `GET /collection/{kind}` for a page of
+   * one kind, `POST /collection/refresh` to have every service read again.
+   *
+   * A read never waits for the services. It answers from what was read before and says
+   * `building` while that is being renewed; `collection.changed` on the event stream says when
+   * to ask again.
+   */
+  private async handleCollection(
+    res: ServerResponse,
+    method: string,
+    segment: string | undefined,
+    url: URL,
+  ): Promise<void> {
+    const collection = this.deps.collection;
+    if (!collection) {
+      this.sendJson(res, 404, { error: 'not-found' });
+      return;
+    }
+    if (segment === 'refresh') {
+      if (method !== 'POST') {
+        this.sendJson(res, 405, { error: 'method-not-allowed' });
+        return;
+      }
+      await collection.refresh();
+      // Accepted, not done: the reading takes as long as the services take.
+      this.sendJson(res, 202, await collection.describe());
+      return;
+    }
+    if (method !== 'GET') {
+      this.sendJson(res, 405, { error: 'method-not-allowed' });
+      return;
+    }
+    if (!segment) {
+      this.sendJson(res, 200, await collection.describe());
+      return;
+    }
+    const kind = segment.trim().toLowerCase();
+    if (!isCollectionKind(kind)) {
+      this.sendJson(res, 404, { error: 'not-found' });
+      return;
+    }
+    const sort = (url.searchParams.get('sort') ?? 'name').trim().toLowerCase();
+    if (sort !== 'name' && sort !== 'artist') {
+      this.sendJson(res, 400, { error: 'invalid-sort', message: 'sort is name or artist.' });
+      return;
+    }
+    const services = (url.searchParams.get('service') ?? '')
+      .split(',')
+      .map((service) => service.trim().toLowerCase())
+      .filter(Boolean);
+    this.sendJson(
+      res,
+      200,
+      await collection.list({
+        kind,
+        services,
+        sort,
+        start: pagingStart(url.searchParams),
+        limit: pagingLimit(url.searchParams, BROWSE_DEFAULT_LIMIT, BROWSE_MAX_LIMIT),
+      }),
+    );
   }
 
   /** Local playlist catalogue and editing surface. Playlist ids remain opaque browse ids. */

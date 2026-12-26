@@ -460,13 +460,26 @@ export interface ApiRecentsChangedEvent {
   id: number;
 }
 
+/**
+ * The collection is not what it was: a service was read through, or the reading started or ended.
+ *
+ * Carries no rows. A collection is thousands of them, and a client showing sixty asks for the
+ * sixty it shows — `GET /collection` for the counts, `GET /collection/{kind}` for a page.
+ */
+export interface ApiCollectionChangedEvent {
+  type: 'collection.changed';
+  state: ApiCollectionState;
+  updatedAt: string | null;
+}
+
 export type ApiEvent =
   | ApiZoneChangedEvent
   | ApiZoneProgressEvent
   | ApiServerSnapshotEvent
   | ApiQueueChangedEvent
   | ApiFavoritesChangedEvent
-  | ApiRecentsChangedEvent;
+  | ApiRecentsChangedEvent
+  | ApiCollectionChangedEvent;
 
 /**
  * A zone's 10-band equalizer, in dB per ISO band.
@@ -761,6 +774,68 @@ export interface ApiBrowseItem {
   coverUrl?: string;
   /** Optional animated artwork URL; clients should fall back to coverUrl. */
   animatedCoverUrl?: string;
+}
+
+/** The kinds a collection holds. A station is `radio`, as it is everywhere else. */
+export type ApiCollectionKind = 'album' | 'artist' | 'playlist' | 'track' | 'radio';
+
+/**
+ * `building` while services are being read through, `ready` otherwise.
+ *
+ * `building` is not "empty": what was read before is served meanwhile, and a first reading
+ * fills in service by service. It says the counts may still move.
+ */
+export type ApiCollectionState = 'building' | 'ready';
+
+/**
+ * One row of the collection: something the listener has, in every service that has it.
+ *
+ * The row's own fields are the first version's — the one to open and play. `versions` is there
+ * only when more than one service holds it, and lists them all, first choice first.
+ */
+export interface ApiCollectionItem extends ApiBrowseItem {
+  versions?: Array<{ service: string; id: string }>;
+}
+
+/** What the collection holds, and how current that is. */
+export interface ApiCollection {
+  state: ApiCollectionState;
+  /** When the oldest part was read; null until every service has been read once. */
+  updatedAt: string | null;
+  /** One entry per kind, each counted once however many services hold it. */
+  kinds: Array<{ kind: ApiCollectionKind; total: number }>;
+  services: Array<{
+    service: string;
+    name: string;
+    /** Null when this service has not been read yet. */
+    updatedAt: string | null;
+    /** How many of each kind this service holds on its own. */
+    kinds: Record<ApiCollectionKind, number>;
+    /** The service would not answer last time; what is listed of it is from before. */
+    failed?: true;
+    /** One of its lists is longer than the server keeps, so this is the start of it. */
+    truncated?: true;
+  }>;
+}
+
+/** One divider card of a list: a letter, or `#` for what is not filed under one. */
+export interface ApiCollectionLetter {
+  letter: string;
+  /** Where its first row stands in the whole list. */
+  start: number;
+  count: number;
+}
+
+/** A page of one kind of the collection. */
+export interface ApiCollectionPage {
+  kind: ApiCollectionKind;
+  items: ApiCollectionItem[];
+  start: number;
+  /** Always a real count: the list is the server's own. */
+  total: number;
+  /** The divider cards of the whole list, in order — not of this page. */
+  letters: ApiCollectionLetter[];
+  state: ApiCollectionState;
 }
 
 /** A page of children. */

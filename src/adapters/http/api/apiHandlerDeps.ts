@@ -3,6 +3,7 @@ import { setOutputDelayMs } from '@/adapters/http/outputDelay';
 import { buildPublicAudioServersList } from '@/adapters/discovery/audioServersList';
 import { AboutService } from '@/adapters/http/api/aboutService';
 import { BrowseService } from '@/adapters/http/api/browseService';
+import type { CollectionService } from '@/adapters/http/api/collectionService';
 import { DestinationService } from '@/adapters/http/api/destinationService';
 import { encodeContainerRef, resolveUriFromRef } from '@/domain/media/browseRef';
 import { toApiQueue } from '@/adapters/http/api/queueProjection';
@@ -147,6 +148,7 @@ export type ApiSurfaceDeps = {
 export type ApiSurfaceServices = {
   browse: BrowseService;
   about: AboutService;
+  collection: CollectionService;
   destinations: DestinationService;
 };
 
@@ -228,6 +230,11 @@ export function createApiHandlerDeps(
     describeItem: (id) => services.browse.describeItem(id),
     describeAbout: (id) => services.about.describeAbout(id),
     search: (request) => services.browse.search(request),
+    collection: {
+      describe: () => services.collection.describe(),
+      list: (request) => services.collection.list(request),
+      refresh: () => services.collection.refresh(),
+    },
     listPlaylists: async (start, limit) => {
       const page = await deps.contentManager.listLocalPlaylists(start, limit);
       return { items: page.items.map(toApiPlaylist), total: page.total };

@@ -114,6 +114,8 @@ let alertResult: { success: boolean; action: 'on' | 'off'; reason?: string } | n
 let analysisListener: ((event: AudioAnalysisEvent) => void) | null = null;
 // What the browse route passed on, so the paging a caller *did not* ask for can be checked.
 let browseAsks: Array<{ id: string; start: number; limit: number }> = [];
+// What the collection routes passed on, for the same reason.
+let collectionAsks: unknown[] = [];
 /** What the delay route passed to the setter, so a test can assert the clamp and the target. */
 let delaysSet: Array<{ zoneId: number; delayMs: number; clientId: string | null }> = [];
 let lifecycle = new ServerLifecycle();
@@ -341,6 +343,21 @@ function harness(): Harness {
     getWaveform: () => null,
     describeItem: async () => null,
     search: async (request: { query: string }) => ({ query: request.query, items: {}, services: [] }),
+    collection: {
+      describe: async () => ({
+        state: 'ready' as const,
+        updatedAt: '2026-12-26T12:00:00.000Z',
+        kinds: [{ kind: 'album' as const, total: 2 }],
+        services: [],
+      }),
+      list: async (request) => {
+        collectionAsks.push(request);
+        return { kind: request.kind, items: [], start: request.start, total: 0, letters: [], state: 'ready' as const };
+      },
+      refresh: async () => {
+        collectionAsks.push('refresh');
+      },
+    },
     listPlaylists: async () => ({ items: [], total: 0 }),
     createPlaylist: async (name: string) => ({ id: 'pl-1', name, tracks: 0 }),
     renamePlaylist: async () => null,
@@ -350,6 +367,7 @@ function harness(): Harness {
     movePlaylistItem: async () => false,
   });
   browseAsks = [];
+  collectionAsks = [];
   return { handler, hub, commands, powers, plays, handoffs, states, browseAsks };
 }
 
@@ -2252,4 +2270,31 @@ test('a client whose subscriber throws is dropped from the list with it', () => 
   );
   hub.publishCollectionChanged({ type: 'favorites.changed' } as never);
   assert.deepEqual(hub.clients(), []);
+});
+
+// The collection is the server's own list, so its routes promise two things a browse cannot:
+// a page is asked for by kind rather than by id, and a refresh is accepted, not waited for.
+test('public api: the collection is described, paged by kind, and refreshed on request', async () => {
+  const h = harness();
+  const described = await call(h, 'GET', `${API_ROOT}/collection`);
+  assert.equal(described.statusCode, 200);
+  assert.deepEqual(described.json().kinds, [{ kind: 'album', total: 2 }]);
+
+  const page = await call(h, 'GET', `${API_ROOT}/collection/album?service=Spotify,applemusic&sort=artist&start=60&limit=30`);
+  assert.equal(page.statusCode, 200);
+  assert.deepEqual(collectionAsks.at(-1), {
+    kind: 'album', services: ['spotify', 'applemusic'], sort: 'artist', start: 60, limit: 30,
+  });
+  await call(h, 'GET', `${API_ROOT}/collection/radio`);
+  assert.deepEqual(collectionAsks.at(-1), { kind: 'radio', services: [], sort: 'name', start: 0, limit: 50 });
+
+  // A kind that is not collected is not a list that happens to be empty.
+  assert.equal((await call(h, 'GET', `${API_ROOT}/collection/show`)).statusCode, 404);
+  assert.equal((await call(h, 'GET', `${API_ROOT}/collection/album?sort=year`)).statusCode, 400);
+
+  const refreshed = await call(h, 'POST', `${API_ROOT}/collection/refresh`);
+  assert.equal(refreshed.statusCode, 202);
+  assert.equal(collectionAsks.at(-1), 'refresh');
+  assert.equal((await call(h, 'GET', `${API_ROOT}/collection/refresh`)).statusCode, 405);
+  assert.equal((await call(h, 'DELETE', `${API_ROOT}/collection/album`)).statusCode, 405);
 });
