@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { test } from './testHarness';
 import {
+  AmazonMusicClient,
   buildClientId,
   createLogin,
   extractAuthorizationCode,
@@ -11,7 +12,7 @@ import {
 } from '../src/adapters/content/providers/amazonmusic/amazonMusicClient';
 import { parseAmazonManifest, pickRepresentation } from '../src/adapters/content/providers/amazonmusic/amazonMusicManifest';
 import { AmazonMusicMapper, isCatalogPlaylistId } from '../src/adapters/content/providers/amazonmusic/amazonMusicParsers';
-import { amazonRegion, musicApiBase } from '../src/adapters/content/providers/amazonmusic/amazonMusicRegions';
+import { amazonRegion, amazonRegions, catalogStorefront, musicApiBase } from '../src/adapters/content/providers/amazonmusic/amazonMusicRegions';
 import { buildWidevinePsshFromKid } from '../src/adapters/content/drm/widevine';
 import { detectServiceFromAudiopath, isBridgeQueueService, parseTrackAudiopath } from '../src/domain/zones/audiopath';
 
@@ -115,6 +116,45 @@ test('a storefront names its backend and domain', () => {
   assert.equal(musicApiBase(amazonRegion('GB')!), 'https://music.amazon.co.uk/EU/api/');
   assert.equal(musicApiBase(amazonRegion('JP')!), 'https://music.amazon.co.jp/FE/api/');
   assert.equal(amazonRegion('XX'), null);
+});
+
+// Amazon answers `musicTerritory: AT` with "Failed to validate marketplaceId: null and
+// musicTerritory: AT", and a request naming both with "cannot be specified in the same request".
+test('a catalogue request names Austria by its marketplace and every other storefront by territory (#535)', () => {
+  assert.deepEqual(catalogStorefront(amazonRegion('AT')!), { marketplaceId: 'A1PA6795UKMFR9' });
+  for (const region of amazonRegions().filter((r) => r.country !== 'AT')) {
+    assert.deepEqual(catalogStorefront(region), { musicTerritory: region.country });
+  }
+});
+
+test('a lookup and an artist page from an Austrian account carry the marketplace and no territory (#535)', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const client = new AmazonMusicClient({
+    country: 'AT',
+    deviceSerial: 's',
+    adpToken: 'adp',
+    devicePrivateKey: privateKey.export({ format: 'pem', type: 'pkcs1' }).toString(),
+    websiteCookies: {},
+    customerId: 'c',
+    tier: 'prime',
+  });
+  const original = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+  globalThis.fetch = (async (_input: unknown, init: any) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  try {
+    await client.lookup(['B0GNP7D8B7']);
+    await client.artistAlbums('B000QJPQNC', 10);
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(bodies.length, 2);
+  for (const body of bodies) {
+    assert.equal(body.marketplaceId, 'A1PA6795UKMFR9');
+    assert.equal('musicTerritory' in body, false);
+  }
 });
 
 // ── manifest ───────────────────────────────────────────────────────────────────

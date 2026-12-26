@@ -2,7 +2,13 @@ import { createHash, createPrivateKey, randomBytes, randomUUID, sign, type KeyOb
 import type { AmazonMusicCredentials } from '@/domain/config/types';
 import { createLogger } from '@/shared/logging/logger';
 import { safeReadText } from '@/shared/bestEffort';
-import { amazonRegion, musicApiBase, signInMarketplaceId, type AmazonRegion } from './amazonMusicRegions';
+import {
+  amazonRegion,
+  catalogStorefront,
+  musicApiBase,
+  signInMarketplaceId,
+  type AmazonRegion,
+} from './amazonMusicRegions';
 
 /**
  * The Amazon Music API as its Android app speaks it.
@@ -372,7 +378,7 @@ export class AmazonMusicClient {
       ],
       lang: this.region.locale,
       ...this.device,
-      musicTerritory: this.region.country,
+      ...catalogStorefront(this.region),
       requestedContent: 'FULL_CATALOG',
     });
   }
@@ -502,7 +508,7 @@ export class AmazonMusicClient {
       types: [{ sortBy: 'popularity-rank', type: 'album', maxCount, nextToken: null }],
       features: ['popularity'],
       ...this.device,
-      musicTerritory: this.region.country,
+      ...catalogStorefront(this.region),
       customerId: this.credentials.customerId,
     });
     return Array.isArray(resp?.albumList) ? resp.albumList : [];

@@ -84,6 +84,25 @@ export function musicApiBase(region: AmazonRegion): string {
   return `https://music.amazon.${region.tld}/${region.continent}/api/`;
 }
 
+/** Territories the catalogue service does not know; a request for one names its marketplace. */
+const CATALOG_BY_MARKETPLACE: ReadonlySet<string> = new Set(['AT']);
+
+/**
+ * How a catalogue request (`muse`: lookups, an artist's albums) says which storefront it is for.
+ *
+ * The service takes a territory or a marketplace and refuses both together ("marketplaceId and
+ * musicTerritory cannot be specified in the same request"). It knows every territory in the
+ * table but Austria: `musicTerritory: AT` is turned down with "Failed to validate marketplaceId:
+ * null and musicTerritory: AT", while the German marketplace Austria shares is accepted. It
+ * checks this before it authenticates, so every storefront was probed without an account
+ * (2026-12, #535).
+ */
+export function catalogStorefront(region: AmazonRegion): { musicTerritory: string } | { marketplaceId: string } {
+  return CATALOG_BY_MARKETPLACE.has(region.country)
+    ? { marketplaceId: region.marketplaceId }
+    : { musicTerritory: region.country };
+}
+
 /**
  * Marketplaces the sign-in page accepts next to the app's association handle.
  *
