@@ -536,7 +536,7 @@ export class SoloistPlaybackService {
         });
         continue;
       }
-      this.log.info('restarting soloist so a quality change reaches this room', { zoneId });
+      this.log.info('restarting soloist so the changed settings reach this room', { zoneId });
       this.finishTrack(zoneId);
       this.stopRunner(zoneId, runner);
     }

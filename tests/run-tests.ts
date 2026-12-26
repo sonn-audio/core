@@ -151,6 +151,7 @@ import './soloistBackend.test';
 import './soloistArchive.test';
 import './soloistBuilds.test';
 import './soloistBuildSwitch.test';
+import './soloistKeyChange.test';
 import './subscriberFanout.test';
 import './soloistStores.test';
 import './pulseSoundCard.test';
