@@ -319,6 +319,20 @@ export interface ApiProcessingChain {
   crossfading: boolean;
 }
 
+/**
+ * Which transport commands do something on the zone as it plays now.
+ *
+ * A command the zone has nobody to pass to is still accepted and then ignored: a queue of someone
+ * else's cannot be shuffled here, and a television on one of its inputs has no next. Pause and
+ * the volume are not in here; they go to whatever plays.
+ */
+export interface ApiTransport {
+  /** `next` and `previous`. */
+  skip: boolean;
+  shuffle: boolean;
+  repeat: boolean;
+}
+
 export interface ApiAudioFormat {
   /** True when a lossless source reaches the output without conversion or DSP. */
   bitPerfect: boolean;
@@ -354,6 +368,8 @@ export interface ApiZoneState {
   muted: boolean;
   repeat: ApiRepeatMode;
   shuffle: boolean;
+  /** What `next`, `previous`, `shuffle` and `repeat` will do right now; see `ApiTransport`. */
+  transport?: ApiTransport;
 
   track: ApiTrack | null;
   source: ApiSource | null;

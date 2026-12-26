@@ -20,6 +20,7 @@ import type {
   ApiOutputCapabilities,
   ApiOutputSync,
   ApiPowerState,
+  ApiTransport,
   ApiVolumeLimits,
 } from '@/domain/zones/apiTypes';
 import type { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
@@ -48,6 +49,7 @@ export type ApiZoneLookups = {
   serviceLabel?: ServiceLabelLookup;
   inputLabel?: InputLabelLookup;
   speakerSource?: SpeakerSourceLookup;
+  transport?: (zoneId: number) => ApiTransport | null;
   streamFormat?: (zoneId: number) => ApiAudioFormat | null;
   volumeLimits?: (zoneId: number) => ApiVolumeLimits | undefined;
   powerState?: (zoneId: number) => ApiPowerState | null;
@@ -72,6 +74,7 @@ export function projectZone(state: ZoneState, lookups: ApiZoneLookups): ApiZoneS
     serviceLabel: lookups.serviceLabel,
     inputLabel: lookups.inputLabel,
     speakerSource: lookups.speakerSource,
+    transport: lookups.transport,
     streamFormat: lookups.streamFormat,
     volumeLimits: lookups.volumeLimits?.(state.id),
     powerState: lookups.powerState,

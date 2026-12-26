@@ -202,6 +202,7 @@ export function createRuntime(): Runtime {
     outputSync: (zoneId) => zoneManager.getOutputSyncStatus(zoneId),
     group: (zoneId) => zoneManager.getGroupMembership(zoneId),
     speakerSource: (zoneId) => zoneManager.speakerSourceOf(zoneId),
+    transport: (zoneId) => zoneManager.getTransportCapabilities(zoneId),
     serviceLabel: resolveServiceLabel,
     inputLabel: resolveInputLabel,
     streamFormat: resolveStreamFormat,

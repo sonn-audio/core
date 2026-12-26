@@ -485,6 +485,17 @@ test('an external source keeps the id the speaker gave it, and none for AirPlay 
   assert.deepEqual(airplay.source, { kind: 'external', name: 'AirPlay', seekable: false, system: 'beolink' });
 });
 
+test('a zone says which transport commands do something, and seeking stays with the source', () => {
+  const state = zoneState({ audiotype: AudioType.LineIn, audiopath: '', sourceName: 'Spelcomputer', title: 'Spelcomputer', duration: 0 });
+  const api = toApiZoneState(state, {
+    transport: (zoneId) => (zoneId === state.id ? { skip: false, seek: false, shuffle: false, repeat: false } : null),
+  });
+  assert.deepEqual(api.transport, { skip: false, shuffle: false, repeat: false });
+  const own = toApiZoneState(state, { transport: () => ({ skip: true, seek: true, shuffle: true, repeat: true }) });
+  assert.deepEqual(own.transport, { skip: true, shuffle: true, repeat: true });
+  assert.equal('transport' in toApiZoneState(state), false, 'not asked is not the same as nothing works');
+});
+
 test('projection returns null track and null group instead of empty sentinels', () => {
   const api = toApiZoneState(
     zoneState({ title: '', artist: '', album: '', syncedzones: [] }),

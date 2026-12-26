@@ -124,6 +124,7 @@ host and port you already know, which is what a Docker setup on another network 
   "muted": false,
   "repeat": "off",
   "shuffle": false,
+  "transport": { "skip": true, "shuffle": true, "repeat": true },
   "track": {
     "title": "Song",
     "artist": "Artist",
@@ -168,6 +169,7 @@ host and port you already know, which is what a Docker setup on another network 
 | `muted` | boolean | Silenced on purpose. A muted zone reports `volume: 0`; this says it will come back to the level it had. Any write that puts the volume above zero clears it, so you never have to unmute before turning something up. |
 | `repeat` | `off` \| `one` \| `all` | |
 | `shuffle` | boolean | |
+| `transport` | object | Which transport commands do something right now: `skip` (next and previous), `shuffle`, `repeat`. See below. |
 | `track` | object \| **null** | `null` when the zone has nothing loaded. |
 | `source` | object \| **null** | Where the audio comes from. |
 | `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. `id` is the group's own id, or `group-<leader>` when it has none; a group has no name. |
@@ -264,6 +266,13 @@ so `format` is null, and `state` is the speaker's. Show it as playing, but not a
 
 `source.seekable` says whether `PUT /zones/{id}/position` will do anything — false for a
 live stream, which has no position to seek to.
+
+`transport` says the same of `next`, `previous`, `shuffle` and `repeat`. The server takes each of
+them on any zone and passes it to whoever decides what plays next: its own queue, the phone that
+casts, the speaker's own system. Where there is nobody to pass it to the command does nothing, and
+the flag is false: a television on one of its inputs has no next, a queue that someone else holds
+cannot be shuffled here. Take a control away on false instead of offering one that is ignored.
+Pause and the volume are not in it; they go to whatever plays.
 
 `source.id` is an **opaque** provider-native identifier. You may store it and pass it
 back, but do not parse it: its internal form is service-specific and explicitly not part

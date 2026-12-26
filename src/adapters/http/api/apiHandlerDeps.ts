@@ -83,6 +83,7 @@ export type ApiZoneOperations = Pick<
   | 'getRawQueue'
   | 'getGroupMembership'
   | 'speakerSourceOf'
+  | 'getTransportCapabilities'
   | 'getOutputCapabilities'
   | 'getOutputSyncStatus'
   | 'handleCommand'
@@ -173,6 +174,7 @@ export function createApiHandlerDeps(
     getWaveform: (audiopath) => deps.waveforms.get(audiopath),
     getGroup: (zoneId) => deps.zoneManager.getGroupMembership(zoneId),
     getSpeakerSource: (zoneId) => deps.zoneManager.speakerSourceOf(zoneId),
+    getTransport: (zoneId) => deps.zoneManager.getTransportCapabilities(zoneId),
     // The same setter the admin route uses, so both transports write the config identically.
     setOutputDelay: (zoneId, delayMs, clientId) =>
       setOutputDelayMs(

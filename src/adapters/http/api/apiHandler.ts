@@ -54,6 +54,7 @@ import type {
   ApiPlaylist,
   ApiQueue,
   ApiRecents,
+  ApiTransport,
   ApiVolumeLimits,
   ApiZoneSession,
   ApiZoneState,
@@ -179,6 +180,8 @@ export type ApiHandlerDeps = {
   getPowerState?: (zoneId: number) => ApiPowerState | null;
   /** The speaker system whose own source a zone plays, for `source` of kind `external`. */
   getSpeakerSource?: (zoneId: number) => string | null;
+  /** Which transport commands do something on a zone now, for `transport`. */
+  getTransport?: (zoneId: number) => ApiTransport | null;
   getAudioAnalysisFormat: (zoneId: number) =>
     | { sampleRate: number; channels: number; bitDepth: number }
     | null;
@@ -2209,6 +2212,7 @@ export class ApiHandler {
       serviceLabel: (audiopath) => this.deps.getServiceLabel(audiopath),
       inputLabel: (inputId) => this.deps.getInputLabel(inputId),
       speakerSource: (zoneId) => this.deps.getSpeakerSource?.(zoneId) ?? null,
+      transport: (zoneId) => this.deps.getTransport?.(zoneId) ?? null,
       streamFormat: (zoneId) => this.deps.getStreamFormat(zoneId),
       session: (zoneId) => this.deps.getZoneSession?.(zoneId) ?? null,
       volumeLimits: this.deps.getVolumeLimits(state.id),

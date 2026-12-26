@@ -24,6 +24,7 @@ import type {
   ApiPlaybackState,
   ApiRepeatMode,
   ApiSource,
+  ApiTransport,
   ApiSourceKind,
   ApiZoneSession,
   ApiTrack,
@@ -372,11 +373,14 @@ export type ZoneProjectionLookups = {
   streamFormat?: (zoneId: number) => ApiAudioFormat | null;
   /** The room's counters for this run of playback; see `ZoneSessionStats`. */
   session?: (zoneId: number) => ApiZoneSession | null;
+  /** Which transport commands do something on the zone now. Not in `ZoneState`: the zone manager knows who answers them. */
+  transport?: (zoneId: number) => ApiTransport | null;
   volumeLimits?: ApiVolumeLimits;
 };
 
 export function toApiZoneState(state: ZoneState, lookups: ZoneProjectionLookups = {}): ApiZoneState {
   const error = playbackError(state);
+  const transport = lookups.transport?.(state.id) ?? null;
   return {
     id: state.id,
     name: state.name ?? '',
@@ -394,6 +398,8 @@ export function toApiZoneState(state: ZoneState, lookups: ZoneProjectionLookups 
     muted: state.muted === true,
     repeat: toRepeatMode(state.plrepeat),
     shuffle: Boolean(state.plshuffle),
+    // Seeking is `source.seekable`; it is said once.
+    ...(transport ? { transport: { skip: transport.skip, shuffle: transport.shuffle, repeat: transport.repeat } } : {}),
     track: toTrack(state),
     source: toSpeakerSource(state, lookups.speakerSource) ?? toSource(state, lookups.serviceLabel, lookups.inputLabel),
     group: toGroup(state, lookups.group),
