@@ -9,6 +9,10 @@
  *
  * So what every search found is gathered by address: one entry a speaker, with the ways to it
  * and the one this server would take.
+ *
+ * Not every player is found by searching. A Sendspin, Squeezelite or Snapcast player comes to
+ * the server itself, and is listed here from who is connected: to whoever sets up a room it is a
+ * speaker like the others.
  */
 import type {
   AirplayDeviceDescriptor,
@@ -18,17 +22,29 @@ import type {
   SonosDiscoveredDevice,
 } from '@/ports/OutputDiscoveryPort';
 
-/** The transports a network search can find, by the id a zone's output carries. */
-export type SpeakerProtocol = 'sonos' | 'bluos' | 'airplay' | 'googleCast' | 'dlna';
+/** The transports a speaker can be found by, by the id a zone's output carries. */
+export type SpeakerProtocol = 'sendspin' | 'sonos' | 'bluos' | 'squeezelite' | 'snapcast' | 'airplay' | 'googleCast' | 'dlna';
 
 /**
  * Which way is taken when a speaker offers several, best first.
  *
- * A system's own protocol comes before a general one: it groups and keeps time the way the
- * speaker's own app does. AirPlay comes before Cast and DLNA because it carries a clock, so
- * rooms can play together; DLNA is last, as the one every renderer has and none does well.
+ * Sendspin is first: it is the protocol this server keeps time in. A system's own protocol comes
+ * before a general one: it groups and keeps time the way the speaker's own app does. A player
+ * somebody pointed at this server, Squeezelite or Snapcast, is there to be played to that way,
+ * so it comes before what the speaker also happens to answer to. AirPlay comes before Cast and
+ * DLNA because it carries a clock, so rooms can play together; DLNA is last, as the one every
+ * renderer has and none does well.
  */
-export const SPEAKER_PROTOCOL_ORDER: readonly SpeakerProtocol[] = ['sonos', 'bluos', 'airplay', 'googleCast', 'dlna'];
+export const SPEAKER_PROTOCOL_ORDER: readonly SpeakerProtocol[] = [
+  'sendspin',
+  'sonos',
+  'bluos',
+  'squeezelite',
+  'snapcast',
+  'airplay',
+  'googleCast',
+  'dlna',
+];
 
 export interface SpeakerWay {
   protocol: SpeakerProtocol;
@@ -37,7 +53,7 @@ export interface SpeakerWay {
 }
 
 export interface FoundSpeaker {
-  /** The address the ways share. */
+  /** The address the ways share; empty for a player that is known by its id alone. */
   address: string;
   name: string;
   model: string;
@@ -52,6 +68,10 @@ export interface FoundDevices {
   dlna?: DlnaDiscoveredDevice[];
   sonos?: Array<SonosDiscoveredDevice & { id?: string }>;
   bluos?: BluOsDiscoveredDevice[];
+  /** The players that come to the server themselves, as each one's own list answers. */
+  sendspin?: Array<{ clientId: string; name?: string | null; address?: string | null }>;
+  squeezelite?: Array<{ playerId: string; name?: string | null; address?: string | null }>;
+  snapcast?: Array<{ clientId: string }>;
 }
 
 /**
@@ -64,6 +84,11 @@ export interface OwnReceivers {
   airplay: ReadonlySet<string>;
   /** The UDN of each room's DLNA renderer, in lower case. */
   dlna: ReadonlySet<string>;
+  /**
+   * The Sendspin players that are Sonn Clients. A room takes one as its Sonn Client, where it is
+   * set up whole; as a player among the others it would be the same speaker offered twice.
+   */
+  sonnClients?: ReadonlySet<string>;
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -77,13 +102,18 @@ function airplayHardwareId(device: AirplayDeviceDescriptor): string {
   return (named ?? text(device.txt?.deviceid)).replace(/[^0-9a-f]/gi, '').toLowerCase();
 }
 
+/** An address as the searches write it: a connection reports IPv4 inside IPv6, a search does not. */
+const plainAddress = (value: unknown): string => text(value).replace(/^::ffff:/i, '').toLowerCase();
+
 export function mergeSpeakers(found: FoundDevices, own?: OwnReceivers): FoundSpeaker[] {
-  type Gathered = { names: Partial<Record<SpeakerProtocol, string>>; model: string; ways: Map<SpeakerProtocol, SpeakerWay> };
+  type Gathered = { address: string; names: Partial<Record<SpeakerProtocol, string>>; model: string; ways: Map<SpeakerProtocol, SpeakerWay> };
   const byAddress = new Map<string, Gathered>();
-  const add = (protocol: SpeakerProtocol, address: string, name: string, model: string, device: object, replace = false): void => {
-    const key = address.trim().toLowerCase();
+  const add = (protocol: SpeakerProtocol, address: string, name: string, model: string, device: object, replace = false, apart = ''): void => {
+    const at = address.trim().toLowerCase();
+    // `apart` keeps an entry to itself: a player without an address, or one of several at one.
+    const key = apart ? `${at}#${protocol}:${apart}` : at;
     if (!key) return;
-    const entry: Gathered = byAddress.get(key) ?? { names: {}, model: '', ways: new Map() };
+    const entry: Gathered = byAddress.get(key) ?? { address: at, names: {}, model: '', ways: new Map() };
     if (!entry.ways.has(protocol) || replace) {
       entry.ways.set(protocol, { protocol, device: device as Record<string, unknown> });
       if (name) entry.names[protocol] = name;
@@ -91,6 +121,26 @@ export function mergeSpeakers(found: FoundDevices, own?: OwnReceivers): FoundSpe
     if (model && !entry.model) entry.model = model;
     byAddress.set(key, entry);
   };
+
+  // A machine can run several players of one kind, one for each of its outputs. Each is a speaker
+  // of its own then, and none of them is the one its address stands for.
+  const players = <T>(list: T[], address: (entry: T) => string): Array<[T, string, boolean]> => {
+    const count = new Map<string, number>();
+    for (const entry of list) count.set(address(entry), (count.get(address(entry)) ?? 0) + 1);
+    return list.map((entry) => [entry, address(entry), address(entry) === '' || (count.get(address(entry)) ?? 0) > 1]);
+  };
+  const sendspin = (found.sendspin ?? []).filter((client) => text(client.clientId) && !own?.sonnClients?.has(text(client.clientId)));
+  for (const [client, address, alone] of players(sendspin, (entry) => plainAddress(entry.address))) {
+    add('sendspin', address, text(client.name) || text(client.clientId), '', client, false, alone ? text(client.clientId) : '');
+  }
+  const squeezelite = (found.squeezelite ?? []).filter((player) => text(player.playerId));
+  for (const [player, address, alone] of players(squeezelite, (entry) => plainAddress(entry.address))) {
+    add('squeezelite', address, text(player.name) || text(player.playerId), '', player, false, alone ? text(player.playerId) : '');
+  }
+  // A Snapcast client says who it is and not where.
+  for (const client of found.snapcast ?? []) {
+    if (text(client.clientId)) add('snapcast', '', text(client.clientId), '', client, false, text(client.clientId));
+  }
 
   for (const device of found.sonos ?? []) {
     // A surround or a sub plays what its room plays and is no room of its own.
@@ -115,7 +165,8 @@ export function mergeSpeakers(found: FoundDevices, own?: OwnReceivers): FoundSpe
   }
 
   const speakers: FoundSpeaker[] = [];
-  for (const [address, entry] of byAddress) {
+  for (const entry of byAddress.values()) {
+    const address = entry.address;
     const ways = SPEAKER_PROTOCOL_ORDER.flatMap((protocol) => {
       const way = entry.ways.get(protocol);
       return way ? [way] : [];

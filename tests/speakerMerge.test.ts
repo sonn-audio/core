@@ -77,3 +77,54 @@ test('an AirPlay 2 advertisement of a room of this server is known by its device
   );
   assert.deepEqual(speakers, []);
 });
+
+// A player that comes to the server itself, Sendspin, Squeezelite or Snapcast, is a speaker like
+// the ones a search finds, and the way to take when the speaker answers to more.
+test('a player that came to the server is one speaker with what a search found at its address', () => {
+  const speakers = mergeSpeakers({
+    airplay: [{ id: 'a1', name: 'Kitchen', host: 'pi.local', address: '192.168.1.50', port: 5000, protocol: 'raop' }],
+    squeezelite: [{ playerId: 'aa:bb:cc:dd:ee:01', name: 'Kitchen Pi', address: '::ffff:192.168.1.50' }],
+    sendspin: [{ clientId: 'amp-1', name: 'Study', address: '::ffff:192.168.1.51' }],
+    dlna: [{ id: 'd1', name: 'Study amp', host: '192.168.1.51', location: 'http://192.168.1.51/desc.xml' }],
+  });
+
+  assert.deepEqual(speakers.map((speaker) => [speaker.address, speaker.name, speaker.suggested, speaker.ways.map((way) => way.protocol)]), [
+    ['192.168.1.50', 'Kitchen Pi', 'squeezelite', ['squeezelite', 'airplay']],
+    ['192.168.1.51', 'Study', 'sendspin', ['sendspin', 'dlna']],
+  ]);
+});
+
+test('several players of one kind on one machine are each a speaker of their own', () => {
+  const speakers = mergeSpeakers({
+    airplay: [{ id: 'a1', name: 'Rack', host: 'rack.local', address: '192.168.1.60', port: 5000, protocol: 'raop' }],
+    squeezelite: [
+      { playerId: 'aa:bb:cc:dd:ee:01', name: 'Bath', address: '192.168.1.60' },
+      { playerId: 'aa:bb:cc:dd:ee:02', name: 'Hall', address: '192.168.1.60' },
+    ],
+  });
+
+  assert.deepEqual(speakers.map((speaker) => [speaker.name, speaker.address, speaker.ways.map((way) => way.protocol)]), [
+    ['Bath', '192.168.1.60', ['squeezelite']],
+    ['Hall', '192.168.1.60', ['squeezelite']],
+    ['Rack', '192.168.1.60', ['airplay']],
+  ]);
+});
+
+test('a Snapcast client is listed by its id, and a Sonn Client is not listed as a player', () => {
+  const speakers = mergeSpeakers(
+    {
+      snapcast: [{ clientId: 'snap-attic' }],
+      sendspin: [
+        { clientId: 'sonn-woonkamer', name: 'Woonkamer', address: '192.168.1.70' },
+        { clientId: 'esp-shed', name: 'Shed', address: '192.168.1.71' },
+      ],
+    },
+    { airplay: new Set(), dlna: new Set(), sonnClients: new Set(['sonn-woonkamer']) },
+  );
+
+  assert.deepEqual(speakers.map((speaker) => [speaker.name, speaker.address, speaker.suggested]), [
+    ['Shed', '192.168.1.71', 'sendspin'],
+    ['snap-attic', '', 'snapcast'],
+  ]);
+  assert.equal(speakers[0]!.ways[0]!.device.clientId, 'esp-shed');
+});

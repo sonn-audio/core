@@ -160,6 +160,34 @@ function handleTransportDefinitions(res: ServerResponse, deps: TransportsHandler
 /** How long the Cast search listens here; the others end by themselves. */
 const SPEAKER_CAST_SEARCH_MS = 5000;
 
+/** How long the search listens for a Sendspin player that announces itself and has not connected. */
+const SPEAKER_SENDSPIN_SEARCH_MS = 1500;
+
+/**
+ * The Sendspin players the server knows of: those connected to it, and those that only announce
+ * themselves so far. Only what can play: a device that offers a source alone is no speaker.
+ */
+async function sendspinPlayers(deps: TransportsHandlerDeps): Promise<Array<{ clientId: string; name: string; address?: string }>> {
+  const connected = sendspinCore
+    .listClients()
+    .filter((client) => typeof client.clientId === 'string' && client.clientId.trim().length > 0 && !isBrowserClient(client.clientId))
+    .filter((client) => {
+      const roles = sendspinClientStatus(client.clientId, client.roles).listedRoles;
+      return roles.length === 0 || roles.includes('player@v1');
+    })
+    .map((client) => ({ clientId: client.clientId as string, name: client.name || (client.clientId as string), ...(client.remote ? { address: client.remote } : {}) }));
+  const known = new Set(connected.map((client) => client.clientId));
+  const announced = (await discoverMdnsServices(deps.mdns, { type: 'sendspin', protocol: 'tcp' }, SPEAKER_SENDSPIN_SEARCH_MS))
+    .map((service) => mapSendspinMdnsService(service))
+    .flatMap((entry) => {
+      if (!entry) return [];
+      const address = entry.addresses[0] ?? entry.host ?? undefined;
+      const clientId = entry.name ?? address ?? entry.id;
+      return known.has(clientId) ? [] : [{ clientId, name: clientId, host: entry.host ?? undefined, ...(address ? { address } : {}), port: entry.port, path: entry.path }];
+    });
+  return [...connected, ...announced];
+}
+
 /**
  * Runs every network search at once and answers with the speakers they found, each once.
  *
@@ -177,18 +205,34 @@ async function handleSpeakerDiscovery(res: ServerResponse, deps: TransportsHandl
       return [];
     }
   };
-  const [airplay, googleCast, dlna, sonos, bluos] = await Promise.all([
+  const [airplay, googleCast, dlna, sonos, bluos, sendspin, squeezelite, snapcast] = await Promise.all([
     search('airplay', () => deps.discovery.airplay({})),
     search('googleCast', () => deps.discovery.googleCast(SPEAKER_CAST_SEARCH_MS, [])),
     search('dlna', () => deps.discovery.dlna({})),
     search('sonos', () => deps.discovery.sonos({})),
     search('bluos', () => deps.discovery.bluos({})),
+    // The players that come to the server themselves: no search, a look at who is there.
+    search('sendspin', () => sendspinPlayers(deps)),
+    search('squeezelite', async () =>
+      deps.squeezeliteCore.players.map((player) => ({
+        id: player.playerId,
+        playerId: player.playerId,
+        name: player.name,
+        // A connection reports IPv4 inside IPv6; a room is set to the address as it is written.
+        address: player.deviceAddress?.replace(/^::ffff:/i, '') ?? null,
+        port: player.devicePort ?? null,
+      })),
+    ),
+    search('snapcast', async () => deps.snapcastCore.listClients().map((client) => ({ id: client.clientId || client.streamId, clientId: client.clientId }))),
   ]);
-  // The rooms of this server answer the search too, as the receivers a phone plays to.
-  const zones = deps.configPort.getConfig().zones ?? [];
+  // The rooms of this server answer the search too, as the receivers a phone plays to. And a Sonn
+  // Client is a Sendspin player that a room takes as its Sonn Client, not as a player among others.
+  const config = deps.configPort.getConfig();
+  const zones = config.zones ?? [];
   const own = {
     airplay: new Set(zones.map((zone) => deriveHardwareAddress(zone.sourceMac, zone.id).replace(/[^0-9a-f]/g, ''))),
     dlna: new Set(zones.map((zone) => rendererUdn(zone.id).toLowerCase())),
+    sonnClients: new Set((config.sonnClients?.devices ?? []).flatMap((device) => (device.players ?? []).map((player) => player.clientId))),
   };
   deps.sendJson(res, 200, {
     speakers: mergeSpeakers(
@@ -199,6 +243,9 @@ async function handleSpeakerDiscovery(res: ServerResponse, deps: TransportsHandl
         // As the Sonos search itself answers: with the id and the port a zone's output is set up from.
         sonos: sonos.map((device) => ({ ...device, id: device.udn || device.host, port: device.port ?? SONOS_UPNP_PORT, name: device.name ?? device.roomName })),
         bluos,
+        sendspin,
+        squeezelite,
+        snapcast,
       },
       own,
     ),
