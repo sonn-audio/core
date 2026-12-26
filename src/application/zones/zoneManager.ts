@@ -48,6 +48,7 @@ import {
   resolveZoneStateControllerId,
   shouldUseStateControllerForCommand,
   isVolumeOwnedByStateController,
+  speakerSourceSystem,
 } from '@/application/zones/state/authorityPolicies';
 import type { AlertMediaResource } from '@/application/alerts/types';
 import {
@@ -1759,6 +1760,23 @@ export class ZoneManager {
     const output =
       ctx.outputs.find((candidate) => candidate.type === ctx.activeOutput) ?? ctx.outputs[0];
     return output ? this.outputsPort.getCapabilities(output).protocolCapabilities ?? null : null;
+  }
+
+  /**
+   * The speaker system whose own source this zone plays, outside this server; null when what it
+   * plays is ours, or nothing. See `speakerSourceSystem`. A zone that follows a leader, in a group
+   * of this server's or one made on the speakers themselves, plays what its leader plays.
+   */
+  public speakerSourceOf(zoneId: number): string | null {
+    const playsAs = this.deviceGroupLeaderOf(zoneId) ?? getGroupByZone(zoneId)?.leader ?? zoneId;
+    const ctx = this.zoneRepo.get(playsAs);
+    if (!ctx || !this.zoneRepo.get(zoneId)) return null;
+    return speakerSourceSystem({
+      controllerId: resolveZoneStateControllerId(ctx.config),
+      mode: ctx.state?.mode,
+      hasSession: Boolean(this.audioManager.getSession(playsAs)),
+      input: ctx.activeInput ?? ctx.inputMode,
+    });
   }
 
   /**

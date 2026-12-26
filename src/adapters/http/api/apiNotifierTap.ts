@@ -30,6 +30,7 @@ import {
   type OutputProtocolLookup,
   type ServiceLabelLookup,
   type InputLabelLookup,
+  type SpeakerSourceLookup,
 } from '@/adapters/http/api/zoneProjection';
 
 /**
@@ -46,6 +47,7 @@ export type ApiZoneLookups = {
   group?: (zoneId: number) => { id?: string; leader: number; members: number[] } | null;
   serviceLabel?: ServiceLabelLookup;
   inputLabel?: InputLabelLookup;
+  speakerSource?: SpeakerSourceLookup;
   streamFormat?: (zoneId: number) => ApiAudioFormat | null;
   volumeLimits?: (zoneId: number) => ApiVolumeLimits | undefined;
   powerState?: (zoneId: number) => ApiPowerState | null;
@@ -69,6 +71,7 @@ export function projectZone(state: ZoneState, lookups: ApiZoneLookups): ApiZoneS
     group: lookups.group,
     serviceLabel: lookups.serviceLabel,
     inputLabel: lookups.inputLabel,
+    speakerSource: lookups.speakerSource,
     streamFormat: lookups.streamFormat,
     volumeLimits: lookups.volumeLimits?.(state.id),
     powerState: lookups.powerState,

@@ -29,6 +29,7 @@ export type ZoneManagerFacade = Pick<
   | 'getOutputDeviceLink'
   | 'supportsNativeGrouping'
   | 'getGroupMembership'
+  | 'speakerSourceOf'
   | 'getZoneVolumes'
   | 'keepVolumeOnNextStart'
   | 'getOutputHandlers'

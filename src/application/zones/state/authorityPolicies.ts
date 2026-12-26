@@ -119,3 +119,23 @@ export function isVolumeOwnedByStateController(controllerId: string): boolean {
   const policy = CONTROLLER_AUTHORITY_POLICIES[controllerId];
   return policy?.ownsVolumeState === true;
 }
+
+/**
+ * The speaker system whose own source a zone plays, or null when what plays is this server's.
+ *
+ * A zone with a state controller follows a speaker that can play by itself: a television on one of
+ * its inputs, a Sonos started from its own app. The zone then plays or holds a pause with nothing
+ * of this server's behind it: no session in the engine and no input of its own. Everything else a
+ * zone with such a controller does is this server playing on that speaker.
+ */
+export function speakerSourceSystem(zone: {
+  controllerId: ZoneStateControllerId;
+  mode: string | undefined;
+  hasSession: boolean;
+  input: string | null | undefined;
+}): string | null {
+  if (zone.controllerId === 'internal') return null;
+  if (zone.mode !== 'play' && zone.mode !== 'pause') return null;
+  if (zone.hasSession || zone.input) return null;
+  return zone.controllerId;
+}

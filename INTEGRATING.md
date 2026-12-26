@@ -253,8 +253,14 @@ zone, so they ride along on whatever `zone.changed` comes next rather than causi
 `GET /zones/{id}` if you want them live.
 
 `source.kind` is one of `track`, `radio`, `playlist`, `linein`, `airplay`, `spotify`,
-`bluetooth`, `unknown`. **Treat the list as open**: new kinds may be added, and a client
-must not fail on one it does not recognise — that is what `unknown` is a placeholder for.
+`bluetooth`, `external`, `unknown`. **Treat the list as open**: new kinds may be added, and a
+client must not fail on one it does not recognise — that is what `unknown` is a placeholder for.
+
+`external` is a room whose speaker plays something of its own: a television on one of its
+inputs, music started in the speaker's own app. The server only hears about it from the
+speaker's system, named in `source.system` (`beolink`, `sonos`, `bluos`, `musicassistant`), and
+`source.name` is what the speaker calls the source. No stream of the server's runs to the room,
+so `format` is null, and `state` is the speaker's. Show it as playing, but not as yours.
 
 `source.seekable` says whether `PUT /zones/{id}/position` will do anything — false for a
 live stream, which has no position to seek to.

@@ -176,6 +176,8 @@ export type ApiHandlerDeps = {
   /** What a zone's volume will accept: its cap, its power-on level and its step. */
   getVolumeLimits: (zoneId: number) => ApiVolumeLimits | undefined;
   getPowerState?: (zoneId: number) => ApiPowerState | null;
+  /** The speaker system whose own source a zone plays, for `source` of kind `external`. */
+  getSpeakerSource?: (zoneId: number) => string | null;
   getAudioAnalysisFormat: (zoneId: number) =>
     | { sampleRate: number; channels: number; bitDepth: number }
     | null;
@@ -2168,6 +2170,7 @@ export class ApiHandler {
       group: (zoneId) => this.deps.getGroup(zoneId),
       serviceLabel: (audiopath) => this.deps.getServiceLabel(audiopath),
       inputLabel: (inputId) => this.deps.getInputLabel(inputId),
+      speakerSource: (zoneId) => this.deps.getSpeakerSource?.(zoneId) ?? null,
       streamFormat: (zoneId) => this.deps.getStreamFormat(zoneId),
       session: (zoneId) => this.deps.getZoneSession?.(zoneId) ?? null,
       volumeLimits: this.deps.getVolumeLimits(state.id),

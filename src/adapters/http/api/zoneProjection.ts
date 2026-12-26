@@ -230,11 +230,41 @@ function toSource(
   return { kind, name, id, seekable };
 }
 
+/** How a state controller marks AirPlay that reached the speaker directly; it names no item. */
+const SPEAKER_AIRPLAY = 'airplay://external';
+
+/**
+ * The source of a zone whose speaker plays something of its own, or null when the zone plays
+ * this server's or nothing.
+ *
+ * Whether it does is not in `ZoneState`: the state reads the same as for a line-in of ours, and
+ * for a television's input it holds no path at all, which made the source null on a zone that
+ * said it was playing. It is asked of the zone manager, which knows that nothing of ours runs.
+ */
+function toSpeakerSource(state: ZoneState, speakerSource?: SpeakerSourceLookup): ApiSource | null {
+  const system = speakerSource?.(state.id) ?? null;
+  if (!system) {
+    return null;
+  }
+  const id = (state.audiopath ?? '').trim();
+  return {
+    kind: 'external',
+    name: withoutRoutingTag(state.sourceName) || state.station || '',
+    // What the speaker names can be handed back to it; what it does not name cannot.
+    ...(id && id !== SPEAKER_AIRPLAY ? { id } : {}),
+    seekable: Number.isFinite(state.duration) && state.duration > 0,
+    system,
+  };
+}
+
 /** How a selected line-in is stored in `audiopath`. */
 const LINEIN_PREFIX = 'linein:';
 
 /** The configured name of an input, so a line-in reports it rather than the server's MAC. */
 export type InputLabelLookup = (inputId: string) => string | null;
+
+/** The speaker system whose own source a zone plays, or null when it plays this server's. */
+export type SpeakerSourceLookup = (zoneId: number) => string | null;
 
 /**
  * `sourceName` with the server's internal routing tag removed.
@@ -333,6 +363,8 @@ export type ZoneProjectionLookups = {
   serviceLabel?: ServiceLabelLookup;
   /** Names a configured line-in, so `source.name` is its name and not the server's MAC. */
   inputLabel?: InputLabelLookup;
+  /** The speaker system whose own source the zone plays, outside this server; see `toSpeakerSource`. */
+  speakerSource?: SpeakerSourceLookup;
   /**
    * What the zone is streaming. Not derivable from `ZoneState` — the format belongs to the
    * engine session, not the zone — so it is passed in like the device and volume lookups.
@@ -363,7 +395,7 @@ export function toApiZoneState(state: ZoneState, lookups: ZoneProjectionLookups 
     repeat: toRepeatMode(state.plrepeat),
     shuffle: Boolean(state.plshuffle),
     track: toTrack(state),
-    source: toSource(state, lookups.serviceLabel, lookups.inputLabel),
+    source: toSpeakerSource(state, lookups.speakerSource) ?? toSource(state, lookups.serviceLabel, lookups.inputLabel),
     group: toGroup(state, lookups.group),
     output: toOutput(
       state,

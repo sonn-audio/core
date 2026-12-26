@@ -459,6 +459,24 @@ test('projection reports radio station as the source name', () => {
   assert.equal(api.duration, 0);
 });
 
+test('a speaker on a source of its own is an external source, named by the speaker and its system', () => {
+  // What BeoLink leaves on the zone for a television's input: a line-in to the Loxone clients,
+  // with the input's name as source and title, and no path.
+  const state = zoneState({ audiotype: AudioType.LineIn, audiopath: '', sourceName: 'Spelcomputer', title: 'Spelcomputer', duration: 0 });
+  const api = toApiZoneState(state, { speakerSource: (zoneId) => (zoneId === state.id ? 'beolink' : null) });
+  assert.deepEqual(api.source, { kind: 'external', name: 'Spelcomputer', seekable: false, system: 'beolink' });
+  assert.equal(toApiZoneState(state).source, null, 'without the answer it stays what the state alone says');
+});
+
+test('an external source keeps the id the speaker gave it, and none for AirPlay that names nothing', () => {
+  const named = toApiZoneState(zoneState({ audiopath: 'library://track/9', sourceName: 'Library' }), { speakerSource: () => 'musicassistant' });
+  assert.deepEqual(named.source, { kind: 'external', name: 'Library', id: 'library://track/9', seekable: true, system: 'musicassistant' });
+  const airplay = toApiZoneState(zoneState({ audiotype: AudioType.AirPlay, audiopath: 'airplay://external', sourceName: 'AirPlay', duration: 0 }), {
+    speakerSource: () => 'beolink',
+  });
+  assert.deepEqual(airplay.source, { kind: 'external', name: 'AirPlay', seekable: false, system: 'beolink' });
+});
+
 test('projection returns null track and null group instead of empty sentinels', () => {
   const api = toApiZoneState(
     zoneState({ title: '', artist: '', album: '', syncedzones: [] }),

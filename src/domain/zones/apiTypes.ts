@@ -35,6 +35,8 @@ export type ApiSourceKind =
   | 'airplay'
   | 'spotify'
   | 'bluetooth'
+  /** The speaker plays a source of its own, outside this server; see `ApiSource.system`. */
+  | 'external'
   | 'unknown';
 
 /** What is currently playing. `null` when the zone has nothing loaded. */
@@ -84,6 +86,14 @@ export interface ApiSource {
    * internal form is service-specific and not part of this contract.
    */
   id?: string;
+  /**
+   * Only on kind `external`: the speaker system that says what plays (`beolink`, `sonos`,
+   * `bluos`, `musicassistant`). The room's speaker is playing something of its own, a
+   * television on one of its inputs, say, or music started in the speaker's own app. No
+   * stream of this server's runs to it, `format` is null, and `name` is what the speaker
+   * calls the source.
+   */
+  system?: string;
 }
 
 /**
