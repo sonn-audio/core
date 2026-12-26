@@ -116,6 +116,7 @@ let analysisListener: ((event: AudioAnalysisEvent) => void) | null = null;
 let browseAsks: Array<{ id: string; start: number; limit: number }> = [];
 // What the collection routes passed on, for the same reason.
 let collectionAsks: unknown[] = [];
+let discoverAsks: unknown[] = [];
 /** What the delay route passed to the setter, so a test can assert the clamp and the target. */
 let delaysSet: Array<{ zoneId: number; delayMs: number; clientId: string | null }> = [];
 let lifecycle = new ServerLifecycle();
@@ -358,6 +359,12 @@ function harness(): Harness {
         collectionAsks.push('refresh');
       },
     },
+    discover: {
+      describe: async (request) => {
+        discoverAsks.push(request);
+        return { updatedAt: '2026-12-26T12:00:00.000Z', shelves: [], services: [] };
+      },
+    },
     listPlaylists: async () => ({ items: [], total: 0 }),
     createPlaylist: async (name: string) => ({ id: 'pl-1', name, tracks: 0 }),
     renamePlaylist: async () => null,
@@ -368,6 +375,7 @@ function harness(): Harness {
   });
   browseAsks = [];
   collectionAsks = [];
+  discoverAsks = [];
   return { handler, hub, commands, powers, plays, handoffs, states, browseAsks };
 }
 
@@ -2315,4 +2323,16 @@ test('public api: the collection is described, paged by kind, and refreshed on r
   assert.equal(collectionAsks.at(-1), 'refresh');
   assert.equal((await call(h, 'GET', `${API_ROOT}/collection/refresh`)).statusCode, 405);
   assert.equal((await call(h, 'DELETE', `${API_ROOT}/collection/album`)).statusCode, 405);
+});
+
+// Discover is read, never written, and narrows the way the collection does.
+test('public api: discover is one page, narrowed by service, and only read', async () => {
+  const h = harness();
+  const page = await call(h, 'GET', `${API_ROOT}/discover`);
+  assert.equal(page.statusCode, 200);
+  assert.deepEqual(page.json().shelves, []);
+  assert.deepEqual(discoverAsks.at(-1), { services: [] });
+  await call(h, 'GET', `${API_ROOT}/discover?service=Spotify,applemusic`);
+  assert.deepEqual(discoverAsks.at(-1), { services: ['spotify', 'applemusic'] });
+  assert.equal((await call(h, 'POST', `${API_ROOT}/discover`)).statusCode, 405);
 });

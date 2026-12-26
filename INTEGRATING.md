@@ -513,9 +513,10 @@ GET /api/v1/audio-servers           →  { "selfId": "…", "servers": [ … ] }
 GET /api/v1/services                →  { "services": [ … ] }
 GET /api/v1/browse                  →  the root: one entry per service
 GET /api/v1/browse/{id}             →  { "container": …, "items": [ … ], "start": 0, "total": 42 }
+                                                               404 not-found · 502 service-unavailable
 GET /api/v1/collection              →  what is yours across every service, counted per kind
 GET /api/v1/collection/{kind}       →  { "kind": "album", "items": [ … ], "start": 0, "total": 412 }
-                                                               404 not-found · 502 service-unavailable
+GET /api/v1/discover                →  what the services put forward, as one page of shelves
 GET /api/v1/items/{id}              →  one item                404 not-found
 GET /api/v1/items/{id}/about        →  a biography, related items       404 when there is none
 GET /api/v1/search?q=…              →  { "items": { "track": [ … ] }, … }
@@ -1109,7 +1110,65 @@ and again when what was read is over an hour old. **A read never waits for that.
 with what there is and says `"state": "building"`; `collection.changed` on the event stream
 tells you when to ask again. A service that would not answer keeps what was read of it before
 and carries `"failed": true` in `services`. What a service merely *offers* — new releases,
-charts, recommendations — is not in the collection; that is what `/browse` is for.
+charts, recommendations — is not in the collection; that is what discover is for.
+
+### Discover
+
+The other half of a streaming service: what it puts forward. Each service has a front of its
+own — new releases, the lists it made for this account, the records it sets beside the ones
+already played — and discover is those fronts read as one page of shelves.
+
+```bash
+curl -s http://server:7090/api/v1/discover
+curl -s "http://server:7090/api/v1/discover?service=spotify"
+```
+
+```json
+{
+  "updatedAt": "2026-12-26T12:00:00.000Z",
+  "shelves": [
+    { "id": "applemusic:feed/6-27s5hU6azhJY", "name": "Made for you", "services": ["applemusic"],
+      "items": [ { "id": "b1.c.playlist…", "name": "New Music Mix", "kind": "playlist", "service": "applemusic" } ] },
+    { "id": "newreleases", "name": "New Releases", "services": ["spotify", "applemusic"],
+      "items": [ { "id": "b1.c.album…", "name": "Head Trip", "kind": "album", "service": "spotify",
+                   "versions": [ { "service": "spotify", "id": "…" }, { "service": "applemusic", "id": "…" } ] } ] }
+  ],
+  "services": [
+    { "service": "spotify", "name": "Spotify", "updatedAt": "2026-12-26T12:00:00.000Z" },
+    { "service": "applemusic", "name": "Apple Music", "updatedAt": "2026-12-26T12:00:00.000Z" }
+  ]
+}
+```
+
+An item is the shape `/browse` and the collection answer with; its `id` goes straight into
+`/browse/{id}` or `play`.
+
+- **Nothing is recommended by the server.** A shelf is there because a service said so: its
+  top level sends [sections](#sections), or lists a folder that is not part of its collection
+  and holds albums, playlists, artists or stations. A folder of folders, a list of songs and
+  anything with fewer than four things in it is not a shelf.
+- **Only services with a catalogue are asked** — the ones whose `/services` entry could offer
+  you something you do not have. The local library, a Subsonic or Jellyfin server and radio
+  are not in `services` here and never on the page.
+- **A shelf is at most twelve items.** `folder` is the id of the folder it is the beginning
+  of; browse it for the rest. It is there only when the shelf is one folder of one service: a
+  shelf cut from a feed has nothing behind it, and a shared shelf is nobody's folder.
+- **Two services that carry a shelf of the same name share it**, their items taken in turn,
+  and `services` names both. Names are compared without case and punctuation and not
+  otherwise: a name is as the service wrote it, which for a feed is in the account's own
+  language, and nothing is guessed to mean the same as something else.
+- **A record two services both put on a shelf is one item** with `versions`, by the same
+  narrow rule as the collection. And an item is on the page once: where a service lists a
+  record on two of its shelves, it stands on the first, and a shelf left with fewer than four
+  is dropped.
+- **The services take turns**, a shelf each, and a service that sends a feed goes first in
+  each turn. `service` narrows before any of this, so with one service named every shelf is
+  that service's own and a folder shelf has its `folder`.
+
+The first read after a start waits for the services, which is a few seconds. After that the
+answer comes from what was read, and a front older than half an hour is read again behind it.
+A service that would not answer keeps the front it had and carries `"failed": true`; one that
+never answered has `"updatedAt": null` and no shelves.
 
 ### Playlists
 

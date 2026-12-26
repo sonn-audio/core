@@ -39,6 +39,7 @@ import type {
   ApiCollection,
   ApiCollectionKind,
   ApiCollectionPage,
+  ApiDiscover,
   ApiInput,
   ApiItemAbout,
   ApiSearchResult,
@@ -240,6 +241,15 @@ export type ApiHandlerDeps = {
    * contract already accounts for: the client reads 404 as "this server cannot tell that story".
    */
   describeAbout?: (id: string) => Promise<ApiItemAbout | null>;
+  /**
+   * Discover: what the services put forward, as one page of shelves.
+   *
+   * Optional for the same reason the collection is: a 404 reads as "this server has no such
+   * page".
+   */
+  discover?: {
+    describe: (request: { services: string[] }) => Promise<ApiDiscover>;
+  };
   /**
    * The collection: what is the listener's own, across every service, as one list.
    *
@@ -661,6 +671,11 @@ export class ApiHandler {
     }
     if (playlistsMatch) {
       await this.handlePlaylists(req, res, method, playlistsMatch[1], url);
+      return;
+    }
+
+    if (pathname === '/discover') {
+      await this.handleDiscover(res, method, url);
       return;
     }
 
@@ -1351,6 +1366,29 @@ export class ApiHandler {
       return;
     }
     this.sendJson(res, 200, result);
+  }
+
+  /**
+   * Discover: `GET /discover` for what the services put forward, as one page of shelves.
+   *
+   * `service` narrows it, as it does the collection. The first read after a start waits for
+   * the services; after that it answers from what was read and renews it behind the answer.
+   */
+  private async handleDiscover(res: ServerResponse, method: string, url: URL): Promise<void> {
+    const discover = this.deps.discover;
+    if (!discover) {
+      this.sendJson(res, 404, { error: 'not-found' });
+      return;
+    }
+    if (method !== 'GET') {
+      this.sendJson(res, 405, { error: 'method-not-allowed' });
+      return;
+    }
+    const services = (url.searchParams.get('service') ?? '')
+      .split(',')
+      .map((service) => service.trim().toLowerCase())
+      .filter(Boolean);
+    this.sendJson(res, 200, await discover.describe({ services }));
   }
 
   /**

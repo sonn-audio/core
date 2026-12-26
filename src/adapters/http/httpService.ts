@@ -23,7 +23,9 @@ import { AboutStore } from '@/adapters/content/enrichment/aboutStore';
 import { AboutService } from '@/adapters/http/api/aboutService';
 import { BrowseService } from '@/adapters/http/api/browseService';
 import { CollectionService } from '@/adapters/http/api/collectionService';
+import { DiscoverService } from '@/adapters/http/api/discoverService';
 import { CollectionIndex } from '@/adapters/content/collectionIndex';
+import { DiscoverIndex } from '@/adapters/content/discoverIndex';
 import { FileCollectionStore } from '@/adapters/content/collectionStore';
 import { DestinationService } from '@/adapters/http/api/destinationService';
 import { isLocalRequest } from '@/shared/utils/net';
@@ -98,6 +100,7 @@ export class HttpService {
   private readonly browseService: BrowseService;
   private readonly aboutService: AboutService;
   private readonly collectionService: CollectionService;
+  private readonly discoverService: DiscoverService;
   private readonly destinationService: DestinationService;
   private readonly sendspin: SendspinGateway;
   private readonly snapcast: SnapcastGateway;
@@ -140,6 +143,9 @@ export class HttpService {
           }),
       }),
     );
+    this.discoverService = new DiscoverService(
+      new DiscoverIndex({ services: () => options.contentManager.listBrowsableServices() }),
+    );
     this.destinationService = new DestinationService(
       options.zoneManager,
       options.browserZoneRegistry,
@@ -151,6 +157,7 @@ export class HttpService {
         browse: this.browseService,
         about: this.aboutService,
         collection: this.collectionService,
+        discover: this.discoverService,
         destinations: this.destinationService,
       }),
     );

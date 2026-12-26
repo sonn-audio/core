@@ -848,6 +848,39 @@ export interface ApiCollectionPage {
   state: ApiCollectionState;
 }
 
+/**
+ * One shelf of the discover page: what a service puts forward under one name.
+ *
+ * `services` says whose it is; more than one means two services carry a shelf of this name and
+ * their sleeves were taken in turn. `folder` is there only when the shelf is the beginning of
+ * one folder of one service — browse it for the rest.
+ */
+export interface ApiDiscoverShelf {
+  /** Stable for as long as the shelf carries this name. A key, not something to parse. */
+  id: string;
+  /** As the service names it, which for a feed is in the account's own language. */
+  name: string;
+  services: string[];
+  folder?: string;
+  /** At most twelve. A record two services both put here is one item with `versions`. */
+  items: ApiCollectionItem[];
+}
+
+/** What the services put forward, as one page. */
+export interface ApiDiscover {
+  /** When the oldest part was read; null when no service has been read. */
+  updatedAt: string | null;
+  shelves: ApiDiscoverShelf[];
+  /** Every service that has a catalogue to put anything forward from, asked or not. */
+  services: Array<{
+    service: string;
+    name: string;
+    updatedAt: string | null;
+    /** The last attempt to read it got no answer; its shelves, if any, are from before. */
+    failed?: true;
+  }>;
+}
+
 /** A page of children. */
 export interface ApiBrowseResult {
   /** The container that was listed, or null for the root, which has no id. */

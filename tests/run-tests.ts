@@ -278,6 +278,7 @@ import './queueBuilderArtistFlatten.test';
 import './nowPlayingMetadata.test';
 import './publicApi.test';
 import './collection.test';
+import './discover.test';
 import './dlnaRendererReflection.test';
 import './dlnaRendererCast.test';
 import './googleCastReconnect.test';

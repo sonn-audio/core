@@ -4,6 +4,7 @@ import { buildPublicAudioServersList } from '@/adapters/discovery/audioServersLi
 import { AboutService } from '@/adapters/http/api/aboutService';
 import { BrowseService } from '@/adapters/http/api/browseService';
 import type { CollectionService } from '@/adapters/http/api/collectionService';
+import type { DiscoverService } from '@/adapters/http/api/discoverService';
 import { DestinationService } from '@/adapters/http/api/destinationService';
 import { encodeContainerRef, resolveUriFromRef } from '@/domain/media/browseRef';
 import { toApiQueue } from '@/adapters/http/api/queueProjection';
@@ -150,6 +151,7 @@ export type ApiSurfaceServices = {
   browse: BrowseService;
   about: AboutService;
   collection: CollectionService;
+  discover: DiscoverService;
   destinations: DestinationService;
 };
 
@@ -236,6 +238,9 @@ export function createApiHandlerDeps(
       describe: () => services.collection.describe(),
       list: (request) => services.collection.list(request),
       refresh: () => services.collection.refresh(),
+    },
+    discover: {
+      describe: (request) => services.discover.describe(request),
     },
     listPlaylists: async (start, limit) => {
       const page = await deps.contentManager.listLocalPlaylists(start, limit);
