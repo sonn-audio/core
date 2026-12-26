@@ -445,3 +445,18 @@ test('collection: a saved Spotify album names its artist, or it could never be m
   // The Loxone app reads the byline from `owner`, and still finds it there.
   assert.equal(row.owner, 'Massive Attack');
 });
+
+test('collection: a Spotify album found by browsing names its artist too', () => {
+  const spotify = new SpotifyAccountProvider({
+    providerId: 'spotify@A',
+    account: { id: 'A', spotifyId: 'a', user: 'A', refreshToken: 'unused-in-test' },
+    persistAccount: async () => null,
+  }) as any;
+  const row = spotify.mapMediaEntry({ uri: 'spotify:album:al', kind: 'album', name: 'Head Trip', owner: 'Calvin Harris' });
+  assert.equal(row.artist, 'Calvin Harris');
+  // The Loxone app reads the byline from `owner`, and still finds it there.
+  assert.equal(row.owner, 'Calvin Harris');
+  // A playlist's owner is who made the list, not who plays on it.
+  const list = spotify.mapMediaEntry({ uri: 'spotify:playlist:pl', kind: 'playlist', name: 'Hot Hits NL', owner: 'Spotify' });
+  assert.equal(list.artist, undefined);
+});

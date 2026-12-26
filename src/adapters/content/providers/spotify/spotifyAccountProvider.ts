@@ -1472,6 +1472,9 @@ export class SpotifyAccountProvider implements ContentProvider {
       ...base,
       kind: entry.kind,
       owner: entry.owner ?? '',
+      // As for a saved album: the Loxone app reads the byline in `owner`, everyone else in
+      // `artist`. A playlist's owner is not its artist, so only an album says it twice.
+      ...(entry.kind === 'album' && entry.owner ? { artist: entry.owner } : {}),
       tag: entry.kind,
       followable: this.followable(entry.kind),
     };
