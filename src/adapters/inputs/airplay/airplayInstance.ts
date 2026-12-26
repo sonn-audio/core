@@ -71,6 +71,9 @@ export class AirplayInstance {
   private lastPublishedMetadata?: string;
   private currentVolume = 0;
   private sessionActive = false;
+  /** Who is sending, once its remote-control service has said: the session is reported by it. */
+  private senderName = '';
+  private senderAddress?: string;
   /**
    * True until the sender's first volume of a session has been seen.
    *
@@ -313,6 +316,7 @@ export class AirplayInstance {
     this.advertisement = null;
     this.dacpId = null;
     this.activeRemote = null;
+    this.forgetSender();
     this.senders?.clear(this.zoneId, 'airplay');
     this.stopHttpStream();
     this.httpPort = undefined;
@@ -367,6 +371,10 @@ export class AirplayInstance {
         this.log.info('airplay stream announced', { zoneId: this.zoneId, port: event.port });
         break;
       case 'remote':
+        // Another device took the room: the name heard for the one before is not its name.
+        if (event.dacpId !== this.dacpId) {
+          this.forgetSender();
+        }
         this.dacpId = event.dacpId;
         this.activeRemote = event.activeRemote;
         this.log.debug('airplay remote identity', { zoneId: this.zoneId, dacpId: event.dacpId });
@@ -440,6 +448,7 @@ export class AirplayInstance {
     }
     this.log.info('forcing airplay session stop', { zoneId: this.zoneId, reason });
     this.sessionActive = false;
+    this.senders?.clear(this.zoneId, 'airplay');
     this.connectVolumePending = true;
     this.isPlaying = false;
     this.stopHttpStream();
@@ -506,7 +515,7 @@ export class AirplayInstance {
   }
 
   /**
-   * Say who is sending. RAOP does not hand a receiver the sender's name; the remote-control
+   * Find out who is sending. RAOP does not hand a receiver the sender's name; the remote-control
    * service the sender publishes does, in the host it answers on. A sender without one stays
    * unnamed.
    */
@@ -516,17 +525,36 @@ export class AirplayInstance {
     }
     void this.resolveDacpEndpoint(dacpId).then((endpoint) => {
       const name = deviceNameFromHost(endpoint?.host);
-      // The session may have ended, or another sender taken over, while the lookup ran.
+      // Another sender may have taken over, or the receiver stopped, while the lookup ran.
       if (!endpoint || !name || this.dacpId !== dacpId) {
         return;
       }
-      this.senders?.report({
-        zoneId: this.zoneId,
-        input: 'airplay',
-        name,
-        ...(endpoint.address.includes('.') ? { address: endpoint.address } : {}),
-      });
+      this.senderName = name;
+      this.senderAddress = endpoint.address.includes('.') ? endpoint.address : undefined;
+      this.reportSender();
     });
+  }
+
+  /**
+   * Say that a device is playing into the zone, by name where it is known. Only while the
+   * session lasts: a session that ended takes its sender with it, so the admin does not keep
+   * showing a phone that has gone.
+   */
+  private reportSender(): void {
+    if (!this.sessionActive) {
+      return;
+    }
+    this.senders?.report({
+      zoneId: this.zoneId,
+      input: 'airplay',
+      name: this.senderName,
+      ...(this.senderAddress ? { address: this.senderAddress } : {}),
+    });
+  }
+
+  private forgetSender(): void {
+    this.senderName = '';
+    this.senderAddress = undefined;
   }
 
   /** Find the sender's `_dacp._tcp` service, or null when it does not answer in time. */
@@ -942,6 +970,7 @@ export class AirplayInstance {
       }
       this.sessionActive = true;
       this.isPlaying = true;
+      this.reportSender();
       this.attachToZone(this.pcmStream);
       this.pcmBytesTotal = 0;
       this.lastTimingPushMs = Date.now();
@@ -1043,6 +1072,7 @@ export class AirplayInstance {
       return;
     }
     this.sessionActive = false;
+    this.senders?.clear(this.zoneId, 'airplay');
     this.connectVolumePending = true;
     this.isPlaying = false;
     this.stopHttpStream();

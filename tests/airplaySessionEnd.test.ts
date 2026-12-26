@@ -4,6 +4,7 @@ import { AirplayInstance } from '../src/adapters/inputs/airplay/airplayInstance'
 import type { AirplayInstanceController } from '../src/adapters/inputs/airplay/airplayInstance';
 import type { MdnsPort } from '../src/ports/MdnsPort';
 import type { PlayerRegistryPort } from '../src/ports/PlayerRegistryPort';
+import { InputSenders } from '../src/application/playback/inputSenders';
 
 // #420. A sender ending its session (TEARDOWN, or the stream closing) stopped the zone's player
 // directly and never told the zone, so the zone kept `activeInput === 'airplay'` for good and
@@ -92,4 +93,43 @@ test('the volume a sender reports on connecting leaves the zone level alone', ()
   raop({ type: 'stop' });
   raop({ type: 'volume', value: 0.9 });
   assert.deepEqual(volumes, [50]);
+});
+
+// The admin shows the phone that plays into a room. It read that off the room, which may stay
+// paused long after the phone has gone, so the phone stayed on screen. A session is reported for
+// as long as it lasts, named or not, and taken back when it ends.
+test('an AirPlay session is reported while it lasts, and gone once it ends', () => {
+  const controller: AirplayInstanceController = {
+    startPlayback: noop,
+    updateMetadata: noop,
+    updateCover: () => undefined,
+    updateVolume: noop,
+    updateTiming: noop,
+    pausePlayback: noop,
+    resumePlayback: noop,
+    stopPlayback: noop,
+  };
+  const playerRegistry = { getPlayer: () => null } as unknown as PlayerRegistryPort;
+  const mdns = {
+    publish: () => ({ stop: noop }),
+    browse: () => ({ stop: noop }),
+    shutdown: noop,
+  } as unknown as MdnsPort;
+  const senders = new InputSenders();
+  const zone = new AirplayInstance(2, 'Sypialnia', '88AEDD681068', { enabled: true, port: 6299 }, controller, playerRegistry, mdns, senders);
+  const raop = (event: { type: string }): void =>
+    (zone as unknown as { handleRaopEvent: (event: unknown) => void }).handleRaopEvent(event);
+
+  assert.deepEqual(senders.list(), [], 'nobody before a session');
+  raop({ type: 'play' });
+  assert.deepEqual(senders.list(), [{ zoneId: 2, input: 'airplay', name: '' }], 'a sender that has not said its name');
+  raop({ type: 'pause' });
+  assert.equal(senders.list().length, 1, 'a paused sender is still there');
+  raop({ type: 'stop' });
+  assert.deepEqual(senders.list(), [], 'the session ended');
+
+  // Stopped from the server's side, to hand the room to something else.
+  raop({ type: 'play' });
+  zone.stopActiveSession('test');
+  assert.deepEqual(senders.list(), [], 'a session the server ended');
 });

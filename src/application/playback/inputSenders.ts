@@ -1,14 +1,15 @@
 /**
  * Who plays into a zone through one of its inputs: the phone that picked the room over AirPlay,
- * say. An input reports the device it hears from when its protocol names one, and takes that
- * back when the session ends. Nothing in the playback path reads this: it is kept for the admin,
- * which shows who is feeding the server.
+ * say. An input reports the session it has while it has one, with the device's name when its
+ * protocol gives one, and takes it back when the session ends. Nothing in the playback path
+ * reads this: it is kept for the admin, which shows who is feeding the server, and no longer
+ * shows a phone once it has gone.
  */
 export type InputSender = {
   zoneId: number;
   /** The input it came in through, as a zone's inputs are named: `airplay`, `dlna`. */
   input: string;
-  /** What the device calls itself. */
+  /** What the device calls itself; empty while it has not said, or cannot. */
   name: string;
   address?: string;
 };
@@ -16,13 +17,9 @@ export type InputSender = {
 export class InputSenders {
   private readonly senders = new Map<string, InputSender>();
 
-  /** An input heard who is sending. Replaces what it said before for that zone. */
+  /** An input has a session, and says who is sending. Replaces what it said before for that zone. */
   public report(sender: InputSender): void {
-    const name = sender.name.trim();
-    if (!name) {
-      return;
-    }
-    this.senders.set(keyOf(sender.zoneId, sender.input), { ...sender, name });
+    this.senders.set(keyOf(sender.zoneId, sender.input), { ...sender, name: sender.name.trim() });
   }
 
   /** The session ended, or the input went away. */

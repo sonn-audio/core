@@ -24,10 +24,19 @@ test('input senders: a session that ended names nobody', () => {
   assert.deepEqual(senders.list(), []);
 });
 
-test('input senders: a sender without a name is not listed', () => {
+test('input senders: a session whose sender has no name is listed unnamed', () => {
   const senders = new InputSenders();
   senders.report({ zoneId: 5, input: 'airplay', name: '  ' });
-  assert.deepEqual(senders.list(), []);
+  assert.deepEqual(senders.list(), [{ zoneId: 5, input: 'airplay', name: '' }]);
+});
+
+test('input senders: a session gets its name once the sender has said it', () => {
+  const senders = new InputSenders();
+  senders.report({ zoneId: 5, input: 'airplay', name: '' });
+  senders.report({ zoneId: 5, input: 'airplay', name: 'Rudys iPhone', address: '192.168.1.20' });
+  assert.deepEqual(senders.list(), [
+    { zoneId: 5, input: 'airplay', name: 'Rudys iPhone', address: '192.168.1.20' },
+  ]);
 });
 
 test('input senders: a device is named after the host it answers on', () => {
