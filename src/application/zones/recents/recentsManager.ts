@@ -288,6 +288,7 @@ export class RecentsManager {
       type: service.type,
       album: item.album || meta?.album || '',
       artist: item.artist || meta?.artist || '',
+      playedAt: Date.now(),
     };
 
     // Merge with existing entry to avoid wiping metadata when replaying an old recent.
@@ -305,8 +306,10 @@ export class RecentsManager {
     const filtered = stored.items.filter((existingItem) => !matchesAudiopath(existingItem));
     const dedupedNew = this.dedupeByCanonical([mergedEntry, ...filtered]);
     const items = dedupedNew.slice(0, MAX_RECENTS);
-    // Avoid rewriting storage or emitting websocket events when nothing changed.
-    if (recentsEqual(items, stored.items)) {
+    // Avoid rewriting storage or emitting websocket events when nothing changed. What heads the
+    // list started again, though, and when it did is part of what the list says: a house reads
+    // its rooms' lists together by that time, so it is kept and told like any other change.
+    if (recentsEqual(items, stored.items) && items[0]?.playedAt === stored.items[0]?.playedAt) {
       return;
     }
     const ts = Math.floor(Date.now() / 1000);

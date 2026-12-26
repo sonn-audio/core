@@ -117,6 +117,11 @@ test('the service is derived from the source, not read from the store', () => {
   assert.equal(item.service, 'applemusic', 'the source and the service must agree');
 });
 
+test('a recent says when it last started, and null where the store never kept it', () => {
+  assert.equal(recent({ audiopath: 'library://track/9', playedAt: 1798329600000 }).playedAt, 1798329600000);
+  assert.equal(recent({ audiopath: 'library://track/9' }).playedAt, null);
+});
+
 test('a local file names no service rather than inventing one', () => {
   assert.equal(recent({ audiopath: 'library://track/9', service: 'library' }).service, '');
   assert.equal(recent({ audiopath: 'library:local:track:b64_eA==', service: 'library' }).service, '');

@@ -114,6 +114,36 @@ test('a bridged track is recorded under its own identity, not doubled behind an 
   });
 });
 
+// A house reads its rooms' lists as one, and only a time can put two rooms' entries in order.
+test('a recent keeps when it last started, and starting it again is a change', async () => {
+  await withTempCwd(async () => {
+    let told = 0;
+    const recentsManager = createRecentsManager({
+      notifier: { notifyRecentlyPlayedChanged: () => { told += 1; } } as any,
+      contentPort: {
+        getDefaultSpotifyAccountId: () => 'md123121',
+        resolveMetadata: async () => null,
+        getBridgeRegistry: () => EMPTY_REGISTRY,
+      } as any,
+    });
+    const track = { audiopath: 'applemusic:track:b64_MTc5MTg4MzY2Nw==', user: 'applemusic', title: 'Something' } as any;
+
+    const before = Date.now();
+    await recentsManager.record(27, track);
+    const first = (await recentsManager.get(27)).items[0]?.playedAt;
+    assert.ok(typeof first === 'number' && first >= before && first <= Date.now(), 'the time it started');
+    assert.equal(told, 1);
+
+    // The same track, still heading the list: nothing about the list changes but the time.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await recentsManager.record(27, track);
+    const again = await recentsManager.get(27);
+    assert.equal(again.items.length, 1);
+    assert.ok((again.items[0]?.playedAt ?? 0) > first, 'the later start is the one kept');
+    assert.equal(told, 2, 'and a reader is told, or its order across rooms goes stale');
+  });
+});
+
 test('a real Spotify track still gets its account', async () => {
   await withTempCwd(async () => {
     const recentsManager = createRecentsManager({

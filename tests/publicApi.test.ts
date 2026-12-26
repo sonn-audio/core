@@ -123,7 +123,7 @@ let lifecycle = new ServerLifecycle();
 let health: HealthReport;
 const favItems = [{ id: 1, name: 'Radio Paradise', artist: '', album: '', source: 'tunein:s1', coverUrl: 'c' }];
 const recentItems = [
-  { source: 'applemusic:track:1', title: 'One', artist: 'A', album: 'X', coverUrl: 'c', service: 'applemusic' },
+  { source: 'applemusic:track:1', title: 'One', artist: 'A', album: 'X', coverUrl: 'c', service: 'applemusic', playedAt: 1798329600000 },
 ];
 const queueItems = [
   { id: 'a', title: 'One', artist: 'A', album: 'X', duration: 100, coverUrl: 'c1', source: 'applemusic:track:1' },

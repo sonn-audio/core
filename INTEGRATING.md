@@ -1297,7 +1297,10 @@ grid — which describe that UI rather than the favourite, so neither appears he
 Reordering is simply the order you send.
 
 Recents are read-only apart from clearing: history has no handle to rename or reorder,
-and `source` is what you hand back to `play`.
+and `source` is what you hand back to `play`. Each carries `playedAt`, Unix milliseconds
+when it last started in that zone, so the lists of several zones can be read as one history
+of the house. It is `null` on an entry from before the server kept the time: treat such an
+entry as older than any that has one, and keep the order its own list gives it.
 
 Grouping answers **200 with the resulting group**, not 204. Frame mirroring works between
 outputs of one protocol, so unless the server allows mixed groups a member on another

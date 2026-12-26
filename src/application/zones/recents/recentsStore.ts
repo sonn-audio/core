@@ -19,6 +19,11 @@ export interface RecentItem {
   type: number;
   album?: string;
   artist?: string;
+  /**
+   * Unix milliseconds when this last started in the zone. Absent on an entry written before the
+   * time was kept: the list's own order is all such an entry knows.
+   */
+  playedAt?: number;
   // Extra fields the native client's recently-played schema discriminates on.
   // Added on read (normalizeForClient), mirroring the browse/search item shape
   // the client already accepts, so recents items pass the strict item union.

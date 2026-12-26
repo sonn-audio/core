@@ -604,6 +604,12 @@ export interface ApiRecentItem {
 /** A page of a zone's recently played. */
 export interface ApiRecents {
   zoneId: number;
+  /**
+   * Unix milliseconds when it last started in this zone, so the lists of several zones can be
+   * read as one. Null for an entry from before the server kept the time; such an entry is older
+   * than any that has one.
+   */
+  playedAt: number | null;
   items: ApiRecentItem[];
   start: number;
   total: number;

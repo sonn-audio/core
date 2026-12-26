@@ -142,6 +142,7 @@ function toRecent(
     // back as `service: "spotify"` next to an `applemusic:` source that contradicted it.
     // The audiopath is the one field that knows.
     service: serviceFromSource(source, item.service),
+    playedAt: typeof item.playedAt === 'number' ? item.playedAt : null,
   };
 }
 
