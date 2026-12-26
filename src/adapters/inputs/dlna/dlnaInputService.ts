@@ -20,7 +20,7 @@ function rendererBasePath(zoneId: number): string {
 }
 
 /** Stable per-zone UDN so control points keep a single renderer entry across restarts. */
-function rendererUdn(zoneId: number): string {
+export function rendererUdn(zoneId: number): string {
   return `uuid:sonn-renderer-${String(zoneId).padStart(4, '0')}-0000-0000-000000000000`;
 }
 

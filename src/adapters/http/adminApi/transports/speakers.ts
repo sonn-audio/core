@@ -54,9 +54,30 @@ export interface FoundDevices {
   bluos?: BluOsDiscoveredDevice[];
 }
 
+/**
+ * What this server itself puts on the network for a phone to play to: each room as an AirPlay
+ * receiver and as a DLNA renderer. They answer a search like any speaker and are none, and a
+ * room set to play through its own receiver would play into itself.
+ */
+export interface OwnReceivers {
+  /** The hardware address each room's AirPlay receiver announces, as twelve lower-case hex digits. */
+  airplay: ReadonlySet<string>;
+  /** The UDN of each room's DLNA renderer, in lower case. */
+  dlna: ReadonlySet<string>;
+}
+
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
-export function mergeSpeakers(found: FoundDevices): FoundSpeaker[] {
+/**
+ * The hardware address an AirPlay device announces: before the `@` of its name in the older
+ * advertisement, as `deviceid` in the newer one.
+ */
+function airplayHardwareId(device: AirplayDeviceDescriptor): string {
+  const named = /^([0-9a-f]{12})@/i.exec(text(device.name))?.[1];
+  return (named ?? text(device.txt?.deviceid)).replace(/[^0-9a-f]/gi, '').toLowerCase();
+}
+
+export function mergeSpeakers(found: FoundDevices, own?: OwnReceivers): FoundSpeaker[] {
   type Gathered = { names: Partial<Record<SpeakerProtocol, string>>; model: string; ways: Map<SpeakerProtocol, SpeakerWay> };
   const byAddress = new Map<string, Gathered>();
   const add = (protocol: SpeakerProtocol, address: string, name: string, model: string, device: object, replace = false): void => {
@@ -80,6 +101,7 @@ export function mergeSpeakers(found: FoundDevices): FoundSpeaker[] {
     add('bluos', device.host, text(device.name), [text(device.brand), text(device.model)].filter(Boolean).join(' '), device);
   }
   for (const device of found.airplay ?? []) {
+    if (own?.airplay.has(airplayHardwareId(device))) continue;
     // The output speaks the older of the two AirPlay advertisements, so that one is kept when a
     // device sends both.
     add('airplay', text(device.address) || device.host, text(device.name), text(device.txt?.am) || text(device.txt?.model), device, device.protocol === 'raop');
@@ -88,6 +110,7 @@ export function mergeSpeakers(found: FoundDevices): FoundSpeaker[] {
     add('googleCast', text(device.address) || device.host, text(device.name), text(device.model), device);
   }
   for (const device of found.dlna ?? []) {
+    if (own?.dlna.has(text(device.id).toLowerCase())) continue;
     add('dlna', text(device.address) || device.host, text(device.name), '', device);
   }
 

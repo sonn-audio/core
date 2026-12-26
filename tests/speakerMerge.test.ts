@@ -43,3 +43,37 @@ test('a surround speaker is no room of its own, and nothing found is nothing lis
   assert.deepEqual(mergeSpeakers({ sonos: [{ host: '192.168.1.41', roomName: 'Kitchen', passiveSatellite: true }] }), []);
   assert.deepEqual(mergeSpeakers({}), []);
 });
+
+// The rooms of this server are on the network as receivers for a phone. A search finds them as it
+// finds any speaker; they are not one, and a room set to play through its own receiver would play
+// into itself.
+test('the server\'s own receivers are no speakers: its AirPlay rooms and DLNA renderers are left out', () => {
+  const speakers = mergeSpeakers(
+    {
+      airplay: [
+        { id: 'r1', name: '5E700DA8B393@Living room', host: 'sonn.local', address: '192.168.1.10', port: 7001, protocol: 'raop', txt: { am: 'SonnCoreAirplay' } },
+        // Another receiver on the same machine, shairport say, is somebody's speaker.
+        { id: 'r2', name: 'AABBCCDDEEFF@Shelf', host: 'sonn.local', address: '192.168.1.10', port: 5000, protocol: 'raop' },
+        { id: 'a1', name: 'Bedroom', host: 'tv.local', address: '192.168.1.20', port: 7000, protocol: 'airplay', txt: { deviceid: '5E:70:0D:A8:B3:94' } },
+      ],
+      dlna: [
+        { id: 'uuid:sonn-renderer-0001-0000-0000-000000000000', name: 'Living room', host: '192.168.1.10', location: 'http://192.168.1.10:7090/dlna-renderer/1/desc.xml' },
+        { id: 'uuid:other', name: 'Bedroom TV', host: '192.168.1.20', location: 'http://192.168.1.20/desc.xml' },
+      ],
+    },
+    { airplay: new Set(['5e700da8b393']), dlna: new Set(['uuid:sonn-renderer-0001-0000-0000-000000000000']) },
+  );
+
+  assert.deepEqual(speakers.map((speaker) => [speaker.address, speaker.name, speaker.ways.map((way) => way.protocol)]), [
+    ['192.168.1.10', 'AABBCCDDEEFF@Shelf', ['airplay']],
+    ['192.168.1.20', 'Bedroom', ['airplay', 'dlna']],
+  ]);
+});
+
+test('an AirPlay 2 advertisement of a room of this server is known by its device id', () => {
+  const speakers = mergeSpeakers(
+    { airplay: [{ id: 'a1', name: 'Living room', host: 'sonn.local', address: '192.168.1.10', port: 7000, protocol: 'airplay', txt: { deviceid: '5E:70:0D:A8:B3:93' } }] },
+    { airplay: new Set(['5e700da8b393']), dlna: new Set() },
+  );
+  assert.deepEqual(speakers, []);
+});

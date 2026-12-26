@@ -19,6 +19,8 @@ import { isAirplayHost } from '@/shared/airplay/airplayEndpoint';
 import { SONOS_UPNP_PORT, readSonosPort } from '@/shared/sonos/sonosEndpoint';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
 import { mergeSpeakers } from '@/adapters/http/adminApi/transports/speakers';
+import { deriveHardwareAddress } from '@/adapters/inputs/airplay/airplayInstance';
+import { rendererUdn } from '@/adapters/inputs/dlna/dlnaInputService';
 
 /** Browser tabs are ephemeral local destinations, not physical output devices. */
 const isBrowserClient = (clientId: unknown): boolean =>
@@ -182,15 +184,24 @@ async function handleSpeakerDiscovery(res: ServerResponse, deps: TransportsHandl
     search('sonos', () => deps.discovery.sonos({})),
     search('bluos', () => deps.discovery.bluos({})),
   ]);
+  // The rooms of this server answer the search too, as the receivers a phone plays to.
+  const zones = deps.configPort.getConfig().zones ?? [];
+  const own = {
+    airplay: new Set(zones.map((zone) => deriveHardwareAddress(zone.sourceMac, zone.id).replace(/[^0-9a-f]/g, ''))),
+    dlna: new Set(zones.map((zone) => rendererUdn(zone.id).toLowerCase())),
+  };
   deps.sendJson(res, 200, {
-    speakers: mergeSpeakers({
-      airplay,
-      googleCast,
-      dlna,
-      // As the Sonos search itself answers: with the id and the port a zone's output is set up from.
-      sonos: sonos.map((device) => ({ ...device, id: device.udn || device.host, port: device.port ?? SONOS_UPNP_PORT, name: device.name ?? device.roomName })),
-      bluos,
-    }),
+    speakers: mergeSpeakers(
+      {
+        airplay,
+        googleCast,
+        dlna,
+        // As the Sonos search itself answers: with the id and the port a zone's output is set up from.
+        sonos: sonos.map((device) => ({ ...device, id: device.udn || device.host, port: device.port ?? SONOS_UPNP_PORT, name: device.name ?? device.roomName })),
+        bluos,
+      },
+      own,
+    ),
     failed,
   });
 }
