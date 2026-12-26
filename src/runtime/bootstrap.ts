@@ -203,6 +203,7 @@ export function createRuntime(): Runtime {
     group: (zoneId) => zoneManager.getGroupMembership(zoneId),
     speakerSource: (zoneId) => zoneManager.speakerSourceOf(zoneId),
     transport: (zoneId) => zoneManager.getTransportCapabilities(zoneId),
+    autoplay: (zoneId) => zoneManager.getAutoplay(zoneId),
     serviceLabel: resolveServiceLabel,
     inputLabel: resolveInputLabel,
     streamFormat: resolveStreamFormat,

@@ -35,6 +35,14 @@ export interface ContentPort {
    * a service appears the moment an account is configured and no restart follows.
    */
   listBrowsableServices(providers?: string[] | null): BrowsableService[];
+  /**
+   * A search of one service. `source` is a service's `searchSource` and what is asked of it,
+   * `<searchSource>:artist#3,album#5`; the lists come back under `artists`, `albums`, `tracks`.
+   */
+  globalSearch(
+    source: string,
+    query: string,
+  ): Promise<{ result: Record<string, ContentFolderItem[]>; user: string; providerId: string }>;
   getMediaFolder(folderId: string, offset: number, limit: number): Promise<ContentFolder | null>;
   /** Describe a container by id: a folder never names itself when browsed. */
   resolveFolder(service: string, user: string, folderId: string): Promise<ContentFolderItem | null>;

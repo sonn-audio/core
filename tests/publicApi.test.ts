@@ -152,6 +152,7 @@ function harness(): Harness {
   };
   const states = new Map<number, ZoneState>([[3, zoneState()]]);
   const commands: Harness['commands'] = [];
+  const autoplay = new Set<number>();
   const powers: Harness['powers'] = [];
   const plays: Harness['plays'] = [];
   const handoffs: Harness['handoffs'] = [];
@@ -161,6 +162,13 @@ function harness(): Harness {
     getAllZoneStates: () => [...states.values()],
     getZoneState: (zoneId) => states.get(zoneId) ?? null,
     handleCommand: (zoneId, command, payload) => commands.push({ zoneId, command, payload }),
+    getAutoplay: (zoneId) => (states.has(zoneId) ? autoplay.has(zoneId) : null),
+    setAutoplay: async (zoneId, enabled) => {
+      if (!states.has(zoneId)) return null;
+      if (enabled) autoplay.add(zoneId);
+      else autoplay.delete(zoneId);
+      return enabled;
+    },
     setPower: (zoneId, signal) => {
       if (!states.has(zoneId)) return false;
       powers.push({ zoneId, signal });
@@ -1425,6 +1433,20 @@ test('repeat and shuffle can be set, not only read', async () => {
   await call(h, 'PUT', `${API_ROOT}/zones/3/shuffle`, { shuffle: false });
   assert.equal(h.commands.at(-1)?.payload, 'off');
   assert.equal((await call(h, 'PUT', `${API_ROOT}/zones/3/shuffle`, { shuffle: 'yes' })).statusCode, 400);
+});
+
+test('whether a room plays on after its queue is read on the zone and set by its own route', async () => {
+  const h = harness();
+  assert.equal((await call(h, 'GET', `${API_ROOT}/zones/3`)).json().autoplay, false);
+
+  const on = await call(h, 'PUT', `${API_ROOT}/zones/3/autoplay`, { autoplay: true });
+  assert.equal(on.statusCode, 204);
+  assert.equal((await call(h, 'GET', `${API_ROOT}/zones/3`)).json().autoplay, true);
+  // A setting of the room, not something it does now: no command goes to the zone.
+  assert.deepEqual(h.commands, []);
+
+  assert.equal((await call(h, 'PUT', `${API_ROOT}/zones/3/autoplay`, { autoplay: 'yes' })).statusCode, 400);
+  assert.equal((await call(h, 'PUT', `${API_ROOT}/zones/99/autoplay`, { autoplay: true })).statusCode, 404);
 });
 
 test('repeat maps to the same numbers the engine and outputs use', () => {

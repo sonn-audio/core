@@ -44,6 +44,10 @@ export class ContentAdapter implements ContentPort {
     return this.contentManager.listBrowsableServices(providers);
   }
 
+  public globalSearch(source: string, query: string) {
+    return this.contentManager.globalSearch(source, query);
+  }
+
   public getBridgeRegistry() {
     return this.contentManager.getBridgeRegistry();
   }

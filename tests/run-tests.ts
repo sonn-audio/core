@@ -139,6 +139,7 @@ import './queueAuthority.test';
 import './queueMutations.test';
 import './queuePersistence.test';
 import './gaplessController.test';
+import './autoplay.test';
 import './queueEditIntake.test';
 import './ytmusicNative.mock.test';
 import './spotifyAccountProvider.playlists.test';
@@ -398,6 +399,7 @@ const noopContentPort: ContentPort = {
   resolveStationStream: async () => null,
   getDefaultSpotifyAccountId: () => null,
   listBrowsableServices: () => [],
+  globalSearch: async () => ({ result: {}, user: 'nouser', providerId: 'unknown' }),
   getBridgeRegistry: () => buildBridgeRegistry([]),
   resolveFolder: async () => null,
   resolveMetadata: async () => null,

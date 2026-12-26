@@ -607,6 +607,12 @@ export interface ZonePlaybackConfig {
    * behavior). Defaults to false.
    */
   resetVolumeOnPause?: boolean;
+  /**
+   * When true, a queue that runs out is followed by tracks that go with its last one, so the room
+   * plays on until somebody stops it. Set from a client, per room. Defaults to false: the queue
+   * ends with its last track.
+   */
+  autoplay?: boolean;
 }
 
 export interface ZonePowerManagerConfig {

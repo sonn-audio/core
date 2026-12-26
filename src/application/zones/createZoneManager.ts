@@ -41,6 +41,8 @@ export type ZoneManagerFacade = Pick<
   | 'getTransportCapabilities'
   | 'getLoudness'
   | 'setLoudness'
+  | 'getAutoplay'
+  | 'setAutoplay'
   | 'handleCommand'
   | 'setPower'
   | 'powerOffImmediately'

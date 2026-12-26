@@ -531,6 +531,7 @@ const noopContentPort: ContentPort = {
   resolveStationStream: async () => null,
   getDefaultSpotifyAccountId: () => null,
   listBrowsableServices: () => [],
+  globalSearch: async () => ({ result: {}, user: 'nouser', providerId: 'unknown' }),
   getBridgeRegistry: () => ({
     byServiceSlug: new Map(),
     byBridgeId: new Map(),

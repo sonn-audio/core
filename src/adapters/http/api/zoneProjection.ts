@@ -375,6 +375,8 @@ export type ZoneProjectionLookups = {
   session?: (zoneId: number) => ApiZoneSession | null;
   /** Which transport commands do something on the zone now. Not in `ZoneState`: the zone manager knows who answers them. */
   transport?: (zoneId: number) => ApiTransport | null;
+  /** Whether the room plays on after its queue. Not in `ZoneState`: it is the room's configuration. */
+  autoplay?: (zoneId: number) => boolean | null;
   volumeLimits?: ApiVolumeLimits;
 };
 
@@ -400,6 +402,7 @@ export function toApiZoneState(state: ZoneState, lookups: ZoneProjectionLookups 
     shuffle: Boolean(state.plshuffle),
     // Seeking is `source.seekable`; it is said once.
     ...(transport ? { transport: { skip: transport.skip, shuffle: transport.shuffle, repeat: transport.repeat } } : {}),
+    autoplay: lookups.autoplay?.(state.id) === true,
     track: toTrack(state),
     source: toSpeakerSource(state, lookups.speakerSource) ?? toSource(state, lookups.serviceLabel, lookups.inputLabel),
     group: toGroup(state, lookups.group),

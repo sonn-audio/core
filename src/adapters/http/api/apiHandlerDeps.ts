@@ -84,6 +84,8 @@ export type ApiZoneOperations = Pick<
   | 'getGroupMembership'
   | 'speakerSourceOf'
   | 'getTransportCapabilities'
+  | 'getAutoplay'
+  | 'setAutoplay'
   | 'getOutputCapabilities'
   | 'getOutputSyncStatus'
   | 'handleCommand'
@@ -175,6 +177,8 @@ export function createApiHandlerDeps(
     getGroup: (zoneId) => deps.zoneManager.getGroupMembership(zoneId),
     getSpeakerSource: (zoneId) => deps.zoneManager.speakerSourceOf(zoneId),
     getTransport: (zoneId) => deps.zoneManager.getTransportCapabilities(zoneId),
+    getAutoplay: (zoneId) => deps.zoneManager.getAutoplay(zoneId),
+    setAutoplay: (zoneId, enabled) => deps.zoneManager.setAutoplay(zoneId, enabled),
     // The same setter the admin route uses, so both transports write the config identically.
     setOutputDelay: (zoneId, delayMs, clientId) =>
       setOutputDelayMs(

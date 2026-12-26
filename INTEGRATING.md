@@ -125,6 +125,7 @@ host and port you already know, which is what a Docker setup on another network 
   "repeat": "off",
   "shuffle": false,
   "transport": { "skip": true, "shuffle": true, "repeat": true },
+  "autoplay": false,
   "track": {
     "title": "Song",
     "artist": "Artist",
@@ -170,6 +171,7 @@ host and port you already know, which is what a Docker setup on another network 
 | `repeat` | `off` \| `one` \| `all` | |
 | `shuffle` | boolean | |
 | `transport` | object | Which transport commands do something right now: `skip` (next and previous), `shuffle`, `repeat`. See below. |
+| `autoplay` | boolean | Whether the room plays on when its queue runs out. See below. |
 | `track` | object \| **null** | `null` when the zone has nothing loaded. |
 | `source` | object \| **null** | Where the audio comes from. |
 | `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. `id` is the group's own id, or `group-<leader>` when it has none; a group has no name. |
@@ -273,6 +275,17 @@ casts, the speaker's own system. Where there is nobody to pass it to the command
 the flag is false: a television on one of its inputs has no next, a queue that someone else holds
 cannot be shuffled here. Take a control away on false instead of offering one that is ignored.
 Pause and the volume are not in it; they go to whatever plays.
+
+`autoplay` is what a room does when its queue runs out. Off, the queue ends with its last track
+and the room goes quiet. On, a little way into that last track ten tracks that go with it are
+added behind it, and the last of those brings the next ten, so the room plays until somebody
+stops it. They are ordinary queue entries and arrive with a `queue.changed`: list them, move
+them, remove them. What "goes with it" is the artist of the track, the artists the service
+itself puts beside that one, and what each is known for, at most two from each neighbour. A
+service that names no neighbours gives more of the same artist, and a track whose artist the
+service does not have gives nothing: then the queue ends as it would have. It only follows a
+song on the server's own queue, never a station or an input, and `repeat` goes first when it is
+on. It is a setting of the room, kept in its configuration, and in a group the leader's counts.
 
 `source.id` is an **opaque** provider-native identifier. You may store it and pass it
 back, but do not parse it: its internal form is service-specific and explicitly not part
@@ -679,6 +692,7 @@ PUT  /api/v1/zones/{id}/input      {"input": "linein-ms3h9f42"}
 PUT  /api/v1/zones/{id}/equalizer  {"bands": [3,3,2,1,0,0,-1,-2,-2,-3]}
 PUT  /api/v1/zones/{id}/repeat     {"repeat": "off" | "all" | "one"}
 PUT  /api/v1/zones/{id}/shuffle    {"shuffle": true}
+PUT  /api/v1/zones/{id}/autoplay   {"autoplay": true}
 
 POST   /api/v1/zones/{id}/queue    {"uri": "…"}            add to the end
 POST   /api/v1/zones/{id}/queue    {"uri": "…", "next": true}   add after what is playing
@@ -1389,7 +1403,7 @@ elsewhere. The server does not push your change back to you.
 
 Errors are `4xx` with `{"error":"…"}`: `zone-not-found`, `not-found`, `invalid-json`,
 `invalid-volume`, `invalid-muted`, `invalid-position`, `invalid-power`, `invalid-uri`, `missing-uri`,
-`invalid-repeat`, `invalid-shuffle`, `invalid-equalizer-bands`, `invalid-delay` (with a `detail`),
+`invalid-repeat`, `invalid-shuffle`, `invalid-autoplay`, `invalid-equalizer-bands`, `invalid-delay` (with a `detail`),
 `invalid-queue-patch`, `invalid-queue-delete`, `queue-item-not-found`,
 `invalid-target-zone`, `handoff-not-possible`,
 `invalid-favorite-patch`, `invalid-favorite-delete`, `invalid-favorite-order`,

@@ -50,6 +50,7 @@ export type ApiZoneLookups = {
   inputLabel?: InputLabelLookup;
   speakerSource?: SpeakerSourceLookup;
   transport?: (zoneId: number) => ApiTransport | null;
+  autoplay?: (zoneId: number) => boolean | null;
   streamFormat?: (zoneId: number) => ApiAudioFormat | null;
   volumeLimits?: (zoneId: number) => ApiVolumeLimits | undefined;
   powerState?: (zoneId: number) => ApiPowerState | null;
@@ -75,6 +76,7 @@ export function projectZone(state: ZoneState, lookups: ApiZoneLookups): ApiZoneS
     inputLabel: lookups.inputLabel,
     speakerSource: lookups.speakerSource,
     transport: lookups.transport,
+    autoplay: lookups.autoplay,
     streamFormat: lookups.streamFormat,
     volumeLimits: lookups.volumeLimits?.(state.id),
     powerState: lookups.powerState,

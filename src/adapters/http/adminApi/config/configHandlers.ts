@@ -10,6 +10,7 @@ import type {
   AudioServerConfig,
   ZoneConfig,
   ZoneEqualizerConfig,
+  ZonePlaybackConfig,
   ZoneStateConfig,
   ZoneTransportConfig,
   ZoneVolumesConfig,
@@ -193,7 +194,7 @@ async function handleZonesUpdate(
           target.powerManager = incoming.powerManager;
         }
         if (incoming.playback !== undefined) {
-          target.playback = incoming.playback;
+          target.playback = normalizePlaybackPayload(target.playback, incoming.playback);
         }
         if (incoming.equalizer !== undefined) {
           target.equalizer = normalizeEqualizerPayload(target.equalizer, incoming.equalizer);
@@ -772,6 +773,24 @@ function normalizeOutputPayload(payload: unknown): ZoneTransportConfig | null {
     return (p.transports[0] as ZoneTransportConfig | undefined) ?? null;
   }
   return null;
+}
+
+/**
+ * A zone's playback settings as the admin sends them, with what is not the admin's to set kept.
+ *
+ * `autoplay` is switched from a client, in the room. The admin's form does not know it, and clears
+ * the whole object when its own switch goes off; that must not take the room's choice with it.
+ */
+function normalizePlaybackPayload(
+  current: ZonePlaybackConfig | null | undefined,
+  payload: ZonePlaybackConfig | null,
+): ZonePlaybackConfig | null {
+  const stated = payload && typeof payload === 'object' ? payload : {};
+  const next: ZonePlaybackConfig = {
+    ...stated,
+    ...(stated.autoplay === undefined && current?.autoplay ? { autoplay: true } : {}),
+  };
+  return Object.keys(next).length > 0 ? next : null;
 }
 
 function normalizeEqualizerPayload(

@@ -1544,6 +1544,39 @@ export class ZoneManager {
     return enabled;
   }
 
+  /** Whether a zone plays on when its queue runs out; null when the zone is unknown. */
+  public getAutoplay(zoneId: number): boolean | null {
+    const ctx = this.zoneRepo.get(zoneId);
+    return ctx ? ctx.config.playback?.autoplay === true : null;
+  }
+
+  /**
+   * Sets whether a zone plays on when its queue runs out, and says so to whoever follows the zone.
+   *
+   * It takes hold on the track that is playing: a queue already on its last track gets its
+   * company on the next second of it.
+   */
+  public async setAutoplay(zoneId: number, enabled: boolean): Promise<boolean | null> {
+    let found = false;
+    await this.configPort.updateConfig((cfg) => {
+      const zone = cfg.zones.find((entry) => entry.id === zoneId);
+      if (!zone) {
+        return;
+      }
+      found = true;
+      zone.playback = applyAutoplayFlag(zone.playback, enabled);
+    });
+    if (!found) {
+      return null;
+    }
+    const ctx = this.zoneRepo.get(zoneId);
+    if (ctx) {
+      ctx.config.playback = applyAutoplayFlag(ctx.config.playback, enabled);
+      this.notifier.notifyZoneStateChanged(ctx.state);
+    }
+    return enabled;
+  }
+
   public async setEqualizerBands(zoneId: number, bands: unknown): Promise<EqualizerUpdateResult | null> {
     const normalized = normalizeEqualizerBands(bands);
     if (!normalized) {
@@ -2009,6 +2042,15 @@ export class ZoneManager {
     await this.outputRouter.stopOutputs(outputs, session);
   }
 
+}
+
+/** The playback config with autoplay set; the key is dropped rather than stored as false. */
+function applyAutoplayFlag(playback: ZoneConfig['playback'], enabled: boolean): ZoneConfig['playback'] {
+  const { autoplay: _previous, ...rest } = playback ?? {};
+  if (enabled) {
+    return { ...rest, autoplay: true };
+  }
+  return Object.keys(rest).length > 0 ? rest : null;
 }
 
 /** The equalizer config with the loudness switch set; the key is dropped rather than stored as false. */

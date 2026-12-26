@@ -26,6 +26,8 @@ type QueueTransitionCoordinator = {
   ) => void;
   recentsRecord: (zoneId: number, item: QueueItem) => Promise<void>;
   audioHelpers: ZoneAudioHelpers;
+  /** A queue at its end asks whether it is to go on: true once something stands behind the last track. */
+  continueQueue?: (ctx: ZoneContext) => Promise<boolean>;
 };
 
 /** How many queue items in a row may fail to start before a walk gives up (#483). */
@@ -143,6 +145,12 @@ export async function handleEndOfTrack(args: {
   }
 
   let nextIndex = ctx.queueController.nextIndex();
+  if (nextIndex < 0 && (await coordinator.continueQueue?.(ctx))) {
+    if (newerPlayback()) {
+      return;
+    }
+    nextIndex = ctx.queueController.nextIndex();
+  }
   if (nextIndex < 0) {
     stopAtEnd('queue_end');
     return;

@@ -39,6 +39,8 @@ export interface QueueAdvanceControllerDeps {
     metadata?: PlaybackMetadata,
     options?: { skipExternalStop?: boolean; startAtSec?: number },
   ) => Promise<PlaybackSession | null>;
+  /** A queue at its end asks whether it is to go on; see `AutoplayController.atEnd`. */
+  continueQueue?: (ctx: ZoneContext) => Promise<boolean>;
   /** Warm the next track's input-resolved source ahead of time (e.g. Spotify direct-proxy). */
   prefetchInputSource?: (zoneId: number, audiopath: string, queueUser?: string) => void;
   /** Updates radio-style metadata after a Radio Paradise block resolution. */
@@ -116,6 +118,7 @@ export class QueueAdvanceController {
         dispatchOutputs: this.deps.dispatchOutputs,
         recentsRecord: this.deps.recentsManager.record.bind(this.deps.recentsManager),
         audioHelpers: this.deps.audioHelpers,
+        ...(this.deps.continueQueue ? { continueQueue: this.deps.continueQueue } : {}),
       },
       ctx,
     });

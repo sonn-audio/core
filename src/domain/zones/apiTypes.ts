@@ -370,6 +370,11 @@ export interface ApiZoneState {
   shuffle: boolean;
   /** What `next`, `previous`, `shuffle` and `repeat` will do right now; see `ApiTransport`. */
   transport?: ApiTransport;
+  /**
+   * Whether the room plays on when its queue runs out: tracks that go with the last one are added
+   * behind it. A setting of the room, kept across restarts; false is a queue that ends.
+   */
+  autoplay: boolean;
 
   track: ApiTrack | null;
   source: ApiSource | null;
@@ -599,17 +604,17 @@ export interface ApiRecentItem {
   coverUrl: string;
   /** Which service it came from, e.g. `applemusic`; empty when local. */
   service: string;
-}
-
-/** A page of a zone's recently played. */
-export interface ApiRecents {
-  zoneId: number;
   /**
    * Unix milliseconds when it last started in this zone, so the lists of several zones can be
    * read as one. Null for an entry from before the server kept the time; such an entry is older
    * than any that has one.
    */
   playedAt: number | null;
+}
+
+/** A page of a zone's recently played. */
+export interface ApiRecents {
+  zoneId: number;
   items: ApiRecentItem[];
   start: number;
   total: number;

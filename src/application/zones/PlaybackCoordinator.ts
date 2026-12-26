@@ -33,6 +33,7 @@ import { attachPlayerListeners } from '@/application/zones/playback/playerListen
 import { handleZoneCommand } from '@/application/zones/playback/commandHandlers';
 import { QueueStepDispatcher } from '@/application/zones/playback/QueueStepDispatcher';
 import { CrossfadeController } from '@/application/zones/playback/crossfadeController';
+import { AutoplayController } from '@/application/zones/playback/autoplayController';
 import { GaplessController } from '@/application/zones/playback/gaplessController';
 import { PlayRequestService } from '@/application/zones/playback/playRequestService';
 import { QueueAdvanceController } from '@/application/zones/playback/queueAdvanceController';
@@ -163,6 +164,7 @@ export class PlaybackCoordinator {
   private readonly zonesMissingOutput = new Set<number>();
   private readonly crossfade: CrossfadeController;
   private readonly gapless: GaplessController;
+  private readonly autoplay: AutoplayController;
   private readonly playRequest: PlayRequestService;
   private readonly queueAdvance: QueueAdvanceController;
   private readonly musicAssistantInputHandlers: MusicAssistantInputHandlers = {
@@ -272,6 +274,16 @@ export class PlaybackCoordinator {
           .catch(() => null),
       dropSpotifyLineUp: (zoneId) => this.inputsPort.dropSpotifyLineUp(zoneId),
     });
+    this.autoplay = new AutoplayController({
+      zoneRepo: this.zoneRepo,
+      contentPort: this.contentPort,
+      audioHelpers: this.audioHelpers,
+      log: this.log,
+      isLocalQueueAuthority: this.isLocalQueueAuthority.bind(this),
+      buildQueueForUri: (uri, zoneName, maxItems) =>
+        this.queueController.buildQueueForUri(uri, zoneName, undefined, undefined, { maxItems }),
+      notifyQueueUpdated: (zoneId, size) => this.notifier.notifyQueueUpdated(zoneId, size),
+    });
     this.playRequest = new PlayRequestService({
       zoneRepo: this.zoneRepo,
       queueController: this.queueController,
@@ -316,6 +328,7 @@ export class PlaybackCoordinator {
           .catch(() => undefined);
       },
       updateRadioMetadata: this.applyRadioMetadata.bind(this),
+      continueQueue: (ctx) => this.autoplay.atEnd(ctx),
     });
   }
 
@@ -1186,6 +1199,8 @@ export class PlaybackCoordinator {
   }
 
   public onCrossfadePosition(zoneId: number, time: number, duration: number): void {
+    // Finds company for a last track; what it adds is there for the two below a tick or so later.
+    this.autoplay.onPosition(zoneId, time);
     this.crossfade.onPosition(zoneId, time, duration);
     this.gapless.onPosition(zoneId, time, duration);
   }

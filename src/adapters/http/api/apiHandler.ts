@@ -182,6 +182,10 @@ export type ApiHandlerDeps = {
   getSpeakerSource?: (zoneId: number) => string | null;
   /** Which transport commands do something on a zone now, for `transport`. */
   getTransport?: (zoneId: number) => ApiTransport | null;
+  /** Whether a zone plays on when its queue runs out, for `autoplay`. */
+  getAutoplay?: (zoneId: number) => boolean | null;
+  /** Sets it; null when there is no such zone. */
+  setAutoplay?: (zoneId: number, enabled: boolean) => Promise<boolean | null>;
   getAudioAnalysisFormat: (zoneId: number) =>
     | { sampleRate: number; channels: number; bitDepth: number }
     | null;
@@ -986,6 +990,20 @@ export class ApiHandler {
           return;
         }
         this.deps.handleCommand(zoneId, 'shuffle', body.shuffle ? 'on' : 'off');
+        res.writeHead(204).end();
+        return;
+      }
+      case 'autoplay': {
+        if (typeof body.autoplay !== 'boolean') {
+          this.sendJson(res, 400, { error: 'invalid-autoplay' });
+          return;
+        }
+        // A setting of the room, written to its configuration: it does not go through the
+        // command path, which is for what a zone does now.
+        if ((await this.deps.setAutoplay?.(zoneId, body.autoplay)) == null) {
+          this.sendJson(res, 404, { error: 'zone-not-found' });
+          return;
+        }
         res.writeHead(204).end();
         return;
       }
@@ -2213,6 +2231,7 @@ export class ApiHandler {
       inputLabel: (inputId) => this.deps.getInputLabel(inputId),
       speakerSource: (zoneId) => this.deps.getSpeakerSource?.(zoneId) ?? null,
       transport: (zoneId) => this.deps.getTransport?.(zoneId) ?? null,
+      autoplay: (zoneId) => this.deps.getAutoplay?.(zoneId) ?? null,
       streamFormat: (zoneId) => this.deps.getStreamFormat(zoneId),
       session: (zoneId) => this.deps.getZoneSession?.(zoneId) ?? null,
       volumeLimits: this.deps.getVolumeLimits(state.id),
