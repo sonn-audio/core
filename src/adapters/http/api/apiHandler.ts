@@ -213,6 +213,8 @@ export type ApiHandlerDeps = {
     name?: string;
     clientId?: string;
     host?: string;
+    client?: string;
+    address?: string;
   }) => Promise<ApiLocalDestination | null>;
   /** Removes a local destination; false when there is no such one. */
   removeLocalDestination: (id: string) => Promise<boolean>;
@@ -375,14 +377,23 @@ function callerClientId(req: IncomingMessage, url: URL): string | undefined {
 }
 
 /**
+ * What a client calls itself: `client`, the one name it gives wherever it makes itself known,
+ * on the event stream and when it registers to play audio itself. It is a label for the admin
+ * and nothing is decided on it, so it is only cut to plain characters and a sane length.
+ */
+function clientLabel(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/[^\w .-]/g, '').trim().slice(0, 40) : '';
+}
+
+/**
  * Who opened the event stream, for the admin's list of who follows the server.
  *
  * A client may say what it is with `?client=`, in the query string because an EventSource cannot
- * set a header. It is a label and nothing is decided on it, so it is only cut to a sane length.
+ * set a header.
  */
 function streamClient(req: IncomingMessage, url: URL): { address?: string; name?: string; agent?: string } {
   const agent = req.headers['user-agent'];
-  const name = (url.searchParams.get('client') ?? '').replace(/[^\w .-]/g, '').trim().slice(0, 40);
+  const name = clientLabel(url.searchParams.get('client'));
   return {
     address: plainAddress(req.socket?.remoteAddress),
     ...(name ? { name } : {}),
@@ -1230,9 +1241,15 @@ export class ApiHandler {
     }
     const name = typeof body.name === 'string' ? body.name.trim() : undefined;
     const clientId = typeof body.clientId === 'string' ? body.clientId.trim() : undefined;
+    // What it calls itself, the same label it gives on the event stream: the admin names it by
+    // this, where `name` is what its own user reads ("This browser").
+    const client = clientLabel(body.client);
+    const address = plainAddress(req.socket?.remoteAddress);
     const destination = await this.deps.registerLocalDestination({
       ...(name ? { name } : {}),
       ...(clientId ? { clientId } : {}),
+      ...(client ? { client } : {}),
+      ...(address ? { address } : {}),
       // The address that reached us is the one address this caller is known to be able to
       // use — a configured bind address may be 0.0.0.0, or an interface it cannot route to.
       ...(req.headers.host ? { host: req.headers.host } : {}),

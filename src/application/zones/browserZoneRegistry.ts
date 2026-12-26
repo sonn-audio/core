@@ -60,12 +60,20 @@ export type BrowserZoneRecord = {
   name: string;
   serial: string;
   registeredAt: number;
+  /** What the client calls itself, where it said: the app, not the tab. */
+  client?: string;
+  /** The address it registered from. */
+  address?: string;
 };
 
 export type RegisterOptions = {
   name?: string;
   /** Optional MAC-like serial for grouping (sticky across reconnects). */
   serial?: string;
+  /** What the client calls itself: a label for the admin, nothing is decided on it. */
+  client?: string;
+  /** The address the registration came from. */
+  address?: string;
 };
 
 export class BrowserZoneRegistry {
@@ -82,6 +90,9 @@ export class BrowserZoneRegistry {
       // existing record so the player keeps its zoneId stable across mounts.
       for (const record of this.zones.values()) {
         if (record.serial === serial) {
+          // It says again who it is and where it is: a reload may come from another address,
+          // and a newer build of the same app may name itself where the older did not.
+          this.identify(record, options);
           return record;
         }
       }
@@ -101,6 +112,7 @@ export class BrowserZoneRegistry {
     };
 
     const record: BrowserZoneRecord = { zoneId, name, serial: finalSerial, registeredAt: Date.now() };
+    this.identify(record, options);
     // Publish ownership before replacing the zone. replaceZones emits the first state/snapshot
     // synchronously from the zone manager; registering afterwards lets a fresh browser zone
     // briefly look like a normal room and leak into every SSE client's zone list.
@@ -142,6 +154,22 @@ export class BrowserZoneRegistry {
 
   public list(): BrowserZoneRecord[] {
     return Array.from(this.zones.values());
+  }
+
+  /** The registration behind a zone, or null when it is not a local destination. */
+  public recordOf(zoneId: number): BrowserZoneRecord | null {
+    return this.zones.get(zoneId) ?? null;
+  }
+
+  private identify(record: BrowserZoneRecord, options: RegisterOptions): void {
+    const client = options.client?.trim();
+    const address = options.address?.trim();
+    if (client) {
+      record.client = client;
+    }
+    if (address) {
+      record.address = address;
+    }
   }
 
   public async shutdown(): Promise<void> {

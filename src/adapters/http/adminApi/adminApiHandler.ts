@@ -40,6 +40,9 @@ import type { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
  */
 export type ListeningTab = ApiZoneState & {
   streamStats: ReturnType<AudioManager['getStreamStats']>;
+  /** What the client calls itself, where it said so when it registered. */
+  client?: string;
+  address?: string;
 };
 
 export type AdminApiOptions = {

@@ -22,6 +22,17 @@ test('identical names are numbered, in registration order', async () => {
   assert.deepEqual(names, ['This browser', 'This browser 2', 'This browser 3']);
 });
 
+test('what a client calls itself is kept with its registration, and said again on a reload', async () => {
+  const registry = new BrowserZoneRegistry(fakeZones());
+  const first = await registry.register({ name: 'This browser', serial: 'tab-1', address: '192.168.1.20' });
+  assert.equal(registry.recordOf(first.zoneId)?.client, undefined, 'a client that says nothing has no label');
+  const again = await registry.register({ name: 'This browser', serial: 'tab-1', client: 'Sonn player', address: '192.168.1.21' });
+  assert.equal(again.zoneId, first.zoneId, 'the same registration');
+  assert.equal(registry.recordOf(first.zoneId)?.client, 'Sonn player');
+  assert.equal(registry.recordOf(first.zoneId)?.address, '192.168.1.21');
+  assert.equal(registry.recordOf(1), null, 'a room has no registration');
+});
+
 test('a distinct name is left exactly as given', async () => {
   const registry = new BrowserZoneRegistry(fakeZones());
   await registry.register({ name: 'Kitchen tab' });

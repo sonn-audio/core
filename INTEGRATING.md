@@ -400,6 +400,11 @@ Shell:
 curl -N http://server:7090/api/v1/events
 ```
 
+**Say who you are.** Add `?client=My app` and the admin lists you by that name among what
+controls the server, instead of as an unnamed API client at an address. It is a label and
+nothing else: up to 40 letters, digits, spaces, dots and dashes, and nothing is decided on it.
+It goes in the query string because an `EventSource` cannot set a header.
+
 ### Realtime audio analysis
 
 For visualizers, an individual zone also exposes the central audio analysis as an SSE stream:
@@ -801,6 +806,10 @@ curl -X POST http://server:7090/api/v1/destinations/local -d '{"name":"This tab"
 ```
 
 It answers `201`, or `501 local-playback-unavailable` on a server built without local playback.
+
+`name` is what your own user reads, "This tab". Add `"client": "My app"`, the same label you
+give on the event stream, and the admin shows who is listening by it: without one you are an
+unnamed Sendspin client there.
 
 Then open `streamUrl` and announce `clientId` in a Sendspin `client/hello`. Audio arrives as
 PCM frames on that socket, and `POST /destinations/{id}/play` starts it. The

@@ -917,7 +917,15 @@ export function createRuntime(): Runtime {
         listeningTabs(
           zoneManager.getAllZoneStates().map((state) => projectZone(state, apiZoneLookups)),
           (zoneId) => Boolean(browserZoneRegistry?.ownerOf(zoneId)),
-        ).map((tab) => ({ ...tab, streamStats: audioManager.getStreamStats(tab.id) })),
+        ).map((tab) => {
+          const registered = browserZoneRegistry?.recordOf(tab.id);
+          return {
+            ...tab,
+            streamStats: audioManager.getStreamStats(tab.id),
+            ...(registered?.client ? { client: registered.client } : {}),
+            ...(registered?.address ? { address: registered.address } : {}),
+          };
+        }),
       inputSenders,
       webdav: webdavServer,
       dlnaInput: dlnaInputService,

@@ -95,6 +95,9 @@ export class DestinationService {
      * another subnet. Whatever host reached us is by definition reachable from there.
      */
     host?: string;
+    /** What the caller calls itself, and where it is: for the admin's list of who listens. */
+    client?: string;
+    address?: string;
   }): Promise<ApiLocalDestination | null> {
     if (!this.browserZones) {
       // Built without the registry: say so rather than pretending to register.
@@ -104,6 +107,8 @@ export class DestinationService {
       name: options.name,
       // The registry calls this a serial and matches on it across reconnects.
       serial: options.clientId,
+      client: options.client,
+      address: options.address,
     });
     this.log.info('local destination registered', {
       id: record.zoneId,
