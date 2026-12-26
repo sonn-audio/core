@@ -80,7 +80,7 @@
   "dependencies": {
     "@sonn-audio/node-airplay": "^0.1.7",
     "@sonn-audio/node-googlecast": "^0.1.2",
-    "@sonn-audio/node-jellyfin": "^0.1.0",
+    "@sonn-audio/node-jellyfin": "^0.1.1",
     "@sonn-audio/node-sendspin": "^0.9.0",
     "@sonn-audio/node-slimproto": "0.1.5",
     "@sonn-audio/node-snapcast": "^0.2.2",
