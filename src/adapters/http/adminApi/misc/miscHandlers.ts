@@ -59,8 +59,13 @@ import {
   type ResolvedBundleRelease,
 } from '@/shared/bundleRelease';
 import { createUpdateChecker } from '@/adapters/http/adminApi/misc/updateCheck';
-
-const ADDON_PACKAGE_PREFIX = '@sonn-audio/node-';
+import {
+  ADDON_PACKAGE_PREFIX,
+  performComponentPackageUpdate,
+  readDeclaredAddonPackages,
+  readInstalledPackageVersion,
+  type ComponentPackageUpdateResult,
+} from '@/adapters/http/adminApi/misc/componentUpdate';
 
 function ttlFromEnv(name: string, fallbackMs: number): number {
   const raw = Number.parseInt(process.env[name] ?? '', 10);
@@ -116,20 +121,6 @@ type AdminUiUpdateResult = {
 type ComponentPackageUpdateRequest = {
   name?: string;
   version?: string;
-};
-
-type ComponentPackageUpdateResult = {
-  ok: boolean;
-  name: string;
-  requestedVersion: string | null;
-  installed: string | null;
-  declared: string | null;
-  updatedAt?: string;
-  error?: string;
-  /** A package already loaded stays loaded: a changed version takes effect in a new process. */
-  restartRequired: boolean;
-  /** The server ends itself after the response so it is started again with the new version. */
-  willRestart: boolean;
 };
 
 export type RuntimeConfigSlice = {
@@ -362,7 +353,7 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
           name,
           requestedVersion,
           restartWillFollow(containerized),
-          deps,
+          { run: spawnForCompletion, log: deps.log },
         );
         componentPackageUpdateInFlight = task;
         try {
@@ -829,54 +820,6 @@ function readAddonPackageVersions(): Record<string, { installed: string | null; 
   return result;
 }
 
-function readDeclaredAddonPackages(): Record<string, string> {
-  try {
-    const json = readFileSync(installDir('package.json'), 'utf8');
-    const parsed = JSON.parse(json) as { dependencies?: Record<string, string> };
-    const deps = parsed.dependencies ?? {};
-    const result: Record<string, string> = {};
-    for (const [name, range] of Object.entries(deps)) {
-      if (!name.startsWith(ADDON_PACKAGE_PREFIX)) continue;
-      if (typeof range !== 'string') continue;
-      result[name] = range;
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-function readInstalledPackageVersion(name: string): string | null {
-  try {
-    const parts = name.split('/').filter(Boolean);
-    const json = readFileSync(findInstalledPackageManifest(parts), 'utf8');
-    const parsed = JSON.parse(json) as { version?: string };
-    return typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * A dependency sits in this installation's own `node_modules` in a checkout and in the image,
- * and one or more levels up once the server is itself installed as a package, where npm hoists
- * it beside the server. So the search goes the way Node's own resolution does.
- */
-function findInstalledPackageManifest(parts: string[]): string {
-  let dir = installDir();
-  for (;;) {
-    const candidate = join(dir, 'node_modules', ...parts, 'package.json');
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) {
-      return candidate;
-    }
-    dir = parent;
-  }
-}
-
 function detectContainerized(): boolean {
   const forced = (process.env.LOX_DEPLOYMENT ?? '').trim().toLowerCase();
   if (forced === 'docker' || forced === 'container') return true;
@@ -1160,68 +1103,6 @@ function detectReleaseChannel(): ReleaseChannel {
 
 function coreUpdateDeps(deps: MiscHandlerDeps): CoreUpdateDeps {
   return { fetchJson: fetchUpstreamJson, run: spawnForCompletion, log: deps.log };
-}
-
-async function performComponentPackageUpdate(
-  name: string,
-  requestedVersion: string | null,
-  restartFollows: boolean,
-  deps: MiscHandlerDeps,
-): Promise<ComponentPackageUpdateResult> {
-  const packageSpec = requestedVersion ? `${name}@${requestedVersion}` : `${name}@latest`;
-  const previous = readInstalledPackageVersion(name);
-  deps.log.info('component update started', { packageSpec, previous });
-
-  try {
-    const { code, stderr } = await spawnForCompletion(
-      'npm',
-      ['install', packageSpec, '--no-audit', '--no-fund'],
-      installDir(),
-    );
-    if (code !== 0) {
-      const message = stderr.trim() || `npm exited with code ${code}`;
-      deps.log.warn('component update failed', { packageSpec, message });
-      return {
-        ok: false,
-        name,
-        requestedVersion,
-        installed: readInstalledPackageVersion(name),
-        declared: readDeclaredAddonPackages()[name] ?? null,
-        error: message,
-        restartRequired: false,
-        willRestart: false,
-      };
-    }
-
-    const installed = readInstalledPackageVersion(name);
-    const declared = readDeclaredAddonPackages()[name] ?? null;
-    const restartRequired = installed !== previous;
-    const willRestart = restartRequired && restartFollows;
-    deps.log.info('component update finished', { packageSpec, previous, installed, declared, willRestart });
-    return {
-      ok: true,
-      name,
-      requestedVersion,
-      installed,
-      declared,
-      updatedAt: new Date().toISOString(),
-      restartRequired,
-      willRestart,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    deps.log.warn('component update failed', { packageSpec, message });
-    return {
-      ok: false,
-      name,
-      requestedVersion,
-      installed: readInstalledPackageVersion(name),
-      declared: readDeclaredAddonPackages()[name] ?? null,
-      error: message,
-      restartRequired: false,
-      willRestart: false,
-    };
-  }
 }
 
 async function downloadBundle(url: string, dest: string, redirects = 0): Promise<void> {
