@@ -185,10 +185,12 @@ class AirplayGroupController {
     }
   }
 
+  /** Without the leader's stream a member has nothing to play, so its session ends as well. */
   public onLeaderStopped(leaderZoneId: number): void {
     this.syncedSignature.delete(leaderZoneId);
     for (const output of this.outputs.values()) {
       if (output.isAttachedToLeader(leaderZoneId)) {
+        void output.stopLocal();
         output.clearLeaderAttachment();
       }
     }
