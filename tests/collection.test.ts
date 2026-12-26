@@ -409,6 +409,31 @@ test('collection: the API answers in browse items, with the versions where there
   assert.equal(journeyman.artist, 'Eric Clapton');
 });
 
+test('collection: a record is found again under the id its service listed it with', async () => {
+  const store = new MemoryStore();
+  const { index } = build(house(), store);
+  // Before anything was read there is nothing to find, and asking does not start a reading.
+  assert.equal(await index.find('spotify', 'sp-mezzanine'), null);
+  assert.equal(index.building, false);
+
+  await index.ensure();
+  await index.settled();
+  const service = new CollectionService(index);
+  const mezzanine = await service.find('spotify', 'sp-mezzanine');
+  assert.deepEqual([mezzanine?.name, mezzanine?.artist, mezzanine?.kind], ['Mezzanine', 'Massive Attack', 'album']);
+  const ref = decodeBrowseRef(mezzanine!.id);
+  assert.ok(ref && ref.target === 'container' && ref.service === 'spotify' && ref.folderId === 'sp-mezzanine');
+  assert.equal((await service.find('applemusic', 'am-fav'))?.name, 'Favourites');
+  // An id belongs to its service, and what a service merely offers is not kept.
+  assert.equal(await service.find('applemusic', 'sp-mezzanine'), null);
+  assert.equal(await service.find('applemusic', 'am-new'), null);
+
+  // After a restart the stored shelves answer, without a reading.
+  const again = build(house(), store).index;
+  assert.equal((await again.find('spotify', 'sp-mezzanine'))?.artist, 'Massive Attack');
+  assert.equal(again.building, false);
+});
+
 test('collection: a saved Spotify album names its artist, or it could never be matched', () => {
   const spotify = new SpotifyAccountProvider({
     providerId: 'spotify@A',

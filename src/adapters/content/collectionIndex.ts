@@ -136,6 +136,8 @@ export class CollectionIndex {
   /** When a service last refused to be read, by service key. */
   private readonly refusedAt = new Map<string, number>();
   private readonly views = new Map<string, CollectionView>();
+  /** A shelf's rows by id, kept for as long as that reading of the shelf is. */
+  private readonly ids = new WeakMap<readonly CollectionEntry[], Map<string, CollectionEntry>>();
   private loading: Promise<void> | null = null;
   private round: Promise<void> | null = null;
   private readonly now: () => number;
@@ -381,6 +383,29 @@ export class CollectionIndex {
     return this.shelves.get(service)?.entries ?? this.partial.get(service) ?? [];
   }
 
+
+  /**
+   * The row a service lists under this id, if it lists one.
+   *
+   * Answered from what is in memory or on disk; it never starts a reading. A caller that only
+   * wants to know what a record is called should not set every service to work for it.
+   */
+  public async find(service: string, id: string): Promise<CollectionEntry | null> {
+    await this.load();
+    const entries = this.entriesOf(service);
+    let byId = this.ids.get(entries);
+    if (!byId) {
+      byId = new Map();
+      for (const entry of entries) {
+        // The first one wins, as it does in the list.
+        if (entry.id && !byId.has(entry.id)) {
+          byId.set(entry.id, entry);
+        }
+      }
+      this.ids.set(entries, byId);
+    }
+    return byId.get(id) ?? null;
+  }
 
   /** One line per configured service: what was read of it, and when. */
   public status(): CollectionServiceStatus[] {

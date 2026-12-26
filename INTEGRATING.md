@@ -970,6 +970,12 @@ stored last week. One caveat, stated plainly: a container's own name is not alwa
 Providers name a folder in the *listing that contains it*, not in the folder itself, so
 `name` can come back empty for a container you did not browse into. It is never fabricated.
 
+A container that stands in [the collection](#the-collection) is the exception: it is described
+as it is listed there, with the name, cover and artist of that row, whenever you ask. A playlist
+outside the collection that has not been listed is the case that stays empty: the tracks in it
+each belong to a record of their own and say nothing about the list, so it is not named after
+the first of them. Keep the row you opened it from, and show that.
+
 ### The story around an item
 
 ```bash

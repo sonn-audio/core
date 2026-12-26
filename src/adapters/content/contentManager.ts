@@ -39,6 +39,7 @@ import {
   SpotifyServiceManager,
   SpotifyServiceManagerProvider,
 } from '@/adapters/content/providers/spotifyServiceManager';
+import { describeByFirstRow } from '@/adapters/content/folderIdentity';
 import { ContentCacheManager } from '@/adapters/content/utils/contentCacheManager';
 import type { StorageConfig } from '@/adapters/content/storage/storageManager';
 import {
@@ -916,7 +917,9 @@ export class ContentManager {
    * Two sources, cheapest first: the harvest cache knows anything that has been
    * listed, and otherwise the folder's own first child carries the album and
    * artist it belongs to. A playlist has neither until it has been listed once —
-   * naming it exactly needs a per-provider lookup, which is the next step.
+   * its first track says nothing about it (see `describeByFirstRow`), so the answer
+   * is null rather than the name of that track's album. Naming it exactly needs a
+   * per-provider lookup, which is the next step.
    */
   public async resolveFolder(
     service: string,
@@ -963,23 +966,7 @@ export class ContentManager {
       service === 'library'
         ? await this.getMediaFolder(id, 0, 1).catch(() => null)
         : await this.getServiceFolder(service, user, id, 0, 1).catch(() => null);
-    const first = folder?.items?.[0];
-    if (!first) {
-      return null;
-    }
-    // Tracks name the album they sit in; albums name their artist.
-    const derived = first.album?.trim() || undefined;
-    if (!derived && !first.artist?.trim()) {
-      return null;
-    }
-    return {
-      id,
-      name: derived ?? first.artist!.trim(),
-      type: 7,
-      kind: derived ? 'album' : 'artist',
-      artist: first.artist || undefined,
-      coverurl: first.coverurl || undefined,
-    };
+    return describeByFirstRow(id, folder?.items?.[0]);
   }
 
   public async resolveMetadata(audiopath: string): Promise<ContentItemMetadata | null> {

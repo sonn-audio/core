@@ -49,7 +49,15 @@ function looksLikeAKindName(name: string | undefined, kind: string): boolean {
 export class BrowseService {
   private readonly log = createLogger('Api', 'Browse');
 
-  constructor(private readonly contentManager: ContentManager) {}
+  /**
+   * @param listed What the collection holds under a folder id, if anything. A record somebody
+   *   keeps has been listed by its service under its own name, sleeve and artist, and that is a
+   *   better answer than anything inferred from what is in it.
+   */
+  constructor(
+    private readonly contentManager: ContentManager,
+    private readonly listed?: (service: string, folderId: string) => Promise<ApiBrowseItem | null>,
+  ) {}
 
   /** Rebuilt per call so a config change applies without a restart, as elsewhere. */
   private services(): BrowsableService[] {
@@ -166,7 +174,8 @@ export class BrowseService {
   /**
    * Describes one item by id.
    *
-   * The content layer can only truly answer this for the local library; for everything else
+   * A container that stands in the collection is described as it is listed there. For the
+   * rest the content layer can only truly answer this for the local library; for everything else
    * `resolveFolder` infers a name from the folder's first child, and for a playlist it
    * cannot infer anything at all. So the name may come back empty — which is the honest
    * answer, and better than Music Assistant's, which returns the raw id as the name.
@@ -192,6 +201,10 @@ export class BrowseService {
     const service = this.serviceByKey(ref.service);
     if (!service) {
       return null;
+    }
+    const listed = await this.listed?.(ref.service, ref.folderId).catch(() => null);
+    if (listed) {
+      return listed;
     }
     const described = await this.contentManager.resolveFolder(ref.service, '', ref.folderId);
     return described

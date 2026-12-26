@@ -120,7 +120,9 @@ export class HttpService {
       options.lineInActivation,
       options.bluetoothInput,
     );
-    this.browseService = new BrowseService(options.contentManager);
+    this.browseService = new BrowseService(options.contentManager, (service, folderId) =>
+      this.collectionService.find(service, folderId),
+    );
     this.aboutService = new AboutService({
       describeItem: (id) => this.browseService.describeItem(id),
       relatedArtists: (id, limit) => this.browseService.relatedArtists(id, limit),

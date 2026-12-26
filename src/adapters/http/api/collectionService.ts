@@ -94,6 +94,17 @@ export class CollectionService {
     };
   }
 
+  /**
+   * The row a service lists under this folder id, in the words it has in the list.
+   *
+   * So a record opened from the collection is the record that was pressed: the same name, the
+   * same sleeve, the same artist — and a playlist keeps the picture the service made for it.
+   */
+  public async find(service: string, folderId: string): Promise<ApiBrowseItem | null> {
+    const entry = await this.index.find(service, folderId);
+    return entry ? toApiItem(service, entry) : null;
+  }
+
   public async refresh(): Promise<void> {
     await this.index.refresh();
   }
