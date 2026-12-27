@@ -84,6 +84,10 @@ export const noopAirplayGroupController: AirplayGroupCoordinator = {
   syncCurrentGroup: async () => {
     /* noop */
   },
+  handOver: () => {
+    /* noop */
+  },
+  carried: () => false,
   onLeaderStopped: () => {
     /* noop */
   },

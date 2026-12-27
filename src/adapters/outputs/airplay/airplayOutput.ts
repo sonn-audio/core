@@ -656,6 +656,14 @@ export class AirPlayOutput implements ZoneOutput {
     return this.running;
   }
 
+  /**
+   * This room drives its group now. Its sender already plays the group's music, synced with the
+   * others (`AirplayGroupController.handOver`), so there is nothing to start.
+   */
+  public carryGroup(_from: number): Promise<boolean> {
+    return Promise.resolve(this.ports.airplayGroup.carried(this));
+  }
+
   /** PCM stream that grouped members feed their own senders from. */
   public getSharedStream(): PassThrough | null {
     return this.streamSession.getStream();

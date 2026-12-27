@@ -59,7 +59,7 @@ export class GroupManager {
     this.notifier = notifier;
     this.airplayGroup = airplayGroup;
     this.configPort = configPort;
-    onGroupChanged((event: GroupChangeEvent, leader: number, record: GroupRecord): void => {
+    onGroupChanged((event: GroupChangeEvent, leader: number, record: GroupRecord, previous?: GroupRecord): void => {
       const context = { leader, id: record.id };
       if (record.source === 'manual') {
         this.schedulePersist();
@@ -73,6 +73,9 @@ export class GroupManager {
           break;
         case 'update':
           this.log.info('group updated', context);
+          if (previous && previous.leader !== leader) {
+            this.airplayGroup.handOver(previous.leader, leader, record.members);
+          }
           this.syncAirplayGroup(leader);
           this.zones.syncGroupMembersToLeader(leader);
           this.refreshZoneEmit(leader);

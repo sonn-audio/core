@@ -46,6 +46,8 @@ export type AirplayGroupCoordinator = {
   detachMember: (member: AirplayGroupParticipant) => Promise<void>;
   syncCurrentGroup: (leaderZoneId: number) => Promise<void>;
   onLeaderStopped: (leaderZoneId: number) => void;
+  handOver: (from: number, to: number, members: readonly number[]) => void;
+  carried: (output: AirplayGroupParticipant) => boolean;
 };
 
 class AirplayGroupController {
@@ -123,7 +125,14 @@ class AirplayGroupController {
     const signature = [...ids].sort((a, b) => a - b).join(',');
     const allRunning =
       participants.length === ids.length && participants.every((p) => p.isRunning());
-    if (reAnchor && allRunning && this.syncedSignature.get(leaderZoneId) === signature) {
+    const synced = this.syncedSignature.get(leaderZoneId);
+    if (reAnchor && allRunning && synced !== undefined && synced !== signature && this.leftOnly(synced, ids, leaderZoneId)) {
+      // Rooms left a synced group: the senders that stay run on the same anchor as they did.
+      this.syncedSignature.set(leaderZoneId, signature);
+      this.log.debug('airplay synced group smaller; the rest plays on', { leader: leaderZoneId, members: ids });
+      return true;
+    }
+    if (reAnchor && allRunning && synced === signature) {
       // Already synced with this exact membership and all senders running. This is
       // a redundant re-sync (group 'update' events fire on volume/state changes
       // mid-playback); tearing the group down + back up here would drop audio.
@@ -165,6 +174,15 @@ class AirplayGroupController {
     return started;
   }
 
+  /** Whether `ids` is the synced group `synced` with rooms gone from it, each one left following the leader. */
+  private leftOnly(synced: string, ids: readonly number[], leaderZoneId: number): boolean {
+    const before = new Set(synced.split(',').map(Number));
+    return ids.every(
+      (id) =>
+        before.has(id) && (id === leaderZoneId || this.outputs.get(id)?.isAttachedToLeader(leaderZoneId) === true),
+    );
+  }
+
   /** After the leader starts, attach every grouped member to its shared stream. */
   public async syncGroupMembers(leader: AirplayGroupParticipant): Promise<void> {
     const group = getGroupByZone(leader.getZoneId());
@@ -183,6 +201,52 @@ class AirplayGroupController {
       await this.attachMemberToLeader(leader, member);
       member.markAttachedToLeader(leader.getZoneId());
     }
+  }
+
+  /**
+   * Another room drives the group now, the room `from` having driven it (#538). Every device has a
+   * sender of its own on the group's music, started on one shared anchor, so nothing about the
+   * audio changes: the senders the old room's devices were attached to follow the new room from
+   * here, and the new room's own sender is the group's lead. The group stays in sync as it was,
+   * so the re-sync that follows the change is skipped unless rooms joined.
+   */
+  public handOver(from: number, to: number, members: readonly number[]): void {
+    const target = this.outputs.get(to);
+    if (!target) {
+      return;
+    }
+    for (const output of this.outputs.values()) {
+      if (output !== target && output.isAttachedToLeader(from)) {
+        output.markAttachedToLeader(to);
+      }
+    }
+    target.clearLeaderAttachment();
+    // The old room's own sender plays on as one of the group's when its room stays in it.
+    if (members.includes(from)) {
+      this.outputs.get(from)?.markAttachedToLeader(to);
+    }
+    const synced = this.syncedSignature.get(from);
+    this.syncedSignature.delete(from);
+    const ids = [...new Set([to, ...members])];
+    const stillSynced = ids.every((id) => {
+      const output = this.outputs.get(id);
+      return output !== undefined && output.isRunning() && (id === to || output.isAttachedToLeader(to));
+    });
+    if (synced !== undefined && stillSynced) {
+      this.syncedSignature.set(to, [...ids].sort((a, b) => a - b).join(','));
+    }
+    this.log.info('airplay group driven from another room', { from, to, synced: synced !== undefined && stillSynced });
+  }
+
+  /** Whether this output's sender already plays the group's music, synced, as its room took over. */
+  public carried(output: AirplayGroupParticipant): boolean {
+    const zoneId = output.getZoneId();
+    const group = getGroupByZone(zoneId);
+    if (!group || group.leader !== zoneId || !output.isRunning()) {
+      return false;
+    }
+    const ids = [...new Set([zoneId, ...group.members])].sort((a, b) => a - b).join(',');
+    return this.syncedSignature.get(zoneId) === ids;
   }
 
   /** Without the leader's stream a member has nothing to play, so its session ends as well. */

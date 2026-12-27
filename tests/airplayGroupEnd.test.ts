@@ -95,3 +95,63 @@ test('a paused or stopped group ends the session in every room, and resumes in e
     member.stop();
   }
 });
+
+test('another room drives a playing group: every sender plays on, and a room that leaves ends only its own', async () => {
+  const ports = makeOutputPortsFake({} as ConfigPort);
+  const group = createAirplayGroupController({} as AudioManager);
+  const timers: NodeJS.Timeout[] = [];
+  Object.assign(ports, {
+    airplayGroup: group,
+    engine: {
+      ...ports.engine,
+      hasSession: () => true,
+      createStream: () => {
+        const stream = new PassThrough({ highWaterMark: 1 << 22 });
+        stream.write(Buffer.alloc(44_100 * 4, 1));
+        timers.push(setInterval(() => stream.write(Buffer.alloc(4410 * 4, 1)), 50));
+        return stream;
+      },
+    },
+  });
+  const [first, second, third] = [81, 82, 83];
+  const a = await makeRoom(first, ports);
+  const b = await makeRoom(second, ports);
+  const c = await makeRoom(third, ports);
+  const rooms = [a, b, c];
+  const { record } = upsertGroup({ leader: first, members: [first, second, third], source: 'manual' });
+  const session = {
+    zoneId: first,
+    stream: { id: 'stream-1' },
+    playbackSource: { kind: 'url', url: 'http://localhost/stream.flac' },
+  } as unknown as Parameters<AirPlayOutput['play']>[0];
+  const counts = (): number[] => rooms.flatMap((room) => [room.opened(), room.ended()]);
+  try {
+    await a.output.play(session);
+    await b.output.play(session);
+    await c.output.play(session);
+    assert.deepEqual(counts(), [1, 0, 1, 0, 1, 0], 'the three rooms play');
+
+    upsertGroup({ id: record.id, leader: second, members: [first, second, third], source: 'manual' });
+    group.handOver(first, second, [first, second, third]);
+    assert.equal(await b.output.carryGroup(first), true, 'the room that drives the group now has nothing to start');
+    await group.syncCurrentGroup(second);
+    assert.deepEqual(counts(), [1, 0, 1, 0, 1, 0], 'no sender starts again');
+
+    upsertGroup({ id: record.id, leader: second, members: [second, third], source: 'manual' });
+    await group.syncCurrentGroup(second);
+    await a.output.stop(null);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(counts(), [1, 1, 1, 0, 1, 0], 'only the room that left stops');
+    assert.equal(c.output.isRunning(), true);
+
+    await b.output.stop(null);
+    assert.ok(await waitUntil(() => b.ended() === 1 && c.ended() === 1), 'the group stops from the room that drives it');
+  } finally {
+    timers.forEach(clearInterval);
+    removeGroupByLeader(second);
+    for (const room of rooms) {
+      await room.output.dispose();
+      room.stop();
+    }
+  }
+});
