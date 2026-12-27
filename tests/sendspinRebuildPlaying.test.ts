@@ -94,7 +94,12 @@ function build(state: PlaybackSession['state'], zoneId = 2, groupStream = false)
   } as unknown as PlaybackSession;
   const ports = makeOutputPortsFake({} as ConfigPort);
   ports.audioManager = { ...ports.audioManager, getSession: () => audioSession } as never;
-  ports.zoneManager = { ...ports.zoneManager, getZoneState: () => ({ volume: 25 }) } as never;
+  const commands: string[] = [];
+  ports.zoneManager = {
+    ...ports.zoneManager,
+    getZoneState: () => ({ volume: 25 }),
+    handleCommand: (_zoneId: number, command: string, payload?: string) => void commands.push(`${command} ${payload}`),
+  } as never;
   const joined: number[] = [];
   ports.sendspinGroup = {
     ...ports.sendspinGroup,
@@ -117,7 +122,9 @@ function build(state: PlaybackSession['state'], zoneId = 2, groupStream = false)
     starts.push(output.clientConnected === true);
   };
   const identify = () => hooks.get('woonkamer')!.onIdentified!(playerSession(), null as never);
-  return { output, audioSession, starts, identify, joined };
+  const report = (volume: number) =>
+    hooks.get('woonkamer')!.onPlayerState!(playerSession(), { state: 'synchronized', volume, muted: false } as never);
+  return { output, audioSession, starts, identify, joined, commands, report };
 }
 
 /** The zone plays, and its output is replaced by a new one, as a config change does. */
@@ -236,6 +243,30 @@ test('a client another zone plays on does not take this zone\'s volume', async (
     assert.deepEqual(sentCommands, []);
     await output.dispose();
     await owner.output.dispose();
+  } finally {
+    restore();
+  }
+});
+
+// A slider sends level after level, and the client answers each one after the next has gone out.
+// Only the last level sent counted as an answer, so an earlier one was taken for a change on the
+// speaker: the room went back to it and sent it again, and the two chased each other (#538).
+test('a client answering any level it was just sent is not taken for a change on the speaker', async () => {
+  const restore = stubCore(new Map());
+  try {
+    const { output, identify, commands, report } = build('playing', 2, true);
+    identify();
+    report(25);
+    const setVolume = (output as unknown as { setVolume(level: number): void }).setVolume.bind(output);
+    setVolume(20);
+    setVolume(28);
+    report(20);
+    report(28);
+    const volumeSets = () => commands.filter((command) => command.startsWith('volume_set'));
+    assert.deepEqual(volumeSets(), []);
+    report(60);
+    assert.deepEqual(volumeSets(), ['volume_set 60'], 'a level nobody sent is the speaker\'s own');
+    await output.dispose();
   } finally {
     restore();
   }

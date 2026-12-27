@@ -64,6 +64,10 @@ export interface FrameDeliveryContext {
  */
 const configuredDelayByClient = new Map<string, number>();
 
+
+/** How long a client's report of a volume it was sent counts as its answer to it. */
+const OUTBOUND_VOLUME_ECHO_MS = 1000;
+
 export class SendspinClientSender {
   private readonly log = createLogger('Output', 'Sendspin');
 
@@ -79,8 +83,13 @@ export class SendspinClientSender {
 
   /** Per-client volume + inbound client-state echo bookkeeping. */
   public lastKnownVolume = 50;
-  public lastOutboundVolume: number | null = null;
-  public lastOutboundVolumeAt: number | null = null;
+  /**
+   * Every volume sent to the client in the last second. A client answers each with a state
+   * report, and while a slider moves those answers arrive after the next level has gone out:
+   * matching only the last one sent took an earlier answer for a change on the speaker, set the
+   * room back to it and sent it again, and the client and the room chased each other (#538).
+   */
+  private recentOutboundVolumes: Array<{ volume: number; at: number }> = [];
   public lastClientStateSignature: string | null = null;
   public initialClientStateSkipped = false;
   public lastLoggedClientState: string | null = null;
@@ -109,6 +118,22 @@ export class SendspinClientSender {
     const previous = configuredDelayByClient.get(clientId);
     configuredDelayByClient.set(clientId, configuredLatencyMs);
     this.delayPending = previous !== undefined && previous !== configuredLatencyMs;
+  }
+
+  /** Note a volume sent to the client, so its answer is known for one (`isOutboundEcho`). */
+  public noteOutboundVolume(volume: number, now = Date.now()): void {
+    this.forgetOutboundVolumesBefore(now - OUTBOUND_VOLUME_ECHO_MS);
+    this.recentOutboundVolumes.push({ volume, at: now });
+  }
+
+  /** Whether the client reports a volume it was sent itself just now, rather than one set on it. */
+  public isOutboundEcho(volume: number, now = Date.now()): boolean {
+    this.forgetOutboundVolumesBefore(now - OUTBOUND_VOLUME_ECHO_MS);
+    return this.recentOutboundVolumes.some((sent) => Math.abs(sent.volume - volume) <= 1);
+  }
+
+  private forgetOutboundVolumesBefore(cutoff: number): void {
+    this.recentOutboundVolumes = this.recentOutboundVolumes.filter((sent) => sent.at >= cutoff);
   }
 
   /** Resolved client id once the handshake reports its real identity, else the configured id. */

@@ -721,21 +721,6 @@ export class SendspinOutput implements ZoneOutput {
     this.primary.lastKnownVolume = value;
   }
 
-  private get lastOutboundVolume(): number | null {
-    return this.primary.lastOutboundVolume;
-  }
-
-  private set lastOutboundVolume(value: number | null) {
-    this.primary.lastOutboundVolume = value;
-  }
-
-  private get lastOutboundVolumeAt(): number | null {
-    return this.primary.lastOutboundVolumeAt;
-  }
-
-  private set lastOutboundVolumeAt(value: number | null) {
-    this.primary.lastOutboundVolumeAt = value;
-  }
 
   private get lastClientStateSignature(): string | null {
     return this.primary.lastClientStateSignature;
@@ -894,8 +879,7 @@ export class SendspinOutput implements ZoneOutput {
     const changed = vol !== this.lastKnownVolume;
     if (this.activeSession) {
       this.lastKnownVolume = vol;
-      this.lastOutboundVolume = vol;
-      this.lastOutboundVolumeAt = Date.now();
+      this.primary.noteOutboundVolume(vol);
       // The zone's own client takes the zone's volume unless another zone drives it. Not only when
       // this zone owns it: a room in a group plays the stream another room produces and owns
       // nothing, and its volume is still its own (#538).
@@ -1177,12 +1161,7 @@ export class SendspinOutput implements ZoneOutput {
     }
     if (!this.options.ignoreVolumeUpdates && typeof update.volume === 'number') {
       const vol = Math.min(100, Math.max(0, Math.round(update.volume)));
-      const now = Date.now();
-      const recentlySent =
-        this.lastOutboundVolumeAt != null && now - this.lastOutboundVolumeAt < 1000;
-      const outboundMatches =
-        this.lastOutboundVolume != null && Math.abs(vol - this.lastOutboundVolume) <= 1;
-      if (recentlySent && outboundMatches) {
+      if (this.primary.isOutboundEcho(vol)) {
         this.log.debug('Sendspin client volume echo ignored', {
           zoneId: this.zoneId,
           clientId: this.clientId,
@@ -2604,8 +2583,7 @@ export class SendspinOutput implements ZoneOutput {
       return;
     }
     this.lastKnownVolume = zoneVolume;
-    this.lastOutboundVolume = zoneVolume;
-    this.lastOutboundVolumeAt = Date.now();
+    this.primary.noteOutboundVolume(zoneVolume);
     this.activeSession.sendServerCommand(PlayerCommand.VOLUME, { volume: zoneVolume });
   }
 
