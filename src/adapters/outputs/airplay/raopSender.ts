@@ -22,6 +22,39 @@ const BYTES_PER_PACKET = RAOP_FRAMES_PER_PACKET * BYTES_PER_FRAME;
 /** See {@link PcmRing.waitForPrime}: audio has to exist before RECORD, not after. */
 const PRIME_MS = 400;
 const SEND_TICK_MS = 4;
+/** How long a receiver gets to answer the end of a session before the connection is closed. */
+const TEARDOWN_TIMEOUT_MS = 2000;
+
+/**
+ * Tell the receiver the session is over, then close the connection.
+ *
+ * Only closing it is not enough: ShairTunes2 keeps its player on the dead
+ * stream and stays on "play". The connection sends one request at a time, so
+ * the TEARDOWN goes ahead of whatever still waits, and the connection is closed
+ * after {@link TEARDOWN_TIMEOUT_MS} even when a request before it hangs.
+ */
+function endSession(session: RaopSession): void {
+  const { rtsp, sessionUrl } = session;
+  let closed = false;
+  const close = (): void => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    clearTimeout(timer);
+    try {
+      rtsp.close();
+    } catch {
+      /* the socket is going away either way */
+    }
+  };
+  const timer = setTimeout(close, TEARDOWN_TIMEOUT_MS);
+  timer.unref();
+  rtsp
+    .request('TEARDOWN', { uri: sessionUrl, timeoutMs: TEARDOWN_TIMEOUT_MS, urgent: true })
+    .catch(() => undefined)
+    .finally(close);
+}
 
 /**
  * Total read-ahead the device holds by default, in ms. The old native sender
@@ -315,11 +348,7 @@ export class RaopSender implements AirplaySender {
     this.streamer?.stop();
     this.streamer = null;
     if (this.session) {
-      try {
-        this.session.rtsp.close();
-      } catch {
-        /* the socket is going away either way */
-      }
+      endSession(this.session);
       this.session = null;
     }
     this.log.info('RAOP session closed', { ...this.context, reason });
