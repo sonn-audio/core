@@ -75,7 +75,6 @@ export function attachPlayerListeners(args: {
   on('position', (zoneId, _outputs, time: number, duration: number) => onPlayerPosition(coordinator, zoneId, time, duration));
   on('metadata', (zoneId, _outputs, metadata: PlaybackMetadata) => onPlayerMetadata(coordinator, zoneId, metadata));
   on('cover', (zoneId, _outputs, relative: string) => onPlayerCover(coordinator, zoneId, relative));
-  on('volume', (zoneId, outputs, level: number) => onPlayerVolume(coordinator, zoneId, outputs, level));
   on('ended', (zoneId) => onPlayerEnded(coordinator, zoneId));
   on('error', (zoneId, _outputs, reason: string | undefined) => {
     const ctx = coordinator.getZone(zoneId);
@@ -104,10 +103,7 @@ function scheduleResetVolumeOnPause(
     if (!current || current !== ctx || current.alert || current.state.mode !== 'pause') {
       return;
     }
-    const defaultVolume = getZoneDefaultVolume(current.config);
-    // Routing the change through the player makes onPlayerVolume update state
-    // and dispatch to outputs through the existing path.
-    current.player.setVolume(defaultVolume);
+    applyRoomVolume(coordinator, current.id, getZoneDefaultVolume(current.config));
   }, RESET_VOLUME_ON_PAUSE_DELAY_MS);
   timer.unref?.();
   ctx.resetVolumeTimer = timer;
@@ -263,13 +259,12 @@ function onPlayerResumed(
     if (!ctx.alert && hadPendingReset) {
       const defaultVolume = getZoneDefaultVolume(ctx.config);
       /*
-       * `setVolume` dispatches on its own (synchronous emit -> onPlayerVolume), so
-       * the follow-up dispatch that used to sit here was a duplicate. It also sent
-       * the raw configured default rather than the clamped value, so a zone whose
-       * default sits above its own `maxVolume` had the out-of-policy level land on
-       * its outputs as the last word.
+       * `applyRoomVolume` dispatches on its own, so the follow-up dispatch that used to sit here
+       * was a duplicate. It also sent the raw configured default rather than the clamped value, so
+       * a zone whose default sits above its own `maxVolume` had the out-of-policy level land on its
+       * outputs as the last word.
        */
-      ctx.player.setVolume(defaultVolume);
+      applyRoomVolume(coordinator, ctx.id, defaultVolume);
       coordinator.applyPatch(zoneId, { ...patch, volume: defaultVolume });
     } else {
       coordinator.applyPatch(zoneId, patch);
@@ -380,16 +375,23 @@ function onPlayerCover(
   }
 }
 
-function onPlayerVolume(
-  coordinator: PlayerListenerCoordinator,
+/**
+ * Set a room's volume: its state, its outputs, and the input whose own client shows it.
+ *
+ * A room's, never its music's: a group's music plays in every room of the group, each at its own
+ * volume. It used to travel through the music's player, which tells the room that carries the
+ * music, so a volume set in one room of a group landed on another (#538).
+ */
+export function applyRoomVolume(
+  coordinator: Pick<PlayerListenerCoordinator, 'getZone' | 'applyPatch' | 'dispatchVolume' | 'spotifyVolume'>,
   zoneId: number,
-  outputs: ZoneOutput[],
   level: number,
 ): void {
   const ctx = coordinator.getZone(zoneId);
   if (!ctx) {
     return;
   }
+  const { outputs } = ctx;
   // A volume change during a pending pause-time reset is treated as the user
   // intentionally setting the next-play volume — cancel the reset so it
   // doesn't clobber their choice when the window expires.

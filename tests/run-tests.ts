@@ -2682,6 +2682,38 @@ test("a group's Spotify track from the queue plays on from the room it came in t
   }
 });
 
+test("each room of a group keeps its own volume, the master volume setting them one by one (#538)", async () => {
+  // Volume went through the music's player, which tells the room that carries the music: a volume
+  // set in another room of the group landed on that one. With the master volume setting both
+  // rooms, their speakers took each other's levels in turn, back and forth without end.
+  const FIRST = 75;
+  const SECOND = 76;
+  const { zoneManager, groupManager, groupTracker } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(FIRST, 'Kitchen'), createZoneConfig(SECOND, 'Living')], { spotify: {} });
+  const repo = (zoneManager as unknown as ZoneRepoView).zoneRepo;
+  const heard: Record<number, number[]> = { [FIRST]: [], [SECOND]: [] };
+  for (const id of [FIRST, SECOND]) {
+    repo.get(id)!.outputs.push({ type: 'probe', setVolume: (level: number) => void heard[id]!.push(level) } as never);
+  }
+  zoneManager.applyPatch(FIRST, { mode: 'play', audiopath: 'library:track:1', title: 'Song' });
+  try {
+    assert.ok(groupManager.join(SECOND, FIRST).ok);
+    assert.equal(repo.get(SECOND)!.music, repo.get(FIRST)!.music, 'the rooms share one music');
+    heard[FIRST] = [];
+    heard[SECOND] = [];
+
+    zoneManager.handleCommand(FIRST, 'volume_set', '20');
+    zoneManager.handleCommand(SECOND, 'volume_set', '40');
+
+    assert.equal(zoneManager.getZoneState(FIRST)?.volume, 20);
+    assert.equal(zoneManager.getZoneState(SECOND)?.volume, 40);
+    assert.deepEqual(heard, { [FIRST]: [20], [SECOND]: [40] }, "each room's speaker takes its own room's level");
+  } finally {
+    groupTracker.removeGroupByLeader(FIRST);
+    groupTracker.removeGroupByLeader(SECOND);
+  }
+});
+
 test("a room that no protocol of the group reaches plays the group's music on its own outputs (#538)", async () => {
   const CARRIER = 68;
   const ROOM = 69;

@@ -368,7 +368,6 @@ class FakeAudioManager {
 }
 
 class FakePlayer extends EventEmitter {
-  public volume = 0;
   public timing = { elapsed: 0, duration: 0 };
   public metadata: PlaybackMetadata | null = null;
   public endGuardMs = 0;
@@ -465,13 +464,6 @@ class FakePlayer extends EventEmitter {
       this.session.cover = cover;
     }
     return '/covers/zone.jpg';
-  }
-
-  public setVolume(level: number): void {
-    this.volume = level;
-    // Mirror the real ZonePlayer: setVolume *is* an emit, and that event is what
-    // patches state and dispatches to outputs.
-    this.emit('volume', level);
   }
 
   public updateTiming(elapsed: number, duration: number): void {
@@ -2127,7 +2119,6 @@ test('playContent does not double-stop external sessions', async () => {
  */
 test('a dlna cast can be seeked and its volume set, without losing the same-track skip', () => {
   const { coordinator, ctx } = createHarness();
-  const player = ctx.player as unknown as FakePlayer;
   const played: Array<{ source: PlaybackSource }> = [];
   // Stand in for the real InputAdapter, which parks the audiopath on the zone — that is the state
   // the same-track shortcut reads, so a stub that skips it would make this test prove nothing.
@@ -2151,7 +2142,7 @@ test('a dlna cast can be seeked and its volume set, without losing the same-trac
 
   // 35 lands on 36: a control point's slider is free-running, the zone's volume step is not.
   coordinator.updateInputVolume(ctx.id, 35);
-  assert.equal(player.volume, 36);
+  assert.equal(ctx.state.volume, 36);
 
   // Still the same track and still no offset: nothing to do, the shortcut holds.
   coordinator.playInputSource(ctx.id, 'dlna', cast, metadata);

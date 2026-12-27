@@ -31,7 +31,7 @@ import {
 import { ZoneRepository } from '@/application/zones/ZoneRepository';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { CoverArtPayload, PlaybackErrorOrigin, PlaybackMetadata, PlaybackSession } from '@/ports/types/playback';
-import { attachPlayerListeners } from '@/application/zones/playback/playerListeners';
+import { applyRoomVolume, attachPlayerListeners } from '@/application/zones/playback/playerListeners';
 import { handleZoneCommand } from '@/application/zones/playback/commandHandlers';
 import { QueueStepDispatcher } from '@/application/zones/playback/QueueStepDispatcher';
 import { CrossfadeController } from '@/application/zones/playback/crossfadeController';
@@ -369,6 +369,7 @@ export class PlaybackCoordinator {
       recentsRecord: this.recentsManager.record.bind(this.recentsManager),
       buildAbsoluteCoverUrl: this.buildAbsoluteCoverUrl.bind(this),
       updateInputMetadata: this.updateInputMetadata.bind(this),
+      setRoomVolume: this.setRoomVolume.bind(this),
     };
   }
 
@@ -947,6 +948,7 @@ export class PlaybackCoordinator {
         applyPatch: this.applyPatch,
         dispatchOutputs: this.dispatchOutputs.bind(this),
         dispatchVolume: this.dispatchVolume.bind(this),
+        setRoomVolume: this.setRoomVolume.bind(this),
         setInputMode: this.setInputMode.bind(this),
         setShuffle: this.queueController.setShuffle.bind(this.queueController),
         stepQueue: this.queueStepDispatcher.stepQueue.bind(this.queueStepDispatcher),
@@ -1094,6 +1096,20 @@ export class PlaybackCoordinator {
     if (!ctx.lastPlaybackErrorAt) return false;
     if (Date.now() - ctx.lastPlaybackErrorAt > windowMs) return false;
     return Boolean(ctx.lastPlaybackErrorReason && ctx.lastPlaybackErrorReason.trim());
+  }
+
+  /** Set a room's volume, never its music's: in a group each room has its own (`applyRoomVolume`). */
+  public setRoomVolume(zoneId: number, level: number): void {
+    applyRoomVolume(
+      {
+        getZone: (id) => this.zoneRepo.get(id),
+        applyPatch: this.applyPatch,
+        dispatchVolume: this.dispatchVolume.bind(this),
+        spotifyVolume: (id, volume) => this.inputsPort.spotifyVolume(id, volume),
+      },
+      zoneId,
+      level,
+    );
   }
 
   /** Wire a music's player to the room it plays in, asked at every event (`attachPlayerListeners`). */

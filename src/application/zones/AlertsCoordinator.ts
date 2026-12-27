@@ -437,7 +437,7 @@ export class AlertsCoordinator {
     // restored must not be overwritten with the announcement's.
     const isCurrent = (): boolean => this.zoneRepo.get(ctx.id) === ctx && ctx.alert === alert;
     const apply = (): void => {
-      ctx.player.setVolume(volume);
+      this.playbackCoordinator.setRoomVolume(ctx.id, volume);
       this.applyPatch(ctx.id, { volume });
     };
     const applyAfter = (waitMs: number): void => {
@@ -638,7 +638,7 @@ export class AlertsCoordinator {
     );
 
     const restoreVolume = clampVolumeForZone(ctx.config, activeAlert.snapshot.volume);
-    ctx.player.setVolume(restoreVolume);
+    this.playbackCoordinator.setRoomVolume(zoneId, restoreVolume);
 
     this.applyPatch(zoneId, {
       ...activeAlert.snapshot.statePatch,

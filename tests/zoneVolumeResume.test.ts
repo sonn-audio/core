@@ -46,10 +46,6 @@ function harness(overrides: Partial<ZoneState> = {}): Harness {
     queue: { items: [], shuffle: false, repeat: 0, currentIndex: 0, authority: 'local' },
     queueController: { current: () => null, currentIndex: () => -1 },
     player: {
-      setVolume: (level: number) => {
-        const clamped = clampVolumeForZone(zoneConfig, level);
-        coordinator.applyPatch(3, { volume: clamped });
-      },
       resume: () => {
         resumes += 1;
         // The real player's `resumed` event is what tells the outputs.
@@ -66,6 +62,9 @@ function harness(overrides: Partial<ZoneState> = {}): Harness {
       ctx.state = applyZonePatch(ctx.state, patch);
     },
     dispatchVolume: () => undefined,
+    setRoomVolume: (zoneId: number, level: number) => {
+      coordinator.applyPatch(zoneId, { volume: clampVolumeForZone(zoneConfig, level) });
+    },
     dispatchOutputs: (
       _ctx: ZoneContext,
       _outputs: unknown,

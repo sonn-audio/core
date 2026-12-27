@@ -2195,6 +2195,7 @@ export class ZoneManager {
     const queueController = new PlaybackQueueNavigator(queue);
     const inputAdapter = new InputAdapter({
       player,
+      setVolume: (level) => this.playbackCoordinator.setRoomVolume(music.room, level),
       get zoneName() {
         return roomCtx()?.name ?? '';
       },

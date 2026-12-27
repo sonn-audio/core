@@ -21,7 +21,6 @@ export type PlayerEventMap = {
   metadata: (metadata: PlaybackMetadata) => void;
   position: (time: number, duration: number) => void;
   cover: (url: string | undefined) => void;
-  volume: (level: number) => void;
   error: (reason: string) => void;
 };
 

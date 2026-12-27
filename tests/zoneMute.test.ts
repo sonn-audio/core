@@ -25,14 +25,14 @@ type Harness = {
   ctx: ZoneContext;
   patches: Array<Partial<ZoneState>>;
   dispatched: number[];
-  playerVolumes: number[];
+  roomVolumes: number[];
   send: (command: string, payload?: string) => void;
 };
 
 function harness(overrides: Partial<ZoneState> = {}, config: ZoneConfig = zoneConfig): Harness {
   const patches: Array<Partial<ZoneState>> = [];
   const dispatched: number[] = [];
-  const playerVolumes: number[] = [];
+  const roomVolumes: number[] = [];
 
   const ctx = {
     id: 3,
@@ -43,21 +43,6 @@ function harness(overrides: Partial<ZoneState> = {}, config: ZoneConfig = zoneCo
     outputs: [],
     queue: { items: [], shuffle: false, repeat: 0, currentIndex: 0, authority: 'local' },
     queueController: { current: () => null, currentIndex: () => -1 },
-    /*
-     * Stands in for the real ZonePlayer, whose `setVolume` is an `emit` that
-     * `onPlayerVolume` turns into a state patch plus an output dispatch. This
-     * harness exercises `handleZoneCommand` in isolation, without the coordinator's
-     * listener wiring, so the fake has to carry those consequences itself —
-     * otherwise the volume that a command produces reaches nothing here.
-     */
-    player: {
-      setVolume: (level: number) => {
-        playerVolumes.push(level);
-        const clamped = clampVolumeForZone(config, level);
-        coordinator.applyPatch(3, { volume: clamped });
-        coordinator.dispatchVolume(ctx, ctx.outputs, clamped);
-      },
-    },
   } as unknown as ZoneContext;
 
   const coordinator = {
@@ -68,13 +53,25 @@ function harness(overrides: Partial<ZoneState> = {}, config: ZoneConfig = zoneCo
       ctx.state = applyZonePatch(ctx.state, patch);
     },
     dispatchVolume: (_ctx: ZoneContext, _outputs: unknown, volume: number) => dispatched.push(volume),
+    /*
+     * Stands in for the coordinator's `setRoomVolume`, which `applyRoomVolume` turns into a state
+     * patch plus an output dispatch. This harness exercises `handleZoneCommand` in isolation, so
+     * the fake has to carry those consequences itself — otherwise the volume that a command
+     * produces reaches nothing here.
+     */
+    setRoomVolume: (zoneId: number, level: number) => {
+      roomVolumes.push(level);
+      const clamped = clampVolumeForZone(config, level);
+      coordinator.applyPatch(zoneId, { volume: clamped });
+      coordinator.dispatchVolume(ctx, ctx.outputs, clamped);
+    },
   } as unknown as Parameters<typeof handleZoneCommand>[0]['coordinator'];
 
   return {
     ctx,
     patches,
     dispatched,
-    playerVolumes,
+    roomVolumes,
     send: (command, payload) =>
       handleZoneCommand({ coordinator, ctx, zoneId: 3, command, payload }),
   };
@@ -89,7 +86,7 @@ test('muting silences the outputs and unmuting gives the level back', () => {
   // Mute is not a separate signal to an output — an output handed zero is silent, and
   // that is the whole of it. A zone whose output never heard about it would keep playing.
   assert.deepEqual(h.dispatched, [0]);
-  assert.deepEqual(h.playerVolumes, [0]);
+  assert.deepEqual(h.roomVolumes, [0]);
 
   h.send('mute', '0');
   assert.equal(h.ctx.state.volume, 40);

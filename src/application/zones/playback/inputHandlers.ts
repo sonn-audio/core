@@ -30,6 +30,7 @@ type InputCoordinator = {
   recentsRecord: (zoneId: number, item: ZoneContext['queue']['items'][number]) => Promise<void>;
   buildAbsoluteCoverUrl: (pathname: string) => string;
   updateInputMetadata: (zoneId: number, metadata: Partial<PlaybackMetadata>) => void;
+  setRoomVolume: (zoneId: number, level: number) => void;
 };
 
 /** True when the source starts part-way into the track — i.e. this play is a seek. */
@@ -273,8 +274,7 @@ export function updateInputVolume(args: {
   if (!allowsInputVolume(ctx.activeInput)) {
     return;
   }
-  const level = clampVolumeForZone(ctx.config, volume);
-  ctx.player.setVolume(level);
+  coordinator.setRoomVolume(zoneId, clampVolumeForZone(ctx.config, volume));
 }
 
 export function updateInputTiming(args: {

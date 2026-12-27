@@ -231,10 +231,6 @@ export class ZonePlayer {
     }
   }
 
-  public setVolume(level: number): void {
-    this.emit('volume', level);
-  }
-
   public getSession(): PlaybackSession | null {
     return this.audioManager.getSession(this.key);
   }

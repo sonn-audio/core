@@ -61,10 +61,6 @@ test('startAlert applies alert volume after switching to the alert source', asyn
     metadata: {},
     outputs: [],
     player: {
-      setVolume: (level: number) => {
-        playerVolumes.push(level);
-        callOrder.push('setVolume');
-      },
       playUri: (_uri: string, metadata: Record<string, unknown>) => {
         played.metadata = metadata;
         callOrder.push('playUri');
@@ -89,6 +85,10 @@ test('startAlert applies alert volume after switching to the alert source', asyn
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: (_zoneId: number, level: number) => {
+        playerVolumes.push(level);
+        callOrder.push('setVolume');
+      },
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         inputModes.push(mode);
         _ctx.inputMode = mode;
@@ -174,7 +174,6 @@ test('startAlert stop timer waits for the playback pre-delay so the tail is not 
     // The engine prepends 3 s of amp wake-up silence to this alert and says so on the
     // session it hands back.
     player: {
-      setVolume: () => {},
       playUri: () =>
         ({ playbackSource: { kind: 'file', path: '/tmp/bell.mp3', preDelayMs: 3000 } }) as any,
     },
@@ -196,6 +195,7 @@ test('startAlert stop timer waits for the playback pre-delay so the tail is not 
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: () => {},
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },
@@ -274,7 +274,6 @@ test('the alert stop window waits for the room, start-up and all (#387)', async 
     // No wake-up silence here: what is on trial is the engine's start-up and the
     // renderer's buffer, neither of which the window used to count.
     player: {
-      setVolume: () => {},
       playUri: () => ({ playbackSource: { kind: 'file', path: '/tmp/tts.mp3' } }) as any,
     },
     outputTimingActive: false,
@@ -300,6 +299,7 @@ test('the alert stop window waits for the room, start-up and all (#387)', async 
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: () => {},
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },
@@ -394,7 +394,6 @@ test('a zone that starts its alert late still plays it out (#526)', async () => 
     metadata: {},
     outputs: [],
     player: {
-      setVolume: () => {},
       playUri: () => ({ playbackSource: { kind: 'file', path: '/tmp/tts.mp3' } }) as any,
     },
     outputTimingActive: false,
@@ -416,6 +415,7 @@ test('a zone that starts its alert late still plays it out (#526)', async () => 
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: () => {},
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },
@@ -521,7 +521,6 @@ test('alert restore settles to stop when playback cannot resume (releases power-
     metadata: {},
     outputs: [],
     player: {
-      setVolume: () => {},
       playUri: () => ({}) as any,
       stop: () => {},
     },
@@ -543,6 +542,7 @@ test('alert restore settles to stop when playback cannot resume (releases power-
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: () => {},
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },
@@ -615,7 +615,7 @@ test('alert restore brings back a station that had no queue entry, as Play would
     spotifyAdapter: {},
     metadata: {},
     outputs: [],
-    player: { setVolume: () => {}, playUri: () => ({}) as any, stop: () => {} },
+    player: { playUri: () => ({}) as any, stop: () => {} },
     outputTimingActive: false,
     lastOutputTimingAt: 0,
     lastZoneBroadcastAt: 0,
@@ -634,6 +634,7 @@ test('alert restore brings back a station that had no queue entry, as Play would
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: () => {},
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },
@@ -713,7 +714,6 @@ test('the announcement volume waits for the alert to be audible (#359)', async (
     metadata: {},
     outputs: [],
     player: {
-      setVolume: (level: number) => playerVolumes.push(level),
       playUri: () =>
         ({ playbackSource: { kind: 'file', path: '/tmp/bell.mp3', preDelayMs: 400 } }) as any,
       stop: () => {},
@@ -736,6 +736,7 @@ test('the announcement volume waits for the alert to be audible (#359)', async (
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: (_zoneId: number, level: number) => playerVolumes.push(level),
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },
@@ -821,7 +822,6 @@ test('a stopped alert does not get its volume applied afterwards (#359)', async 
     metadata: {},
     outputs: [],
     player: {
-      setVolume: (level: number) => playerVolumes.push(level),
       playUri: () => ({ playbackSource: { kind: 'file', path: '/tmp/bell.mp3' } }) as any,
       stop: () => {},
     },
@@ -843,6 +843,7 @@ test('a stopped alert does not get its volume applied afterwards (#359)', async 
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: (_zoneId: number, level: number) => playerVolumes.push(level),
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },
@@ -944,7 +945,6 @@ test('the announcement volume waits for a squeezelite player to start the alert 
     metadata: {},
     outputs: [output],
     player: {
-      setVolume: (level: number) => playerVolumes.push(level),
       playUri: () => ({ playbackSource: { kind: 'file', path: '/tmp/bell.mp3' } }) as any,
       stop: () => {},
     },
@@ -966,6 +966,7 @@ test('the announcement volume waits for a squeezelite player to start the alert 
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: (_zoneId: number, level: number) => playerVolumes.push(level),
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },
@@ -1042,7 +1043,7 @@ async function ringBellOnAirplayZone(senderStillThere: boolean) {
     spotifyAdapter: {},
     metadata: {},
     outputs: [],
-    player: { setVolume: () => {}, playUri: () => ({}) as any, stop: () => {} },
+    player: { playUri: () => ({}) as any, stop: () => {} },
     outputTimingActive: false,
     lastOutputTimingAt: 0,
     lastZoneBroadcastAt: 0,
@@ -1061,6 +1062,7 @@ async function ringBellOnAirplayZone(senderStillThere: boolean) {
     zones: zoneRepo,
     configPort: alertConfigPort,
     playbackCoordinator: {
+      setRoomVolume: () => {},
       setInputMode: (_ctx: ZoneContext, mode: ZoneContext['inputMode']) => {
         _ctx.inputMode = mode;
       },

@@ -7,6 +7,8 @@ import type { ZoneState } from '@/domain/zones/zoneState';
 
 export interface InputAdapterDeps {
   player: ZonePlayer;
+  /** Set the volume of the room the music plays through, as the input reports it. */
+  setVolume: (level: number) => void;
   zoneName: string;
   sourceMac: string;
   replaceQueue: (items: QueueItem[], startIndex?: number) => QueueItem | null;
@@ -112,7 +114,7 @@ export class InputAdapter {
   }
 
   public updateVolume(volume: number): void {
-    this.deps.player.setVolume(volume);
+    this.deps.setVolume(volume);
   }
 
   public updateTiming(elapsed: number, duration: number): void {

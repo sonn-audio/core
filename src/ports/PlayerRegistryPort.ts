@@ -21,7 +21,6 @@ export interface ZonePlayerHandle {
   resume(): void;
   pause(): void;
   stop(reason?: string): void;
-  setVolume(volume: number): void;
   updateTiming(elapsedSec: number, durationSec?: number): void;
   updateMetadata(metadata: PlaybackMetadata): void;
   updateCover(cover: CoverArtPayload | undefined): void;

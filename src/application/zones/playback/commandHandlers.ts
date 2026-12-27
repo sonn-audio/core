@@ -26,6 +26,7 @@ type CommandCoordinator = {
     payload: PlaybackSession | null | undefined,
   ) => void;
   dispatchVolume: (ctx: ZoneContext, outputs: ZoneOutput[], volume: number) => void;
+  setRoomVolume: (zoneId: number, level: number) => void;
   setInputMode: (ctx: ZoneContext | undefined, mode: ZoneContext['inputMode']) => void;
   setShuffle: (zoneId: number, enabled: boolean) => void;
   stepQueue: (zoneId: number, delta: number) => void;
@@ -468,7 +469,7 @@ function handleVolume(
     handlePlayResume(coordinator, ctx, zoneId, mode);
     return;
   }
-  applyVolumeLevel(coordinator, ctx, zoneId, mode, target);
+  applyVolumeLevel(coordinator, zoneId, mode, target);
   if (startsIdleZone) {
     coordinator.log.debug('volume step resumes idle zone', { zoneId, volume: target, mode: ctx.state.mode });
     handlePlayResume(coordinator, ctx, zoneId, mode);
@@ -500,7 +501,7 @@ function handleMute(
     // make unmute restore silence. Unmute falls back to the configured default there.
     const level = ctx.state.volume ?? 0;
     ctx.volumeBeforeMute = level > 0 ? level : undefined;
-    applyVolumeLevel(coordinator, ctx, zoneId, mode, 0, { muted: true });
+    applyVolumeLevel(coordinator, zoneId, mode, 0, { muted: true });
     coordinator.log.debug('zone muted', { zoneId, restoreTo: ctx.volumeBeforeMute ?? null });
     return;
   }
@@ -509,7 +510,7 @@ function handleMute(
     ctx.volumeBeforeMute ?? getZoneDefaultVolume(ctx.config),
   );
   ctx.volumeBeforeMute = undefined;
-  applyVolumeLevel(coordinator, ctx, zoneId, mode, restore, { muted: false });
+  applyVolumeLevel(coordinator, zoneId, mode, restore, { muted: false });
   coordinator.log.debug('zone unmuted', { zoneId, volume: restore });
 }
 
@@ -520,7 +521,6 @@ function handleMute(
  */
 function applyVolumeLevel(
   coordinator: CommandCoordinator,
-  ctx: ZoneContext,
   zoneId: number,
   mode: ZoneContext['inputMode'],
   target: number,
@@ -535,19 +535,15 @@ function applyVolumeLevel(
     });
   }
   /*
-   * `player.setVolume` is the whole dispatch: it is a synchronous `emit`, so
-   * `onPlayerVolume` runs before this line returns and already applies the volume
-   * patch and pushes to `ctx.outputs` — the very same array the listener closed
-   * over. Dispatching again here sent every volume change to every output twice,
-   * which on a sendspin client meant two encrypted round trips and two mixer
-   * writes per change.
+   * `setRoomVolume` is the whole dispatch: it applies the volume patch and pushes to `ctx.outputs`
+   * before it returns. Dispatching again here sent every volume change to every output twice, which
+   * on a sendspin client meant two encrypted round trips and two mixer writes per change.
    *
-   * The follow-up patch is only needed when there is something the listener's
-   * volume-only patch cannot carry — the mute flag. For a plain volume change it
-   * was a second patch of a value already applied, and so a second state
-   * notification to every consumer.
+   * The follow-up patch is only needed when there is something the volume-only patch cannot carry
+   * — the mute flag. For a plain volume change it was a second patch of a value already applied,
+   * and so a second state notification to every consumer.
    */
-  ctx.player.setVolume(target);
+  coordinator.setRoomVolume(zoneId, target);
   if (extraPatch && Object.keys(extraPatch).length > 0) {
     coordinator.applyPatch(zoneId, { volume: target, ...extraPatch });
   }

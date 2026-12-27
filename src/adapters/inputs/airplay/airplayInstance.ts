@@ -800,12 +800,9 @@ export class AirplayInstance {
       raw,
       volume,
     });
-    const player = this.playerRegistry.getPlayer(this.zoneId);
-    if (player) {
-      player.setVolume(volume);
-    } else {
-      this.controller.updateVolume(this.zoneId, volume);
-    }
+    // The receiving room's volume, not its music's: through a player it reached the room that
+    // carries the music, another one in a group (#538).
+    this.controller.updateVolume(this.zoneId, volume);
   }
 
   /** Map a zone command onto the DACP verb the sender's remote service expects. */
