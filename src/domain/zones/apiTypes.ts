@@ -680,7 +680,6 @@ export type ApiGroupChangeError =
   | 'invalid-members'
   | 'nothing-playing'
   | 'protocol-mismatch'
-  | 'leads-group'
   | 'fixed-group'
   | 'speaker-group'
   | 'group-failed';

@@ -2498,6 +2498,66 @@ test("a command in a room of a group is the group's, but the room's volume and s
   }
 });
 
+test("the room carrying a group's music can leave, and the music goes on in the group (#538)", async () => {
+  const FIRST = 65;
+  const SECOND = 66;
+  const THIRD = 67;
+  const { zoneManager, groupManager, groupTracker, audioManager } = await getZoneHarness();
+  await zoneManager.replaceAll(
+    [createZoneConfig(FIRST, 'Kitchen'), createZoneConfig(SECOND, 'Living'), createZoneConfig(THIRD, 'Study')],
+    { spotify: {} },
+  );
+  const repo = (zoneManager as unknown as ZoneRepoView).zoneRepo;
+  assert.ok(groupManager.join(SECOND, FIRST).ok);
+  assert.ok(groupManager.join(THIRD, FIRST).ok);
+  const music = repo.get(FIRST)!.music;
+  music.queueController.setItems(queueRows(['g1', 'Group']), 0);
+
+  // The music plays, and the room taking it over has its outputs start the session as it is.
+  const played: string[] = [];
+  repo.get(SECOND)!.outputs.push({
+    type: 'probe',
+    play: async (session: { zoneId?: number } | null) => void played.push(`play:${session ? 'session' : 'none'}`),
+    pause: async () => undefined,
+    resume: async () => undefined,
+    stop: async () => undefined,
+  } as never);
+  const realGetSession = audioManager.getSession.bind(audioManager);
+  audioManager.getSession = ((key: number) =>
+    key === music.key
+      ? ({ state: 'playing', playbackSource: { kind: 'url', url: 'http://example/g1.flac' } } as never)
+      : realGetSession(key as never)) as typeof audioManager.getSession;
+  try {
+    assert.ok(groupManager.leave(FIRST).ok);
+    assert.equal(music.room, SECOND, 'carried by the next room');
+    assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, SECOND);
+    assert.deepEqual(groupTracker.getGroupByZone(SECOND)?.members, [SECOND, THIRD]);
+    assert.equal(repo.get(THIRD)!.music, music, 'the group keeps its music');
+    assert.equal(repo.get(SECOND)!.queueController.current()?.unique_id, 'g1');
+    assert.deepEqual(played, ['play:session']);
+
+    // The room that left plays a music of its own, under a key that is no room's.
+    const own = repo.get(FIRST)!.music;
+    assert.notEqual(own, music);
+    assert.ok(own.key !== FIRST && own.key > 0, 'a key of its own');
+    assert.equal(audioManager.keyOfRoom(FIRST), own.key);
+    assert.equal(audioManager.roomOfKey(own.key), FIRST);
+    assert.equal(audioManager.keyOfRoom(THIRD), music.key, 'the group still plays under its key');
+    assert.equal(audioManager.roomOfKey(music.key), SECOND);
+
+    // The last room left keeps the music.
+    assert.ok(groupManager.leave(SECOND).ok);
+    assert.equal(groupTracker.getGroupByZone(THIRD), undefined);
+    assert.equal(repo.get(THIRD)!.music, music, 'the last room keeps it');
+    assert.equal(music.room, THIRD);
+    assert.notEqual(repo.get(SECOND)!.music, music);
+  } finally {
+    audioManager.getSession = realGetSession;
+    groupTracker.removeGroupByLeader(SECOND);
+    groupTracker.removeGroupByLeader(THIRD);
+  }
+});
+
 test('the players of a Loxone fixed group follow the leader the app drives (#434)', async () => {
   // The Loxone app sends every command for a fixed group to its first player only; the
   // other players hear nothing from it. They play along through the same group following a

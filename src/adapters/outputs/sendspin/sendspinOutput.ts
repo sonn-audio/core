@@ -1277,7 +1277,7 @@ export class SendspinOutput implements ZoneOutput {
       this.log.debug('Sendspin switch ignored; no active group', { zoneId: this.zoneId });
       return;
     }
-    if (result === 'leader' || result === 'held') {
+    if (result === 'held') {
       this.log.debug('Sendspin switch ignored; zone cannot leave its group', { zoneId: this.zoneId, result });
       return;
     }
@@ -2937,12 +2937,12 @@ export class SendspinOutput implements ZoneOutput {
    * Take this zone out of its group as any room leaves one (`GroupManager.leave`): the rest plays
    * on. `held` is a room of a Loxone fixed group, which only Loxone Config changes.
    */
-  private removeZoneFromGroup(): 'removed' | 'no_group' | 'leader' | 'held' {
+  private removeZoneFromGroup(): 'removed' | 'no_group' | 'held' {
     const result = this.ports.groupManager.leave(this.zoneId);
     if (result.ok) {
       return result.changed ? 'removed' : 'no_group';
     }
-    return result.reason === 'leads-group' ? 'leader' : 'held';
+    return 'held';
   }
 
   /**

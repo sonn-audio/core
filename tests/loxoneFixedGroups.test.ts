@@ -474,14 +474,20 @@ test('a room joining other music leaves its own group first, the rest playing on
   }
 });
 
-test('the leader and a room of a fixed group cannot leave or join elsewhere (#538)', async () => {
+test('a room of a fixed group cannot leave or join elsewhere, any other room can (#538)', async () => {
   const { groupManager, setconfig, cleanUp } = setUp();
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
     groupManager.join(20, 19);
-    // The others follow the leader's music; without it they have nothing to hear.
-    assert.deepEqual(groupManager.leave(19), { ok: false, reason: 'leads-group' });
-    assert.deepEqual(groupManager.join(19, 16), { ok: false, reason: 'leads-group' });
+    groupManager.join(21, 19);
+    // The room the music came from goes, and the music stays with the group.
+    assert.deepEqual(groupManager.leave(19), { ok: true, changed: true, leader: 19, members: [] });
+    assert.deepEqual(getGroupByZone(20)?.members, [20, 21], 'the rest plays on');
+    assert.equal(getGroupByZone(20)?.leader, 20, 'carried by the next room');
+    // And it may join another group from a group of its own.
+    groupManager.join(19, 22);
+    assert.ok(groupManager.join(19, 16).ok);
+    assert.deepEqual(getGroupByZone(22), undefined, 'the group it left was only the two of them');
     // Only the Miniserver's config changes a fixed group.
     assert.deepEqual(groupManager.leave(15), { ok: false, reason: 'fixed-group' });
     groupManager.join(16, 14);

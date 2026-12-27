@@ -274,7 +274,6 @@ function harness(): Harness {
       if (zoneId === 99) return { ok: false, error: 'zone-not-found' };
       if (targetId === 98) return { ok: false, error: 'target-not-found' };
       if (targetId === 9) return { ok: false, error: 'protocol-mismatch' };
-      if (zoneId === 7) return { ok: false, error: 'leads-group' };
       if (targetId === 20) return { ok: false, error: 'speaker-group' };
       const origin = targetId ?? 5;
       return {
@@ -1641,7 +1640,6 @@ test('join and leave say why a room did not move (#538)', async () => {
   assert.deepEqual(await status('/zones/99/join/2'), [404, 'zone-not-found']);
   assert.deepEqual(await status('/zones/4/join/98'), [404, 'target-not-found']);
   assert.deepEqual(await status('/zones/4/join/9'), [409, 'protocol-mismatch']);
-  assert.deepEqual(await status('/zones/7/join/2'), [409, 'leads-group']);
   assert.deepEqual(await status('/zones/4/join/20'), [409, 'speaker-group']);
   assert.deepEqual(await status('/zones/15/leave'), [409, 'fixed-group']);
   assert.deepEqual(await status('/zones/4/join/4'), [400, 'invalid-target-zone']);
@@ -1680,7 +1678,7 @@ test('a join without a room goes to the music that last started elsewhere (#538)
           groups.set(origin, members);
           return { ok: true, changed: true, leader: origin, members };
         },
-        leave: () => ({ ok: false, reason: 'leads-group' }),
+        leave: () => ({ ok: false, reason: 'fixed-group' }),
       },
       configPort: { getConfig: () => ({ groups: { mixedGroupEnabled: false } }) },
       resolveOutputProtocol: (id: number) => (id === 8 ? 'airplay' : 'sendspin'),
@@ -1714,7 +1712,7 @@ test('a join without a room goes to the music that last started elsewhere (#538)
   assert.deepEqual(deps.joinGroup(4, null), { ok: false, error: 'nothing-playing' });
   assert.deepEqual(deps.joinGroup(42, 2), { ok: false, error: 'zone-not-found' });
   assert.deepEqual(deps.joinGroup(4, 42), { ok: false, error: 'target-not-found' });
-  assert.deepEqual(deps.leaveGroup(2), { ok: false, error: 'leads-group' });
+  assert.deepEqual(deps.leaveGroup(2), { ok: false, error: 'fixed-group' });
 });
 
 // A cover url that only names the zone is the point of this route: `track.coverUrl`

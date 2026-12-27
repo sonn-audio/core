@@ -29,7 +29,7 @@ type GroupChangeEvent = 'new' | 'update' | 'remove';
  */
 export type GroupMembershipResult =
   | { ok: true; changed: boolean; leader: number; members: number[] }
-  | { ok: false; reason: 'leads-group' | 'fixed-group' | 'not-joined' | 'not-left' };
+  | { ok: false; reason: 'fixed-group' | 'not-joined' | 'not-left' };
 
 function clampVolume(value: unknown): number {
   const n = Number(value);
@@ -428,20 +428,33 @@ export class GroupManager {
   }
 
   /**
-   * Take a member out of the group made in sonn it is in, as the app does when it drops one room
-   * from the group: the rest of the group keeps playing, and a group left with one zone is
-   * dissolved. True when the zone is out.
+   * Take a room out of the group made in sonn it is in, as the app does when it drops one room
+   * from the group: the rest of the group keeps playing, and a group left with one room is
+   * dissolved, that room playing on. True when the room is out.
+   *
+   * Any room can go, the one whose outputs carry the music too: the music is handed to another
+   * room of the group first, which carries it from then on (`handOver`).
    *
    * A fixed group, and a player of one that a group made in sonn holds, stay as they are: only a
    * new config from the Miniserver changes a fixed group, and its players always play together.
    */
   public removeMember(zoneId: number): boolean {
-    const record = getGroupByZone(zoneId);
-    if (!record || record.source === 'fixed' || record.leader === zoneId) {
+    let record = getGroupByZone(zoneId);
+    if (!record || record.source === 'fixed') {
       return false;
     }
     if (this.fixedDefinitions.some((definition) => definition.members.includes(zoneId))) {
       return false;
+    }
+    if (record.leader === zoneId) {
+      const next = record.members.find((memberId) => memberId !== zoneId);
+      if (next === undefined) {
+        return false;
+      }
+      record = this.handOver(record, next);
+      if (!record || record.leader === zoneId) {
+        return false;
+      }
     }
     const members = record.members.filter((memberId) => memberId !== zoneId);
     if (members.length < 2) {
@@ -453,15 +466,25 @@ export class GroupManager {
   }
 
   /**
+   * Have `to` carry the music of the group made in sonn `record` is, instead of the room that does:
+   * that room is about to leave. The group comes down around the one room and up around the other
+   * without any of its rooms stopping, and the music goes on through the outputs of `to`
+   * (`ZoneManager.syncMusicToGroups`). The group as it is afterwards.
+   */
+  private handOver(record: GroupRecord, to: number): GroupRecord | undefined {
+    this.log.info('group music handed to another room', { id: record.id, from: record.leader, to });
+    return this.upsert({ id: record.id, leader: to, members: record.members, source: record.source });
+  }
+
+  /**
    * Put a room in the group another room is in, whoever leads it: the room says what it wants to
    * hear, and the group around that music is the one it joins (#538). A room that plays alone
    * becomes the leader of a new group. The rest of the group plays on as it was.
    *
-   * A room in another group made in sonn leaves it first, so it is in one group only. A room of a
-   * fixed group brings the whole fixed group along, as any group with one of its players does.
-   * Refused for a room that leads a group of its own, since the others follow its music and have
-   * nothing left to hear, and for a room of a fixed group that another group holds, which only the
-   * Miniserver's config or that group can let go.
+   * A room in another group made in sonn leaves it first, so it is in one group only; that group
+   * plays on without it. A room of a fixed group brings the whole fixed group along, as any group
+   * with one of its players does. Refused for a room of a fixed group that another group holds,
+   * which only the Miniserver's config or that group can let go.
    */
   public join(zoneId: number, targetId: number): GroupMembershipResult {
     const target = getGroupByZone(targetId);
@@ -476,9 +499,6 @@ export class GroupManager {
       if (inFixed) {
         return { ok: false, reason: 'fixed-group' };
       }
-      if (own.leader === zoneId) {
-        return { ok: false, reason: 'leads-group' };
-      }
       this.removeMember(zoneId);
     }
     const dynamic = target && target.source !== 'fixed' ? target : null;
@@ -491,9 +511,9 @@ export class GroupManager {
   }
 
   /**
-   * Take a room out of its group, the rest playing on, as the B&O leave does (#538). A room that
-   * plays alone is already out. Refused for the leader, whose music the others follow, and for a
-   * room of a fixed group: only the Miniserver's config changes that one (`removeMember`).
+   * Take a room out of its group, the rest playing on, as the B&O leave does (#538), whichever
+   * room it is. A room that plays alone is already out. Refused for a room of a fixed group: only
+   * the Miniserver's config changes that one (`removeMember`).
    */
   public leave(zoneId: number): GroupMembershipResult {
     const record = getGroupByZone(zoneId);
@@ -502,9 +522,6 @@ export class GroupManager {
     }
     if (record.source === 'fixed') {
       return { ok: false, reason: 'fixed-group' };
-    }
-    if (record.leader === zoneId) {
-      return { ok: false, reason: 'leads-group' };
     }
     if (this.fixedDefinitions.some((definition) => definition.members.includes(zoneId))) {
       return { ok: false, reason: 'fixed-group' };

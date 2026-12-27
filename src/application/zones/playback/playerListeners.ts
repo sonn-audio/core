@@ -252,7 +252,10 @@ function onPlayerResumed(
   }
   const ctxLocal = coordinator.getZone(zoneId);
   if (ctxLocal) {
-    coordinator.dispatchOutputs(ctxLocal, outputs, 'resume', session);
+    // A room whose outputs never played this music has nothing to resume: one that took over
+    // carrying its group's music while it was paused. Its outputs start the session as it is.
+    const action = !ctxLocal.activeOutput && session?.playbackSource ? 'play' : 'resume';
+    coordinator.dispatchOutputs(ctxLocal, outputs, action, session);
   }
   const ctx = coordinator.getZone(zoneId);
   if (ctx) {

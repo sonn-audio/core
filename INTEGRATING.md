@@ -1347,9 +1347,11 @@ entry as older than any that has one, and keep the order its own list gives it.
 
 A group is the music, and no room leads it. It has an `id` of its own that stays while rooms join
 and leave, and a room is in one group at most. Transport on any of its rooms acts on the group;
-volume and mute stay with each room, and the group has a volume of its own on top. `origin` is the
+volume and mute stay with each room, and the group has a volume of its own on top. A stop in a
+room other than `origin` takes that room out of the group, and the others play on. `origin` is the
 room the group's music came from: only information, and where the music stays when the group is
-dissolved. `kind` says where the group comes from, and so what can change it:
+dissolved. When that room leaves, the music goes on in another room of the group, which is the
+`origin` from then on. `kind` says where the group comes from, and so what can change it:
 
 - `sonn` — made here: through this API, the Loxone app or a Sendspin client.
 - `fixed` — a Loxone fixed group from Loxone Config. A room can join it; its own rooms cannot
@@ -1363,8 +1365,8 @@ dissolved. `kind` says where the group comes from, and so what can change it:
 join button works. `POST /zones/9/join/2` puts room 9 in the group room 2 is in, or starts a
 group with room 2's music when 2 plays alone. Without a room, `join` goes to the music that
 plays elsewhere and that this room can play with, and of several the one that started last.
-`POST /zones/9/leave` takes room 9 out, and the others play on. A room in another group leaves
-that one first. Asking twice changes nothing the second time, so a wall switch can send them
+`POST /zones/9/leave` takes room 9 out, whichever room it is, and the others play on. A room in
+another group leaves that one first. Asking twice changes nothing the second time, so a wall switch can send them
 blindly.
 
 **A whole group at once**, as a scene sets it, is `POST /groups` with the rooms and, if you want
@@ -1384,8 +1386,7 @@ Sendspin controller shows and sets this same volume, and so does the Loxone app 
 between outputs of one protocol, so unless the server allows mixed groups a room on another
 protocol cannot join; in `POST /groups` it comes back under `rejected` with a reason instead of
 being left out quietly. A `409` says why nothing moved: `nothing-playing`, `protocol-mismatch`,
-`leads-group` (for now the `origin` room cannot leave or join elsewhere while the others play its
-music; dissolve the group instead), `fixed-group` or `speaker-group`. `target-not-found` and `group-not-found`
+`fixed-group` or `speaker-group`. `target-not-found` and `group-not-found`
 are a `404`.
 
 ### Output delay
@@ -1474,7 +1475,7 @@ Errors are `4xx` with `{"error":"…"}`: `zone-not-found`, `not-found`, `invalid
 `invalid-target-zone`, `handoff-not-possible`,
 `invalid-favorite-patch`, `invalid-favorite-delete`, `invalid-favorite-order`,
 `favorite-not-found`, `invalid-members`, `target-not-found`, `group-not-found`, and as a `409`
-`nothing-playing`, `protocol-mismatch`, `leads-group`, `fixed-group` and `speaker-group`,
+`nothing-playing`, `protocol-mismatch`, `fixed-group` and `speaker-group`,
 `invalid-alert-kind`, `invalid-text`, `invalid-url`, `invalid-zones`, `alert-failed` (422),
 `invalid-input`, `input-not-found`, `invalid-query`, `destination-not-found`, `no-waveform`,
 `method-not-allowed`. Three are not the caller's fault: `handoff-failed` and `group-failed`
