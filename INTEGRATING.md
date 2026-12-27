@@ -673,7 +673,7 @@ exactly when the picture does.
 ## Commands
 
 All return **`204 No Content`** on success, except where a reply is worth reading:
-`equalizer`, `group` and `output/delay` answer `200` with what was applied, `alert` answers
+`equalizer`, `group`, `join`, `leave` and `output/delay` answer `200` with what was applied, `alert` answers
 `200` with the zones it reached, and adding a favourite answers `201` with the favourite. The
 resulting state arrives over `/api/v1/events`.
 
@@ -716,6 +716,9 @@ DELETE /api/v1/zones/{id}/recents                                clear the histo
 
 PUT    /api/v1/zones/{id}/group      {"members": [7, 9]}   group these behind this zone
 PUT    /api/v1/zones/{id}/group      {"members": []}       ungroup
+POST   /api/v1/zones/{id}/join/{room}                      play with the group that room is in
+POST   /api/v1/zones/{id}/join                             play with the music that last started
+POST   /api/v1/zones/{id}/leave                            play alone again, the rest plays on
 ```
 
 `powerState.power` is the current physical amplifier/player power. `powerState.target` is the
@@ -1329,7 +1332,22 @@ Grouping answers **200 with the resulting group**, not 204. Frame mirroring work
 outputs of one protocol, so unless the server allows mixed groups a member on another
 protocol cannot join — it comes back under `rejected` with a reason, instead of leaving
 you to diff what you asked for against the next zone event. An empty `members` list
-ungroups; there is no separate verb for leaving.
+ungroups.
+
+That list is the whole group, so changing one room with it means reading the group first.
+`join` and `leave` move one room and need nothing else: they name the room that moves, as the
+join button on a speaker does. `POST /zones/9/join/2` puts room 9 in the group room 2 is in,
+whoever leads it, or starts a group led by 2 when it plays alone. Without a room, `join` goes
+to the music that plays elsewhere and that this room can play with, and of several the one
+that started last. `POST /zones/9/leave` takes room 9 out, and the others play on. A room in
+another group leaves that one first.
+
+Both answer `200` with the room's group as it is now (`members` empty when it plays alone),
+and asking twice changes nothing the second time, so a switch can send them blindly. A `409`
+says why the room did not move: `nothing-playing`, `protocol-mismatch`, `leads-group` (the
+leader cannot leave or join elsewhere, the others follow its music; ungroup it instead) or
+`fixed-group` (a room of a Loxone fixed group cannot leave it, only Loxone Config changes that
+group; joining elsewhere takes the whole fixed group along, as any group does). `target-not-found` is a `404`.
 
 ### Output delay
 
@@ -1416,11 +1434,12 @@ Errors are `4xx` with `{"error":"…"}`: `zone-not-found`, `not-found`, `invalid
 `invalid-queue-patch`, `invalid-queue-delete`, `queue-item-not-found`,
 `invalid-target-zone`, `handoff-not-possible`,
 `invalid-favorite-patch`, `invalid-favorite-delete`, `invalid-favorite-order`,
-`favorite-not-found`, `invalid-members`,
+`favorite-not-found`, `invalid-members`, `target-not-found`, and as a `409` `nothing-playing`,
+`protocol-mismatch`, `leads-group` and `fixed-group`,
 `invalid-alert-kind`, `invalid-text`, `invalid-url`, `invalid-zones`, `alert-failed` (422),
 `invalid-input`, `input-not-found`, `invalid-query`, `destination-not-found`, `no-waveform`,
-`method-not-allowed`. Two are not the caller's fault: `handoff-failed` is a `500`, and
-`local-playback-unavailable` a `501`.
+`method-not-allowed`. Three are not the caller's fault: `handoff-failed` and `group-failed`
+are a `500`, and `local-playback-unavailable` a `501`.
 
 ## MQTT
 

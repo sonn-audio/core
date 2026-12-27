@@ -30,7 +30,7 @@ test("a fixed group whose speakers are grouped the other way round does not echo
     isMemberHeld: () => false,
     speakerGroupMembersOf: (leaderId) => (leaderId === MEMBER ? [LEADER] : []),
   });
-  upsertGroup({ leader: LEADER, members: [LEADER, MEMBER], backend: 'Loxone', source: 'fixed', externalId: 'fixed-1' });
+  upsertGroup({ leader: LEADER, members: [LEADER, MEMBER], source: 'fixed', id: 'fixed-1' });
   try {
     coordinator.syncGroupMembersToLeader(LEADER);
     assert.deepEqual(

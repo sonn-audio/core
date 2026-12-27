@@ -789,12 +789,11 @@ function handleGroups(res: ServerResponse, deps: MiscHandlerDeps): void {
       zoneNameMap.set(zone.id, zone.name);
     });
     const groups = deps.groupManager.getAllGroups().map((group) => ({
+      id: group.id,
       leader: group.leader,
       leaderName: zoneNameMap.get(group.leader) ?? `Zone ${group.leader}`,
       members: group.members,
       memberNames: group.members.map((id) => zoneNameMap.get(id) ?? `Zone ${id}`),
-      backend: group.backend,
-      externalId: group.externalId ?? null,
       source: group.source,
       updatedAt: group.updatedAt,
     }));

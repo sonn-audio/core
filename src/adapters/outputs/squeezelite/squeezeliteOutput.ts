@@ -615,7 +615,6 @@ export class SqueezeliteOutput implements ZoneOutput {
     this.stoppingAfterDrop = true;
     try {
       this.clearPendingAutostart();
-      this.ports.groupTracker.clearJoinedLeader(this.zoneId);
       this.ports.squeezeliteGroup.releaseMember(this.zoneId);
       const player = this.resolvePlayer();
       if (!player) return;

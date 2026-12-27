@@ -196,6 +196,7 @@ const noopZoneManager: OutputPorts['zoneManager'] = {
 };
 
 const noopGroupManager: OutputPorts['groupManager'] = {
+  leave: (zoneId) => ({ ok: true, changed: false, leader: zoneId, members: [] }),
   applySpecGroupVolume: () => {
     /* noop */
   },
@@ -253,19 +254,10 @@ export const noopSqueezeliteGroupController: SqueezeliteGroupCoordinator = {
 };
 
 export const noopGroupTracker: GroupTrackerPort = {
-  upsertGroup: (input) => ({ record: { ...input, updatedAt: 0 }, changed: false }),
-  removeGroupByLeader: () => false,
   getGroupByZone: () => undefined,
   getGroupByLeader: () => undefined,
-  getGroupByExternalId: () => undefined,
+  getGroupById: () => undefined,
   onGroupChanged: () => () => {
-    /* noop */
-  },
-  setJoinedLeader: () => {
-    /* noop */
-  },
-  getJoinedLeader: () => null,
-  clearJoinedLeader: () => {
     /* noop */
   },
 };

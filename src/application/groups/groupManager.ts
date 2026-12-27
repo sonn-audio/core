@@ -6,20 +6,30 @@ import type { ConfigPort } from '@/ports/ConfigPort';
 import type { AudioServerConfig } from '@/domain/config/types';
 import {
   getAllGroups,
-  getGroupByExternalId,
+  getGroupById,
   getGroupByLeader,
   getGroupByZone,
+  newGroupId,
   onGroupChanged,
-  removeGroupByLeader,
+  removeGroup as removeTrackedGroup,
   upsertGroup,
 } from '@/application/groups/groupTracker';
 import type { AudioSyncEventPlayer } from '@/application/groups/types/audioSyncEventPlayer';
 import type { AudioSyncGroupPayload } from '@/application/groups/types/AudioSyncGroupPayload';
 import type { GroupRecord } from '@/application/groups/types/groupRecord';
-import type { FixedGroupDefinition } from '@/ports/types/groups';
+import type { FixedGroupDefinition, GroupRecordInput } from '@/ports/types/groups';
 import { GroupVolumeBalance } from '@/application/groups/groupVolumeBalance';
 
 type GroupChangeEvent = 'new' | 'update' | 'remove';
+
+/**
+ * What a join or leave of one room came to. `members` is the room's group afterwards, leader
+ * first, and empty when it plays alone; `changed` is false when it already was where it was asked
+ * to be.
+ */
+export type GroupMembershipResult =
+  | { ok: true; changed: boolean; leader: number; members: number[] }
+  | { ok: false; reason: 'leads-group' | 'fixed-group' | 'not-joined' | 'not-left' };
 
 function clampVolume(value: unknown): number {
   const n = Number(value);
@@ -42,13 +52,18 @@ export class GroupManager {
   private fixedDefinitions: FixedGroupDefinition[] = [];
   /** Set while a group is taken down only to be put up again in another shape. */
   private regrouping = false;
+  /** A write of the groups made in sonn is due; several changes in one tick make one write. */
+  private persistPending = false;
 
   constructor(notifier: NotifierPort, airplayGroup: AirplayGroupCoordinator, configPort: ConfigPort) {
     this.notifier = notifier;
     this.airplayGroup = airplayGroup;
     this.configPort = configPort;
-    onGroupChanged((event: GroupChangeEvent, leader: number, record?: GroupRecord): void => {
-      const context = { leader, externalId: record?.externalId };
+    onGroupChanged((event: GroupChangeEvent, leader: number, record: GroupRecord): void => {
+      const context = { leader, id: record.id };
+      if (record.source === 'manual') {
+        this.schedulePersist();
+      }
       switch (event) {
         case 'new':
           this.log.info('group created', context);
@@ -66,20 +81,19 @@ export class GroupManager {
           this.log.info('group removed', context);
           // Taken down to be put up again around another leader or as part of a larger group:
           // its rooms keep playing, so none of them is stopped on the way.
-          if (record?.members?.length && !this.regrouping) {
+          if (!this.regrouping) {
             this.stopFormerMembers(record.leader, record.members);
           }
           // A fixed group is announced from `fixedDefinitions`, not from its tracked record: it
           // stays listed while it changes leader or a dynamic group holds its players, and
           // `reconcileFixedGroups` retracts it once the Miniserver's config drops it.
-          if (record?.source === 'fixed') {
+          if (record.source === 'fixed') {
             this.refreshZoneEmit(leader);
             record.members.forEach((memberId) => this.refreshZoneEmit(memberId));
             break;
           }
-          const groupId = record?.externalId ?? `group-${leader}`;
           const emptyPayload: AudioSyncGroupPayload = {
-            group: groupId,
+            group: record.id,
             mastervolume: 0,
             players: [],
             type: 'dynamic',
@@ -87,7 +101,7 @@ export class GroupManager {
           this.notifier.notifyAudioSyncEvent([emptyPayload]);
           // Force a re-broadcast so audio_event payloads pick up the now-empty syncedzones.
           this.refreshZoneEmit(leader);
-          record?.members?.forEach((memberId) => this.refreshZoneEmit(memberId));
+          record.members.forEach((memberId) => this.refreshZoneEmit(memberId));
           break;
         }
         default:
@@ -135,18 +149,11 @@ export class GroupManager {
    */
   public getGroupSyncPayload(): AudioSyncGroupPayload[] {
     const fixed = this.fixedDefinitions.map((definition) =>
-      this.buildGroupPayload(definition.externalId, definition.leader, definition.members, 'static'),
+      this.buildGroupPayload(definition.id, definition.leader, definition.members, 'static'),
     );
     const dynamic = getAllGroups()
       .filter((record) => record.source !== 'fixed')
-      .map((record) =>
-        this.buildGroupPayload(
-          record.externalId ?? `group-${record.leader}`,
-          record.leader,
-          record.members,
-          'dynamic',
-        ),
-      );
+      .map((record) => this.buildGroupPayload(record.id, record.leader, record.members, 'dynamic'));
     return [...fixed, ...dynamic].filter((p): p is AudioSyncGroupPayload => Boolean(p));
   }
 
@@ -332,17 +339,9 @@ export class GroupManager {
     }
   }
 
+  /** Dissolves a group, named by its id or by the zone that leads it. */
   public removeGroup(identifier: number | string): void {
-    const groups = getAllGroups();
-    if (!groups.length) {
-      this.log.debug('no groups registered');
-      return;
-    }
-
-    const record =
-      typeof identifier === 'number'
-        ? groups.find((g) => g.leader === identifier)
-        : groups.find((g) => g.externalId === String(identifier).trim());
+    const record = typeof identifier === 'number' ? getGroupByLeader(identifier) : getGroupById(identifier);
 
     if (!record) {
       this.log.debug('no group found for identifier', { identifier });
@@ -363,8 +362,8 @@ export class GroupManager {
         .flatMap((definition) => definition.members),
     );
     const removed = kept.size
-      ? this.regroup(() => removeGroupByLeader(record.leader))
-      : removeGroupByLeader(record.leader);
+      ? this.regroup(() => removeTrackedGroup(record.id))
+      : removeTrackedGroup(record.id);
     if (removed && kept.size) {
       this.stopFormerMembers(
         record.leader,
@@ -375,17 +374,19 @@ export class GroupManager {
       this.log.warn('failed to remove group', { identifier });
       return;
     }
-    if (record.source === 'manual') {
-      void this.unpersistGroup(record.leader);
-    }
     // A fixed group the dynamic one had taken in is there again once it is gone.
     if (this.fixedDefinitions.length) {
       this.applyFixedGroups();
     }
   }
 
-  public upsert(input: Omit<GroupRecord, 'updatedAt'>): void {
-    let record = input;
+  /**
+   * Put a group up, or change it. Without an id it is the group made in sonn the leader leads,
+   * or a new one; a group keeps its id when another room comes to lead it. Answers the group the
+   * leader is in afterwards.
+   */
+  public upsert(input: GroupRecordInput): GroupRecord | undefined {
+    let record: GroupRecordInput & { id: string } = { ...input, id: input.id ?? this.idFor(input) };
     if (record.source !== 'fixed') {
       const zones = [record.leader, ...record.members];
       const touched = this.fixedDefinitions.filter((definition) =>
@@ -403,41 +404,43 @@ export class GroupManager {
           // leads is not this leader's to change.
           const holder = getGroupByZone(record.leader);
           if (holder && holder.source !== 'fixed' && holder.leader === record.leader) {
-            this.removeGroup(holder.leader);
+            this.removeGroup(holder.id);
           }
           this.leadFixedGroup(record.leader);
-          return;
+          return getGroupByZone(record.leader);
         }
         this.log.info('dynamic group takes in a fixed group', {
           leader: record.leader,
-          fixedGroups: touched.map((definition) => definition.externalId),
+          fixedGroups: touched.map((definition) => definition.id),
           members: all,
         });
         for (const definition of touched) {
           if (definition.members.includes(record.leader)) {
             definition.leader = record.leader;
           }
-          const fixed = getGroupByExternalId(definition.externalId);
+          const fixed = getGroupById(definition.id);
           if (fixed?.source === 'fixed') {
-            this.regroup(() => removeGroupByLeader(fixed.leader));
+            this.regroup(() => removeTrackedGroup(fixed.id));
           }
         }
         record = { ...record, members: all };
       }
     }
-    const previous = getGroupByLeader(record.leader);
-    const { changed } = upsertGroup(record);
+    const previous = getGroupById(record.id);
+    // Another room leading the same group is told as the group coming down around the old leader
+    // and up around the new one; its rooms play on through that.
+    const { changed } =
+      previous && previous.leader !== record.leader
+        ? this.regroup(() => upsertGroup(record))
+        : upsertGroup(record);
     if (changed) {
-      if (record.source === 'manual' && record.externalId) {
-        void this.persistGroup(record.leader, record.members, record.externalId);
-      }
       // Stop members that were removed compared to previous state; keep leader playing.
       if (previous) {
         const prevMembers = new Set<number>(previous.members);
         const nextMembers = new Set<number>(record.members);
         prevMembers.forEach((memberId) => {
           if (memberId === record.leader) return;
-          if (!nextMembers.has(memberId)) {
+          if (!nextMembers.has(memberId) && !getGroupByZone(memberId)) {
             void this.airplayGroup.stopGroupMembers(record.leader, [memberId]);
             try {
               this.zones.handleCommand(memberId, 'stop');
@@ -450,6 +453,16 @@ export class GroupManager {
         });
       }
     }
+    return getGroupByZone(record.leader);
+  }
+
+  /** The id an upsert without one gets: the group made in sonn the leader leads, or a new one. */
+  private idFor(input: GroupRecordInput): string {
+    const led = getGroupByLeader(input.leader);
+    if (input.source === 'fixed') {
+      return led?.source === 'fixed' ? led.id : newGroupId();
+    }
+    return led && led.source !== 'fixed' ? led.id : newGroupId();
   }
 
   /**
@@ -472,18 +485,80 @@ export class GroupManager {
     if (members.length < 2) {
       this.removeGroup(record.leader);
     } else {
-      this.upsert({
-        leader: record.leader,
-        members,
-        backend: record.backend,
-        externalId: record.externalId,
-        source: record.source,
-      });
+      this.upsert({ id: record.id, leader: record.leader, members, source: record.source });
     }
     return !getGroupByZone(zoneId);
   }
 
-  public getAllGroups(): ReadonlyArray<GroupRecord> {
+  /**
+   * Put a room in the group another room is in, whoever leads it: the room says what it wants to
+   * hear, and the group around that music is the one it joins (#538). A room that plays alone
+   * becomes the leader of a new group. The rest of the group plays on as it was.
+   *
+   * A room in another group made in sonn leaves it first, so it is in one group only. A room of a
+   * fixed group brings the whole fixed group along, as any group with one of its players does.
+   * Refused for a room that leads a group of its own, since the others follow its music and have
+   * nothing left to hear, and for a room of a fixed group that another group holds, which only the
+   * Miniserver's config or that group can let go.
+   */
+  public join(zoneId: number, targetId: number): GroupMembershipResult {
+    const target = getGroupByZone(targetId);
+    const leader = target?.leader ?? targetId;
+    const members = target?.members ?? [targetId];
+    if (members.includes(zoneId)) {
+      return { ok: true, changed: false, leader, members: [...members] };
+    }
+    const own = getGroupByZone(zoneId);
+    const inFixed = this.fixedDefinitions.some((definition) => definition.members.includes(zoneId));
+    if (own && own.source !== 'fixed') {
+      if (inFixed) {
+        return { ok: false, reason: 'fixed-group' };
+      }
+      if (own.leader === zoneId) {
+        return { ok: false, reason: 'leads-group' };
+      }
+      this.removeMember(zoneId);
+    }
+    const dynamic = target && target.source !== 'fixed' ? target : null;
+    this.upsert({ id: dynamic?.id, leader, members: [...members, zoneId], source: 'manual' });
+    const now = getGroupByZone(zoneId);
+    if (now?.leader !== leader) {
+      return { ok: false, reason: 'not-joined' };
+    }
+    return { ok: true, changed: true, leader, members: [...now.members] };
+  }
+
+  /**
+   * Take a room out of its group, the rest playing on, as the B&O leave does (#538). A room that
+   * plays alone is already out. Refused for the leader, whose music the others follow, and for a
+   * room of a fixed group: only the Miniserver's config changes that one (`removeMember`).
+   */
+  public leave(zoneId: number): GroupMembershipResult {
+    const record = getGroupByZone(zoneId);
+    if (!record || record.members.length < 2) {
+      return { ok: true, changed: false, leader: zoneId, members: [] };
+    }
+    if (record.source === 'fixed') {
+      return { ok: false, reason: 'fixed-group' };
+    }
+    if (record.leader === zoneId) {
+      return { ok: false, reason: 'leads-group' };
+    }
+    if (this.fixedDefinitions.some((definition) => definition.members.includes(zoneId))) {
+      return { ok: false, reason: 'fixed-group' };
+    }
+    if (!this.removeMember(zoneId)) {
+      return { ok: false, reason: 'not-left' };
+    }
+    return { ok: true, changed: true, leader: zoneId, members: [] };
+  }
+
+  /** The ids of the Loxone fixed groups, which are their uuids in the Miniserver's config. */
+  public getFixedGroupIds(): string[] {
+    return this.fixedDefinitions.map((definition) => definition.id);
+  }
+
+    public getAllGroups(): ReadonlyArray<GroupRecord> {
     return getAllGroups();
   }
 
@@ -501,34 +576,34 @@ export class GroupManager {
    * (`leadFixedGroup`); a new config keeps the leader the group already has.
    */
   public reconcileFixedGroups(definitions: readonly FixedGroupDefinition[]): void {
-    const previous = new Map(this.fixedDefinitions.map((definition) => [definition.externalId, definition.leader]));
+    const previous = new Map(this.fixedDefinitions.map((definition) => [definition.id, definition.leader]));
     const claimed = new Set<number>();
     const wanted: FixedGroupDefinition[] = [];
     for (const definition of definitions) {
       const zones = Array.from(
         new Set([definition.leader, ...definition.members].filter((id) => Number.isInteger(id) && id > 0)),
       );
-      if (zones.length < 2 || !definition.externalId || wanted.some((w) => w.externalId === definition.externalId)) {
+      if (zones.length < 2 || !definition.id || wanted.some((w) => w.id === definition.id)) {
         continue;
       }
       const taken = zones.filter((zoneId) => claimed.has(zoneId));
       if (taken.length) {
         this.log.warn('fixed group skipped: zones already in another fixed group', {
-          externalId: definition.externalId,
+          id: definition.id,
           zones: taken,
         });
         continue;
       }
       zones.forEach((zoneId) => claimed.add(zoneId));
-      const kept = previous.get(definition.externalId);
+      const kept = previous.get(definition.id);
       const leader = kept !== undefined && zones.includes(kept) ? kept : zones[0]!;
-      wanted.push({ externalId: definition.externalId, leader, members: zones });
+      wanted.push({ id: definition.id, leader, members: zones });
     }
     const listed = (list: readonly FixedGroupDefinition[]): string =>
-      JSON.stringify(list.map((definition) => [definition.externalId, definition.members]));
+      JSON.stringify(list.map((definition) => [definition.id, definition.members]));
     const changed = listed(this.fixedDefinitions) !== listed(wanted);
     const dropped = this.fixedDefinitions.filter(
-      (definition) => !wanted.some((w) => w.externalId === definition.externalId),
+      (definition) => !wanted.some((w) => w.id === definition.id),
     );
     this.fixedDefinitions = wanted;
     this.applyFixedGroups();
@@ -540,7 +615,7 @@ export class GroupManager {
     if (dropped.length) {
       this.notifier.notifyAudioSyncEvent(
         dropped.map((definition) => ({
-          group: definition.externalId,
+          group: definition.id,
           mastervolume: 0,
           players: [],
           type: 'static',
@@ -564,16 +639,17 @@ export class GroupManager {
     if (!record || record.source !== 'fixed' || record.leader === zoneId) {
       return false;
     }
-    const definition = this.fixedDefinitions.find((d) => d.externalId === record.externalId);
+    const definition = this.fixedDefinitions.find((d) => d.id === record.id);
     if (definition) {
       definition.leader = zoneId;
     }
     this.log.info('fixed group led by another player', {
-      externalId: record.externalId,
+      id: record.id,
       from: record.leader,
       to: zoneId,
     });
-    this.regroup(() => removeGroupByLeader(record.leader));
+    // Down before the old leader is stopped: stopped as a member, it would stop the whole group.
+    this.regroup(() => removeTrackedGroup(record.id));
     if (opts.endPreviousLeader) {
       try {
         this.zones.handleCommand(record.leader, 'stop');
@@ -582,27 +658,21 @@ export class GroupManager {
         this.log.warn('failed to stop the previous leader of a fixed group', { zoneId: record.leader, message });
       }
     }
-    this.upsert({
-      leader: zoneId,
-      members: record.members,
-      backend: record.backend,
-      externalId: record.externalId,
-      source: 'fixed',
-    });
+    this.upsert({ id: record.id, leader: zoneId, members: record.members, source: 'fixed' });
     return true;
   }
 
   /** Put the tracked fixed groups up as `fixedDefinitions` says, around the dynamic groups. */
   private applyFixedGroups(): void {
-    const wanted = new Map(this.fixedDefinitions.map((definition) => [definition.externalId, definition]));
+    const wanted = new Map(this.fixedDefinitions.map((definition) => [definition.id, definition]));
 
     for (const record of getAllGroups()) {
       if (record.source !== 'fixed') continue;
-      const next = record.externalId ? wanted.get(record.externalId) : undefined;
+      const next = wanted.get(record.id);
       if (!next) {
-        removeGroupByLeader(record.leader);
+        removeTrackedGroup(record.id);
       } else if (next.leader !== record.leader) {
-        this.regroup(() => removeGroupByLeader(record.leader));
+        this.regroup(() => removeTrackedGroup(record.id));
       }
     }
 
@@ -614,33 +684,25 @@ export class GroupManager {
       );
       const missing = touched.flatMap((d) => d.members).filter((zoneId) => !record.members.includes(zoneId));
       if (!missing.length) continue;
-      this.upsert({
-        leader: record.leader,
-        members: record.members,
-        backend: record.backend,
-        externalId: record.externalId,
-        source: record.source,
-      });
+      this.upsert({ id: record.id, leader: record.leader, members: record.members, source: record.source });
     }
 
     for (const definition of this.fixedDefinitions) {
       const holder = getGroupByZone(definition.leader);
       if (holder && holder.source !== 'fixed') continue;
-      this.upsert({
-        leader: definition.leader,
-        members: definition.members,
-        backend: 'Loxone',
-        externalId: definition.externalId,
-        source: 'fixed',
-      });
+      this.upsert({ id: definition.id, leader: definition.leader, members: definition.members, source: 'fixed' });
     }
   }
 
-  /** Stop the rooms that played along with `leader` in a group that is gone; the leader plays on. */
+  /**
+   * Stop the rooms that played along with `leader` in a group that is gone; the leader plays on,
+   * and so does a room that went over to another group.
+   */
   private stopFormerMembers(leader: number, members: readonly number[]): void {
-    void this.airplayGroup.stopGroupMembers(leader, [...members]);
-    for (const memberId of members) {
-      if (memberId === leader) continue;
+    const left = members.filter((memberId) => memberId !== leader && !getGroupByZone(memberId));
+    if (!left.length) return;
+    void this.airplayGroup.stopGroupMembers(leader, left);
+    for (const memberId of left) {
       try {
         this.zones.handleCommand(memberId, 'stop');
         this.zones.showOwnQueueAfterGroup(memberId);
@@ -660,24 +722,29 @@ export class GroupManager {
     }
   }
 
-  private persistGroup(leader: number, members: number[], externalId: string): Promise<AudioServerConfig> {
-    return this.configPort.updateConfig((cfg) => {
-      if (!cfg.groups) cfg.groups = { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] };
-      if (!Array.isArray(cfg.groups.audioGroups)) cfg.groups.audioGroups = [];
-      const idx = cfg.groups.audioGroups.findIndex((g) => g.externalId === externalId || g.leader === leader);
-      const entry = { leader, members, externalId };
-      if (idx >= 0) {
-        cfg.groups.audioGroups[idx] = entry;
-      } else {
-        cfg.groups.audioGroups.push(entry);
-      }
+  /**
+   * Keep the groups made in sonn as they are now. Written whole from the tracker rather than one
+   * entry at a time: a group can lose a room to another one, or be gone, without being touched
+   * by name.
+   */
+  private schedulePersist(): void {
+    if (this.persistPending) return;
+    this.persistPending = true;
+    queueMicrotask(() => {
+      this.persistPending = false;
+      void this.persistGroups().catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log.warn('failed to store the groups', { message });
+      });
     });
   }
 
-  private unpersistGroup(leader: number): Promise<AudioServerConfig> {
+  private persistGroups(): Promise<AudioServerConfig> {
     return this.configPort.updateConfig((cfg) => {
-      if (!Array.isArray(cfg.groups?.audioGroups)) return;
-      cfg.groups!.audioGroups = cfg.groups!.audioGroups.filter((g) => g.leader !== leader);
+      if (!cfg.groups) cfg.groups = { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] };
+      cfg.groups.audioGroups = getAllGroups()
+        .filter((record) => record.source === 'manual')
+        .map((record) => ({ id: record.id, leader: record.leader, members: [...record.members] }));
     });
   }
 }
@@ -694,7 +761,7 @@ export type GroupSyncSnapshotPort = Pick<GroupManager, 'getGroupSyncPayload'>;
  * Grouping as the public API needs it. Kept separate from the read port so a consumer
  * that only lists groups still cannot change them.
  */
-export type GroupManagerWritePort = Pick<GroupManager, 'upsert' | 'removeGroup'>;
+export type GroupManagerWritePort = Pick<GroupManager, 'upsert' | 'removeGroup' | 'join' | 'leave'>;
 
 type GroupManagerDeps = {
   notifier: NotifierPort;

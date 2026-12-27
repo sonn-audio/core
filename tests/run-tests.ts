@@ -346,6 +346,7 @@ import './loxoneZoneProjection.test';
 import './loxoneConnectGroupSnapshot.test';
 import './loxoneFixedGroups.test';
 import './groupQuickChanges.test';
+import './groupIdentity.test';
 import './loxoneSetConfig.test';
 import './adminZonesUpdateLoxone.test';
 import './loxonePlayerCfg.test';
@@ -1330,7 +1331,7 @@ function stubSqueezeliteMemberPause() {
   };
 }
 
-async function setUpSqueezeliteGroup(leader: number, member: number, externalId: string) {
+async function setUpSqueezeliteGroup(leader: number, member: number, id: string) {
   const harness = await getZoneHarness();
   const zone = (id: number, name: string): ZoneConfig => ({
     ...createZoneConfig(id, name),
@@ -1340,8 +1341,7 @@ async function setUpSqueezeliteGroup(leader: number, member: number, externalId:
   harness.groupTracker.upsertGroup({
     leader,
     members: [member],
-    backend: 'internal',
-    externalId,
+    id,
     source: 'manual',
   });
   return harness;
@@ -1806,7 +1806,7 @@ test("a sonos group member keeps the group's state, and play on it is the group'
     ctx.outputs = [{ type: 'sonos', supportsNativeGrouping: () => true }];
     ctx.config = { ...ctx.config, state: { controller: 'sonos' } };
   }
-  groupTracker.upsertGroup({ leader: LEADER, members: [MEMBER], backend: 'internal', externalId: 'group-481', source: 'manual' });
+  groupTracker.upsertGroup({ leader: LEADER, members: [MEMBER], id: 'group-481', source: 'manual' });
   const spy = spyZonePlayback(zoneManager);
   try {
     zoneManager.applyPatch(LEADER, { mode: 'play', title: 'Song' });
@@ -2055,7 +2055,7 @@ async function setUpSonnSonosGroup(leader: number, members: number[], source: 'm
     ctx.outputs = [{ type: 'sonos', supportsNativeGrouping: () => true }];
     ctx.config = { ...ctx.config, state: { controller: 'sonos' } };
   }
-  groupTracker.upsertGroup({ leader, members: zones, backend: 'internal', externalId: `group-${leader}`, source });
+  groupTracker.upsertGroup({ leader, members: zones, id: `group-${leader}`, source });
   zoneManager.applyPatch(leader, { mode: 'play', title: 'Song' });
   zoneManager.syncGroupMembersToLeader(leader);
   return { zoneManager, groupTracker, spy: spyZonePlayback(zoneManager) };
@@ -2160,8 +2160,7 @@ test('a zone joining a squeezelite group ends its own session but not its player
     groupTracker.upsertGroup({
       leader: LEADER,
       members: [MEMBER],
-      backend: 'internal',
-      externalId: 'group-409l',
+      id: 'group-409l',
       source: 'manual',
     });
 
@@ -2178,8 +2177,7 @@ test('a zone joining a squeezelite group ends its own session but not its player
     groupTracker.upsertGroup({
       leader: LEADER,
       members: [MEMBER],
-      backend: 'internal',
-      externalId: 'group-409l',
+      id: 'group-409l',
       source: 'manual',
     });
     zoneManager.syncGroupMembersToLeader(LEADER);
@@ -2403,7 +2401,7 @@ test('the players of a Loxone fixed group follow the leader the app drives (#434
     zoneManager.applyPatch(LEADER, { volume: 40 });
     zoneManager.applyPatch(MEMBER, { volume: 20 });
     groupManager.reconcileFixedGroups([
-      { externalId: '2197102c-0107-dfc5-ffff4decce15e82a', leader: LEADER, members: [LEADER, MEMBER] },
+      { id: '2197102c-0107-dfc5-ffff4decce15e82a', leader: LEADER, members: [LEADER, MEMBER] },
     ]);
     assert.equal(groupTracker.getGroupByZone(MEMBER)?.source, 'fixed');
     assert.deepEqual(zoneManager.getGroupMembership(MEMBER), {
@@ -2460,7 +2458,7 @@ test('an item picked in the queue of a fixed group player hands the group to it 
   });
   try {
     groupManager.reconcileFixedGroups([
-      { externalId: 'fixed-524', leader: FIRST, members: [FIRST, SECOND] },
+      { id: 'fixed-524', leader: FIRST, members: [FIRST, SECOND] },
     ]);
     assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, FIRST);
 
@@ -2563,8 +2561,7 @@ test('group join/leave emits audio sync payloads', async () => {
   upsertGroup({
     leader: 1,
     members: [2],
-    backend: 'internal',
-    externalId: 'group-1',
+    id: 'group-1',
     source: 'manual',
   });
 
@@ -2601,7 +2598,7 @@ test('a member that leaves its group shows its own queue again (#409)', async ()
     1,
   );
 
-  groupTracker.upsertGroup({ leader: 41, members: [42], backend: 'internal', externalId: 'g-409', source: 'manual' });
+  groupTracker.upsertGroup({ leader: 41, members: [42], id: 'g-409', source: 'manual' });
   zoneManager.applyPatch(41, { title: 'Group Track', artist: 'A', album: 'List A', audiopath: 'spotify:track:a' });
   assert.equal(zoneManager.getState(42)?.title, 'Group Track', 'the member mirrors its leader');
 

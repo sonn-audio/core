@@ -41,7 +41,7 @@ export function extractFixedGroupsFromLoxoneConfig(raw: unknown, macId: string):
       }
     }
     if (members.length < 2) continue;
-    result.push({ externalId: uuid, leader: members[0]!, members });
+    result.push({ id: uuid, leader: members[0]!, members });
   }
   return result;
 }

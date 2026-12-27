@@ -30,7 +30,7 @@ test('a group changed twice within a second syncs its AirPlay rooms after the se
     } as unknown as ZoneManagerFacade,
   });
   const change = (members: number[]) =>
-    groupManager.upsert({ leader: 71, members, backend: 'test', source: 'backend' });
+    groupManager.upsert({ leader: 71, members, source: 'manual' });
   try {
     change([71, 72]);
     change([71, 72, 73]);

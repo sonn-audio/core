@@ -1277,8 +1277,8 @@ export class SendspinOutput implements ZoneOutput {
       this.log.debug('Sendspin switch ignored; no active group', { zoneId: this.zoneId });
       return;
     }
-    if (result === 'leader') {
-      this.log.debug('Sendspin switch ignored; zone is group leader', { zoneId: this.zoneId });
+    if (result === 'leader' || result === 'held') {
+      this.log.debug('Sendspin switch ignored; zone cannot leave its group', { zoneId: this.zoneId, result });
       return;
     }
     this.stopAfterLeavingGroup();
@@ -1327,7 +1327,7 @@ export class SendspinOutput implements ZoneOutput {
     this.log.info('Sendspin client left its group', {
       zoneId: this.zoneId,
       clientId: this.activeClientId(),
-      as: result === 'removed' ? 'member' : result === 'leader' ? 'leader' : 'solo',
+      as: result === 'removed' ? 'member' : result === 'no_group' ? 'solo' : result,
     });
     if (result === 'removed') {
       this.stopAfterLeavingGroup();
@@ -2922,7 +2922,7 @@ export class SendspinOutput implements ZoneOutput {
   private getGroupInfo(): { groupId: string; groupName: string } {
     const group = this.ports.groupTracker.getGroupByZone(this.zoneId);
     if (group) {
-      const groupId = group.externalId ?? `group-${group.leader}`;
+      const groupId = group.id;
       const groupName =
         this.ports.zoneManager.getZoneState(group.leader)?.name ??
         this.ports.zoneManager.getZoneState(this.zoneId)?.name ??
@@ -2932,23 +2932,16 @@ export class SendspinOutput implements ZoneOutput {
     return { groupId: String(this.zoneId), groupName: this.zoneName };
   }
 
-  private removeZoneFromGroup(): 'removed' | 'no_group' | 'leader' {
-    const group = this.ports.groupTracker.getGroupByZone(this.zoneId);
-    if (!group) {
-      return 'no_group';
+  /**
+   * Take this zone out of its group as any room leaves one (`GroupManager.leave`): the rest plays
+   * on. `held` is a room of a Loxone fixed group, which only Loxone Config changes.
+   */
+  private removeZoneFromGroup(): 'removed' | 'no_group' | 'leader' | 'held' {
+    const result = this.ports.groupManager.leave(this.zoneId);
+    if (result.ok) {
+      return result.changed ? 'removed' : 'no_group';
     }
-    if (group.leader === this.zoneId) {
-      return 'leader';
-    }
-    const remainingMembers = group.members.filter((id) => id !== this.zoneId);
-    this.ports.groupTracker.upsertGroup({
-      leader: group.leader,
-      members: remainingMembers,
-      backend: group.backend,
-      externalId: group.externalId,
-      source: group.source,
-    });
-    return 'removed';
+    return result.reason === 'leads-group' ? 'leader' : 'held';
   }
 
   /**

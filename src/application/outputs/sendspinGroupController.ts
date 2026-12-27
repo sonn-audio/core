@@ -259,7 +259,7 @@ class SendspinGroupController {
       sendspinCore.sendStreamEnd(clientId);
       sendspinCore.sendStreamClear(clientId, [STREAM_PLAYER_ROLE]);
       const name = this.zones.getZoneState(memberId)?.name ?? `Zone ${memberId}`;
-      const groupId = record.externalId ?? `group-${leader}`;
+      const groupId = record.id;
       sendspinCore.setClientPlaybackState(clientId, PlaybackStateType.STOPPED, groupId, name);
       // Left alone in a stopped group, the member no longer plays for us.
       sendspinCore.setPlaybackActive(clientId, false);
@@ -298,7 +298,7 @@ class SendspinGroupController {
     const metadata = this.lastMetadata.get(leader);
     const controller = this.lastController.get(leader);
     const playbackState = this.lastPlaybackState.get(leader);
-    const groupId = record.externalId ?? `group-${leader}`;
+    const groupId = record.id;
     const groupName = this.zones.getZoneState(leader)?.name ?? `Zone ${leader}`;
 
     for (const member of snapshotTargets) {

@@ -59,9 +59,8 @@ test('a group led by another protocol is not a slimproto sync-group', () => {
   upsertGroup({
     leader: SONOS,
     members: [SONOS, SQ_A, SQ_B],
-    backend: 'Unknown',
     source: 'manual',
-    externalId: 'mixed',
+    id: 'mixed',
   });
   try {
     controller.register(participant(SQ_A, fakePlayer().player));
@@ -83,9 +82,8 @@ test('one squeezelite zone alongside another protocol is not a sync-group either
   upsertGroup({
     leader: SONOS,
     members: [SONOS, SQ_A],
-    backend: 'Unknown',
     source: 'manual',
-    externalId: 'mixed',
+    id: 'mixed',
   });
   try {
     controller.register(participant(SQ_A, fakePlayer().player));
@@ -103,9 +101,8 @@ test('a group led by a squeezelite zone still syncs its members', async () => {
   upsertGroup({
     leader: SQ_A,
     members: [SQ_A, SQ_B, SONOS],
-    backend: 'Unknown',
     source: 'manual',
-    externalId: 'native',
+    id: 'native',
   });
   try {
     controller.register(participant(SQ_A, leader.player));
@@ -154,9 +151,8 @@ function outputHarness(options: {
   upsertGroup({
     leader: options.group.leader,
     members: options.group.members,
-    backend: 'Unknown',
     source: 'manual',
-    externalId: `grp-${options.group.leader}`,
+    id: `grp-${options.group.leader}`,
   });
   for (const zoneId of options.alsoRegister ?? []) {
     controller.register(participant(zoneId, fakePlayer(PlayerState.BUFFER_READY).player));

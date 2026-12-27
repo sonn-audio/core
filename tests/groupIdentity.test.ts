@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { test } from './testHarness';
+import { createGroupManager } from '../src/application/groups/groupManager';
+import { createGroupTrackerPort } from '../src/application/groups/groupTrackerPort';
+import {
+  getAllGroups,
+  getGroupById,
+  getGroupByZone,
+  onGroupChanged,
+  removeGroup,
+  upsertGroup,
+} from '../src/application/groups/groupTracker';
+import { createGroupHandlers } from '../src/adapters/loxone/commands/handlers/groupHandlers';
+import { ConfigRepository } from '../src/application/config/configRepository';
+import type { ZoneManagerFacade } from '../src/application/zones/createZoneManager';
+import type { ConfigPort } from '../src/ports/ConfigPort';
+import type { NotifierPort } from '../src/ports/NotifierPort';
+import type { StoragePort } from '../src/ports/StoragePort';
+import type { AudioServerConfig } from '../src/domain/config/types';
+import type { ZoneState } from '../src/domain/zones/zoneState';
+
+// A group is the music, not its leader: it has an id of its own that stays while rooms come and
+// go and while another room leads it, and a room is in one group at most (#538).
+
+function clearGroups(): void {
+  for (const group of getAllGroups()) removeGroup(group.id);
+}
+
+function setUp() {
+  const zones = new Map<number, ZoneState>(
+    [1, 2, 3, 4, 5].map((id) => [id, { id, name: `Zone ${id}`, volume: 30, mode: 'play' } as unknown as ZoneState]),
+  );
+  const commands: string[] = [];
+  const zoneManager = {
+    getState: (id: number) => zones.get(id),
+    getAllZoneStates: () => [...zones.values()],
+    getTechnicalSnapshot: () => null,
+    syncGroupMembersToLeader: () => {},
+    applyPatch: () => {},
+    handleCommand: (id: number, command: string) => commands.push(`${id}:${command}`),
+    showOwnQueueAfterGroup: () => {},
+  } as unknown as ZoneManagerFacade;
+  const cfg = { groups: { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] } } as unknown as AudioServerConfig;
+  const configPort = {
+    getConfig: () => cfg,
+    updateConfig: async (fn: (c: AudioServerConfig) => unknown) => {
+      await fn(cfg);
+      return cfg;
+    },
+  } as unknown as ConfigPort;
+  const groupManager = createGroupManager({
+    notifier: { notifyAudioSyncEvent: () => {} } as unknown as NotifierPort,
+    airplayGroup: { syncCurrentGroup: async () => {}, stopGroupMembers: async () => {} } as never,
+    configPort,
+  });
+  groupManager.initOnce({ zoneManager });
+  const handlers = createGroupHandlers(zoneManager, groupManager, configPort, createGroupTrackerPort());
+  const cleanUp = () => {
+    groupManager.reconcileFixedGroups([]);
+    clearGroups();
+  };
+  return { cfg, groupManager, handlers, commands, cleanUp };
+}
+
+test('a room taken into another group leaves the first, which plays on without it (#538)', () => {
+  try {
+    const first = upsertGroup({ leader: 1, members: [1, 2, 3], source: 'manual' }).record;
+    const second = upsertGroup({ leader: 4, members: [4, 3], source: 'manual' }).record;
+    assert.deepEqual(getGroupById(first.id)?.members, [1, 2], 'one group per room');
+    assert.equal(getGroupByZone(3)?.id, second.id);
+
+    // Left with its leader alone it is no group.
+    upsertGroup({ leader: 4, members: [4, 2], source: 'manual' });
+    assert.equal(getGroupById(first.id), undefined);
+    assert.equal(getGroupByZone(1), undefined);
+    assert.equal(getAllGroups().filter((group) => group.members.includes(2)).length, 1);
+  } finally {
+    clearGroups();
+  }
+});
+
+test('a group keeps its id when another room leads it (#538)', () => {
+  const told: string[] = [];
+  const off = onGroupChanged((event, leader, record) => told.push(`${event}:${leader}:${record.id}`));
+  try {
+    const { record } = upsertGroup({ leader: 1, members: [1, 2], source: 'manual' });
+    told.length = 0;
+    upsertGroup({ id: record.id, leader: 2, members: [2, 1], source: 'manual' });
+    assert.equal(getGroupByZone(1)?.id, record.id);
+    assert.equal(getGroupByZone(1)?.leader, 2);
+    // What follows a leader is keyed by it, so it hears the group come down and up again.
+    assert.deepEqual(told, [`remove:1:${record.id}`, `new:2:${record.id}`]);
+  } finally {
+    off();
+    clearGroups();
+  }
+});
+
+test('the app editing a group under a new leader keeps its id and stops nobody who stays (#538)', async () => {
+  const { handlers, commands, cleanUp } = setUp();
+  try {
+    const made = JSON.stringify(await handlers.audioCfgDynamicGroup('audio/cfg/dgroup/update/new/1,2,3'));
+    const id = (made.match(/grp-[^"\\]+/) ?? [])[0]!;
+    commands.length = 0;
+
+    const edited = JSON.stringify(await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${id}/2,1`));
+    assert.match(edited, new RegExp(id), 'the same group');
+    assert.equal(getGroupByZone(1)?.leader, 2);
+    assert.deepEqual(commands, ['3:stop'], 'only the room that is out stops');
+
+    await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${id}`);
+    assert.equal(getGroupByZone(1), undefined, 'the app ungroups it by that id');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a room going over to another group is not stopped on the way (#538)', () => {
+  const { groupManager, commands, cleanUp } = setUp();
+  try {
+    groupManager.upsert({ leader: 1, members: [1, 2], source: 'manual' });
+    commands.length = 0;
+    groupManager.upsert({ leader: 4, members: [4, 2], source: 'manual' });
+    assert.deepEqual(getGroupByZone(2)?.members, [4, 2]);
+    assert.equal(getGroupByZone(1), undefined, 'the group it left is gone with one room in it');
+    assert.deepEqual(commands, [], 'the room plays the new music, and the old leader plays on');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('the groups made in sonn are stored as they are now, by id (#538)', async () => {
+  const { cfg, groupManager, cleanUp } = setUp();
+  try {
+    const first = groupManager.upsert({ leader: 1, members: [1, 2, 3], source: 'manual' })!;
+    groupManager.upsert({ leader: 4, members: [4, 3], source: 'manual' });
+    await new Promise((resolve) => setImmediate(resolve));
+    const stored = cfg.groups?.audioGroups ?? [];
+    assert.deepEqual(
+      stored.map((group) => [group.members, group.id === first.id]),
+      [
+        [[1, 2], true],
+        [[4, 3], false],
+      ],
+      'the room the second group took is gone from the first in the store too',
+    );
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a group stored before groups had an id of their own keeps the id it had (#538)', async () => {
+  const stored = {
+    groups: {
+      audioGroups: [
+        { leader: 1, members: [1, 2], externalId: 'grp-1-sendspin-abc' },
+        { leader: 3, members: [3, 4] },
+      ],
+    },
+  };
+  const storage = {
+    readJson: async () => JSON.parse(JSON.stringify(stored)),
+    writeJson: async () => {},
+  } as unknown as StoragePort;
+  const cfg = await new ConfigRepository(storage).load();
+  assert.deepEqual(cfg.groups?.audioGroups, [{ id: 'grp-1-sendspin-abc', leader: 1, members: [1, 2] }]);
+});

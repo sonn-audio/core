@@ -211,18 +211,22 @@ test('sendspin rc1: the format a player states it prefers is the one advertised 
   }
 });
 
-/** A harness whose zone sits in `group`, recording group upserts and zone commands. */
+/** A harness whose zone sits in `group`, recording the rooms that leave and zone commands. */
 function buildGrouped(group: { leader: number; members: number[] } | null) {
-  const upserts: unknown[] = [];
+  const leaves: number[] = [];
   const commands: Array<[number, string]> = [];
   const harness = build({ clientId: 'kitchen' }, (ports) => {
     ports.groupTracker = {
       ...ports.groupTracker,
-      getGroupByZone: () =>
-        group ? ({ ...group, backend: 'Unknown', source: 'manual', externalId: 'g1', updatedAt: 0 } as never) : undefined,
-      upsertGroup: (input: never) => {
-        upserts.push(input);
-        return { record: input, changed: true } as never;
+      getGroupByZone: () => (group ? ({ ...group, source: 'manual', id: 'g1', updatedAt: 0 } as never) : undefined),
+    };
+    ports.groupManager = {
+      ...ports.groupManager,
+      leave: (zoneId: number) => {
+        leaves.push(zoneId);
+        return group
+          ? { ok: true, changed: true, leader: zoneId, members: [] }
+          : { ok: true, changed: false, leader: zoneId, members: [] };
       },
     };
     ports.zoneManager = {
@@ -235,17 +239,17 @@ function buildGrouped(group: { leader: number; members: number[] } | null) {
   harness.output.isOwner = () => true;
   const live = harness.session('kitchen');
   harness.hooks.get('kitchen')?.onIdentified?.(live, null);
-  return { ...harness, live, upserts, commands };
+  return { ...harness, live, leaves, commands };
 }
 
 test('sendspin rc1: a member that leaves its group from the device is taken out and stopped', () => {
   const core = stubCore();
   try {
-    const { hooks, live, upserts, commands } = buildGrouped({ leader: 3, members: [3, 7] });
+    const { hooks, live, leaves, commands } = buildGrouped({ leader: 3, members: [3, 7] });
     core.calls.length = 0;
     hooks.get('kitchen')?.onLeave?.(live);
 
-    assert.deepEqual((upserts[0] as { members: number[] }).members, [3], 'the rest of the group plays on');
+    assert.deepEqual(leaves, [7], 'it leaves as any room does, and the rest of the group plays on');
     assert.deepEqual(commands, [], 'the group is not stopped');
     assert.ok(named(core.calls, 'sendStreamEnd').length === 1, 'the group stream is ended on the client');
     assert.deepEqual(named(core.calls, 'setPlaybackActive'), [['setPlaybackActive', 'kitchen', false]]);
@@ -257,9 +261,8 @@ test('sendspin rc1: a member that leaves its group from the device is taken out 
 test('sendspin rc1: a zone playing alone stops when its client leaves', () => {
   const core = stubCore();
   try {
-    const { hooks, live, upserts, commands } = buildGrouped(null);
+    const { hooks, live, commands } = buildGrouped(null);
     hooks.get('kitchen')?.onLeave?.(live);
-    assert.deepEqual(upserts, []);
     assert.deepEqual(commands, [[7, 'stop']]);
   } finally {
     core.restore();

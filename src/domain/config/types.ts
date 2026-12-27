@@ -843,9 +843,10 @@ export interface GroupConfig {
 }
 
 export interface PersistedAudioGroup {
+  /** The group's own id; it stays the same while rooms come and go (#538). */
+  id: string;
   leader: number;
   members: number[];
-  externalId: string;
 }
 
 export interface PowerGroupConfig {

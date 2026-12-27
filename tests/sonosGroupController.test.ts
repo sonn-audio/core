@@ -31,7 +31,7 @@ async function settle(): Promise<void> {
 }
 
 function fixedGroup(leader: number): void {
-  upsertGroup({ leader, members: [OLD_LEADER, NEW_LEADER], backend: 'sonos', externalId: 'fixed-961', source: 'fixed' });
+  upsertGroup({ leader, members: [OLD_LEADER, NEW_LEADER], id: 'fixed-961', source: 'fixed' });
 }
 
 test('a fixed group led by another of its rooms keeps its speakers together (#524)', async () => {

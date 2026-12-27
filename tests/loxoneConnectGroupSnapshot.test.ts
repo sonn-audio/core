@@ -92,8 +92,7 @@ test('a client that connects after a group was restored is sent the group list',
   groupManager.upsert({
     leader: LEADER,
     members: [LEADER, MEMBER],
-    externalId: 'restored-433',
-    backend: 'Unknown',
+    id: 'restored-433',
     source: 'manual',
   });
 
@@ -180,8 +179,7 @@ test('the miniserver is sent the group list again when it reports ready', async 
   groupManager.upsert({
     leader: LEADER,
     members: [LEADER, MEMBER],
-    externalId: 'fixed-524',
-    backend: 'Unknown',
+    id: 'fixed-524',
     source: 'manual',
   });
   try {

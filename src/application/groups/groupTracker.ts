@@ -1,163 +1,160 @@
+import { randomBytes } from 'node:crypto';
 import { createLogger } from '@/shared/logging/logger';
-import type { GroupRecord } from '@/application/groups/types/groupRecord';
+import type {
+  GroupChangeEvent,
+  GroupChangeListener,
+  GroupRecord,
+  GroupRecordInput,
+} from '@/ports/types/groups';
 
-export type GroupChangeEvent = 'new' | 'update' | 'remove';
-
-export type GroupChangeListener = (
-  event: GroupChangeEvent,
-  leader: number,
-  record?: GroupRecord,
-) => void;
+export type { GroupChangeEvent, GroupChangeListener } from '@/ports/types/groups';
 
 const log = createLogger('Groups', 'Tracker');
 
-/** Groups indexed by leader zone ID */
-const groupsByLeader = new Map<number, GroupRecord>();
-/** Reverse lookup: member zone → leader zone */
-const leaderByZone = new Map<number, number>();
-/** External backend ID → leader zone */
-const leaderByExternalId = new Map<string, number>();
-/** Event listeners */
+/** Groups by their own id. */
+const groupsById = new Map<string, GroupRecord>();
+/** The group each zone is in; a zone is in one group at most. */
+const groupIdByZone = new Map<number, string>();
 const listeners = new Set<GroupChangeListener>();
-/** Tracks a zone's chosen leader for join operations (adapter metadata) */
-const joinedLeaderMap = new Map<number, number>();
 
-export function setJoinedLeader(zoneId: number, leaderZoneId: number): void {
-  joinedLeaderMap.set(zoneId, leaderZoneId);
+/** A new group's id. Opaque: nothing reads a zone out of it, so it survives a new leader. */
+export function newGroupId(): string {
+  return `grp-${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
 }
 
-export function getJoinedLeader(zoneId: number): number | null {
-  return joinedLeaderMap.get(zoneId) ?? null;
-}
-
-export function clearJoinedLeader(zoneId: number): void {
-  joinedLeaderMap.delete(zoneId);
-}
-
-function normalizeMembers(leader: number, members: number[]): number[] {
+function normalizeMembers(leader: number, members: readonly number[]): number[] {
   const unique = new Set<number>();
-  unique.add(leader);
   for (const member of members) {
     const id = Math.floor(member);
-    if (Number.isFinite(id) && id > 0) {
+    if (Number.isFinite(id) && id > 0 && id !== leader) {
       unique.add(id);
     }
   }
-  const sorted = Array.from(unique).sort((a, b) => a - b);
-  const leaderIndex = sorted.indexOf(leader);
-  if (leaderIndex > 0) {
-    sorted.splice(leaderIndex, 1);
-    sorted.unshift(leader);
-  }
-  return sorted;
+  return [leader, ...Array.from(unique).sort((a, b) => a - b)];
 }
 
-function emitChange(event: GroupChangeEvent, leader: number, record?: GroupRecord): void {
-  for (const listener of listeners) {
-    try {
-      listener(event, leader, record);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      log.warn('group change listener failed', { event, leader, message });
-    }
-  }
-}
+type Change = { event: GroupChangeEvent; leader: number; record: GroupRecord };
 
-export function upsertGroup(
-  input: Omit<GroupRecord, 'updatedAt'>,
-): { record: GroupRecord; changed: boolean } {
-  const leader = Math.floor(input.leader);
-  const members = normalizeMembers(leader, input.members);
-
-  const previous = groupsByLeader.get(leader);
-  if (previous) {
-    const nextMembers = new Set<number>(members);
-    previous.members.forEach((zoneId) => {
-      if (nextMembers.has(zoneId)) return;
-      if (leaderByZone.get(zoneId) !== leader) return;
-      leaderByZone.delete(zoneId);
-    });
-
-    if (previous.externalId && previous.externalId !== input.externalId) {
-      if (leaderByExternalId.get(previous.externalId) === leader) {
-        leaderByExternalId.delete(previous.externalId);
+function emit(changes: readonly Change[]): void {
+  for (const { event, leader, record } of changes) {
+    for (const listener of listeners) {
+      try {
+        listener(event, leader, record);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log.warn('group change listener failed', { event, leader, id: record.id, message });
       }
     }
   }
+}
 
-  members.forEach((zoneId) => leaderByZone.set(zoneId, leader));
+function drop(record: GroupRecord): void {
+  groupsById.delete(record.id);
+  for (const zoneId of record.members) {
+    if (groupIdByZone.get(zoneId) === record.id) {
+      groupIdByZone.delete(zoneId);
+    }
+  }
+}
+
+function store(record: GroupRecord): void {
+  groupsById.set(record.id, record);
+  record.members.forEach((zoneId) => groupIdByZone.set(zoneId, record.id));
+}
+
+/**
+ * Put a group up, or change the one with this id.
+ *
+ * Without an id it is the group the leader leads, or a new one. A zone of it that is in another
+ * group leaves that one first, as it can only play one thing: the other group goes on without
+ * it, or is gone when one zone is left or the zone led it.
+ */
+export function upsertGroup(input: GroupRecordInput): { record: GroupRecord; changed: boolean } {
+  const leader = Math.floor(input.leader);
+  const members = normalizeMembers(leader, input.members);
+  const id = input.id?.trim() || getGroupByLeader(leader)?.id || newGroupId();
+  const previous = groupsById.get(id);
+
+  const changes: Change[] = [];
+  const affected = new Map<string, GroupRecord>();
+  for (const zoneId of members) {
+    const otherId = groupIdByZone.get(zoneId);
+    if (!otherId || otherId === id) continue;
+    const other = affected.get(otherId) ?? groupsById.get(otherId);
+    if (other) affected.set(otherId, other);
+  }
+  for (const other of affected.values()) {
+    const rest = other.members.filter((zoneId) => !members.includes(zoneId));
+    drop(other);
+    if (rest.length < 2 || !rest.includes(other.leader)) {
+      changes.push({ event: 'remove', leader: other.leader, record: other });
+    } else {
+      const shrunk: GroupRecord = { ...other, members: rest, updatedAt: Date.now() };
+      store(shrunk);
+      changes.push({ event: 'update', leader: shrunk.leader, record: shrunk });
+    }
+  }
+
   const changed =
     !previous ||
-    previous.backend !== input.backend ||
-    previous.externalId !== input.externalId ||
+    previous.leader !== leader ||
     previous.source !== input.source ||
     previous.members.join(',') !== members.join(',');
-
-  const record: GroupRecord = {
-    leader,
-    members,
-    backend: input.backend,
-    externalId: input.externalId,
-    source: input.source,
-    updatedAt: Date.now(),
-  };
-
-  groupsByLeader.set(leader, record);
-  if (input.externalId) {
-    leaderByExternalId.set(input.externalId, leader);
-  }
+  const record: GroupRecord = { id, leader, members, source: input.source, updatedAt: Date.now() };
+  if (previous) drop(previous);
+  store(record);
 
   if (!previous) {
-    emitChange('new', leader, record);
+    changes.push({ event: 'new', leader, record });
+  } else if (previous.leader !== leader) {
+    changes.push({ event: 'remove', leader: previous.leader, record: previous });
+    changes.push({ event: 'new', leader, record });
   } else if (changed) {
-    emitChange('update', leader, record);
+    changes.push({ event: 'update', leader, record });
   }
-
+  emit(changes);
   return { record, changed };
 }
 
-export function removeGroupByLeader(leader: number): boolean {
-  const record = groupsByLeader.get(leader);
+export function removeGroup(id: string): boolean {
+  const record = groupsById.get(id);
   if (!record) {
     return false;
   }
-  if (record.externalId) {
-    leaderByExternalId.delete(record.externalId);
-  }
-  record.members.forEach((zoneId) => leaderByZone.delete(zoneId));
-  groupsByLeader.delete(leader);
-  emitChange('remove', leader, record);
+  drop(record);
+  emit([{ event: 'remove', leader: record.leader, record }]);
   return true;
 }
 
+/** Removes the group this zone leads; false when it leads none. */
+export function removeGroupByLeader(leader: number): boolean {
+  const record = getGroupByLeader(leader);
+  return record ? removeGroup(record.id) : false;
+}
+
 export function getGroupByZone(zoneId: number): GroupRecord | undefined {
-  const leader = leaderByZone.get(zoneId);
-  return leader ? groupsByLeader.get(leader) : undefined;
+  const id = groupIdByZone.get(zoneId);
+  return id ? groupsById.get(id) : undefined;
 }
 
+/** The group this zone leads, if it leads one. */
 export function getGroupByLeader(leader: number): GroupRecord | undefined {
-  return groupsByLeader.get(leader);
+  const record = getGroupByZone(leader);
+  return record?.leader === leader ? record : undefined;
 }
 
-export function getGroupByExternalId(externalId: string): GroupRecord | undefined {
-  const leader = leaderByExternalId.get(externalId);
-  return leader ? groupsByLeader.get(leader) : undefined;
+export function getGroupById(id: string): GroupRecord | undefined {
+  return groupsById.get(id.trim());
 }
 
 export function getAllGroups(): ReadonlyArray<GroupRecord> {
-  return Array.from(groupsByLeader.values());
-}
-
-export function getCurrentGroups(): ReadonlyArray<GroupRecord> {
-  return getAllGroups();
+  return Array.from(groupsById.values());
 }
 
 export function clearAllGroups(): void {
-  groupsByLeader.clear();
-  leaderByZone.clear();
-  leaderByExternalId.clear();
+  groupsById.clear();
+  groupIdByZone.clear();
   listeners.clear();
-  joinedLeaderMap.clear();
 }
 
 export function onGroupChanged(listener: GroupChangeListener): () => void {

@@ -13,7 +13,7 @@ import { toApiInput } from '@/adapters/http/api/inputProjection';
 import { getZoneEqualizerBands } from '@/domain/zones/equalizer';
 import { resizeCoverUrl, resizeTuneInCoverUrl } from '@/shared/coverArt';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
-import type { ApiGroupResult, ApiOutput, ApiPlaylist, ApiPowerState, ApiAudioFormat, ApiVolumeLimits, ApiZoneSession } from '@/domain/zones/apiTypes';
+import type { ApiGroupChange, ApiGroupResult, ApiOutput, ApiPlaylist, ApiPowerState, ApiAudioFormat, ApiVolumeLimits, ApiZoneSession } from '@/domain/zones/apiTypes';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { AudioAnalysisService } from '@/application/audio/audioAnalysisService';
 import type { AudioAnalysisEvent, AudioAnalysisSubscription } from '@/application/audio/audioAnalysisService';
@@ -21,7 +21,7 @@ import type { ApiOutputCapabilities } from '@/domain/zones/apiTypes';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
 import type { FavoritesManager } from '@/application/zones/favorites/favoritesManager';
-import type { GroupManagerReadPort, GroupManagerWritePort } from '@/application/groups/groupManager';
+import type { GroupManagerReadPort, GroupManagerWritePort, GroupMembershipResult } from '@/application/groups/groupManager';
 import type { ContentManager } from '@/adapters/content/contentManager';
 import type { AlertsPort } from '@/ports/AlertsPort';
 import type { LineInActivationService } from '@/application/inputs/lineInActivationService';
@@ -169,6 +169,39 @@ export function createApiHandlerDeps(
     }
     return changed;
   };
+  /**
+   * Whether `memberId` can play in a group `leaderId` leads. The rule the Loxone path applies too:
+   * grouping mirrors frames between outputs of one protocol, so a room on another cannot join
+   * unless mixed groups are on.
+   */
+  const canGroup = (leaderId: number, memberId: number): boolean =>
+    deps.configPort.getConfig().groups?.mixedGroupEnabled === true ||
+    deps.resolveOutputProtocol(memberId) === deps.resolveOutputProtocol(leaderId);
+  /**
+   * The music a join without a room goes to, as the join button of a B&O speaker does: the group
+   * that plays, is not this room's own and can take it, and of several the one whose run of
+   * playback began last. Null when there is no such music.
+   */
+  const playingElsewhere = (zoneId: number): number | null => {
+    const own = deps.zoneManager.getGroupMembership(zoneId)?.leader ?? zoneId;
+    let best: { leader: number; startedAt: number } | null = null;
+    for (const state of deps.zoneManager.getAllZoneStates()) {
+      const leader = deps.zoneManager.getGroupMembership(state.id)?.leader ?? state.id;
+      if (leader !== state.id || leader === own || state.mode !== 'play' || !canGroup(leader, zoneId)) continue;
+      const startedAt = deps.resolveZoneSession(leader)?.startedAt ?? 0;
+      if (!best || startedAt > best.startedAt) {
+        best = { leader, startedAt };
+      }
+    }
+    return best?.leader ?? null;
+  };
+  const toGroupChange = (result: GroupMembershipResult): ApiGroupChange =>
+    result.ok
+      ? { ok: true, group: { leader: result.leader, members: result.members, rejected: [] } }
+      : {
+          ok: false,
+          error: result.reason === 'not-joined' || result.reason === 'not-left' ? 'group-failed' : result.reason,
+        };
   return {
     eventHub: deps.apiEventHub,
     getAllZoneStates: () => deps.zoneManager.getAllZoneStates(),
@@ -451,11 +484,6 @@ export function createApiHandlerDeps(
         deps.groupManager.removeGroup(zoneId);
         return { leader: zoneId, members: [], rejected: [] };
       }
-      // Same rule the Loxone path applies: grouping mirrors frames between outputs of
-      // one protocol, so a member on another cannot join unless mixed groups are on.
-      const mixedAllowed = deps.configPort.getConfig().groups?.mixedGroupEnabled === true;
-      const protocolOf = (id: number) => deps.resolveOutputProtocol(id);
-      const leaderProtocol = protocolOf(zoneId);
       const rejected: ApiGroupResult['rejected'] = [];
       const accepted: number[] = [];
       for (const id of members) {
@@ -464,21 +492,45 @@ export function createApiHandlerDeps(
           rejected.push({ id, reason: 'zone-not-found' });
           continue;
         }
-        if (!mixedAllowed && protocolOf(id) !== leaderProtocol) {
+        if (!canGroup(zoneId, id)) {
           rejected.push({ id, reason: 'protocol-mismatch' });
           continue;
         }
         accepted.push(id);
       }
       const finalMembers = [zoneId, ...accepted];
-      deps.groupManager.upsert({
-        leader: zoneId,
-        members: finalMembers,
-        backend: 'Unknown',
-        source: 'manual',
-        externalId: `group-${zoneId}`,
-      });
+      deps.groupManager.upsert({ leader: zoneId, members: finalMembers, source: 'manual' });
       return { leader: zoneId, members: finalMembers, rejected };
+    },
+    joinGroup: (zoneId, targetId) => {
+      if (!deps.zoneManager.getZoneState(zoneId)) {
+        return { ok: false, error: 'zone-not-found' };
+      }
+      let target = targetId;
+      if (target === null) {
+        target = playingElsewhere(zoneId);
+        if (target === null) {
+          // Already in the only music there is: nothing to join, and nothing wrong.
+          const own = deps.zoneManager.getGroupMembership(zoneId);
+          if (own && deps.zoneManager.getZoneState(own.leader)?.mode === 'play') {
+            return { ok: true, group: { leader: own.leader, members: own.members, rejected: [] } };
+          }
+          return { ok: false, error: 'nothing-playing' };
+        }
+      } else if (!deps.zoneManager.getZoneState(target)) {
+        return { ok: false, error: 'target-not-found' };
+      }
+      const leader = deps.zoneManager.getGroupMembership(target)?.leader ?? target;
+      if (leader !== zoneId && !canGroup(leader, zoneId)) {
+        return { ok: false, error: 'protocol-mismatch' };
+      }
+      return toGroupChange(deps.groupManager.join(zoneId, target));
+    },
+    leaveGroup: (zoneId) => {
+      if (!deps.zoneManager.getZoneState(zoneId)) {
+        return { ok: false, error: 'zone-not-found' };
+      }
+      return toGroupChange(deps.groupManager.leave(zoneId));
     },
     clearRecents: async (zoneId) => {
       await deps.recentsManager.clear(zoneId);

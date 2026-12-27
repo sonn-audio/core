@@ -10,6 +10,7 @@ import type {
   AudioServerConfig,
   LoxBerryTtsProviderConfig,
   OpenAiTtsProviderConfig,
+  PersistedAudioGroup,
   RawAudioConfig,
   TtsProviderConfig,
   ZoneConfig,
@@ -541,4 +542,14 @@ function normalizeGroups(config: AudioServerConfig): void {
   if (!Array.isArray(config.groups.audioGroups)) {
     config.groups.audioGroups = [];
   }
+  // Stored before groups had an id of their own, a group was known by `externalId`.
+  config.groups.audioGroups = config.groups.audioGroups
+    .map((group) => {
+      const legacy = group as Partial<PersistedAudioGroup> & { externalId?: unknown };
+      const id = typeof legacy.id === 'string' && legacy.id ? legacy.id : legacy.externalId;
+      return typeof id === 'string' && id
+        ? { id, leader: Number(legacy.leader), members: Array.isArray(legacy.members) ? legacy.members : [] }
+        : null;
+    })
+    .filter((group): group is PersistedAudioGroup => group !== null);
 }

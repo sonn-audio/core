@@ -1,9 +1,8 @@
 import { buildResponse } from '@/adapters/loxone/commands/responses';
 import type { GroupManager } from '@/application/groups/groupManager';
 import type { GroupTrackerPort } from '@/ports/GroupTrackerPort';
+import { newGroupId } from '@/application/groups/groupTracker';
 
-// grp-{leaderId}-{protocol}-{base36timestamp}
-const GROUP_ID_LEADER_RE = /^grp-(\d+)-/;
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { normalizeOutputProtocol } from '@/application/zones/outputProtocol';
@@ -51,6 +50,11 @@ function resolveOutputProtocol(zoneManager: ZoneManagerFacade, zoneId: number): 
   return normalizeOutputProtocol(snapshot.activeOutput ?? fallback) ?? 'unknown';
 }
 
+/** Whether the app names a Loxone fixed group, as it does when that group is edited. */
+function isFixedId(groupManager: GroupManager, id: string): boolean {
+  return groupManager.getFixedGroupIds().includes(id);
+}
+
 async function audioCfgDynamicGroup(
   groupManager: GroupManager,
   zoneManager: ZoneManagerFacade,
@@ -67,25 +71,10 @@ async function audioCfgDynamicGroup(
   const zoneListRaw = match[2];
 
   if (!zoneListRaw) {
-    let existing = groupTracker.getGroupByExternalId(groupIdRaw);
-    if (!existing) {
-      // After a server restart the leaderByExternalId map is empty but the group
-      // may still be tracked under its leader zone. Parse the leader from the ID.
-      const leaderMatch = groupIdRaw.match(GROUP_ID_LEADER_RE);
-      if (leaderMatch) {
-        const leaderId = Number(leaderMatch[1]);
-        existing = groupTracker.getGroupByLeader(leaderId);
-        if (existing) {
-          createLogger('Groups', 'Handlers').debug('dgroup unsync: resolved group by leader (externalId not found)', {
-            groupIdRaw,
-            leaderId,
-            externalId: existing.externalId,
-          });
-        }
-      }
-    }
+    // A group keeps its id across restarts and new leaders, so the id the app has is enough.
+    const existing = groupTracker.getGroupById(groupIdRaw);
     if (existing) {
-      groupManager.removeGroup(existing.externalId ?? existing.leader);
+      groupManager.removeGroup(existing.id);
     } else {
       createLogger('Groups', 'Handlers').debug('dgroup unsync: no group found', { groupIdRaw });
     }
@@ -125,32 +114,31 @@ async function audioCfgDynamicGroup(
     });
   }
 
-  // A fixed group is never taken down here: the group manager regroups around it (#430).
-  const existing = groupTracker.getGroupByExternalId(groupIdRaw) ?? groupTracker.getGroupByLeader(leader);
-  if (existing && existing.source !== 'fixed') {
-    groupTracker.removeGroupByLeader(existing.leader);
+  // An edit of a group the app has is a change of that group, which keeps its id; its rooms that
+  // stay play on, also when another one leads it now. `new` is a group of its own: rooms it takes
+  // from another group leave that one, which plays on without them. The app lists a fixed group
+  // as a group too and lets it be edited, which sends its uuid here; a group that takes in more
+  // players is a dynamic one with an id of its own, and a fixed group is never taken down here:
+  // the group manager regroups around it (#430).
+  const named = groupIdRaw === 'new' ? undefined : groupTracker.getGroupById(groupIdRaw);
+  let id: string;
+  if (named && named.source !== 'fixed') {
+    id = named.id;
+  } else if (groupIdRaw === 'new' || named || isFixedId(groupManager, groupIdRaw)) {
+    id = newGroupId();
+  } else {
+    // An id the app holds and we do not know any more: kept, so the app finds its group again.
+    id = groupIdRaw;
   }
-
-  const protocols = new Set([leaderProtocol, ...memberProtocols.map((member) => member.protocol)]);
-  const groupProtocol = allowMixedGroup && protocols.size > 1 ? 'mixedgroup' : leaderProtocol;
-  // The app lists a fixed group as a group of its own and lets it be edited, which sends its
-  // uuid here. A group that takes in more players is a dynamic one, with an id of its own.
-  const externalId =
-    groupIdRaw === 'new' || groupTracker.getGroupByExternalId(groupIdRaw)?.source === 'fixed'
-      ? `grp-${leader}-${groupProtocol}-${Date.now().toString(36)}`
-      : groupIdRaw;
-  groupManager.upsert({
+  const formed = groupManager.upsert({
+    id,
     leader,
     members: filteredMembers,
-    backend: 'Unknown',
-    externalId,
     source: 'manual',
   });
 
   // Asked for exactly the players of a fixed group: that group is what they are in now.
-  const formed = groupTracker.getGroupByLeader(leader);
-  const id = formed?.source === 'fixed' && formed.externalId ? formed.externalId : externalId;
-  return buildResponse(command, 'dgroup_update', { id });
+  return buildResponse(command, 'dgroup_update', { id: formed?.id ?? groupIdRaw });
 }
 
 async function audioMasterVolume(
@@ -178,7 +166,7 @@ async function audioMasterVolume(
   return buildResponse(command, 'mastervolume', {
     success: true,
     target,
-    group: group?.externalId ?? null,
+    group: group?.id ?? null,
   });
 }
 

@@ -209,7 +209,7 @@ test('an alert for one squeezelite room, or rooms of a sync group, plays as befo
 
     // The kitchen and bath are a group of the user's: its alert is the group's business, and
     // the hall alone has nobody to be in step with.
-    upsertGroup({ leader: KITCHEN, members: [KITCHEN, BATH], backend: 'Unknown', source: 'manual', externalId: 'grp-359' });
+    upsertGroup({ leader: KITCHEN, members: [KITCHEN, BATH], source: 'manual', id: 'grp-359' });
     assert.deepEqual(h.outputs.hall.prepareSyncedAlert([HALL, KITCHEN, BATH]), []);
   } finally {
     removeGroupByLeader(KITCHEN);

@@ -89,7 +89,7 @@ function participant(
 }
 
 const group = (members: number[]) =>
-  upsertGroup({ leader: LEADER, members: [LEADER, ...members], backend: 'Unknown', source: 'manual', externalId: 'g901' });
+  upsertGroup({ leader: LEADER, members: [LEADER, ...members], source: 'manual', id: 'g901' });
 
 /** Lets the listener's async `syncNewMembers` finish before assertions. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));

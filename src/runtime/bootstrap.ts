@@ -640,8 +640,8 @@ export function createRuntime(): Runtime {
     // Restore manual audio groups that were persisted before the last shutdown.
     const persistedGroups = storedConfig.groups?.audioGroups ?? [];
     for (const g of persistedGroups) {
-      if (g.externalId && g.leader > 0 && g.members.length > 0) {
-        groupManager.upsert({ leader: g.leader, members: g.members, externalId: g.externalId, backend: 'Unknown', source: 'manual' });
+      if (g.id && g.leader > 0 && g.members.length > 0) {
+        groupManager.upsert({ id: g.id, leader: g.leader, members: g.members, source: 'manual' });
       }
     }
     if (persistedGroups.length) {

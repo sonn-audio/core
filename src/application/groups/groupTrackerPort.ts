@@ -1,15 +1,5 @@
 import type { GroupTrackerPort } from '@/ports/GroupTrackerPort';
-import {
-  clearJoinedLeader,
-  getGroupByExternalId,
-  getGroupByLeader,
-  getGroupByZone,
-  getJoinedLeader,
-  onGroupChanged,
-  removeGroupByLeader,
-  setJoinedLeader,
-  upsertGroup,
-} from '@/application/groups/groupTracker';
+import { getGroupById, getGroupByLeader, getGroupByZone, onGroupChanged } from '@/application/groups/groupTracker';
 
 /**
  * Returns a GroupTrackerPort backed by the application's shared group-registry
@@ -17,15 +7,5 @@ import {
  * the port abstraction instead of importing the application module directly.
  */
 export function createGroupTrackerPort(): GroupTrackerPort {
-  return {
-    upsertGroup,
-    removeGroupByLeader,
-    getGroupByZone,
-    getGroupByLeader,
-    getGroupByExternalId,
-    onGroupChanged,
-    setJoinedLeader,
-    getJoinedLeader,
-    clearJoinedLeader,
-  };
+  return { getGroupByZone, getGroupByLeader, getGroupById, onGroupChanged };
 }

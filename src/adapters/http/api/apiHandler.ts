@@ -45,6 +45,7 @@ import type {
   ApiSearchResult,
   ApiService,
   ApiFavorite,
+  ApiGroupChange,
   ApiGroupResult,
   ApiFavorites,
   ApiOutput,
@@ -122,6 +123,13 @@ export type ApiHandlerDeps = {
    * is empty. Returns what the group became, including anything rejected.
    */
   setGroup: (zoneId: number, members: number[]) => ApiGroupResult | null;
+  /**
+   * Puts a room in the group another room is in, whoever leads it, or with no room named in the
+   * music that last started elsewhere. The rest of the group plays on.
+   */
+  joinGroup: (zoneId: number, targetId: number | null) => ApiGroupChange;
+  /** Takes a room out of its group, the rest playing on. */
+  leaveGroup: (zoneId: number) => ApiGroupChange;
   /**
    * Plays or stops an alert. Null when the zone is unknown; otherwise the alerts layer's
    * own verdict, which can still be a refusal (no TTS provider, missing sound).
@@ -772,6 +780,14 @@ export class ApiHandler {
     //
     // Only playback verbs are reachable this way. Grouping, favourites, recents and the queue
     // stay on `/zones/…` because they are things only a configured zone has.
+    // Join and leave name the room that moves, as a B&O speaker's join button does: the switch in
+    // the room needs to know nothing about the group it joins, not even who leads it (#538).
+    const joinMatch = /^\/zones\/(\d+)\/(join|leave)(?:\/(\d+))?$/.exec(pathname);
+    if (joinMatch && !(joinMatch[2] === 'leave' && joinMatch[3])) {
+      this.handleJoinLeave(res, method, Number(joinMatch[1]), joinMatch[2] as 'join' | 'leave', joinMatch[3]);
+      return;
+    }
+
     const destinationMatch = /^\/destinations\/(\d+)(?:\/([a-z]+))?$/.exec(pathname);
     const zoneMatch =
       /^\/zones\/(\d+)(?:\/([a-z]+))?$/.exec(pathname) ??
@@ -1248,6 +1264,47 @@ export class ApiHandler {
       this.deps.eventHub.publishZoneChanged(this.project(state));
     }
     this.sendJson(res, 200, { ...result, clientId });
+  }
+
+  /**
+   * One room in or out of a group, in its own terms rather than as a whole member list.
+   *
+   *   POST /zones/{id}/join/{target}   play with the group {target} is in, whoever leads it
+   *   POST /zones/{id}/join            play with the music that last started elsewhere
+   *   POST /zones/{id}/leave           play alone again; the rest plays on
+   *
+   * The `PUT .../group` list cannot do this without a read first: the Loxone app sends the whole
+   * list because it holds the group, a wall switch holds nothing. Both answer what the room's group
+   * is now, and asking twice changes nothing the second time.
+   */
+  private handleJoinLeave(
+    res: ServerResponse,
+    method: string,
+    zoneId: number,
+    verb: 'join' | 'leave',
+    target: string | undefined,
+  ): void {
+    if (method !== 'POST') {
+      this.sendJson(res, 405, { error: 'method-not-allowed' });
+      return;
+    }
+    const targetId = target === undefined ? null : Number(target);
+    if (targetId === zoneId) {
+      this.sendJson(res, 400, { error: 'invalid-target-zone' });
+      return;
+    }
+    const result = verb === 'join' ? this.deps.joinGroup(zoneId, targetId) : this.deps.leaveGroup(zoneId);
+    if (result.ok) {
+      this.sendJson(res, 200, result.group);
+      return;
+    }
+    const status =
+      result.error === 'zone-not-found' || result.error === 'target-not-found'
+        ? 404
+        : result.error === 'group-failed'
+          ? 500
+          : 409;
+    this.sendJson(res, status, { error: result.error });
   }
 
   private async handleGroup(

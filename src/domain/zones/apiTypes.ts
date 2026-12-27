@@ -635,6 +635,24 @@ export interface ApiGroupResult {
 }
 
 /**
+ * Why one room could not join or leave a group (`POST /zones/{id}/join`, `/leave`).
+ *
+ * `zone-not-found` and `target-not-found` are a 404; `group-failed` is a 500, the group manager
+ * not doing what it was asked; the rest are a 409, the room being where it cannot move from.
+ */
+export type ApiGroupChangeError =
+  | 'zone-not-found'
+  | 'target-not-found'
+  | 'nothing-playing'
+  | 'protocol-mismatch'
+  | 'leads-group'
+  | 'fixed-group'
+  | 'group-failed';
+
+/** One room joining or leaving: the group it is in afterwards, or why it did not move. */
+export type ApiGroupChange = { ok: true; group: ApiGroupResult } | { ok: false; error: ApiGroupChangeError };
+
+/**
  * A sound or spoken message played over whatever a zone was doing, then handed back.
  *
  * The reason this is a resource and not a `play` with a special uri: an alert is an

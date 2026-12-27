@@ -1825,7 +1825,7 @@ export class ZoneManager {
     if (!group || group.members.length <= 1) {
       return null;
     }
-    return { id: group.externalId ?? `group-${group.leader}`, leader: group.leader, members: [...group.members] };
+    return { id: group.id, leader: group.leader, members: [...group.members] };
   }
 
   /**

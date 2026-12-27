@@ -70,9 +70,8 @@ function harness() {
   upsertGroup({
     leader: LEADER,
     members: [LEADER, MEMBER],
-    backend: 'Unknown',
     source: 'manual',
-    externalId: 'grp-409',
+    id: 'grp-409',
   });
 
   const ports = {

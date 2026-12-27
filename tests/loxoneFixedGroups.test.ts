@@ -125,11 +125,11 @@ test('only our own section and our own players make up a fixed group (#434)', ()
     { uuid: 'lonely', players: [30, 19] },
   ]);
   assert.deepEqual(extractFixedGroupsFromLoxoneConfig(raw, OUR_MAC), [
-    { externalId: GROUP, leader: 14, members: [14, 15] },
+    { id: GROUP, leader: 14, members: [14, 15] },
   ]);
   assert.deepEqual(
     extractFixedGroupsFromLoxoneConfig(JSON.stringify(raw), OUR_MAC.toLowerCase()),
-    [{ externalId: GROUP, leader: 14, members: [14, 15] }],
+    [{ id: GROUP, leader: 14, members: [14, 15] }],
     'the stored string form reads the same',
   );
   assert.deepEqual(extractFixedGroupsFromLoxoneConfig(raw, 'AABBCCDDEEFF'), []);
@@ -144,7 +144,7 @@ test('a setconfig with a fixed group groups its players, leader first (#434)', a
     assert.ok(group, 'the second player is grouped');
     assert.equal(group.leader, 14);
     assert.deepEqual(group.members, [14, 15]);
-    assert.equal(group.externalId, GROUP);
+    assert.equal(group.id, GROUP);
     assert.equal(group.source, 'fixed');
     assert.equal(getAllGroups().length, 1, "the other audioserver's group is not ours");
 
@@ -183,7 +183,7 @@ test('a fixed group stays static while a dynamic group holds its players (#485)'
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
     const reply = await handlers.audioCfgDynamicGroup('audio/cfg/dgroup/update/new/16,15');
-    const id = (JSON.stringify(reply).match(/grp-16-[^"\\]+/) ?? [])[0];
+    const id = (JSON.stringify(reply).match(/grp-[^"\\]+/) ?? [])[0];
     assert.ok(id);
 
     const payloads = groupManager.getGroupSyncPayload();
@@ -223,10 +223,10 @@ test('editing a fixed group in the app makes a dynamic group with an id of its o
     const group = getGroupByZone(16);
     assert.equal(group?.source, 'manual');
     assert.deepEqual(group?.members, [14, 15, 16]);
-    assert.notEqual(group?.externalId, GROUP, 'not the fixed group under another name');
-    assert.match(JSON.stringify(reply), new RegExp(group?.externalId ?? 'missing'));
+    assert.notEqual(group?.id, GROUP, 'not the fixed group under another name');
+    assert.match(JSON.stringify(reply), new RegExp(group?.id ?? 'missing'));
 
-    groupManager.removeGroup(group!.externalId!);
+    groupManager.removeGroup(group!.id!);
     assert.equal(getGroupByZone(15)?.source, 'fixed', 'the fixed group is back');
   } finally {
     cleanUp();
@@ -312,7 +312,7 @@ test('a dynamic group with a player of a fixed group takes in all of them, and g
     commands.length = 0;
 
     const reply = await handlers.audioCfgDynamicGroup('audio/cfg/dgroup/update/new/16,15');
-    const id = (JSON.stringify(reply).match(/grp-16-[^"\\]+/) ?? [])[0];
+    const id = (JSON.stringify(reply).match(/grp-[^"\\]+/) ?? [])[0];
     assert.ok(id, 'a dynamic group is formed');
     const group = getGroupByZone(14);
     assert.equal(group?.leader, 16);
@@ -336,7 +336,7 @@ test('dissolving a dynamic group led from a fixed group stops only the room it a
   const { groupManager, setconfig, commands, cleanUp } = setUp();
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
-    groupManager.upsert({ leader: 14, members: [14, 16], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    groupManager.upsert({ leader: 14, members: [14, 16], id: 'group-14', source: 'manual' });
     assert.deepEqual(getGroupByZone(16)?.members, [14, 15, 16], 'the fixed partner comes along');
     commands.length = 0;
 
@@ -355,7 +355,7 @@ test('taking the added room out of a dynamic group led from a fixed group leaves
   const { groupManager, setconfig, commands, cleanUp } = setUp();
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
-    groupManager.upsert({ leader: 14, members: [14, 16], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    groupManager.upsert({ leader: 14, members: [14, 16], id: 'group-14', source: 'manual' });
     commands.length = 0;
 
     assert.equal(groupManager.removeMember(16), true, 'the room is out');
@@ -373,10 +373,10 @@ test('setting a dynamic group to exactly its fixed group leaves the fixed group 
   const { groupManager, setconfig, commands, cleanUp } = setUp();
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
-    groupManager.upsert({ leader: 14, members: [14, 16], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    groupManager.upsert({ leader: 14, members: [14, 16], id: 'group-14', source: 'manual' });
     commands.length = 0;
 
-    groupManager.upsert({ leader: 14, members: [14, 15], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    groupManager.upsert({ leader: 14, members: [14, 15], id: 'group-14', source: 'manual' });
     assert.equal(getGroupByZone(16), undefined, 'the added room is out');
     assert.equal(getGroupByZone(15)?.leader, 14);
     assert.equal(getGroupByZone(15)?.source, 'fixed');
@@ -390,13 +390,103 @@ test('a fixed group player cannot reshape a dynamic group another room leads (#5
   const { groupManager, setconfig, commands, cleanUp } = setUp();
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
-    groupManager.upsert({ leader: 16, members: [16, 14, 19], externalId: 'group-16', backend: 'Unknown', source: 'manual' });
+    groupManager.upsert({ leader: 16, members: [16, 14, 19], id: 'group-16', source: 'manual' });
     commands.length = 0;
 
-    groupManager.upsert({ leader: 14, members: [14, 15], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    groupManager.upsert({ leader: 14, members: [14, 15], id: 'group-14', source: 'manual' });
     assert.equal(getGroupByZone(14)?.leader, 16, 'the group of 16 stays as it was');
     assert.deepEqual(getGroupByZone(19)?.members, [16, 14, 15, 19]);
     assert.deepEqual(commands, [], 'nothing is stopped');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('rooms join and leave a fixed group one by one, the fixed group playing on (#538)', async () => {
+  // The wall switches of #538: each room knows only itself and a room of the music it wants.
+  const { groupManager, setconfig, commands, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    commands.length = 0;
+
+    // Joining through a player that does not lead the fixed group still joins its group.
+    const first = groupManager.join(16, 15);
+    assert.deepEqual(first, { ok: true, changed: true, leader: 14, members: [14, 15, 16] });
+    const second = groupManager.join(19, 14);
+    assert.equal(second.ok && second.leader, 14);
+    assert.deepEqual(getGroupByZone(19)?.members, [14, 15, 16, 19]);
+
+    assert.deepEqual(groupManager.leave(16), { ok: true, changed: true, leader: 16, members: [] });
+    assert.deepEqual(getGroupByZone(19)?.members, [14, 15, 19], 'the other added room stays');
+    assert.deepEqual(commands, ['16:stop'], 'only the room that left is stopped');
+
+    groupManager.leave(19);
+    assert.equal(getGroupByZone(19), undefined);
+    assert.equal(getGroupByZone(15)?.source, 'fixed', 'the fixed group is what is left');
+    assert.equal(getGroupByZone(15)?.leader, 14);
+    assert.deepEqual(commands, ['16:stop', '19:stop']);
+  } finally {
+    cleanUp();
+  }
+});
+
+test('joining or leaving twice changes nothing the second time (#538)', async () => {
+  const { groupManager, setconfig, commands, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    groupManager.join(16, 14);
+    commands.length = 0;
+    assert.deepEqual(groupManager.join(16, 14), { ok: true, changed: false, leader: 14, members: [14, 15, 16] });
+    assert.deepEqual(groupManager.join(16, 15), { ok: true, changed: false, leader: 14, members: [14, 15, 16] });
+    groupManager.leave(16);
+    assert.deepEqual(groupManager.leave(16), { ok: true, changed: false, leader: 16, members: [] });
+    assert.deepEqual(commands, ['16:stop'], 'stopped once');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a room joining a room that plays alone makes a group led by that room (#538)', () => {
+  const { groupManager, cleanUp } = setUp();
+  try {
+    assert.deepEqual(groupManager.join(20, 19), { ok: true, changed: true, leader: 19, members: [19, 20] });
+    // A group left with one room is no group: the leader plays alone again.
+    groupManager.leave(20);
+    assert.equal(getGroupByZone(19), undefined);
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a room joining other music leaves its own group first, the rest playing on (#538)', () => {
+  const { groupManager, commands, cleanUp } = setUp();
+  try {
+    groupManager.join(20, 19);
+    groupManager.join(16, 19);
+    commands.length = 0;
+    const moved = groupManager.join(16, 14);
+    assert.deepEqual(moved, { ok: true, changed: true, leader: 14, members: [14, 16] });
+    assert.deepEqual(getGroupByZone(20)?.members, [19, 20], 'the group it left plays on');
+    assert.equal(getAllGroups().filter((g) => g.members.includes(16)).length, 1, 'in one group only');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('the leader and a room of a fixed group cannot leave or join elsewhere (#538)', async () => {
+  const { groupManager, setconfig, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    groupManager.join(20, 19);
+    // The others follow the leader's music; without it they have nothing to hear.
+    assert.deepEqual(groupManager.leave(19), { ok: false, reason: 'leads-group' });
+    assert.deepEqual(groupManager.join(19, 16), { ok: false, reason: 'leads-group' });
+    // Only the Miniserver's config changes a fixed group.
+    assert.deepEqual(groupManager.leave(15), { ok: false, reason: 'fixed-group' });
+    groupManager.join(16, 14);
+    assert.deepEqual(groupManager.leave(15), { ok: false, reason: 'fixed-group' });
+    assert.deepEqual(groupManager.join(15, 19), { ok: false, reason: 'fixed-group' });
+    assert.deepEqual(getGroupByZone(15)?.members, [14, 15, 16], 'nothing moved');
   } finally {
     cleanUp();
   }
@@ -427,8 +517,8 @@ test('content started on another player of a fixed group makes it the leader (#4
 test('a dynamic group that holds a player of a new fixed group takes in the rest of it (#430)', async () => {
   const { cfg, groupManager, setconfig, cleanUp } = setUp();
   try {
-    groupManager.upsert({ leader: 16, members: [16, 15], externalId: 'grp-16', backend: 'Unknown', source: 'manual' });
-    groupManager.upsert({ leader: 19, members: [19, 20], externalId: 'grp-19', backend: 'Unknown', source: 'manual' });
+    groupManager.upsert({ leader: 16, members: [16, 15], id: 'grp-16', source: 'manual' });
+    groupManager.upsert({ leader: 19, members: [19, 20], id: 'grp-19', source: 'manual' });
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
 
     assert.deepEqual(getGroupByZone(14)?.members, [16, 14, 15]);
@@ -439,7 +529,7 @@ test('a dynamic group that holds a player of a new fixed group takes in the rest
       'the fixed group waits until the dynamic one is dissolved',
     );
     assert.deepEqual(
-      [...(cfg.groups?.audioGroups?.find((g) => g.externalId === 'grp-16')?.members ?? [])].sort(),
+      [...(cfg.groups?.audioGroups?.find((g) => g.id === 'grp-16')?.members ?? [])].sort(),
       [14, 15, 16],
       'the persisted dynamic group follows',
     );

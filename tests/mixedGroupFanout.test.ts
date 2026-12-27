@@ -68,9 +68,8 @@ function fedMembers(
   upsertGroup({
     leader: LEADER,
     members: [LEADER, ...members],
-    backend: 'Unknown',
     source: 'manual',
-    externalId: 'grp',
+    id: 'grp',
   });
   try {
     controller.handleStatePatch(LEADER, { mode: 'play' }, leaderState);
@@ -160,9 +159,8 @@ test('a member whose session let go of its pipe is dropped, not fed forever (#42
   upsertGroup({
     leader: LEADER,
     members: [LEADER, MEMBER, OTHER],
-    backend: 'Unknown',
     source: 'manual',
-    externalId: 'grp',
+    id: 'grp',
   });
   try {
     const gone = memberStreams.get(MEMBER);

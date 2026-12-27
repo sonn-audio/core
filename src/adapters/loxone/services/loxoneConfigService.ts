@@ -101,7 +101,7 @@ export class LoxoneConfigService {
       const definitions = macId && raw ? extractFixedGroupsFromLoxoneConfig(raw, macId) : [];
       if (definitions.length) {
         this.log.info('applying fixed groups', {
-          groups: definitions.map((group) => ({ id: group.externalId, players: group.members })),
+          groups: definitions.map((group) => ({ id: group.id, players: group.members })),
         });
       }
       this.fixedGroups.reconcileFixedGroups(definitions);
