@@ -162,6 +162,13 @@ export function createApiHandlerDeps(
   deps: ApiSurfaceDeps,
   services: ApiSurfaceServices,
 ): ApiHandlerDeps {
+  /** Passes on whether a list changed, and has the collection read the lists again when it did. */
+  const listChanged = (changed: boolean): boolean => {
+    if (changed) {
+      services.collection.listsChanged();
+    }
+    return changed;
+  };
   return {
     eventHub: deps.apiEventHub,
     getAllZoneStates: () => deps.zoneManager.getAllZoneStates(),
@@ -252,20 +259,27 @@ export function createApiHandlerDeps(
       const page = await deps.contentManager.listLocalPlaylists(start, limit);
       return { items: page.items.map(toApiPlaylist), total: page.total };
     },
-    createPlaylist: async (name) => toApiPlaylist(deps.contentManager.createLocalPlaylist(name)),
+    createPlaylist: async (name) => {
+      const playlist = toApiPlaylist(deps.contentManager.createLocalPlaylist(name));
+      services.collection.listsChanged();
+      return playlist;
+    },
     renamePlaylist: async (id, name) => {
       const playlist = deps.contentManager.renameLocalPlaylist(Number(id), name);
+      if (playlist) {
+        services.collection.listsChanged();
+      }
       return playlist ? toApiPlaylist(playlist) : null;
     },
-    deletePlaylist: async (id) => deps.contentManager.deleteLocalPlaylist(Number(id)),
+    deletePlaylist: async (id) => listChanged(deps.contentManager.deleteLocalPlaylist(Number(id))),
     addPlaylistItem: async (id, itemId) => {
       const uri = resolveUriFromRef(itemId);
       if ((await deps.contentManager.addItemsToLocalPlaylist(Number(id), uri)) > 0) {
-        return true;
+        return listChanged(true);
       }
       // Not the library's own: what playing it would queue, kept the way it would be queued.
       const tracks = await deps.zoneManager.queue.tracksFor(uri);
-      return (
+      return listChanged(
         deps.contentManager.addTracksToLocalPlaylist(
           Number(id),
           tracks.map((track) => ({
@@ -277,13 +291,13 @@ export function createApiHandlerDeps(
             coverUrl: track.coverurl || undefined,
             user: track.user && track.user !== 'nouser' ? track.user : undefined,
           })),
-        ) > 0
+        ) > 0,
       );
     },
     removePlaylistItem: async (id, position) =>
-      deps.contentManager.removeLocalPlaylistItem(Number(id), position),
+      listChanged(deps.contentManager.removeLocalPlaylistItem(Number(id), position)),
     movePlaylistItem: async (id, from, to) =>
-      deps.contentManager.moveLocalPlaylistItem(Number(id), from, to),
+      listChanged(deps.contentManager.moveLocalPlaylistItem(Number(id), from, to)),
     getInputs: () => {
       // listLineInInputs resolves ids/names/icons; controllable and metadataEnabled are
       // config flags it does not carry, so they are joined back on by id here.

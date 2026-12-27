@@ -313,6 +313,39 @@ test('collection: nothing is read again while the shelves are fresh, and they su
   assert.ok(asks.length > read);
 });
 
+test('collection: a list made here is on its shelf at once, and only the lists are read for it', async () => {
+  const asks: string[] = [];
+  const folders: Folders = {
+    root: [container('albums', 'Albums'), container('lists', 'Playlists')],
+    albums: [{ id: 'lib-journeyman', name: 'Journeyman', kind: 'album', place: { albumArtist: 'Eric Clapton' } }],
+    lists: [playlist('lib-sunday', 'Sunday')],
+  };
+  let changes = 0;
+  const { index, store } = build([fakeService('library', folders, { asks })], undefined, undefined, {
+    onChange: () => { changes += 1; },
+  });
+  await index.ensure();
+  await index.settled();
+  assert.deepEqual(index.rows('playlist').map((row) => row.versions[0]!.entry.name), ['Sunday']);
+
+  // One is made and one renamed; the hour has not passed.
+  folders.lists = [playlist('lib-sunday', 'Zondag'), playlist('lib-cooking', 'Koken')];
+  asks.length = 0;
+  const heard = changes;
+  await index.rereadLists('library');
+  assert.deepEqual(index.rows('playlist').map((row) => row.versions[0]!.entry.name).sort(), ['Koken', 'Zondag']);
+  assert.equal(index.rows('album').length, 1, 'the rest of the shelf stays as it was read');
+  assert.deepEqual(asks, ['library:root:0', 'library:lists:0'], 'the albums are not read again');
+  assert.ok(changes > heard, 'a listener hears of it');
+  assert.equal(store.shelves.get('library')?.entries.filter((entry) => entry.kind === 'playlist').length, 2);
+
+  // Thrown away, all of them.
+  folders.lists = [];
+  await index.rereadLists('library');
+  assert.equal(index.rows('playlist').length, 0);
+  await index.rereadLists('spotify');
+});
+
 test('collection: a long list is read page by page, and a service that ignores the offset ends', async () => {
   const many = Array.from({ length: 130 }, (_, i) => album(`a-${i}`, `Album ${i}`, 'Artist'));
   const asks: string[] = [];

@@ -1218,7 +1218,10 @@ DELETE /api/v1/playlists/{id}/items  {"position": 0}            remove
 
 A playlist's `id` **is a browse id**, so `GET /browse/{id}` lists its tracks and
 `POST /zones/{id}/play` with it plays the lot. There is no separate "read a playlist" route
-because there does not need to be one.
+because there does not need to be one. It is also the id the playlist has in
+[the collection](#the-collection), which reads the house's playlists again after every change
+here and says so with `collection.changed`: a list that was just made is on that shelf without
+a refresh.
 
 Two things differ from the queue, and both catch people out:
 

@@ -108,4 +108,9 @@ export class CollectionService {
   public async refresh(): Promise<void> {
     await this.index.refresh();
   }
+
+  /** A list of the house was made, changed or thrown away: its shelf says so without waiting. */
+  public listsChanged(): void {
+    void this.index.rereadLists('library');
+  }
 }

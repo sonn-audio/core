@@ -140,6 +140,7 @@ export class CollectionIndex {
   private readonly ids = new WeakMap<readonly CollectionEntry[], Map<string, CollectionEntry>>();
   private loading: Promise<void> | null = null;
   private round: Promise<void> | null = null;
+  private listsRead: Promise<void> = Promise.resolve();
   private readonly now: () => number;
   private readonly pause: (ms: number) => Promise<void>;
   private readonly pageTimeoutMs: number;
@@ -177,6 +178,66 @@ export class CollectionIndex {
   /** Resolves when the round in progress, if any, has finished. For tests and for shutdown. */
   public async settled(): Promise<void> {
     await this.round;
+    await this.listsRead;
+  }
+
+  /**
+   * Reads the playlists of one provider again, and nothing else of it.
+   *
+   * For the lists that are made here: one that was made, named or thrown away a moment ago is on
+   * its shelf at once, without the whole service being read through for it. One reading at a
+   * time, and never across a round, so the two do not write one shelf over each other.
+   */
+  public rereadLists(provider: string): Promise<void> {
+    this.listsRead = this.listsRead
+      .then(() => this.readLists(provider))
+      .catch((error: unknown) => {
+        this.log.warn('lists not read again', {
+          provider,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    return this.listsRead;
+  }
+
+  private async readLists(provider: string): Promise<void> {
+    await this.load();
+    for (const service of this.deps.services().filter((candidate) => candidate.provider === provider)) {
+      for (;;) {
+        await this.round;
+        const lists: CollectionEntry[] = [];
+        const seen = new Set<string>();
+        for (const probe of await service.collectionFolders()) {
+          const root = findCollectionRoots((await this.readFolder(service, probe)).items).playlists;
+          for (const item of root ? (await this.readFolder(service, root)).items : []) {
+            const entry =
+              collectionKindOf(resolveItemKind(item)) === 'playlist' ? toEntry(item, 'playlist') : null;
+            const identity = entry && (entry.id || entry.audiopath);
+            if (entry && identity && !seen.has(identity)) {
+              seen.add(identity);
+              lists.push(entry);
+            }
+          }
+        }
+        // The shelf as it is now, not as it was before the reading. One that was never read is
+        // left to its first round, which will find the lists itself.
+        const shelf = this.shelves.get(service.key);
+        if (shelf) {
+          const next = {
+            ...shelf,
+            entries: [...shelf.entries.filter((entry) => entry.kind !== 'playlist'), ...lists],
+          };
+          this.shelves.set(service.key, next);
+          this.changed();
+          await this.deps.store.save(next).catch(() => undefined);
+        }
+        // A round that began meanwhile may have read the lists before they changed, and writes
+        // its shelf when it ends: read once more after it.
+        if (!this.round) {
+          break;
+        }
+      }
+    }
   }
 
   private load(): Promise<void> {
