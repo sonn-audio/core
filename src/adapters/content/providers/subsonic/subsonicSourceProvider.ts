@@ -303,6 +303,7 @@ export class SubsonicSourceProvider implements ContentProvider {
       artist: albumArtist(album),
       items: album.songCount,
       ...catalogPlace({ artistId: album.artistId ? this.uri('artist', album.artistId) : null }),
+      ...addedAtOf(album.created),
     };
   }
 
@@ -318,6 +319,12 @@ export class SubsonicSourceProvider implements ContentProvider {
       items: playlist.songCount,
     };
   }
+}
+
+/** When an album came into the server's library, from the `created` the server stamps it with. */
+function addedAtOf(created: string | undefined): { addedAt?: number } {
+  const time = typeof created === 'string' ? Date.parse(created) : NaN;
+  return Number.isFinite(time) ? { addedAt: time } : {};
 }
 
 function albumName(album: SubsonicAlbum): string {

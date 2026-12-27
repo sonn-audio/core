@@ -30,6 +30,8 @@ export type CollectionEntry = {
   animatedCoverUrl?: string;
   /** Seconds; 0 when unknown. */
   duration: number;
+  /** When the listener added it, in epoch milliseconds; absent when the service does not say. */
+  addedAt?: number;
 };
 
 /** Everything one service holds, as it was when the service was last read through. */

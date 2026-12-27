@@ -6,6 +6,7 @@ import { CollectionService } from '../src/adapters/http/api/collectionService';
 import { compareSortKeys, foldName, letterOf, letterRuns, mergeKey, sortKey } from '../src/domain/media/collection';
 import { decodeBrowseRef } from '../src/domain/media/browseRef';
 import { capabilitiesFor } from '../src/adapters/content/providerCapabilities';
+import { mapLibraryAlbum, mapLibraryPlaylist, mapLibraryTrack } from '../src/adapters/content/providers/applemusic/appleMusicParsers';
 import { SpotifyAccountProvider } from '../src/adapters/content/providers/spotify/spotifyAccountProvider';
 import type { BrowsableService, ContentFolder, ContentFolderItem } from '../src/ports/ContentTypes';
 
@@ -401,6 +402,55 @@ test('collection: a service that never answers a page does not hold the reading 
   assert.equal(index.rows('album').length, 2, 'the service after it was still read');
 });
 
+test('collection: newest first is by when a record came into the house, and the rest follows by name', async () => {
+  const day = 24 * 60 * 60 * 1000;
+  const dated = (item: ContentFolderItem, daysAgo: number): ContentFolderItem => ({ ...item, addedAt: 100 * day - daysAgo * day });
+  const apple = fakeService('applemusic', {
+    root: [container('al', 'Albums')],
+    al: [
+      dated(album('am-heligoland', 'Heligoland', 'Massive Attack'), 30),
+      dated(album('am-void', 'Out of the Void', 'The Veils'), 2),
+      album('am-21', '21', 'Adele'),
+      album('am-blue', 'Blue', 'Joni Mitchell'),
+    ],
+  });
+  const spotify = fakeService('spotify', {
+    root: [container('al', 'Albums')],
+    al: [
+      // Saved here today, but in the house for a month already: not new.
+      dated(album('sp-heligoland', 'Heligoland', 'Massive Attack'), 0),
+      dated(album('sp-mezzanine', 'Mezzanine', 'Massive Attack'), 5),
+    ],
+  });
+  const { index } = build([apple, spotify]);
+  await index.ensure();
+  await index.settled();
+  const newest = (sort: 'added' | 'name') => index.rows('album', { sort }).map((row) => row.versions[0]!.entry.name);
+  assert.deepEqual(newest('added'), ['Out of the Void', 'Mezzanine', 'Heligoland', 'Blue', '21']);
+  // A list in order of time has no alphabet; the same list by name still has.
+  assert.deepEqual(index.letters('album', { sort: 'added' }), []);
+  assert.ok(index.letters('album', { sort: 'name' }).length > 0);
+
+  const page = await new CollectionService(index).list({ kind: 'album', services: [], sort: 'added', start: 0, limit: 2 });
+  assert.deepEqual(page.items.map((item) => item.name), ['Out of the Void', 'Mezzanine']);
+  assert.equal(page.total, 5);
+  assert.deepEqual(page.letters, []);
+});
+
+test('collection: when a record was added is kept between restarts', async () => {
+  const apple = fakeService('applemusic', {
+    root: [container('al', 'Albums')],
+    al: [{ ...album('am-void', 'Out of the Void', 'The Veils'), addedAt: 1_700_000_000_000 }, album('am-21', '21', 'Adele')],
+  });
+  const { index, store } = build([apple]);
+  await index.ensure();
+  await index.settled();
+  const entries = store.shelves.get('applemusic')!.entries;
+  assert.equal(entries.find((entry) => entry.name === 'Out of the Void')!.addedAt, 1_700_000_000_000);
+  // A service that does not say when is not given a time.
+  assert.ok(!('addedAt' in entries.find((entry) => entry.name === '21')!));
+});
+
 test('collection: the API answers in browse items, with the versions where there are several', async () => {
   const { index } = build(house());
   const service = new CollectionService(index);
@@ -492,4 +542,39 @@ test('collection: a Spotify album found by browsing names its artist too', () =>
   // A playlist's owner is who made the list, not who plays on it.
   const list = spotify.mapMediaEntry({ uri: 'spotify:playlist:pl', kind: 'playlist', name: 'Hot Hits NL', owner: 'Spotify' });
   assert.equal(list.artist, undefined);
+});
+
+test('collection: Apple says when an album was added, and only on its library copy', () => {
+  const row = mapLibraryAlbum('applemusic', {
+    id: 'l.abc',
+    attributes: { name: 'Blue', artistName: 'Joni Mitchell', dateAdded: '2026-12-20T10:00:00Z' },
+    // The catalog copy is what is shown, and it never carries a date of its own.
+    relationships: { catalog: { data: [{ attributes: { name: 'Blue', artistName: 'Joni Mitchell' } }] } },
+  });
+  assert.equal(row.addedAt, Date.parse('2026-12-20T10:00:00Z'));
+  assert.equal(mapLibraryTrack('applemusic', { id: 'i.t', attributes: { name: 'A Case of You', dateAdded: '2026-12-21' } }).addedAt, Date.parse('2026-12-21'));
+  assert.equal(mapLibraryPlaylist('applemusic', { id: 'p.x', attributes: { name: 'Mine', dateAdded: '2026-12-22' } }).addedAt, Date.parse('2026-12-22'));
+  // An addition from before Apple kept dates has none.
+  assert.equal(mapLibraryAlbum('applemusic', { id: 'l.old', attributes: { name: 'Old' } }).addedAt, undefined);
+});
+
+test('collection: a saved Spotify album keeps when it was saved', async () => {
+  const spotify = new SpotifyAccountProvider({
+    providerId: 'spotify@A',
+    account: { id: 'A', spotifyId: 'a', user: 'A', refreshToken: 'unused-in-test' },
+    persistAccount: async () => null,
+  }) as any;
+  spotify.fetchPaged = async () => ({
+    items: [
+      { added_at: '2026-12-24T08:00:00Z', album: { id: 'al', name: 'Mezzanine', artists: [{ id: 'ar', name: 'Massive Attack' }] } },
+      { album: { id: 'al2', name: 'Blue Lines', artists: [{ id: 'ar', name: 'Massive Attack' }] } },
+      { added_at: '2026-12-01T08:00:00Z' },
+    ],
+    total: 3,
+  });
+  const { items } = await spotify.fetchUserAlbums(0, 50);
+  assert.deepEqual(items.map((item: ContentFolderItem) => [item.name, item.addedAt]), [
+    ['Mezzanine', Date.parse('2026-12-24T08:00:00Z')],
+    ['Blue Lines', undefined],
+  ]);
 });

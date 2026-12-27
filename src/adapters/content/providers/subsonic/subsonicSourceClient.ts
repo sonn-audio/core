@@ -47,6 +47,8 @@ export type SubsonicAlbum = {
   displayArtist?: string;
   coverArt?: string;
   songCount?: number;
+  /** When the album came into the server's library, as an ISO date. */
+  created?: string;
   song?: SubsonicSong[];
 };
 

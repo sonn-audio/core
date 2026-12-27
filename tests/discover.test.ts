@@ -72,7 +72,9 @@ function apple(overrides: Parameters<typeof fakeService>[2] = {}): BrowsableServ
       root: [
         door('new-releases', 'New Releases'), door('recommended-albums', 'Recommended Albums'),
         door('albums', 'Albums'), door('artists', 'Artists'), door('playlists', 'Playlists'), door('songs', 'Songs'),
+        door('recent', 'Recently Added'),
       ],
+      recent: albums('mine', 12),
       'new-releases': [album('am-gilded', 'The Gilded Age', 'Harry Gregson-Williams'), album('am-shared', 'Head Trip', 'Calvin Harris'), ...albums('am-new', 4)],
       // The feed's shelves again, flattened: nothing on it is not already on the page.
       'recommended-albums': fans,
@@ -127,7 +129,8 @@ test('discover: a shelf is what a service put forward — not its collection, a 
   const index = new DiscoverIndex({ services: () => [library(), spotify(), apple()] });
   await index.ensure();
   const shown = names(index);
-  for (const absent of ['Albums', 'My Playlists', 'Liked Songs', 'Genres & Moods', 'Te weinig', 'Folders']) {
+  // What was added lately is the collection in another order; the collection answers that.
+  for (const absent of ['Albums', 'My Playlists', 'Liked Songs', 'Genres & Moods', 'Te weinig', 'Folders', 'Recently Added']) {
     assert.ok(!shown.includes(absent), `${absent} is not a shelf`);
   }
   // The library has no catalogue beyond what is the listener's own, and is not asked at all.

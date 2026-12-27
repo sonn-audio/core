@@ -59,7 +59,11 @@ const PAGE_PAUSE_MS = 100;
  */
 const PAGE_TIMEOUT_MS = 30_000;
 
-export type CollectionSort = 'name' | 'artist';
+/**
+ * The order of a list: by its name, by its artist, or newest first — by when it was added, where
+ * the services say, with what they say nothing about after it in order of name.
+ */
+export type CollectionSort = 'name' | 'artist' | 'added';
 
 /** One row of the merged list: the same thing in every service that has it, first choice first. */
 export type CollectionRow = {
@@ -119,7 +123,24 @@ function toEntry(item: ContentFolderItem, kind: CollectionKind): CollectionEntry
     coverurl: (item.coverurl ?? '').trim() || (item.thumbnail ?? '').trim(),
     ...(animated ? { animatedCoverUrl: animated } : {}),
     duration: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 0,
+    ...(typeof item.addedAt === 'number' && Number.isFinite(item.addedAt) ? { addedAt: item.addedAt } : {}),
   };
+}
+
+/**
+ * When a row came into the house: the first time any of its copies was added.
+ *
+ * The earliest, not the latest — an album saved in one service years ago and in another today
+ * is not new. Null when no service says.
+ */
+function addedOf(row: CollectionRow): number | null {
+  let first: number | null = null;
+  for (const { entry } of row.versions) {
+    if (typeof entry.addedAt === 'number' && (first === null || entry.addedAt < first)) {
+      first = entry.addedAt;
+    }
+  }
+  return first;
 }
 
 export class CollectionIndex {
@@ -533,7 +554,8 @@ export class CollectionIndex {
     kind: CollectionKind,
     options: { services?: readonly string[]; sort?: CollectionSort },
   ): CollectionView {
-    const sort: CollectionSort = options.sort === 'artist' && (kind === 'album' || kind === 'track') ? 'artist' : 'name';
+    const sort: CollectionSort =
+      options.sort === 'added' ? 'added' : options.sort === 'artist' && (kind === 'album' || kind === 'track') ? 'artist' : 'name';
     const wanted = options.services?.length ? new Set(options.services) : null;
     const order = this.deps.services().map((service) => service.key).filter((key) => !wanted || wanted.has(key));
     const cacheKey = `${kind}|${sort}|${order.join(',')}`;
@@ -571,6 +593,27 @@ export class CollectionIndex {
       const artist = sortKey(first.artist);
       return { row, primary: sort === 'artist' ? artist : name, secondary: sort === 'artist' ? name : artist };
     });
+    if (sort === 'added') {
+      const added = new Map(keyed.map((entry) => [entry, addedOf(entry.row)]));
+      keyed.sort((a, b) => {
+        const at = added.get(a) ?? null;
+        const bt = added.get(b) ?? null;
+        if (at !== null && bt !== null && at !== bt) {
+          return bt - at;
+        }
+        if ((at === null) !== (bt === null)) {
+          return at === null ? 1 : -1;
+        }
+        if (!a.primary !== !b.primary) {
+          return a.primary ? -1 : 1;
+        }
+        return compareSortKeys(a.primary, b.primary) || compareSortKeys(a.secondary, b.secondary);
+      });
+      // A list in order of time has no alphabet to divide it by.
+      const view: CollectionView = { rows: keyed.map((entry) => entry.row), letters: [] };
+      this.views.set(cacheKey, view);
+      return view;
+    }
     keyed.sort((a, b) => {
       // A row with nothing to sort on goes last rather than first: an album without an artist
       // at the head of "by artist" reads as a broken list.

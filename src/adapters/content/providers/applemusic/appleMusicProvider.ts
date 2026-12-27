@@ -777,7 +777,7 @@ export class AppleMusicProvider implements ContentProvider {
     limit: number,
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
-    const url = `${APPLE_MUSIC_API_BASE}/me/library/albums?limit=${limit}&offset=${offset}&include=catalog`;
+    const url = `${APPLE_MUSIC_API_BASE}/me/library/albums?limit=${limit}&offset=${offset}&include=catalog&extend=dateAdded`;
     const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
@@ -805,7 +805,7 @@ export class AppleMusicProvider implements ContentProvider {
     limit: number,
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
-    const url = `${APPLE_MUSIC_API_BASE}/me/library/playlists?limit=${limit}&offset=${offset}`;
+    const url = `${APPLE_MUSIC_API_BASE}/me/library/playlists?limit=${limit}&offset=${offset}&extend=dateAdded`;
     const data = await this.fetchListPage(url, offset);
     const raw: any[] = Array.isArray(data?.data) ? data.data : [];
     const items: ContentFolderItem[] = raw.map((entry: any) => mapLibraryPlaylist(this.audiopathPrefix, entry));
@@ -849,7 +849,7 @@ export class AppleMusicProvider implements ContentProvider {
     limit: number,
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
-    const url = `${APPLE_MUSIC_API_BASE}/me/library/songs?limit=${limit}&offset=${offset}&include=catalog`;
+    const url = `${APPLE_MUSIC_API_BASE}/me/library/songs?limit=${limit}&offset=${offset}&include=catalog&extend=dateAdded`;
     const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {
@@ -862,7 +862,7 @@ export class AppleMusicProvider implements ContentProvider {
     limit: number,
     offset: number,
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
-    const url = `${APPLE_MUSIC_API_BASE}/me/library/albums?limit=${limit}&offset=${offset}&sort=-dateAdded&include=catalog`;
+    const url = `${APPLE_MUSIC_API_BASE}/me/library/albums?limit=${limit}&offset=${offset}&sort=-dateAdded&include=catalog&extend=dateAdded`;
     const data = await this.fetchListPage(url, offset);
     const items = Array.isArray(data?.data) ? data.data : [];
     return {

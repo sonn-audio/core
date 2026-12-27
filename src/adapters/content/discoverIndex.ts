@@ -57,6 +57,12 @@ const RETRY_AFTER_MS = 5 * 60 * 1000;
 /** How long one listing may take before the service counts as not answering. */
 const PAGE_TIMEOUT_MS = 15_000;
 
+/**
+ * A folder of what the listener added lately: the collection in another order, not something the
+ * service puts forward. The collection answers that across every service (`sort=added`).
+ */
+const RECENTLY_ADDED = /^recently added$/i;
+
 /** One shelf as one service has it. */
 type FrontShelf = {
   /** Unique within its service. */
@@ -241,6 +247,7 @@ export class DiscoverIndex {
     const collected = new Set([own.albums, own.artists, own.playlists, own.songs]);
     const folders = root.items
       .filter((item) => isContainerKind(resolveItemKind(item)) && idOf(item) && !collected.has(idOf(item)))
+      .filter((item) => !RECENTLY_ADDED.test(((item.name ?? '').trim() || (item.title ?? '').trim())))
       .slice(0, FOLDERS_MAX);
     for (const item of folders) {
       const id = idOf(item);

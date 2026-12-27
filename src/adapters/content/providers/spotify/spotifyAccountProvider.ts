@@ -176,6 +176,12 @@ interface SpotifyApiResult<T> {
 /** The kinds Spotify exposes a follow state for; see {@link SpotifyAccountProvider.followable}. */
 const FOLLOWABLE_KINDS = new Set<ContentItemKind>(['album', 'artist', 'playlist', 'show']);
 
+/** When the account saved a row of `/me/albums` or `/me/tracks`, from the row's `added_at`. */
+function addedAtOf(saved: { added_at?: unknown }): { addedAt?: number } {
+  const time = typeof saved.added_at === 'string' ? Date.parse(saved.added_at) : NaN;
+  return Number.isFinite(time) ? { addedAt: time } : {};
+}
+
 export class SpotifyAccountProvider implements ContentProvider {
   public readonly providerId: string;
   /** Service-native audiopath prefix; see SpotifyAccountProviderOptions. */
@@ -864,9 +870,8 @@ export class SpotifyAccountProvider implements ContentProvider {
   ): Promise<{ items: ContentFolderItem[]; total?: number }> {
     const data = await this.fetchPaged(`${SPOTIFY_API_BASE}/me/albums`, offset, limit, 20, { required: true });
     const mapped = data.items
-      .map((entry) => entry?.album)
-      .filter(Boolean)
-      .map((album) => this.mapAlbum(album, true));
+      .filter((entry) => entry?.album)
+      .map((entry) => ({ ...this.mapAlbum(entry.album, true), ...addedAtOf(entry) }));
     return { items: mapped, total: data.total ?? mapped.length };
   }
 
@@ -885,9 +890,8 @@ export class SpotifyAccountProvider implements ContentProvider {
     );
     const items = Array.isArray(data?.items) ? data.items : [];
     const mapped = items
-      .map((entry) => entry?.track)
-      .filter(Boolean)
-      .map((track) => this.mapTrack(track));
+      .filter((entry) => entry?.track)
+      .map((entry) => ({ ...this.mapTrack(entry.track), ...addedAtOf(entry) }));
     return { items: mapped, total: data?.total ?? mapped.length };
   }
 

@@ -284,7 +284,7 @@ export type ApiHandlerDeps = {
     list: (request: {
       kind: ApiCollectionKind;
       services: string[];
-      sort: 'name' | 'artist';
+      sort: 'name' | 'artist' | 'added';
       start: number;
       limit: number;
     }) => Promise<ApiCollectionPage>;
@@ -1580,8 +1580,8 @@ export class ApiHandler {
       return;
     }
     const sort = (url.searchParams.get('sort') ?? 'name').trim().toLowerCase();
-    if (sort !== 'name' && sort !== 'artist') {
-      this.sendJson(res, 400, { error: 'invalid-sort', message: 'sort is name or artist.' });
+    if (sort !== 'name' && sort !== 'artist' && sort !== 'added') {
+      this.sendJson(res, 400, { error: 'invalid-sort', message: 'sort is name, artist or added.' });
       return;
     }
     const services = (url.searchParams.get('service') ?? '')

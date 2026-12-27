@@ -153,6 +153,17 @@ export function mapTrack(providerId: string, track: any): ContentFolderItem {
   };
 }
 
+/**
+ * When the listener added a library item, from the library resource's own `dateAdded`.
+ *
+ * Only the library object has it, never the catalog copy beside it, and only when the listing
+ * asked for it (`extend=dateAdded`). Older additions can be without one.
+ */
+function addedAtOf(libAttrs: any): { addedAt?: number } {
+  const time = typeof libAttrs?.dateAdded === 'string' ? Date.parse(libAttrs.dateAdded) : NaN;
+  return Number.isFinite(time) ? { addedAt: time } : {};
+}
+
 export function mapLibraryTrack(providerId: string, track: any): ContentFolderItem {
   // Prefer catalog metadata over the (often sparser) library attributes for display,
   // but keep the library id so streaming/routing still treats this as a library track.
@@ -185,6 +196,7 @@ export function mapLibraryTrack(providerId: string, track: any): ContentFolderIt
     provider: 'applemusic',
     // The relations of a library song are library ids of another kind, so only the catalogue's.
     ...songPlace(providerId, track?.relationships?.catalog?.data?.[0], attrs),
+    ...addedAtOf(libAttrs),
   };
 }
 
@@ -232,6 +244,7 @@ export function mapLibraryAlbum(providerId: string, album: any): ContentFolderIt
     tag: 'album',
     kind: 'album',
     provider: 'applemusic',
+    ...addedAtOf(libAttrs),
   };
 }
 
@@ -324,6 +337,7 @@ export function mapLibraryPlaylist(providerId: string, playlist: any): ContentFo
     tag: 'playlist',
     kind: 'playlist',
     provider: 'applemusic',
+    ...addedAtOf(attrs),
   };
 }
 

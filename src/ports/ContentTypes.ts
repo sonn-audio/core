@@ -84,6 +84,11 @@ export interface ContentFolderItem {
   owner_id?: string;
   /** Neutral, like {@link kind}: the Loxone adapter drops it. */
   place?: CatalogPlace;
+  /**
+   * When the listener put this in their collection, in epoch milliseconds — only where the
+   * service says so. Neutral, like {@link kind}: the Loxone adapter drops it.
+   */
+  addedAt?: number;
 }
 
 export interface ContentFolder {
