@@ -90,7 +90,16 @@ async function audioCfgDynamicGroup(
     return buildResponse(command, 'dgroup_update', { success: false, error: 'no-zones' });
   }
 
-  const [leader, ...members] = zoneIds as [number, ...number[]];
+  // An edit of a group the app has keeps the group's music: the room it plays through goes on
+  // doing so while it stays, else another room that was in the group already, as when that room
+  // leaves (#538). The app lists the room it edits from first, which only says whose music a new
+  // group plays.
+  const named = groupIdRaw === 'new' ? undefined : groupTracker.getGroupById(groupIdRaw);
+  const kept = named && named.source !== 'fixed' ? named : undefined;
+  const leader = kept
+    ? (zoneIds.includes(kept.leader) ? kept.leader : zoneIds.find((zoneId) => kept.members.includes(zoneId)) ?? zoneIds[0]!)
+    : zoneIds[0]!;
+  const members = zoneIds.filter((zoneId) => zoneId !== leader);
   const leaderState = zoneManager.getState(leader);
   if (!leaderState) {
     return buildResponse(command, 'dgroup_update', { success: false, error: 'leader-missing' });
@@ -115,15 +124,14 @@ async function audioCfgDynamicGroup(
   }
 
   // An edit of a group the app has is a change of that group, which keeps its id; its rooms that
-  // stay play on, also when another one leads it now. `new` is a group of its own: rooms it takes
+  // stay play on. `new` is a group of its own: rooms it takes
   // from another group leave that one, which plays on without them. The app lists a fixed group
   // as a group too and lets it be edited, which sends its uuid here; a group that takes in more
   // players is a dynamic one with an id of its own, and a fixed group is never taken down here:
   // the group manager regroups around it (#430).
-  const named = groupIdRaw === 'new' ? undefined : groupTracker.getGroupById(groupIdRaw);
   let id: string;
-  if (named && named.source !== 'fixed') {
-    id = named.id;
+  if (kept) {
+    id = kept.id;
   } else if (groupIdRaw === 'new' || named || isFixedId(groupManager, groupIdRaw)) {
     id = newGroupId();
   } else {

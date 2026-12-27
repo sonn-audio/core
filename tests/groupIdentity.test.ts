@@ -102,17 +102,27 @@ test('a group keeps its id when another room leads it (#538)', () => {
   }
 });
 
-test('the app editing a group under a new leader keeps its id and stops nobody who stays (#538)', async () => {
+test('the app editing a group keeps its id and its music, and stops nobody who stays (#538)', async () => {
   const { handlers, commands, cleanUp } = setUp();
   try {
     const made = JSON.stringify(await handlers.audioCfgDynamicGroup('audio/cfg/dgroup/update/new/1,2,3'));
     const id = (made.match(/grp-[^"\\]+/) ?? [])[0]!;
     commands.length = 0;
 
+    // Edited from another room, which the app lists first: the music stays the group's.
     const edited = JSON.stringify(await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${id}/2,1`));
     assert.match(edited, new RegExp(id), 'the same group');
-    assert.equal(getGroupByZone(1)?.leader, 2);
+    assert.equal(getGroupByZone(1)?.leader, 1, 'it plays through the same room');
     assert.deepEqual(commands, ['3:stop'], 'only the room that is out stops');
+
+    // A new room listed first joins the group's music.
+    await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${id}/4,2,1`);
+    assert.equal(getGroupByZone(4)?.leader, 1);
+
+    // The room it played through left: it goes on through a room that was in it, not the new one.
+    await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${id}/5,4,2`);
+    assert.equal(getGroupByZone(5)?.id, id);
+    assert.equal(getGroupByZone(5)?.leader, 4);
 
     await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${id}`);
     assert.equal(getGroupByZone(1), undefined, 'the app ungroups it by that id');
