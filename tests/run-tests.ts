@@ -2646,6 +2646,42 @@ test("a group's Spotify music plays on from the room it came in through after th
   }
 });
 
+test("a group's Spotify track from the queue plays on from the room it came in through after that room leaves (#538)", async () => {
+  // As above, with the track picked in sonn: Soloist plays it on a run of the room's own, the room
+  // has no input mode, and the run went quiet once the room was taken out.
+  const FIRST = 73;
+  const SECOND = 74;
+  const { zoneManager, groupManager, groupTracker, audioManager } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(FIRST, 'Kitchen'), createZoneConfig(SECOND, 'Living')], { spotify: {} });
+  const repo = (zoneManager as unknown as ZoneRepoView).zoneRepo;
+  const music = repo.get(FIRST)!.music;
+  music.queueController.setItems(queueRows(['abc', 'Song']), 0);
+  zoneManager.applyPatch(FIRST, { mode: 'play', audiopath: 'spotify:track:abc', title: 'Song' });
+  assert.ok(groupManager.join(SECOND, FIRST).ok);
+  zoneManager.applyPatch(SECOND, { mode: 'play', audiopath: 'spotify:track:abc', title: 'Song' });
+
+  const inputs = (zoneManager as any).inputsPort;
+  const real = inputs.stopSpotifySession;
+  const stops: string[] = [];
+  inputs.stopSpotifySession = (zoneId: number, reason: string) => void stops.push(`${zoneId}:${reason}`);
+  const realGetSession = audioManager.getSession.bind(audioManager);
+  audioManager.getSession = ((key: number) =>
+    key === music.key
+      ? ({ state: 'playing', playbackSource: { kind: 'pipe', path: 'spotify' } } as never)
+      : realGetSession(key as never)) as typeof audioManager.getSession;
+  try {
+    assert.ok(groupManager.leave(FIRST).ok);
+    assert.equal(music.room, SECOND);
+    assert.equal(music.inputRoom, FIRST);
+    assert.deepEqual(stops, [], "the first room's run is left alone");
+  } finally {
+    inputs.stopSpotifySession = real;
+    audioManager.getSession = realGetSession;
+    groupTracker.removeGroupByLeader(SECOND);
+    groupTracker.removeGroupByLeader(FIRST);
+  }
+});
+
 test("a room that no protocol of the group reaches plays the group's music on its own outputs (#538)", async () => {
   const CARRIER = 68;
   const ROOM = 69;
