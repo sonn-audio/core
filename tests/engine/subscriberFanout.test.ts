@@ -109,3 +109,25 @@ test('SubscriberFanout.drops counts evicted slow subscribers', () => {
   // the counter is exposed and starts at zero, which is what we verify.
   assert.equal(h.fanout.drops.lastAt, null);
 });
+
+test('SubscriberFanout.write goes on to the others past a subscriber destroyed without its close listener (#538)', () => {
+  // A reader that took its stream's listeners off before destroying it: the fanout never heard
+  // the close, wrote into the dead stream, waited for a drain that never came, and the reader
+  // that took over the music got three frames.
+  const h = makeFanout();
+  const gone = h.fanout.attach({ zoneId: 1, profile: 'pcm', sessionBufferedBytes: 0 });
+  const next = h.fanout.attach({ zoneId: 1, profile: 'pcm', sessionBufferedBytes: 0 });
+  gone.removeAllListeners();
+  gone.destroy();
+  let bytes = 0;
+  next.on('data', (c: Buffer) => { bytes += c.length; });
+  const pausesBefore = h.pauses;
+  h.fanout.write(Buffer.alloc(100));
+  h.fanout.write(Buffer.alloc(100));
+  assert.equal(h.fanout.size, 1, 'the destroyed one is gone');
+  assert.equal(h.pauses, pausesBefore, 'and holds nothing up');
+  return new Promise<void>((resolve) => setImmediate(() => {
+    assert.equal(bytes, 200);
+    resolve();
+  }));
+});

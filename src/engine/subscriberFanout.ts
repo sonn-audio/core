@@ -141,7 +141,10 @@ export class SubscriberFanout {
 
   public write(chunk: Buffer): void {
     for (const subscriber of Array.from(this.subscribers)) {
-      if (subscriber.writableEnded) {
+      // Destroyed counts as gone even when its 'close' never reached `remove`: a reader that
+      // dropped our listeners first left a subscriber that refuses every write and never drains,
+      // and the session waited on it for good while the reader after it got nothing (#538).
+      if (subscriber.writableEnded || subscriber.destroyed) {
         this.clearBackpressure(subscriber);
         this.subscribers.delete(subscriber);
         if (this.subscribers.size === 0) {

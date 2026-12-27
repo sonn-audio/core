@@ -2228,7 +2228,7 @@ export class SendspinOutput implements ZoneOutput {
       this.currentCoverUrl = null;
     }
     if (this.currentStream) {
-      this.currentStream.removeAllListeners();
+      // Its listeners stay: the engine's own 'close' one is how the session lets go of this reader.
       const destroyable = this.currentStream as { destroy?: () => void };
       if (typeof destroyable.destroy === 'function') {
         destroyable.destroy();
