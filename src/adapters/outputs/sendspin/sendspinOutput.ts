@@ -449,10 +449,17 @@ export class SendspinOutput implements ZoneOutput {
           this.lastClientNegotiatedFormat ?? getStoredClientFormat(this.clientId);
         this.negotiatedFormat =
           this.lastClientNegotiatedFormat ?? this.normalizeFormat(sendspinSession.getStreamFormat());
+        const zoneState = this.ports.zoneManager.getZoneState(this.zoneId);
+        const initialZoneVolume =
+          typeof zoneState?.volume === 'number'
+            ? zoneState.volume
+            : this.lastKnownVolume;
         // A room of a group that another room plays to hears the group's stream from there. The
         // music playing in its name is the group's, so taking the room up would start a second
-        // stream on it, in this client's format (#538).
+        // stream on it, in this client's format (#538). Its volume is its own.
         if (this.ports.sendspinGroup.joinGroupStream(this.zoneId)) {
+          this.setVolume(initialZoneVolume);
+          this.primary.sendPendingDelay();
           return;
         }
         if (!this.isOwner() && !this.takeUpPlayingZone()) {
@@ -464,11 +471,6 @@ export class SendspinOutput implements ZoneOutput {
         if (audioSession?.state) {
           this.playbackState = audioSession.state;
         }
-        const zoneState = this.ports.zoneManager.getZoneState(this.zoneId);
-        const initialZoneVolume =
-          typeof zoneState?.volume === 'number'
-            ? zoneState.volume
-            : this.lastKnownVolume;
         this.setVolume(initialZoneVolume);
         this.primary.sendPendingDelay();
         this.sendControllerState();
@@ -894,8 +896,11 @@ export class SendspinOutput implements ZoneOutput {
       this.lastKnownVolume = vol;
       this.lastOutboundVolume = vol;
       this.lastOutboundVolumeAt = Date.now();
-      const owner = this.isOwner();
-      if (owner) {
+      // The zone's own client takes the zone's volume unless another zone drives it. Not only when
+      // this zone owns it: a room in a group plays the stream another room produces and owns
+      // nothing, and its volume is still its own (#538).
+      const sent = !this.ownedByAnotherZone();
+      if (sent) {
         this.activeSession.sendServerCommand(PlayerCommand.VOLUME, { volume: vol });
       }
       if (changed) {
@@ -903,8 +908,8 @@ export class SendspinOutput implements ZoneOutput {
           zoneId: this.zoneId,
           clientId: this.clientId,
           vol,
-          sent: owner,
-          reason: owner ? 'sent' : 'not owner; remembered only',
+          sent,
+          reason: sent ? 'sent' : 'another zone drives the client; remembered only',
         });
       }
     } else {

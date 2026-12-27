@@ -64,6 +64,9 @@ function makeZone(id: number): ZoneConfig {
   };
 }
 
+/** Every command sent to a client, as `name volume`. */
+const sentCommands: string[] = [];
+
 function playerSession(): SendspinSession {
   return {
     getClientId: () => 'woonkamer',
@@ -72,7 +75,7 @@ function playerSession(): SendspinSession {
     getPairingRequired: () => null,
     getPlayerSupportedCommands: () => ['volume'],
     getStreamFormat: () => ({ codec: 'pcm', sampleRate: 48000, channels: 2, bitDepth: 16 }),
-    sendServerCommand: () => undefined,
+    sendServerCommand: (name: string, args: { volume?: number }) => void sentCommands.push(`${name} ${args?.volume}`),
   } as unknown as SendspinSession;
 }
 
@@ -91,6 +94,7 @@ function build(state: PlaybackSession['state'], zoneId = 2, groupStream = false)
   } as unknown as PlaybackSession;
   const ports = makeOutputPortsFake({} as ConfigPort);
   ports.audioManager = { ...ports.audioManager, getSession: () => audioSession } as never;
+  ports.zoneManager = { ...ports.zoneManager, getZoneState: () => ({ volume: 25 }) } as never;
   const joined: number[] = [];
   ports.sendspinGroup = {
     ...ports.sendspinGroup,
@@ -199,6 +203,39 @@ test('a client of a room its group streams to hears the group, its room starts n
     assert.deepEqual(joined, [2]);
     assert.deepEqual(starts, []);
     await output.dispose();
+  } finally {
+    restore();
+  }
+});
+
+// A room in a group owns no stream: it plays the one another room produces. Its volume was sent
+// only to a client its zone owned, so every change to it stayed on the server (#538).
+test('a client of a room its group streams to takes the room\'s volume, then and on every change', async () => {
+  const restore = stubCore(new Map());
+  try {
+    const { output, identify } = build('playing', 2, true);
+    sentCommands.length = 0;
+    identify();
+    (output as unknown as { setVolume(level: number): void }).setVolume(40);
+    assert.deepEqual(sentCommands, ['volume 25', 'volume 40']);
+    await output.dispose();
+  } finally {
+    restore();
+  }
+});
+
+test('a client another zone plays on does not take this zone\'s volume', async () => {
+  const restore = stubCore(new Map());
+  try {
+    const owner = build('playing', 3);
+    await owner.output.play(owner.audioSession);
+    const { output, identify } = build('playing', 2);
+    identify();
+    sentCommands.length = 0;
+    (output as unknown as { setVolume(level: number): void }).setVolume(40);
+    assert.deepEqual(sentCommands, []);
+    await output.dispose();
+    await owner.output.dispose();
   } finally {
     restore();
   }
