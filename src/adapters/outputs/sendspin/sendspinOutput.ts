@@ -1312,9 +1312,9 @@ export class SendspinOutput implements ZoneOutput {
    * something locally.
    *
    * The spec has it end up alone in a stopped group, back only when it asks to (`switch`) or is
-   * played again. A member is taken out of its group and stopped, as a `switch` does, and the
-   * rest of the group plays on. A zone playing on its own simply stops. A leader cannot hand its
-   * group over — the group's audio is its session — so its whole group stops with it.
+   * played again. A zone is taken out of its group and stopped, as a `switch` does, and the rest
+   * of the group plays on: the zone that drove the group too, which hands it to another room
+   * first. A zone playing on its own simply stops.
    *
    * Without this, node-sendspin reports the leave as an `external_source` flap, which made
    * core end the stream and at once start it again: the device that had just left kept playing.
@@ -1349,6 +1349,18 @@ export class SendspinOutput implements ZoneOutput {
       this.pushPlaybackState('stopped');
       this.releaseOwnership();
     }
+  }
+
+  /**
+   * Another room of the group drives its music now and starts the group's stream; this zone stops
+   * the one it produced (`SendspinGroupController.handOver`). Its client stays in the group, so it
+   * is not told it stopped: the stream from the other room follows.
+   */
+  public handGroupOn(): void {
+    this.log.info('Sendspin stream handed to another room of the group', { zoneId: this.zoneId, clientId: this.clientId });
+    this.teardown();
+    this.playbackState = 'stopped';
+    this.releaseOwnership();
   }
 
   public async updateMetadata(session: PlaybackSession | null): Promise<void> {

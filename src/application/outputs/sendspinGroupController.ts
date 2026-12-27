@@ -34,6 +34,9 @@ export type SendspinGroupParticipant = {
   /** Leader hook: rebuild the shared stream for the group it now drives, so every
    *  member can decode it. No-op if the live format already suits them all. */
   ensureGroupFormat?(): Promise<void> | void;
+  /** Another room of the group drives its music now: stop the stream this zone produced for it,
+   *  quietly, its client hearing the group's music from that room as any member does. */
+  handGroupOn?(): void;
 };
 
 type PlayerStreamFormat = PlayerFormat;
@@ -76,10 +79,13 @@ class SendspinGroupController {
   private zoneManager: ZoneManagerFacade | null = null;
 
   constructor() {
-    onGroupChanged((event, _leader, record) => {
+    onGroupChanged((event, _leader, record, previous) => {
       if (event === 'remove' && record) {
         this.handleGroupRemoved(record);
         return;
+      }
+      if (event === 'update' && record && previous && previous.leader !== record.leader) {
+        this.handOver(previous.leader, record);
       }
       if ((event === 'update' || event === 'new') && record) {
         this.syncNewMembers(record);
@@ -246,6 +252,26 @@ class SendspinGroupController {
         });
       }
     }
+  }
+
+  /**
+   * Another room drives the group now, the room `from` having driven it (#538). That room starts
+   * the group's stream on its own output and its members, as on any new track: a Sendspin stream
+   * is produced by one zone's output, and a new producer is a new stream to the clients. The room
+   * that drove it stops producing; staying in the group, its client is a member from here on.
+   */
+  private handOver(from: number, record: GroupRecord): void {
+    for (const cache of [this.lastMetadata, this.lastController, this.lastPlaybackState] as Array<Map<number, unknown>>) {
+      if (cache.has(from) && !cache.has(record.leader)) {
+        cache.set(record.leader, cache.get(from));
+      }
+      cache.delete(from);
+    }
+    this.lastStreamFormat.delete(from);
+    if (record.members.includes(from)) {
+      this.participants.get(from)?.handGroupOn?.();
+    }
+    this.log.info('sendspin group driven from another room', { from, to: record.leader });
   }
 
   private handleGroupRemoved(record: GroupRecord): void {

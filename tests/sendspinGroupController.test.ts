@@ -411,3 +411,42 @@ test('unregistering a zone stops it being mirrored to', async () => {
     cleanup();
   }
 });
+
+test('another room driving the group stops the stream the room before it produced, and feeds that room as a member', async () => {
+  const rec = recordCore();
+  let handedOn = 0;
+  try {
+    group([MEMBER_A, MEMBER_B]);
+    sendspinGroupController.register(LEADER, { ...participant('leader'), handGroupOn: () => void (handedOn += 1) });
+    sendspinGroupController.register(MEMBER_A, participant('a'));
+    sendspinGroupController.register(MEMBER_B, participant('b'));
+    await settle();
+    sendspinGroupController.broadcastMetadata(LEADER, { title: 'Song' } as never);
+
+    upsertGroup({ leader: MEMBER_A, members: [LEADER, MEMBER_A, MEMBER_B], source: 'manual', id: 'g901' });
+    await settle();
+    assert.equal(handedOn, 1, 'the room that drove the group stops producing its stream');
+
+    rec.timeline.length = 0;
+    sendspinGroupController.broadcastFrame(LEADER, { data: Buffer.from('old'), timestampUs: 1 });
+    sendspinGroupController.broadcastFrame(MEMBER_A, { data: Buffer.from('new'), timestampUs: 2 });
+    assert.deepEqual(
+      rec.timeline.map(([name, clientId]) => [name, clientId]),
+      [
+        ['sendPcmFrameToClient', 'leader'],
+        ['sendPcmFrameToClient', 'b'],
+      ],
+      'only the room that drives the group now feeds it, the room before it included',
+    );
+
+    // A room that leaves as it hands the group on is not told to: its own stop ends its stream.
+    upsertGroup({ leader: MEMBER_B, members: [MEMBER_A, MEMBER_B], source: 'manual', id: 'g901' });
+    await settle();
+    assert.equal(handedOn, 1);
+  } finally {
+    rec.restore();
+    removeGroupByLeader(MEMBER_B);
+    removeGroupByLeader(MEMBER_A);
+    cleanup();
+  }
+});
