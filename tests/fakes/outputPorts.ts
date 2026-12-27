@@ -141,6 +141,7 @@ export const noopSendspinGroupController: SendspinGroupCoordinator = {
   notifyStreamPause: () => {
     /* noop */
   },
+  joinGroupStream: () => false,
   notifyStreamEnd: () => {
     /* noop */
   },

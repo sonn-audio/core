@@ -450,3 +450,54 @@ test('another room driving the group stops the stream the room before it produce
     cleanup();
   }
 });
+
+test('a member whose client comes back is started on the stream its group plays (#538)', async () => {
+  const rec = recordCore();
+  try {
+    group([MEMBER_A]);
+    sendspinGroupController.register(LEADER, participant('leader', {
+      future: [{ data: Buffer.from('next'), timestampUs: 9 }],
+    }));
+    sendspinGroupController.register(MEMBER_A, participant('a'));
+    await settle();
+    sendspinGroupController.notifyStreamStart(LEADER, { codec: 'pcm', sample_rate: 44100, bit_depth: 16 } as never);
+    sendspinGroupController.broadcastMetadata(LEADER, { title: 'Song' } as never);
+    sendspinGroupController.broadcastPlaybackState(LEADER, PlaybackStateType.PLAYING, 'g901', 'Zone 901');
+    rec.timeline.length = 0;
+
+    assert.equal(sendspinGroupController.joinGroupStream(MEMBER_A), true);
+    assert.deepEqual(
+      rec.timeline.map(([name, clientId]) => [name, clientId]),
+      [
+        ['sendStreamStart', 'a'],
+        ['setClientMetadata', 'a'],
+        ['sendPcmFrameToClient', 'a'],
+        ['setClientPlaybackState', 'a'],
+      ],
+      'the client hears the group from where it is, and no other client is touched',
+    );
+    assert.deepEqual(rec.timeline[0]?.[2], { codec: 'pcm', sample_rate: 44100, bit_depth: 16 });
+  } finally {
+    rec.restore();
+    cleanup();
+  }
+});
+
+test('a room its group plays no stream to is left to its own output', async () => {
+  const rec = recordCore();
+  try {
+    assert.equal(sendspinGroupController.joinGroupStream(MEMBER_A), false, 'not in a group');
+    group([MEMBER_A]);
+    sendspinGroupController.register(LEADER, participant('leader'));
+    sendspinGroupController.register(MEMBER_A, participant('a'));
+    await settle();
+    assert.equal(sendspinGroupController.joinGroupStream(MEMBER_A), false, 'nothing streams yet');
+    sendspinGroupController.notifyStreamStart(LEADER, { codec: 'pcm' } as never);
+    assert.equal(sendspinGroupController.joinGroupStream(LEADER), false, 'the room that carries the music');
+    sendspinGroupController.notifyStreamEnd(LEADER);
+    assert.equal(sendspinGroupController.joinGroupStream(MEMBER_A), false, 'the stream ended');
+  } finally {
+    rec.restore();
+    cleanup();
+  }
+});

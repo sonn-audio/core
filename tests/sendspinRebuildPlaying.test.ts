@@ -82,7 +82,7 @@ type Output = Record<string, unknown> & {
 };
 
 /** Build a zone's sendspin output over an audio session in `state`; stream starts are counted. */
-function build(state: PlaybackSession['state'], zoneId = 2) {
+function build(state: PlaybackSession['state'], zoneId = 2, groupStream = false) {
   const audioSession = {
     state,
     source: 'test',
@@ -91,6 +91,14 @@ function build(state: PlaybackSession['state'], zoneId = 2) {
   } as unknown as PlaybackSession;
   const ports = makeOutputPortsFake({} as ConfigPort);
   ports.audioManager = { ...ports.audioManager, getSession: () => audioSession } as never;
+  const joined: number[] = [];
+  ports.sendspinGroup = {
+    ...ports.sendspinGroup,
+    joinGroupStream: (memberZoneId) => {
+      joined.push(memberZoneId);
+      return groupStream;
+    },
+  };
   const hooks = new Map<string, SendspinSessionHooks>();
   ports.sendspinHooks = {
     register: (clientId, clientHooks) => {
@@ -105,7 +113,7 @@ function build(state: PlaybackSession['state'], zoneId = 2) {
     starts.push(output.clientConnected === true);
   };
   const identify = () => hooks.get('woonkamer')!.onIdentified!(playerSession(), null as never);
-  return { output, audioSession, starts, identify };
+  return { output, audioSession, starts, identify, joined };
 }
 
 /** The zone plays, and its output is replaced by a new one, as a config change does. */
@@ -175,6 +183,22 @@ test('a client another zone plays on is not taken from it by a zone that also pl
     assert.deepEqual(starts, []);
     await output.dispose();
     await owner.output.dispose();
+  } finally {
+    restore();
+  }
+});
+
+// The room's music is its group's, which another room streams to this client as to every member.
+// Taking the room up started a second stream on that music in this client's format, and the
+// engine started over in it for the whole group (#538).
+test('a client of a room its group streams to hears the group, its room starts nothing', async () => {
+  const restore = stubCore(new Map());
+  try {
+    const { output, starts, identify, joined } = build('playing', 2, true);
+    identify();
+    assert.deepEqual(joined, [2]);
+    assert.deepEqual(starts, []);
+    await output.dispose();
   } finally {
     restore();
   }

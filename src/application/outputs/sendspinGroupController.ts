@@ -53,6 +53,9 @@ export type SendspinGroupCoordinator = {
   notifyStreamEnd: (leaderZoneId: number) => void;
   /** The leader paused: end the members' playback streams, keeping their artwork. */
   notifyStreamPause: (leaderZoneId: number) => void;
+  /** A member's client came (back): start it on the group's stream when another room plays one.
+   *  True when it did, and the member's own output leaves the client to the group. */
+  joinGroupStream: (memberZoneId: number) => boolean;
   broadcastFrame: (leaderZoneId: number, frame: { data: Buffer; timestampUs: number; durationUs?: number }) => void;
   broadcastMetadata: (leaderZoneId: number, payload: MetadataPayload) => void;
   broadcastControllerState: (leaderZoneId: number, payload: ControllerPayload) => void;
@@ -320,34 +323,64 @@ class SendspinGroupController {
     }
     if (!snapshotTargets.length) return;
 
-    const fmt = this.lastStreamFormat.get(leader);
-    const metadata = this.lastMetadata.get(leader);
-    const controller = this.lastController.get(leader);
-    const playbackState = this.lastPlaybackState.get(leader);
-    const groupId = record.id;
-    const groupName = this.zones.getZoneState(leader)?.name ?? `Zone ${leader}`;
-
     for (const member of snapshotTargets) {
-      const clientId = member.getClientId();
-      if (fmt) {
-        sendspinCore.sendStreamStart(clientId, fmt);
-      }
-      if (metadata) {
-        sendspinCore.setClientMetadata(clientId, metadata);
-      }
-      if (controller) {
-        sendspinCore.setClientControllerState(clientId, controller);
-      }
-      // Push buffered frames as-is; timestamps are already in server time.
-      const buffered = leaderParticipant.getFutureFrames?.(150) ?? [];
-      if (buffered.length) {
-        for (const frame of buffered) {
-          sendspinCore.sendPcmFrameToClient(clientId, frame);
-        }
-      }
-      if (playbackState) {
-        sendspinCore.setClientPlaybackState(clientId, playbackState, groupId, groupName);
-      }
+      this.feedMember(record, leaderParticipant, member);
+    }
+  }
+
+  /**
+   * A member's client connected while another room of its group plays to it: a speaker that
+   * dropped and came back, or one switched on after the group formed (#538). The frames it misses
+   * go to every connected member already; what it lacks is the start of the stream they belong to.
+   * Taking the room up on its own output instead started a second stream on the group's music, in
+   * this client's format, and the engine started over in it for every room of the group.
+   *
+   * False when the room carries the music itself, or no room of its group plays a stream to it
+   * (paused, ended, or carried by a speaker that is not Sendspin): its own output decides then.
+   */
+  public joinGroupStream(memberZoneId: number): boolean {
+    const record = getGroupByZone(memberZoneId);
+    if (!record || record.leader === memberZoneId || !this.lastStreamFormat.has(record.leader)) {
+      return false;
+    }
+    const leaderParticipant = this.participants.get(record.leader);
+    const member = this.participants.get(memberZoneId);
+    if (!leaderParticipant || !member) {
+      return false;
+    }
+    this.log.info('sendspin client joins its group\'s stream', { zoneId: memberZoneId, from: record.leader });
+    this.feedMember(record, leaderParticipant, member);
+    return true;
+  }
+
+  /** Start a member on the stream its group plays now, as far as there is one to start it on. */
+  private feedMember(
+    record: GroupRecord,
+    leaderParticipant: SendspinGroupParticipant,
+    member: SendspinGroupParticipant,
+  ): void {
+    const { leader } = record;
+    const clientId = member.getClientId();
+    const fmt = this.lastStreamFormat.get(leader);
+    if (fmt) {
+      sendspinCore.sendStreamStart(clientId, fmt);
+    }
+    const metadata = this.lastMetadata.get(leader);
+    if (metadata) {
+      sendspinCore.setClientMetadata(clientId, metadata);
+    }
+    const controller = this.lastController.get(leader);
+    if (controller) {
+      sendspinCore.setClientControllerState(clientId, controller);
+    }
+    // Push buffered frames as-is; timestamps are already in server time.
+    for (const frame of leaderParticipant.getFutureFrames?.(150) ?? []) {
+      sendspinCore.sendPcmFrameToClient(clientId, frame);
+    }
+    const playbackState = this.lastPlaybackState.get(leader);
+    if (playbackState) {
+      const groupName = this.zones.getZoneState(leader)?.name ?? `Zone ${leader}`;
+      sendspinCore.setClientPlaybackState(clientId, playbackState, record.id, groupName);
     }
   }
 }

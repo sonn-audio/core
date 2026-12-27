@@ -449,6 +449,12 @@ export class SendspinOutput implements ZoneOutput {
           this.lastClientNegotiatedFormat ?? getStoredClientFormat(this.clientId);
         this.negotiatedFormat =
           this.lastClientNegotiatedFormat ?? this.normalizeFormat(sendspinSession.getStreamFormat());
+        // A room of a group that another room plays to hears the group's stream from there. The
+        // music playing in its name is the group's, so taking the room up would start a second
+        // stream on it, in this client's format (#538).
+        if (this.ports.sendspinGroup.joinGroupStream(this.zoneId)) {
+          return;
+        }
         if (!this.isOwner() && !this.takeUpPlayingZone()) {
           // Avoid multiple zones fighting over the same Sendspin client.
           return;
