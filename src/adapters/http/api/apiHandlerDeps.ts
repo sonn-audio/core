@@ -258,8 +258,28 @@ export function createApiHandlerDeps(
       return playlist ? toApiPlaylist(playlist) : null;
     },
     deletePlaylist: async (id) => deps.contentManager.deleteLocalPlaylist(Number(id)),
-    addPlaylistItem: async (id, itemId) =>
-      (await deps.contentManager.addItemsToLocalPlaylist(Number(id), resolveUriFromRef(itemId))) > 0,
+    addPlaylistItem: async (id, itemId) => {
+      const uri = resolveUriFromRef(itemId);
+      if ((await deps.contentManager.addItemsToLocalPlaylist(Number(id), uri)) > 0) {
+        return true;
+      }
+      // Not the library's own: what playing it would queue, kept the way it would be queued.
+      const tracks = await deps.zoneManager.queue.tracksFor(uri);
+      return (
+        deps.contentManager.addTracksToLocalPlaylist(
+          Number(id),
+          tracks.map((track) => ({
+            audiopath: track.audiopath,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            duration: track.duration > 0 ? track.duration : undefined,
+            coverUrl: track.coverurl || undefined,
+            user: track.user && track.user !== 'nouser' ? track.user : undefined,
+          })),
+        ) > 0
+      );
+    },
     removePlaylistItem: async (id, position) =>
       deps.contentManager.removeLocalPlaylistItem(Number(id), position),
     movePlaylistItem: async (id, from, to) =>

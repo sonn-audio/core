@@ -1195,8 +1195,10 @@ never answered has `"updatedAt": null` and no shelves.
 
 ### Playlists
 
-Playlists you make here, on the local library. Streaming services keep their own — those are
-read-only and appear through `/browse` like any other container.
+Playlists you make here. They live on this server, under the library, and hold tracks of any
+service side by side: a file of the library next to an Apple Music track next to a Spotify one.
+Streaming services keep their own playlists as well. Those are read-only here and appear through
+`/browse` like any other container.
 
 ```
 GET    /api/v1/playlists          ?start=&limit=   →  { "items": [ … ], "total": 1 }
@@ -1225,10 +1227,14 @@ Two things differ from the queue, and both catch people out:
   track can sit in it twice and you must be able to say which; a playlist is edited as a list,
   so the index is the handle. Read the playlist back after a move rather than assuming your
   own arithmetic matched.
-- **Only library tracks can be added.** Handing it an `applemusic:` or `soundcloud:` item id
-  answers `400 invalid-playlist-item`. A local playlist stores local audio; a streaming track
-  is not the server's to keep, and a reference that dies when a subscription lapses would be
-  worse than the refusal.
+- **A track is kept as a reference, whatever it is of.** The `id` you add is any item id that
+  plays: a track is one entry, an album or a playlist is added as all its tracks, in order. A
+  streaming track is stored with its name, artist, album, length and picture as they were when
+  it was added, and plays from the service it came from. If that service or its subscription
+  goes, the entry stays listed and is skipped when the list plays, as an unplayable track in a
+  queue is. Favourites and recents have always held such references. A station or an input is
+  not a track and answers `400 invalid-playlist-item`. A row of a playlist names its own
+  `service`, so a list can show where each track comes from.
 
 Errors: `invalid-name`, `playlist-not-found`, `invalid-playlist-item`, `playlist-item-not-found`.
 

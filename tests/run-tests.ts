@@ -140,6 +140,7 @@ import './queueMutations.test';
 import './queuePersistence.test';
 import './gaplessController.test';
 import './autoplay.test';
+import './playlistAnyService.test';
 import './queueEditIntake.test';
 import './ytmusicNative.mock.test';
 import './spotifyAccountProvider.playlists.test';

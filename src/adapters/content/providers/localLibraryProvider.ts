@@ -35,6 +35,7 @@ import {
   type AlbumRow,
   type AlbumCoverRow,
   type ArtistRow,
+  type PlaylistItemInsert,
   type PlaylistItemRow,
   type PlaylistRow,
   type StoredTrack,
@@ -2177,6 +2178,8 @@ export class LocalLibraryProvider {
           duration: typeof normalized.duration === 'number' ? Math.round(normalized.duration) : null,
           cover: normalized.cover ?? null,
           rel_path: normalized.relPath,
+          cover_url: null,
+          user: null,
         },
       ];
     }
@@ -2195,6 +2198,8 @@ export class LocalLibraryProvider {
         duration: typeof item.duration === 'number' ? Math.round(item.duration) : null,
         cover: null,
         rel_path: null,
+        cover_url: null,
+        user: null,
       }));
     }
 
@@ -2223,6 +2228,19 @@ export class LocalLibraryProvider {
     );
   }
 
+  /**
+   * Tracks that are not files of the library, put on a playlist as they are: the path they play
+   * from, what they are called, where their picture is and whose account plays them. The caller
+   * found them; nothing is looked up here.
+   */
+  public appendPlaylistTracks(playlistId: number, tracks: PlaylistItemInsert[]): number {
+    const kept = tracks.filter((track) => track.audiopath);
+    if (!this.store.getPlaylist(playlistId) || kept.length === 0) {
+      return 0;
+    }
+    return this.store.appendPlaylistItems(playlistId, kept);
+  }
+
   public removePlaylistItem(playlistId: number, position: number): boolean {
     return this.store.removePlaylistItem(playlistId, position);
   }
@@ -2235,7 +2253,7 @@ export class LocalLibraryProvider {
     const coverurl =
       row.cover && row.rel_path
         ? this.buildCoverUrlForDir(path.dirname(row.rel_path), row.cover)
-        : '';
+        : (row.cover_url ?? '');
     return {
       id: String(row.id),
       name: row.name,
@@ -2247,7 +2265,7 @@ export class LocalLibraryProvider {
 
   private playlistItemToFolderItem(row: PlaylistItemRow): ContentFolderItem {
     const dir = row.rel_path ? path.dirname(row.rel_path) : '';
-    const coverurl = row.cover && dir ? this.buildCoverUrlForDir(dir, row.cover) : '';
+    const coverurl = row.cover && dir ? this.buildCoverUrlForDir(dir, row.cover) : (row.cover_url ?? '');
     return {
       id: row.audiopath,
       name: row.title ?? '',
@@ -2258,6 +2276,8 @@ export class LocalLibraryProvider {
       album: row.album ?? '',
       duration: typeof row.duration === 'number' ? row.duration : undefined,
       tag: 'sd',
+      // The account a streaming track plays from, where a queue reads it.
+      ...(row.user ? { owner_id: row.user } : {}),
     };
   }
 

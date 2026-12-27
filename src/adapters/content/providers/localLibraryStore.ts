@@ -132,6 +132,8 @@ export interface PlaylistRow {
   item_count: number;
   cover: string | null;
   rel_path: string | null;
+  /** The picture of the first track that is not a file of the library, when no file has one. */
+  cover_url: string | null;
 }
 
 export interface PlaylistItemRow {
@@ -144,6 +146,9 @@ export interface PlaylistItemRow {
   duration: number | null;
   cover: string | null;
   rel_path: string | null;
+  /** For a track that is not a file of the library: where its picture is, and whose account plays it. */
+  cover_url: string | null;
+  user: string | null;
 }
 
 export interface PlaylistItemInsert {
@@ -154,6 +159,8 @@ export interface PlaylistItemInsert {
   duration?: number;
   cover?: string;
   relPath?: string;
+  coverUrl?: string;
+  user?: string;
 }
 
 export class LocalLibraryStore {
@@ -1076,6 +1083,7 @@ export class LocalLibraryStore {
       );
       CREATE INDEX IF NOT EXISTS idx_playlist_items_playlist ON local_playlist_items(playlist_id);
     `);
+    this.ensurePlaylistItemColumns(db);
 
     if (userVersion < LocalLibraryStore.SCHEMA_V5) {
       db.pragma(`user_version = ${LocalLibraryStore.SCHEMA_V5}`);
@@ -1195,6 +1203,7 @@ export class LocalLibraryStore {
       item_count: 0,
       cover: null,
       rel_path: null,
+      cover_url: null,
     };
   }
 
@@ -1224,7 +1233,8 @@ export class LocalLibraryStore {
         SELECT p.id, p.name, p.created_at, p.updated_at,
           (SELECT COUNT(*) FROM local_playlist_items WHERE playlist_id = p.id) AS item_count,
           (SELECT cover FROM local_playlist_items WHERE playlist_id = p.id AND cover IS NOT NULL ORDER BY position LIMIT 1) AS cover,
-          (SELECT rel_path FROM local_playlist_items WHERE playlist_id = p.id AND cover IS NOT NULL ORDER BY position LIMIT 1) AS rel_path
+          (SELECT rel_path FROM local_playlist_items WHERE playlist_id = p.id AND cover IS NOT NULL ORDER BY position LIMIT 1) AS rel_path,
+          (SELECT cover_url FROM local_playlist_items WHERE playlist_id = p.id AND cover_url IS NOT NULL ORDER BY position LIMIT 1) AS cover_url
         FROM local_playlists p
         WHERE p.id = ?
       `,
@@ -1244,7 +1254,8 @@ export class LocalLibraryStore {
         SELECT p.id, p.name, p.created_at, p.updated_at,
           (SELECT COUNT(*) FROM local_playlist_items WHERE playlist_id = p.id) AS item_count,
           (SELECT cover FROM local_playlist_items WHERE playlist_id = p.id AND cover IS NOT NULL ORDER BY position LIMIT 1) AS cover,
-          (SELECT rel_path FROM local_playlist_items WHERE playlist_id = p.id AND cover IS NOT NULL ORDER BY position LIMIT 1) AS rel_path
+          (SELECT rel_path FROM local_playlist_items WHERE playlist_id = p.id AND cover IS NOT NULL ORDER BY position LIMIT 1) AS rel_path,
+          (SELECT cover_url FROM local_playlist_items WHERE playlist_id = p.id AND cover_url IS NOT NULL ORDER BY position LIMIT 1) AS cover_url
         FROM local_playlists p
         ORDER BY LOWER(p.name)
         LIMIT ? OFFSET ?
@@ -1262,7 +1273,7 @@ export class LocalLibraryStore {
     const items = db
       .prepare(
         `
-        SELECT playlist_id, position, audiopath, title, artist, album, duration, cover, rel_path
+        SELECT playlist_id, position, audiopath, title, artist, album, duration, cover, rel_path, cover_url, user
         FROM local_playlist_items
         WHERE playlist_id = ?
         ORDER BY position
@@ -1278,7 +1289,7 @@ export class LocalLibraryStore {
     return db
       .prepare(
         `
-        SELECT playlist_id, position, audiopath, title, artist, album, duration, cover, rel_path
+        SELECT playlist_id, position, audiopath, title, artist, album, duration, cover, rel_path, cover_url, user
         FROM local_playlist_items
         WHERE playlist_id = ?
         ORDER BY position
@@ -1299,8 +1310,8 @@ export class LocalLibraryStore {
       let nextPos = maxRow.max + 1;
       const insert = db.prepare(`
         INSERT INTO local_playlist_items
-          (playlist_id, position, audiopath, title, artist, album, duration, cover, rel_path)
-        VALUES (@playlist_id, @position, @audiopath, @title, @artist, @album, @duration, @cover, @rel_path)
+          (playlist_id, position, audiopath, title, artist, album, duration, cover, rel_path, cover_url, user)
+        VALUES (@playlist_id, @position, @audiopath, @title, @artist, @album, @duration, @cover, @rel_path, @cover_url, @user)
       `);
       for (const entry of entries) {
         insert.run({
@@ -1313,6 +1324,8 @@ export class LocalLibraryStore {
           duration: typeof entry.duration === 'number' ? Math.round(entry.duration) : null,
           cover: entry.cover ?? null,
           rel_path: entry.relPath ?? null,
+          cover_url: entry.coverUrl ?? null,
+          user: entry.user ?? null,
         });
         nextPos += 1;
       }
@@ -1371,8 +1384,8 @@ export class LocalLibraryStore {
       }
       db.prepare(
         `INSERT INTO local_playlist_items
-           (playlist_id, position, audiopath, title, artist, album, duration, cover, rel_path)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (playlist_id, position, audiopath, title, artist, album, duration, cover, rel_path, cover_url, user)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         pid,
         toPos,
@@ -1383,6 +1396,8 @@ export class LocalLibraryStore {
         item.duration,
         item.cover,
         item.rel_path,
+        item.cover_url,
+        item.user,
       );
       db.prepare('UPDATE local_playlists SET updated_at = ? WHERE id = ?').run(Date.now(), pid);
       return true;
@@ -1406,6 +1421,21 @@ export class LocalLibraryStore {
    * the next scan fills them in — which is the same state they are in today, so nothing regresses
    * while a library is still unscanned.
    */
+  /**
+   * A playlist held files of the library only, and a row knew its picture as a file beside the
+   * track. A track of a streaming service has neither: its picture is an address, and it plays
+   * from an account. Added here for a database made before a playlist could hold one.
+   */
+  private ensurePlaylistItemColumns(db: Database.Database): void {
+    const columns = db.prepare('PRAGMA table_info(local_playlist_items)').all() as Array<{ name: string }>;
+    const present = new Set(columns.map((column) => column.name));
+    for (const name of ['cover_url', 'user']) {
+      if (!present.has(name)) {
+        db.exec(`ALTER TABLE local_playlist_items ADD COLUMN ${name} TEXT`);
+      }
+    }
+  }
+
   private ensureTrackFormatColumns(db: Database.Database): void {
     const columns = db.prepare('PRAGMA table_info(tracks)').all() as Array<{ name: string }>;
     const present = new Set(columns.map((column) => column.name));

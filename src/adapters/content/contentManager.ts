@@ -488,6 +488,28 @@ export class ContentManager {
     return this.library.addItemsToPlaylist(playlistId, rawId);
   }
 
+  /**
+   * Tracks of any service onto a playlist, as a queue would hold them.
+   *
+   * `addItemsToLocalPlaylist` knows the library's own files and folders. A track of a streaming
+   * service is not the library's to look up, so whoever found it hands it over whole.
+   */
+  public addTracksToLocalPlaylist(
+    playlistId: number,
+    tracks: Array<{
+      audiopath: string;
+      title?: string;
+      artist?: string;
+      album?: string;
+      duration?: number;
+      coverUrl?: string;
+      user?: string;
+    }>,
+  ): number {
+    this.cache.clearAll();
+    return this.library.appendPlaylistTracks(playlistId, tracks);
+  }
+
   public removeLocalPlaylistItem(playlistId: number, position: number): boolean {
     this.cache.clearAll();
     return this.library.removePlaylistItem(playlistId, position);

@@ -185,6 +185,7 @@ export type ZoneQueueOps = Pick<
   | 'seekInQueue'
   | 'appendUri'
   | 'insertUriAfterCurrent'
+  | 'tracksFor'
   | 'selectIndex'
   | 'removeByUniqueId'
   | 'moveBeforeUniqueId'

@@ -2,6 +2,7 @@ import type { ComponentLogger } from '@/shared/logging/logger';
 import type { ContentFolderItem } from '@/ports/ContentTypes';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { NotifierPort } from '@/ports/NotifierPort';
+import { AudioType } from '@/domain/zones/enums';
 import { decodeAudiopath, detectServiceFromAudiopath, parseServiceNativeAudiopath, BRIDGE_STREAMING_SERVICES, BRIDGE_QUEUE_SERVICES } from '@/domain/zones/audiopath';
 import { toServiceNative } from '@/domain/zones/bridgeIdentity';
 import {
@@ -604,7 +605,16 @@ export class QueueController {
       if (folder?.items?.length) {
         // local library items are not radio; do not propagate station
         const trimmed = maxItems ? folder.items.slice(0, maxItems) : folder.items;
-        return mapFolderItemsToQueue(trimmed, zoneName, 0, 'nouser', '', defaultSpotifyUserId);
+        // A playlist made here can hold tracks of a streaming service beside the library's files.
+        // Each is queued as its own service would queue it, in the order of the list.
+        const queued = await Promise.all(
+          trimmed.map((item) =>
+            isLibraryPath(item.audiopath ?? item.id)
+              ? mapFolderItemsToQueue([item], zoneName, 0, 'nouser', '', defaultSpotifyUserId)
+              : mapFolderItemsToQueue([item], zoneName, AudioType.Spotify, 'nouser', undefined, defaultSpotifyUserId),
+          ),
+        );
+        return queued.flat();
       }
       const meta = await this.contentPort.resolveMetadata(decoded);
       if (meta) {
@@ -885,6 +895,30 @@ export class QueueController {
     return toServiceNative(audiopath, this.contentPort.getBridgeRegistry());
   }
 
+  /**
+   * The tracks `audiopath` stands for, as a queue would hold them: one for a track, all of them for
+   * an album or a playlist. For keeping rather than playing, so only what can be played again by
+   * its own path: nothing for a station or an input, and nothing for a row that has no name.
+   */
+  public async tracksFor(audiopath: string): Promise<QueueItem[]> {
+    const core = this.toCoreAudiopath(audiopath);
+    if (!core) {
+      return [];
+    }
+    const items = await this.buildQueueForUri(core, '', undefined, core);
+    return items.filter(
+      (item) =>
+        item.audiopath &&
+        item.title &&
+        !item.station &&
+        item.audiotype !== AudioType.Radio &&
+        item.audiotype !== AudioType.LineIn &&
+        item.audiotype !== AudioType.AirPlay &&
+        item.audiotype !== AudioType.Bluetooth &&
+        detectServiceFromAudiopath(item.audiopath) !== 'radio',
+    );
+  }
+
   /** Append the resolved item(s) for `audiopath` to the end of the queue. */
   public async appendUri(zoneId: number, audiopath: string): Promise<boolean> {
     const ctx = this.zoneRepo.get(zoneId);
@@ -1139,6 +1173,11 @@ export function sanitizeAudiopathForOutput(audiopath: string): string {
     return `spotify:${native.kind}:${native.id}`;
   }
   return audiopath;
+}
+
+/** A path of the server's own library, as opposed to a track a streaming service plays. */
+function isLibraryPath(audiopath: string | undefined): boolean {
+  return /^library[:-]/i.test(audiopath ?? '');
 }
 
 /**

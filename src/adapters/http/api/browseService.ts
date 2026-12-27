@@ -125,7 +125,7 @@ export class BrowseService {
           ref.service,
           ref.kind,
         ),
-      items: (folder.items ?? []).map((item) => toApiBrowseItem(item, ref.service)),
+      items: (folder.items ?? []).map((item) => toApiBrowseItem(item, rowService(item, ref.service))),
       ...(folder.sections?.length
         ? {
           sections: folder.sections.map((section) => ({
@@ -309,4 +309,16 @@ export class BrowseService {
     }
     return [];
   }
+}
+
+/**
+ * The service a row is of. A listing's rows are its service's, with one exception: a playlist made
+ * here is the library's and can hold tracks of a streaming service, which say so in their path.
+ */
+function rowService(item: ContentFolderItem, listed: string): string {
+  const audiopath = (item.audiopath ?? '').trim();
+  if (listed !== 'library' || !audiopath || /^library[:-]/i.test(audiopath)) {
+    return listed;
+  }
+  return detectServiceFromAudiopath(audiopath) ?? listed;
 }
