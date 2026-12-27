@@ -98,7 +98,7 @@ test('a renamed room that did not come back is a warning (#517)', async () => {
 
 test('the rooms a quality change dropped start again only once their daemons have exited (#517)', async () => {
   const h = harness(60, () => true);
-  h.service.dropForQualityChange();
+  h.service.dropForSettingsChange();
   await h.service.syncZones([1, 2]);
   assert.deepEqual(h.started, [1, 2]);
   assert.deepEqual(h.startedWhileOldRan, []);

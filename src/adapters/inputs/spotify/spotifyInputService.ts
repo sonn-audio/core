@@ -92,17 +92,18 @@ export class SpotifyInputService implements OutsidePlayerPort {
   }
 
   /**
-   * Let a changed quality setting reach the rooms.
+   * Let a changed quality setting or API key reach the rooms.
    *
-   * Quality is written into a store before a process starts and read only then, so the rooms that
-   * are already up have to be given up for the change to mean anything. See
-   * `SoloistPlaybackService.dropForQualityChange`; the `syncZones` that follows starts them again.
+   * Quality is written into a store before a process starts and the key is passed to it then;
+   * both are read only at that moment, so the rooms that are already up have to be given up for
+   * the change to mean anything. See
+   * `SoloistPlaybackService.dropForSettingsChange`; the `syncZones` that follows starts them again.
    */
-  public dropForQualityChange(): void {
+  public dropForSettingsChange(): void {
     if (!this.soloist.isEnabled()) {
       return;
     }
-    this.soloist.dropForQualityChange();
+    this.soloist.dropForSettingsChange();
   }
 
   /** The accounts that can play through Soloist, and which of them have been signed in. */

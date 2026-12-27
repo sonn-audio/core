@@ -188,11 +188,11 @@ function withRunners(owners: string[]): {
   return { service, stopped, left: [] };
 }
 
-test('a quality change gives up the rooms that are not playing', () => {
+test('a quality or key change gives up the rooms that are not playing', () => {
   // Dropping them is the whole mechanism: the syncZones that follows a settings save starts them
   // again, and starting is what writes the prefs.
   const { service, stopped } = withRunners(['idle', 'queue']);
-  service.dropForQualityChange();
+  service.dropForSettingsChange();
   assert.deepEqual(stopped, [1, 2]);
   assert.equal((service as unknown as { runners: Map<number, unknown> }).runners.size, 0);
 });
@@ -201,7 +201,7 @@ test('a room the app is playing through keeps its daemon', () => {
   // Taking somebody's music away to apply a preference they would hear on the next track is the
   // wrong way round; that room picks the change up when its session ends.
   const { service, stopped } = withRunners(['connect']);
-  service.dropForQualityChange();
+  service.dropForSettingsChange();
   assert.deepEqual(stopped, []);
   assert.equal((service as unknown as { runners: Map<number, unknown> }).runners.size, 1);
 });

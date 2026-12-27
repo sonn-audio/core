@@ -516,27 +516,28 @@ export class SoloistPlaybackService {
   }
 
   /**
-   * Give up the daemons a changed quality setting has to reach.
+   * Give up the daemons a changed quality setting or API key has to reach.
    *
-   * The prefs are read once, when a process starts, so a room that is already advertising itself
-   * is still on the settings it was born with — a switch that only takes effect after a restart of
-   * the whole server is not a switch. Dropping the runners here is enough: the `syncZones` that
-   * follows every settings change starts them again, and starting is what writes the prefs.
+   * The prefs and the key are read once, when a process starts, so a room that is already
+   * advertising itself is still on the settings it was born with — a switch that only takes
+   * effect after a restart of the whole server is not a switch. Dropping the runners here is
+   * enough: the `syncZones` that follows every settings change starts them again, and starting is
+   * what writes the prefs and passes the key.
    *
    * A room the app is playing through is left alone. Taking somebody's music away to apply a
    * preference they would hear on the next track is the wrong way round; it picks the change up
    * when that session ends. Nothing is done for this server's own queue either, and nothing needs
-   * to be: a track run states the prefs itself, every track.
+   * to be: a track run states the prefs and the key itself, every track.
    */
-  public dropForQualityChange(): void {
+  public dropForSettingsChange(): void {
     for (const [zoneId, runner] of [...this.runners]) {
       if (runner.owner === 'connect') {
-        this.log.info('a room the app is playing through keeps its quality until that session ends', {
+        this.log.info('a room the app is playing through keeps its settings until that session ends', {
           zoneId,
         });
         continue;
       }
-      this.log.info('restarting soloist so a quality change reaches this room', { zoneId });
+      this.log.info('restarting soloist so the changed settings reach this room', { zoneId });
       this.finishTrack(zoneId);
       this.stopRunner(zoneId, runner);
     }

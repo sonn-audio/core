@@ -148,8 +148,10 @@ export async function handleSoloistSettings(
     // Not a plain config write: switched back on, a newer version that was waiting is put to use.
     await deps.spotifyInputService.setSoloistAutoUpdate(body.autoUpdate);
   }
-  const before = deps.configPort.getConfig()?.content?.spotify?.soloist ?? {};
-  const qualityBefore = `${before.lossless !== false}/${before.normalize !== false}`;
+  // What a running process was started with: the quality prefs and the key.
+  const startedWith = (soloist: { lossless?: boolean; normalize?: boolean; apiKey?: string }): string =>
+    `${soloist.lossless !== false}/${soloist.normalize !== false}/${soloist.apiKey ?? ''}`;
+  const before = startedWith(deps.configPort.getConfig()?.content?.spotify?.soloist ?? {});
   await deps.configPort.updateConfig((cfg) => {
     const spotify = cfg.content?.spotify;
     if (!spotify) {
@@ -180,12 +182,12 @@ export async function handleSoloistSettings(
   // something else happened to reload the zones — and every room quietly left the Spotify app.
   const cfg = deps.configPort.getConfig();
   const after = cfg?.content?.spotify?.soloist ?? {};
-  // Quality is read out of a store when a process starts, so a room already advertising itself is
-  // still on the old setting until it is given up. Only when it actually changed: dropping every
+  // Quality and key are read when a process starts, so a room already advertising itself is
+  // still on the old ones until it is given up. Only when it actually changed: dropping every
   // room's daemon on an unrelated save would take them out of the Spotify app for a moment each
   // time somebody pressed Save.
-  if (`${after.lossless !== false}/${after.normalize !== false}` !== qualityBefore) {
-    deps.spotifyInputService.dropForQualityChange();
+  if (startedWith(after) !== before) {
+    deps.spotifyInputService.dropForSettingsChange();
   }
   deps.spotifyInputService.syncZones(cfg.zones ?? [], cfg.inputs?.spotify ?? null);
   await handleSoloistStatus(res, deps);
