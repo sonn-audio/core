@@ -734,6 +734,7 @@ GET    /api/v1/groups/{id}
 POST   /api/v1/groups          {"members": [3, 7, 9], "origin": 3}   these rooms together
 DELETE /api/v1/groups/{id}                                 dissolve it
 PUT    /api/v1/groups/{id}/volume  {"volume": 30}  or  {"delta": -5}
+POST   /api/v1/groups/{id}/stop                            stop the group's music, rooms stay together
 ```
 
 `powerState.power` is the current physical amplifier/player power. `powerState.target` is the
@@ -1354,7 +1355,8 @@ entry as older than any that has one, and keep the order its own list gives it.
 A group is the music, and no room leads it. It has an `id` of its own that stays while rooms join
 and leave, and a room is in one group at most. Transport on any of its rooms acts on the group;
 volume and mute stay with each room, and the group has a volume of its own on top. A stop in any
-of its rooms takes that room out of the group, and the others play on. `origin` is the
+of its rooms takes that room out of the group, and the others play on; `POST /groups/{id}/stop`
+stops the group's music in all of them, and they stay together. `origin` is the
 room the group's music came from: only information, and where the music stays when the group is
 dissolved. When that room leaves, the music goes on in another room of the group, which is the
 `origin` from then on. `kind` says where the group comes from, and so what can change it:

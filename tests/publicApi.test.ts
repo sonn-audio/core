@@ -263,6 +263,11 @@ function harness(): Harness {
       libOps.push(`dissolveGroup:${id}`);
       return { ok: true, result: { group: null, rejected: [] } };
     },
+    stopGroup: (id) => {
+      if (!fakeGroups.some((g) => g.id === id)) return { ok: false, error: 'group-not-found' };
+      libOps.push(`stopGroup:${id}`);
+      return { ok: true, result: { group: null, rejected: [] } };
+    },
     setGroupVolume: (id, level) => {
       const group = fakeGroups.find((g) => g.id === id);
       if (!group) return { ok: false, error: 'group-not-found' };
@@ -1584,11 +1589,13 @@ test('the groups are a resource: listed, read, made, dissolved and turned up (#5
   assert.equal((await call(h, 'DELETE', `${API_ROOT}/groups/grp-a1`)).statusCode, 204);
   assert.equal((await call(h, 'PUT', `${API_ROOT}/groups/grp-a1/volume`, { volume: 30 })).statusCode, 204);
   assert.equal((await call(h, 'PUT', `${API_ROOT}/groups/lox-uuid/volume`, { delta: -5 })).statusCode, 204);
+  assert.equal((await call(h, 'POST', `${API_ROOT}/groups/lox-uuid/stop`)).statusCode, 204);
   assert.deepEqual(libOps, [
     'createGroup:3:7',
     'dissolveGroup:grp-a1',
     'groupVolume:grp-a1:{"volume":30}',
     'groupVolume:lox-uuid:{"delta":-5}',
+    'stopGroup:lox-uuid',
   ]);
 });
 
@@ -1608,6 +1615,8 @@ test('a group change says why it was refused (#538)', async () => {
   assert.deepEqual(await answer('POST', '/groups', { members: 'nope' }), [400, 'invalid-members']);
   assert.deepEqual(await answer('POST', '/groups', { members: [3, 7], origin: 8 }), [400, 'invalid-members']);
   assert.deepEqual(await answer('PATCH', '/groups/grp-a1'), [405, 'method-not-allowed']);
+  assert.deepEqual(await answer('POST', '/groups/nope/stop'), [404, 'group-not-found']);
+  assert.deepEqual(await answer('GET', '/groups/grp-a1/stop'), [405, 'method-not-allowed']);
   // The member list on a zone is gone: a group is not a property of one of its rooms.
   assert.notEqual((await call(h, 'PUT', `${API_ROOT}/zones/3/group`, { members: [7] })).statusCode, 200);
   assert.deepEqual(libOps, [], 'nothing was changed');
@@ -1713,6 +1722,27 @@ test('a join without a room goes to the music that last started elsewhere (#538)
   assert.deepEqual(deps.joinGroup(42, 2), { ok: false, error: 'zone-not-found' });
   assert.deepEqual(deps.joinGroup(4, 42), { ok: false, error: 'target-not-found' });
   assert.deepEqual(deps.leaveGroup(2), { ok: false, error: 'fixed-group' });
+});
+
+test("a group's stop goes to every room of it as one grouped command (#538)", () => {
+  const group: ApiGroup = { id: 'grp-2', kind: 'sonn', members: [2, 3, 5], origin: 2, volume: 0 };
+  const sent: string[] = [];
+  const deps = createApiHandlerDeps(
+    {
+      zoneManager: {
+        getZoneState: (id: number) => ({ id, mode: 'play' }),
+        getAllZoneStates: () => [2, 3, 5, 7].map((id) => ({ id, mode: 'play' })),
+        getGroupMembership: (id: number) => (group.members.includes(id) ? group : null),
+        handleCommand: (id: number, command: string, _payload?: string, context?: { groupedTargets?: readonly number[] }) =>
+          void sent.push(`${id}:${command}:${context?.groupedTargets?.join(',') ?? '-'}`),
+      },
+    } as unknown as ApiSurfaceDeps,
+    { collection: {} } as unknown as ApiSurfaceServices,
+  );
+  assert.deepEqual(deps.stopGroup('grp-2'), { ok: true, result: { group, rejected: [] } });
+  // Sent to one room alone, a stop takes that room out; to all of them it stops the group.
+  assert.deepEqual(sent, ['2:stop:2,3,5', '3:stop:2,3,5', '5:stop:2,3,5']);
+  assert.deepEqual(deps.stopGroup('nope'), { ok: false, error: 'group-not-found' });
 });
 
 // A cover url that only names the zone is the point of this route: `track.coverUrl`

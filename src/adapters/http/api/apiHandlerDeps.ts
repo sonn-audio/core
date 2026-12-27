@@ -539,6 +539,16 @@ export function createApiHandlerDeps(
       deps.groupManager.removeGroup(group.id);
       return asIs(group.origin);
     },
+    stopGroup: (id) => {
+      const group = groupById(id);
+      if (!group) return { ok: false, error: 'group-not-found' };
+      // A stop in one room takes that room out; a stop sent to every room of the group, as the
+      // Loxone app's grouped stop is, stops its music and leaves the rooms together.
+      for (const zoneId of group.members) {
+        deps.zoneManager.handleCommand(zoneId, 'stop', undefined, { groupedTargets: group.members });
+      }
+      return asIs(group.origin);
+    },
     setGroupVolume: (id, level) => {
       const group = groupById(id);
       if (!group) return { ok: false, error: 'group-not-found' };

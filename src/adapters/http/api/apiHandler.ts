@@ -129,6 +129,8 @@ export type ApiHandlerDeps = {
   createGroup: (members: number[], origin: number | null) => ApiGroupChange;
   /** Dissolves a group made here; the music plays on in the room it came from, the others stop. */
   dissolveGroup: (id: string) => ApiGroupChange;
+  /** Stops the group's music in all its rooms, which stay together. */
+  stopGroup: (id: string) => ApiGroupChange;
   /** Moves the group's volume, keeping how its rooms stand to each other. */
   setGroupVolume: (id: string, level: { volume: number } | { delta: number }) => ApiGroupChange;
   /**
@@ -1304,6 +1306,7 @@ export class ApiHandler {
    *   POST   /groups                {members, origin?}: these rooms together, as a scene sets them
    *   DELETE /groups/{id}           dissolve one made here
    *   PUT    /groups/{id}/volume    {volume} or {delta}: the group's volume, rooms kept apart
+   *   POST   /groups/{id}/stop      the group's music stops in all its rooms; they stay together
    *
    * One room moving goes through `/zones/{id}/join` and `/leave`, which need no group in hand.
    */
@@ -1353,6 +1356,19 @@ export class ApiHandler {
         return;
       }
       const result = this.deps.setGroupVolume(id, volume !== null ? { volume } : { delta: delta! });
+      if (result.ok) {
+        res.writeHead(204).end();
+        return;
+      }
+      this.sendGroupChange(res, result);
+      return;
+    }
+    if (sub === 'stop') {
+      if (method !== 'POST') {
+        this.sendJson(res, 405, { error: 'method-not-allowed' });
+        return;
+      }
+      const result = this.deps.stopGroup(id);
       if (result.ok) {
         res.writeHead(204).end();
         return;
