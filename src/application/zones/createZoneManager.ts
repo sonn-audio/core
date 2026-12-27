@@ -49,7 +49,6 @@ export type ZoneManagerFacade = Pick<
   | 'inputs'
   | 'queue'
   | 'playContent'
-  | 'setContentStartHook'
   | 'setGroupLeaveHook'
   | 'handoff'
   | 'renameZone'

@@ -520,9 +520,6 @@ export function createRuntime(): Runtime {
   lineInActivationService.initOnce({ zoneManager });
   snapcastCore.initOnce({ zoneManager });
   groupManager.initOnce({ zoneManager });
-  zoneManager.setContentStartHook((zoneId) => {
-    groupManager.leadFixedGroup(zoneId, { endPreviousLeader: true });
-  });
   zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
   favoritesManager.initOnce({ zoneManager });
   alertsManager.initOnce({ zoneManager, configPort });

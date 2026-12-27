@@ -2725,48 +2725,29 @@ test('the players of a Loxone fixed group follow the leader the app drives (#434
   assert.equal(groupTracker.getGroupByZone(MEMBER), undefined, 'gone once the config no longer has it');
 });
 
-test('content started on a zone is announced first, so a fixed group can follow it (#430)', async () => {
-  const { zoneManager } = await getZoneHarness();
-  await zoneManager.replaceAll([createZoneConfig(31, 'Study')], { spotify: {} });
-  const seen: number[] = [];
-  zoneManager.setContentStartHook((zoneId) => {
-    seen.push(zoneId);
-    throw new Error('a failing hook does not stop the play');
-  });
-  try {
-    await zoneManager.playContent(31, 'radioparadise:0', 'serviceplay').catch(() => undefined);
-    assert.deepEqual(seen, [31]);
-  } finally {
-    zoneManager.setContentStartHook(null);
-  }
-});
-
-test('an item picked in the queue of a fixed group player hands the group to it (#524)', async () => {
-  // After a restart a fixed group is led by its first player again. A Spotify track picked
-  // again on the other player is a pick in that player's own queue; left with the old leader,
-  // its speaker joined the old leader's, which played nothing.
+test('an item picked in the queue of a fixed group player plays through the group\'s music (#524, #430)', async () => {
+  // After a restart a fixed group plays through its first player again. A Spotify track picked
+  // again on the other player is a pick in the group's queue, which the group plays; picked as the
+  // player's own, its speaker joined the first player's, which played nothing.
   const FIRST = 33;
   const SECOND = 34;
   const { zoneManager, groupManager, groupTracker } = await getZoneHarness();
   await zoneManager.replaceAll([createZoneConfig(FIRST, 'Guest WC'), createZoneConfig(SECOND, 'Living')], {
     spotify: {},
   });
-  zoneManager.setContentStartHook((zoneId) => {
-    groupManager.leadFixedGroup(zoneId, { endPreviousLeader: true });
-  });
+  const spy = spyZonePlayback(zoneManager);
   try {
     groupManager.reconcileFixedGroups([
       { id: 'fixed-524', leader: FIRST, members: [FIRST, SECOND] },
     ]);
-    assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, FIRST);
-
-    zoneManager.handleCommand(SECOND, 'next');
-    assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, FIRST, 'stepping the queue starts nothing new');
+    assert.equal(zoneManager.musicCarrierOf(SECOND), FIRST);
 
     zoneManager.handleCommand(SECOND, 'queueplaycurrent');
-    assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, SECOND);
+    await zoneManager.playContent(SECOND, 'spotify:track:abc', 'serviceplay');
+    assert.deepEqual(spy.calls, [`${FIRST}:queueplaycurrent`, `${FIRST}:playContent(spotify:track:abc,serviceplay)`]);
+    assert.equal(groupTracker.getGroupByZone(SECOND)?.leader, FIRST, 'nothing is handed over, and nothing stopped');
   } finally {
-    zoneManager.setContentStartHook(null);
+    spy.restore();
     groupManager.reconcileFixedGroups([]);
   }
 });
@@ -2790,7 +2771,6 @@ test('a zone asked to play counts as starting until its session starts or the re
 test("a BluOS player's preset goes to the player, never to sonn's queue", async () => {
   const { zoneManager } = await getZoneHarness();
   await zoneManager.replaceAll([createZoneConfig(32, 'Office')], { spotify: {} });
-  const hooked: number[] = [];
   const presets: number[] = [];
   const playback: BluOsZonePlayback = {
     playerName: () => 'NAD M10',
@@ -2802,22 +2782,18 @@ test("a BluOS player's preset goes to the player, never to sonn's queue", async 
     resumeStream: async () => undefined,
     stopStream: async () => undefined,
   };
-  zoneManager.setContentStartHook((zoneId) => void hooked.push(zoneId));
   const unregister = HARNESS_BLUOS_PLAYBACKS.register(32, playback);
   try {
     await zoneManager.playContent(32, 'bluos:preset:32:2', 'serviceplay');
     assert.deepEqual(presets, [2]);
-    assert.deepEqual(hooked, [], 'not started as content of sonn');
     assert.equal(zoneManager.getQueue(32, 0, 50).items.length, 0);
 
     // Another room's preset is refused, and nothing is played anywhere.
     await zoneManager.playContent(32, 'bluos:preset:5:2', 'serviceplay');
     assert.deepEqual(presets, [2]);
-    assert.deepEqual(hooked, []);
     assert.equal(zoneManager.getState(32)?.mode, 'stop');
   } finally {
     unregister();
-    zoneManager.setContentStartHook(null);
   }
 });
 

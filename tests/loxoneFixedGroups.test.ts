@@ -499,19 +499,19 @@ test('a room of a fixed group cannot leave or join elsewhere, any other room can
   }
 });
 
-test('content started on another player of a fixed group makes it the leader (#430)', async () => {
+test('a fixed group driven from another of its players plays on (#430)', async () => {
   // Loxone gives a fixed group no master: whichever player is played, the group plays it.
   const { groupManager, setconfig, commands, cleanUp } = setUp();
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
     commands.length = 0;
 
-    assert.equal(groupManager.leadFixedGroup(15, { endPreviousLeader: true }), true);
+    assert.equal(groupManager.leadFixedGroup(15), true);
     assert.equal(getGroupByZone(14)?.leader, 15);
     assert.deepEqual(getGroupByZone(14)?.members, [15, 14]);
-    assert.deepEqual(commands, ['14:stop'], 'only what the old leader played is ended');
+    assert.deepEqual(commands, [], 'nothing is stopped');
 
-    assert.equal(groupManager.leadFixedGroup(15, { endPreviousLeader: true }), false, 'already leading');
+    assert.equal(groupManager.leadFixedGroup(15), false, 'already driving it');
     assert.equal(groupManager.leadFixedGroup(16), false, 'not in a fixed group');
 
     await setconfig(payload([{ uuid: GROUP, players: [14, 15, 16] }]));

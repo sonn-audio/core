@@ -606,14 +606,11 @@ export class GroupManager {
   }
 
   /**
-   * Make `zoneId` the room that drives the fixed group it is in. True when the group was handed
-   * over. The group stays up meanwhile, and its music with it.
-   *
-   * With `endPreviousLeader` the group's music is stopped first: content is about to be started in
-   * this room, and handed over playing, the old music would be started on its outputs only to be
-   * replaced. A regroup from the app leaves it alone.
+   * Make `zoneId` the room that drives the fixed group it is in, as the app asks when it groups
+   * exactly that group's players from it. True when the group was handed over. The group stays up
+   * meanwhile, and its music plays on.
    */
-  public leadFixedGroup(zoneId: number, opts: { endPreviousLeader?: boolean } = {}): boolean {
+  public leadFixedGroup(zoneId: number): boolean {
     const record = getGroupByZone(zoneId);
     if (!record || record.source !== 'fixed' || record.leader === zoneId) {
       return false;
@@ -622,19 +619,11 @@ export class GroupManager {
     if (definition) {
       definition.leader = zoneId;
     }
-    this.log.info('fixed group led by another player', {
+    this.log.info('fixed group driven from another player', {
       id: record.id,
       from: record.leader,
       to: zoneId,
     });
-    if (opts.endPreviousLeader) {
-      try {
-        this.zones.handleCommand(record.leader, 'stop');
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        this.log.warn('failed to stop the previous leader of a fixed group', { zoneId: record.leader, message });
-      }
-    }
     this.upsert({ id: record.id, leader: zoneId, members: record.members, source: 'fixed' });
     return true;
   }

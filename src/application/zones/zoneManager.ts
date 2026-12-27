@@ -200,8 +200,6 @@ const NO_QUEUE_FILES: QueueFiles = {
 
 export class ZoneManager {
   private readonly log = createLogger('Zones', 'Manager');
-  /** Told first whenever content is started on a zone; see `setContentStartHook`. */
-  private contentStartHook: ((zoneId: number) => void) | null = null;
   /** Takes a zone out of the group made in sonn it is in; see `setGroupLeaveHook`. */
   private groupLeaveHook: ((zoneId: number) => boolean) | null = null;
   /** Rooms playing an alert outside their group's music, with the own music they had aside. */
@@ -771,15 +769,6 @@ export class ZoneManager {
   }
 
   /**
-   * Runs before content is started on a zone. The group manager uses it to hand a Loxone fixed
-   * group to the player the content was started on, since such a group has no master: whichever
-   * player is played, the whole group plays it (#430).
-   */
-  public setContentStartHook(hook: ((zoneId: number) => void) | null): void {
-    this.contentStartHook = hook;
-  }
-
-  /**
    * Takes a member out of the group made in sonn it is in, the rest of the group as it was, and
    * says whether it is out. The group manager does it, as for a room dropped from the group in the
    * app; a stop on a member uses it (`routeDeviceGroupMemberStop`).
@@ -803,25 +792,17 @@ export class ZoneManager {
     }
     const started = this.zoneRepo.get(zoneId);
     if (started) started.queueHeld = false;
-    this.announceContentStart(zoneId);
     // Music started in a room of a group is the group's music, played through the room that
     // carries it. Started on the room itself it became a session of the room's own, which its
-    // speaker never played: the room showed a track the group was not playing (#409).
+    // speaker never played: the room showed a track the group was not playing (#409). A Loxone
+    // fixed group has no master either: whichever of its players is played, the group plays it
+    // (#430), and an item picked again in one player's queue is the group's (#524).
     const carrier = this.musicCarrierOf(zoneId);
     if (carrier !== zoneId) {
       this.log.debug('content started in a group goes to the room that carries its music', { zoneId, carrier, type });
       return this.playbackCoordinator.playContent(carrier, uri, type, metadata, options);
     }
     return this.playbackCoordinator.playContent(zoneId, uri, type, metadata, options);
-  }
-
-  private announceContentStart(zoneId: number): void {
-    try {
-      this.contentStartHook?.(zoneId);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.log.warn('content start hook failed', { zoneId, message });
-    }
   }
 
   private async playPresetOnBluOsPlayer(zoneId: number, preset: { zoneId: number; presetId: number }): Promise<void> {
@@ -967,14 +948,6 @@ export class ZoneManager {
         ctx.pauseStands = true;
       } else if (transport === 'play' || transport === 'resume') {
         ctx.pauseStands = false;
-      }
-      if (command === 'queueplaycurrent') {
-        // An item picked in the zone's queue is content started on it, as `playContent` is: a
-        // fixed group is handed to it first. Left with the leader it had, the zone played its own
-        // stream while its speaker joined the leader's, which played nothing: a Spotify track
-        // picked again after a restart, which puts the group back on its first player, stayed
-        // silent (#524).
-        this.announceContentStart(zoneId);
       }
       if (!GROUP_TRANSPORT_COMMANDS.has(command) && this.routeToMusicCarrier(ctx, command, payload, context?.groupedTargets)) {
         return;
