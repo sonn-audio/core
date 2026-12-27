@@ -12,6 +12,9 @@ import {
 } from '../src/application/groups/groupTracker';
 import { createGroupHandlers } from '../src/adapters/loxone/commands/handlers/groupHandlers';
 import { ConfigRepository } from '../src/application/config/configRepository';
+import { ApiEventHub } from '../src/adapters/http/api/apiEventHub';
+import { publishGroupEvents } from '../src/adapters/http/api/groupEvents';
+import type { ApiGroup } from '../src/domain/zones/apiTypes';
 import type { ZoneManagerFacade } from '../src/application/zones/createZoneManager';
 import type { ConfigPort } from '../src/ports/ConfigPort';
 import type { NotifierPort } from '../src/ports/NotifierPort';
@@ -164,4 +167,30 @@ test('a group stored before groups had an id of their own keeps the id it had (#
   } as unknown as StoragePort;
   const cfg = await new ConfigRepository(storage).load();
   assert.deepEqual(cfg.groups?.audioGroups, [{ id: 'grp-1-sendspin-abc', leader: 1, members: [1, 2] }]);
+});
+
+test('a group change reaches the API as a group event, a new leader as one change (#538)', () => {
+  const events: string[] = [];
+  const hub = new ApiEventHub();
+  const unsubscribe = hub.subscribe((event) => {
+    if (event.type === 'group.changed') events.push(`changed:${event.group.id}:${event.group.leader}`);
+    if (event.type === 'group.removed') events.push(`removed:${event.id}`);
+  });
+  const lookup = (zoneId: number): ApiGroup | null => {
+    const group = getGroupByZone(zoneId);
+    return group && group.members.length > 1
+      ? { id: group.id, kind: 'sonn', leader: group.leader, members: group.members }
+      : null;
+  };
+  const off = publishGroupEvents(hub, createGroupTrackerPort(), lookup);
+  try {
+    const { record } = upsertGroup({ leader: 1, members: [1, 2], source: 'manual' });
+    upsertGroup({ id: record.id, leader: 2, members: [2, 1], source: 'manual' });
+    removeGroup(record.id);
+    assert.deepEqual(events, [`changed:${record.id}:1`, `changed:${record.id}:2`, `removed:${record.id}`]);
+  } finally {
+    off();
+    unsubscribe();
+    clearGroups();
+  }
 });

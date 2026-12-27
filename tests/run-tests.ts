@@ -1946,6 +1946,24 @@ test('a zone grouped in the Sonos app shows what its group leader plays (#481)',
   assert.equal(zoneManager.getState(MEMBER)?.title, 'Solsbury Hill', "and the leader's changes stay off it");
 });
 
+test('a group made in the Sonos app is shown, as the speakers own it (#538)', async () => {
+  // It played together and the API said `group: null` for both rooms.
+  const LEADER = 65;
+  const MEMBER = 66;
+  const groups = new Map([
+    [LEADER, { playerId: 'RINCON_B', coordinatorId: 'RINCON_B' }],
+    [MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_B' }],
+  ]);
+  const { zoneManager } = await setUpSpeakerGroup([[LEADER, 'Room B'], [MEMBER, 'Room A']], groups);
+  const shown = { id: `speaker-${LEADER}`, kind: 'speaker', leader: LEADER, members: [LEADER, MEMBER] };
+  assert.deepEqual(zoneManager.getGroupMembership(MEMBER), shown);
+  assert.deepEqual(zoneManager.getGroupMembership(LEADER), shown, 'the same group from either room');
+
+  groups.set(MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_A' });
+  assert.equal(zoneManager.getGroupMembership(MEMBER), null, 'apart again');
+  assert.equal(zoneManager.getGroupMembership(LEADER), null);
+});
+
 test("a zone grouped in the Sonos app offers its leader's controls (#481)", async () => {
   // The member's own speaker cannot read the group it is in, and its empty answer left the member
   // with play and pause only, while its next, previous and seek go to the leader.
@@ -2406,6 +2424,7 @@ test('the players of a Loxone fixed group follow the leader the app drives (#434
     assert.equal(groupTracker.getGroupByZone(MEMBER)?.source, 'fixed');
     assert.deepEqual(zoneManager.getGroupMembership(MEMBER), {
       id: '2197102c-0107-dfc5-ffff4decce15e82a',
+      kind: 'fixed',
       leader: LEADER,
       members: [LEADER, MEMBER],
     });

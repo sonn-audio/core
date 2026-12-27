@@ -106,6 +106,7 @@ import { fadeController } from '@/application/zones/fadeController';
 import { LoxoneNotifierAdapter } from '@/adapters/loxone/LoxoneNotifierAdapter';
 import { resolveCoverHost } from '@/shared/utils/net';
 import { ApiEventHub } from '@/adapters/http/api/apiEventHub';
+import { publishGroupEvents } from '@/adapters/http/api/groupEvents';
 import { withApiEvents, projectZone, type ApiZoneLookups } from '@/adapters/http/api/apiNotifierTap';
 import { resolveUriFromRef } from '@/domain/media/browseRef';
 import { withDlnaReflection } from '@/adapters/inputs/dlna/dlnaNotifierTap';
@@ -421,6 +422,7 @@ export function createRuntime(): Runtime {
 
   const contentAdapter = createContentAdapter(contentManager, streamProviders.resolvers);
   const groupManager = createGroupManager({ notifier: ports.notifier, airplayGroup: airplayGroupController, configPort });
+  publishGroupEvents(apiEventHub, createGroupTrackerPort(), (zoneId) => requireZoneManager().getGroupMembership(zoneId));
   const mixedGroupController = createMixedGroupController(configPort, audioManager);
   const favoritesManager = createFavoritesManager({ notifier: ports.notifier, contentPort: contentAdapter });
   const recentsManager = createRecentsManager({ notifier: ports.notifier, contentPort: contentAdapter });

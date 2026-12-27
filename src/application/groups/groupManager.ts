@@ -761,7 +761,7 @@ export type GroupSyncSnapshotPort = Pick<GroupManager, 'getGroupSyncPayload'>;
  * Grouping as the public API needs it. Kept separate from the read port so a consumer
  * that only lists groups still cannot change them.
  */
-export type GroupManagerWritePort = Pick<GroupManager, 'upsert' | 'removeGroup' | 'join' | 'leave'>;
+export type GroupManagerWritePort = Pick<GroupManager, 'upsert' | 'removeGroup' | 'join' | 'leave' | 'applyMasterVolume'>;
 
 type GroupManagerDeps = {
   notifier: NotifierPort;

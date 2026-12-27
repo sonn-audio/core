@@ -7,7 +7,13 @@
  * rather than tapping the notifier itself, so all of them are guaranteed to
  * publish the same payload.
  */
-import type { ApiAudioFormat, ApiEvent, ApiZoneState } from '@/domain/zones/apiTypes';
+import type {
+  ApiAudioFormat,
+  ApiEvent,
+  ApiGroupChangedEvent,
+  ApiGroupRemovedEvent,
+  ApiZoneState,
+} from '@/domain/zones/apiTypes';
 import { createLogger } from '@/shared/logging/logger';
 
 export type ApiEventSubscriber = (event: ApiEvent) => void;
@@ -99,6 +105,11 @@ export class ApiEventHub {
    * two identical ones mean it changed twice.
    */
   public publishCollectionChanged(event: ApiEvent): void {
+    this.publish(event);
+  }
+
+  /** Publishes that a group came up, changed or is gone; see `publishGroupEvents`. */
+  public publishGroupEvent(event: ApiGroupChangedEvent | ApiGroupRemovedEvent): void {
     this.publish(event);
   }
 

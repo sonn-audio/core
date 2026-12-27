@@ -13,7 +13,7 @@ import { toApiInput } from '@/adapters/http/api/inputProjection';
 import { getZoneEqualizerBands } from '@/domain/zones/equalizer';
 import { resizeCoverUrl, resizeTuneInCoverUrl } from '@/shared/coverArt';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
-import type { ApiGroupChange, ApiGroupResult, ApiOutput, ApiPlaylist, ApiPowerState, ApiAudioFormat, ApiVolumeLimits, ApiZoneSession } from '@/domain/zones/apiTypes';
+import type { ApiGroup, ApiGroupChange, ApiGroupResult, ApiOutput, ApiPlaylist, ApiPowerState, ApiAudioFormat, ApiVolumeLimits, ApiZoneSession } from '@/domain/zones/apiTypes';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { AudioAnalysisService } from '@/application/audio/audioAnalysisService';
 import type { AudioAnalysisEvent, AudioAnalysisSubscription } from '@/application/audio/audioAnalysisService';
@@ -182,12 +182,16 @@ export function createApiHandlerDeps(
    * that plays, is not this room's own and can take it, and of several the one whose run of
    * playback began last. Null when there is no such music.
    */
+  const membership = (zoneId: number): ApiGroup | null => deps.zoneManager.getGroupMembership(zoneId);
   const playingElsewhere = (zoneId: number): number | null => {
-    const own = deps.zoneManager.getGroupMembership(zoneId)?.leader ?? zoneId;
+    const own = membership(zoneId)?.leader ?? zoneId;
     let best: { leader: number; startedAt: number } | null = null;
     for (const state of deps.zoneManager.getAllZoneStates()) {
-      const leader = deps.zoneManager.getGroupMembership(state.id)?.leader ?? state.id;
-      if (leader !== state.id || leader === own || state.mode !== 'play' || !canGroup(leader, zoneId)) continue;
+      const group = membership(state.id);
+      const leader = group?.leader ?? state.id;
+      if (leader !== state.id || leader === own || state.mode !== 'play') continue;
+      // The speakers' own groups are theirs to join, and a room on another protocol cannot.
+      if (group?.kind === 'speaker' || !canGroup(leader, zoneId)) continue;
       const startedAt = deps.resolveZoneSession(leader)?.startedAt ?? 0;
       if (!best || startedAt > best.startedAt) {
         best = { leader, startedAt };
@@ -195,9 +199,23 @@ export function createApiHandlerDeps(
     }
     return best?.leader ?? null;
   };
-  const toGroupChange = (result: GroupMembershipResult): ApiGroupChange =>
+  /** Every group once, from the zones: made here, fixed, and the speakers' own. */
+  const allGroups = (): ApiGroup[] => {
+    const seen = new Map<string, ApiGroup>();
+    for (const state of deps.zoneManager.getAllZoneStates()) {
+      const group = membership(state.id);
+      if (group && !seen.has(group.id)) seen.set(group.id, group);
+    }
+    return [...seen.values()];
+  };
+  const groupById = (id: string): ApiGroup | null => allGroups().find((group) => group.id === id) ?? null;
+  const asIs = (zoneId: number, rejected: ApiGroupResult['rejected'] = []): ApiGroupChange => ({
+    ok: true,
+    result: { group: membership(zoneId), rejected },
+  });
+  const toGroupChange = (zoneId: number, result: GroupMembershipResult): ApiGroupChange =>
     result.ok
-      ? { ok: true, group: { leader: result.leader, members: result.members, rejected: [] } }
+      ? asIs(zoneId)
       : {
           ok: false,
           error: result.reason === 'not-joined' || result.reason === 'not-left' ? 'group-failed' : result.reason,
@@ -475,62 +493,91 @@ export function createApiHandlerDeps(
         deps.zoneManager.getZoneState(zoneId)?.name ?? '',
       );
     },
-    setGroup: (zoneId, members) => {
-      if (!deps.zoneManager.getZoneState(zoneId)) {
-        return null;
+    getGroups: () => allGroups(),
+    getGroupById: (id) => groupById(id),
+    createGroup: (leader, members) => {
+      if (!deps.zoneManager.getZoneState(leader)) {
+        return { ok: false, error: 'zone-not-found' };
       }
-      // Empty list means "leave the group"; there is no separate verb for it.
-      if (members.length === 0) {
-        deps.groupManager.removeGroup(zoneId);
-        return { leader: zoneId, members: [], rejected: [] };
+      if (membership(leader)?.kind === 'speaker') {
+        return { ok: false, error: 'speaker-group' };
       }
       const rejected: ApiGroupResult['rejected'] = [];
       const accepted: number[] = [];
-      for (const id of members) {
-        if (id === zoneId) continue;
+      for (const id of new Set(members)) {
+        if (id === leader) continue;
         if (!deps.zoneManager.getZoneState(id)) {
           rejected.push({ id, reason: 'zone-not-found' });
-          continue;
-        }
-        if (!canGroup(zoneId, id)) {
+        } else if (membership(id)?.kind === 'speaker') {
+          rejected.push({ id, reason: 'speaker-group' });
+        } else if (!canGroup(leader, id)) {
           rejected.push({ id, reason: 'protocol-mismatch' });
-          continue;
+        } else {
+          accepted.push(id);
         }
-        accepted.push(id);
       }
-      const finalMembers = [zoneId, ...accepted];
-      deps.groupManager.upsert({ leader: zoneId, members: finalMembers, source: 'manual' });
-      return { leader: zoneId, members: finalMembers, rejected };
+      // Nobody could come: the leader's group stays as it was, and the answer says why.
+      if (accepted.length) {
+        deps.groupManager.upsert({ leader, members: [leader, ...accepted], source: 'manual' });
+      }
+      return asIs(leader, rejected);
+    },
+    dissolveGroup: (id) => {
+      const group = groupById(id);
+      if (!group) return { ok: false, error: 'group-not-found' };
+      if (group.kind === 'fixed') return { ok: false, error: 'fixed-group' };
+      if (group.kind === 'speaker') return { ok: false, error: 'speaker-group' };
+      deps.groupManager.removeGroup(group.id);
+      return asIs(group.leader);
+    },
+    setGroupVolume: async (id, level) => {
+      const group = groupById(id);
+      if (!group) return { ok: false, error: 'group-not-found' };
+      if (group.kind === 'speaker') return { ok: false, error: 'speaker-group' };
+      const current = deps.zoneManager.getZoneState(group.leader)?.volume ?? 0;
+      const target = 'volume' in level ? level.volume : current + level.delta;
+      await deps.groupManager.applyMasterVolume(group.leader, Math.max(0, Math.min(100, Math.round(target))));
+      return asIs(group.leader);
     },
     joinGroup: (zoneId, targetId) => {
       if (!deps.zoneManager.getZoneState(zoneId)) {
         return { ok: false, error: 'zone-not-found' };
+      }
+      if (membership(zoneId)?.kind === 'speaker') {
+        return { ok: false, error: 'speaker-group' };
       }
       let target = targetId;
       if (target === null) {
         target = playingElsewhere(zoneId);
         if (target === null) {
           // Already in the only music there is: nothing to join, and nothing wrong.
-          const own = deps.zoneManager.getGroupMembership(zoneId);
+          const own = membership(zoneId);
           if (own && deps.zoneManager.getZoneState(own.leader)?.mode === 'play') {
-            return { ok: true, group: { leader: own.leader, members: own.members, rejected: [] } };
+            return asIs(zoneId);
           }
           return { ok: false, error: 'nothing-playing' };
         }
       } else if (!deps.zoneManager.getZoneState(target)) {
         return { ok: false, error: 'target-not-found' };
       }
-      const leader = deps.zoneManager.getGroupMembership(target)?.leader ?? target;
+      const theirs = membership(target);
+      if (theirs?.kind === 'speaker') {
+        return { ok: false, error: 'speaker-group' };
+      }
+      const leader = theirs?.leader ?? target;
       if (leader !== zoneId && !canGroup(leader, zoneId)) {
         return { ok: false, error: 'protocol-mismatch' };
       }
-      return toGroupChange(deps.groupManager.join(zoneId, target));
+      return toGroupChange(zoneId, deps.groupManager.join(zoneId, target));
     },
     leaveGroup: (zoneId) => {
       if (!deps.zoneManager.getZoneState(zoneId)) {
         return { ok: false, error: 'zone-not-found' };
       }
-      return toGroupChange(deps.groupManager.leave(zoneId));
+      if (membership(zoneId)?.kind === 'speaker') {
+        return { ok: false, error: 'speaker-group' };
+      }
+      return toGroupChange(zoneId, deps.groupManager.leave(zoneId));
     },
     clearRecents: async (zoneId) => {
       await deps.recentsManager.clear(zoneId);

@@ -109,14 +109,26 @@ export interface ApiVolumeLimits {
   step: number;
 }
 
-/** Sync-group membership. `null` when the zone plays on its own. */
+/**
+ * Where a group comes from, which says what can change it.
+ *
+ * - `sonn`: made here (this API, the Loxone app, a Sendspin client). Rooms join and leave it.
+ * - `fixed`: a Loxone fixed group, configured in Loxone Config. A room can join it, which makes it
+ *   a `sonn` group with the fixed group inside; its own rooms cannot leave it.
+ * - `speaker`: made in a speaker's own app (Sonos, B&O). Shown as it plays; the speakers own it,
+ *   so nothing here changes it.
+ */
+export type ApiGroupKind = 'sonn' | 'fixed' | 'speaker';
+
+/**
+ * Zones playing as one. A group is the music, not its leader: `id` stays while rooms join and
+ * leave and while another room leads it (#538). It has no name.
+ */
 export interface ApiGroup {
-  /**
-   * The group's id: the one it was made with (the Loxone app's, a fixed group's uuid, or the one
-   * the server made for it), or `group-<leader>` for a group that has none. A group has no name.
-   */
+  /** `grp-…` for a group made here, the Loxone uuid for a fixed group, `speaker-<leader>` for one of the speakers'. */
   id: string;
-  /** Zone id of the group leader. */
+  kind: ApiGroupKind;
+  /** The zone whose stream the group plays; transport on any member acts on it. */
   leader: number;
   /** Zone ids of all members, leader first. */
   members: number[];
@@ -503,8 +515,22 @@ export interface ApiCollectionChangedEvent {
   updatedAt: string | null;
 }
 
+/** A group came up or changed: rooms joined or left, or another room leads it. */
+export interface ApiGroupChangedEvent {
+  type: 'group.changed';
+  group: ApiGroup;
+}
+
+/** A group is gone; its rooms play alone, and their `zone.changed` says so too. */
+export interface ApiGroupRemovedEvent {
+  type: 'group.removed';
+  id: string;
+}
+
 export type ApiEvent =
   | ApiZoneChangedEvent
+  | ApiGroupChangedEvent
+  | ApiGroupRemovedEvent
   | ApiZoneProgressEvent
   | ApiServerSnapshotEvent
   | ApiQueueChangedEvent
@@ -628,29 +654,33 @@ export interface ApiRecents {
  * member on a different protocol is reported in `rejected` rather than silently dropped.
  */
 export interface ApiGroupResult {
-  leader: number;
-  members: number[];
+  /** The room's group afterwards, or null when it plays alone. */
+  group: ApiGroup | null;
   /** Zones that were asked for but could not join, with why. */
-  rejected: Array<{ id: number; reason: 'protocol-mismatch' | 'zone-not-found' }>;
+  rejected: Array<{ id: number; reason: 'protocol-mismatch' | 'zone-not-found' | 'speaker-group' }>;
 }
 
 /**
- * Why one room could not join or leave a group (`POST /zones/{id}/join`, `/leave`).
+ * Why a group change was refused.
  *
- * `zone-not-found` and `target-not-found` are a 404; `group-failed` is a 500, the group manager
- * not doing what it was asked; the rest are a 409, the room being where it cannot move from.
+ * `zone-not-found`, `target-not-found` and `group-not-found` are a 404; `invalid-members` a 400;
+ * `group-failed` is a 500, the group manager not doing what it was asked; the rest are a 409, a
+ * room or group being where it cannot move from.
  */
 export type ApiGroupChangeError =
   | 'zone-not-found'
   | 'target-not-found'
+  | 'group-not-found'
+  | 'invalid-members'
   | 'nothing-playing'
   | 'protocol-mismatch'
   | 'leads-group'
   | 'fixed-group'
+  | 'speaker-group'
   | 'group-failed';
 
-/** One room joining or leaving: the group it is in afterwards, or why it did not move. */
-export type ApiGroupChange = { ok: true; group: ApiGroupResult } | { ok: false; error: ApiGroupChangeError };
+/** A group change: what the group is afterwards, or why it did not change. */
+export type ApiGroupChange = { ok: true; result: ApiGroupResult } | { ok: false; error: ApiGroupChangeError };
 
 /**
  * A sound or spoken message played over whatever a zone was doing, then handed back.

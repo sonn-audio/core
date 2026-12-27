@@ -10,6 +10,7 @@ import type { ConfigPort } from '@/ports/ConfigPort';
 import type { ZoneConfig, InputConfig, GroupConfig } from '@/domain/config/types';
 import type { AudioEventType } from '@/domain/zones/enums';
 import type { ZoneState } from '@/domain/zones/zoneState';
+import type { ApiGroup } from '@/domain/zones/apiTypes';
 import type { NotifierPort } from '@/ports/NotifierPort';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { AudioManager } from '@/application/playback/audioManager';
@@ -1816,16 +1817,26 @@ export class ZoneManager {
   /**
    * Which zones play as one, leader first, or null when this zone plays on its own.
    *
-   * From the group tracker — the same authority the grouping commands and the Loxone projection use.
-   * It is deliberately not read off `ZoneState`: `syncedzones` is typed there but never assigned, so
-   * anything trusting it reports "not grouped" for every zone forever.
+   * From the group tracker — the same authority the grouping commands and the Loxone projection use —
+   * and else from the speakers, for a group made in their own app. It is deliberately not read off
+   * `ZoneState`: `syncedzones` is typed there but never assigned, so anything trusting it reports
+   * "not grouped" for every zone forever.
    */
-  public getGroupMembership(zoneId: number): { id: string; leader: number; members: number[] } | null {
+  public getGroupMembership(zoneId: number): ApiGroup | null {
     const group = getGroupByZone(zoneId);
-    if (!group || group.members.length <= 1) {
+    if (group && group.members.length > 1) {
+      const kind = group.source === 'fixed' ? 'fixed' : 'sonn';
+      return { id: group.id, kind, leader: group.leader, members: [...group.members] };
+    }
+    // Grouped in the speakers' own app: shown as it plays, though the speakers own it.
+    const leader = this.stateControllers.speakerGroupLeaderOf(zoneId) ?? zoneId;
+    const members = this.stateControllers
+      .speakerGroupMembersOf(leader)
+      .filter((memberId) => memberId !== leader && this.zoneRepo.get(memberId));
+    if (!members.length || !this.zoneRepo.get(leader)) {
       return null;
     }
-    return { id: group.id, leader: group.leader, members: [...group.members] };
+    return { id: `speaker-${leader}`, kind: 'speaker', leader, members: [leader, ...members.sort((a, b) => a - b)] };
   }
 
   /**

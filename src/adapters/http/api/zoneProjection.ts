@@ -280,34 +280,23 @@ function withoutRoutingTag(sourceName: string | undefined): string {
   return /^[0-9a-f]{12}$/i.test(raw) ? '' : raw;
 }
 
-/** Loxone leaves `syncedzones` empty (or absent) for an ungrouped zone. */
 /**
- * Which zones play as one, leader first.
+ * Which zones play as one, leader first, and where the group comes from.
  *
  * Read from a lookup rather than from `ZoneState`, because it is not in there. `state.syncedzones`
  * is typed on `ZoneState` and never assigned: the Loxone projection *computes* it per emit from the
- * group tracker and puts it on its own payload. So this used to answer `null` for every zone, always
- * — grouping simply was not visible on this API, and the only way to notice was to group two rooms
- * and read the zone back.
+ * group tracker and puts it on its own payload.
  *
- * The lookup is the group tracker, the same authority the Loxone side and the grouping commands use,
- * so all three agree by construction rather than by two projections happening to match.
+ * The lookup is the zone manager's, which asks the group tracker, the same authority the Loxone
+ * side and the grouping commands use, and the speakers for a group made in their own app.
  */
 function toGroup(state: ZoneState, groupLookup?: GroupLookup): ApiGroup | null {
   const group = groupLookup?.(state.id);
-  if (group && group.members.length > 1) {
-    return { id: group.id ?? `group-${group.leader}`, leader: group.leader, members: [...group.members] };
-  }
-  // Kept as a fallback for any caller that does hand a state carrying it.
-  const members = state.syncedzones ?? [];
-  if (members.length === 0) {
-    return null;
-  }
-  return { id: `group-${members[0]!}`, leader: members[0]!, members: [...members] };
+  return group && group.members.length > 1 ? { ...group, members: [...group.members] } : null;
 }
 
 /** A zone's group, leader first, or null/undefined when it plays on its own. */
-export type GroupLookup = (zoneId: number) => { id?: string; leader: number; members: number[] } | null | undefined;
+export type GroupLookup = (zoneId: number) => ApiGroup | null | undefined;
 
 /**
  * The device identity is not in ZoneState — it comes from the zone's output config

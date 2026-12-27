@@ -32,6 +32,7 @@ import {
   type ServiceLabelLookup,
   type InputLabelLookup,
   type SpeakerSourceLookup,
+  type GroupLookup,
 } from '@/adapters/http/api/zoneProjection';
 
 /**
@@ -45,7 +46,7 @@ export type ApiZoneLookups = {
   outputProtocol?: OutputProtocolLookup;
   outputCapabilities?: (zoneId: number) => ApiOutputCapabilities | null;
   outputSync?: (zoneId: number) => ApiOutputSync | null;
-  group?: (zoneId: number) => { id?: string; leader: number; members: number[] } | null;
+  group?: GroupLookup;
   serviceLabel?: ServiceLabelLookup;
   inputLabel?: InputLabelLookup;
   speakerSource?: SpeakerSourceLookup;

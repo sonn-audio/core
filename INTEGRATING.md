@@ -76,9 +76,10 @@ Two rules explain every choice below:
   one-liner or a five-line shell script is a first-class client.
 
 Every successful command is followed by an event, so you never have to read back after
-writing: `zone.changed` for anything that alters a zone's state, and `queue.changed`,
-`favorites.changed` or `recents.changed` for the collections — those say *that* something
-changed and leave you to re-read the page you are showing.
+writing: `zone.changed` for anything that alters a zone's state, `group.changed` or
+`group.removed` for a group, and `queue.changed`, `favorites.changed` or `recents.changed` for
+the collections — those say *that* something changed and leave you to re-read the page you are
+showing.
 
 ## Finding the server
 
@@ -141,7 +142,7 @@ host and port you already know, which is what a Docker setup on another network 
     }
   },
   "source": { "kind": "track", "name": "Library", "id": "library://track/9", "seekable": true },
-  "group": { "id": "grp-3-sendspin-m4k2x9", "leader": 3, "members": [3, 7] },
+  "group": { "id": "grp-mjc2k0a1b2c3", "kind": "sonn", "leader": 3, "members": [3, 7] },
   "output": {
     "protocol": "sendspin",
     "capabilities": {
@@ -174,7 +175,7 @@ host and port you already know, which is what a Docker setup on another network 
 | `autoplay` | boolean | Whether the room plays on when its queue runs out. See below. |
 | `track` | object \| **null** | `null` when the zone has nothing loaded. |
 | `source` | object \| **null** | Where the audio comes from. |
-| `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. `id` is the group's own id, or `group-<leader>` when it has none; a group has no name. |
+| `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. `id` is the group's own and stays while rooms come and go and another room leads it; `kind` is `sonn`, `fixed` or `speaker`. See [Groups](#groups). |
 | `output` | object \| **null** | `protocol` is e.g. `sendspin`, `snapcast`, `googlecast`, `dlna`, `sonos`, `airplay`. |
 | `format` | object \| **null** | The source audio and output audio format. |
 | `session` | object \| **null** | Counters for the current run of playback: `startedAt` (Unix ms), `tracks`, `bitPerfect` (how many of those reached the output untouched), `formatChanges`, `clockResyncs`. A run survives a pause and ends at a stop. |
@@ -383,6 +384,10 @@ data: {"type":"zone.changed","zone":{ … }}
 
 data: {"type":"zone.progress","id":3,"position":44}
 
+data: {"type":"group.changed","group":{"id":"grp-mjc2k0a1b2c3","kind":"sonn","leader":3,"members":[3,7]}}
+
+data: {"type":"group.removed","id":"grp-mjc2k0a1b2c3"}
+
 data: {"type":"queue.changed","id":3,"size":12}
 
 data: {"type":"favorites.changed","id":3,"count":4}
@@ -416,6 +421,11 @@ makes the change, which is the point: two tabs, or a tab and a Loxone panel, sta
 Unlike `zone.changed` these are not deduplicated. "The queue changed" is an event rather than
 a value, so two identical ones mean it changed twice — a reorder keeps the size and still
 reports.
+
+`group.changed` carries the whole group when it comes up, a room joins or leaves, or another
+room leads it; `group.removed` names the id of one that is gone. The zones in it also send their
+`zone.changed`, so a client that only follows zones misses nothing. A group made in a speaker's
+own app has no group events: the speakers keep it, and its zones' events show it.
 
 `collection.changed` is about the house's music rather than a zone: [the collection](#the-collection)
 was read again, or the reading started or ended. It carries no rows either — ask for the page
@@ -673,7 +683,7 @@ exactly when the picture does.
 ## Commands
 
 All return **`204 No Content`** on success, except where a reply is worth reading:
-`equalizer`, `group`, `join`, `leave` and `output/delay` answer `200` with what was applied, `alert` answers
+`equalizer`, `join`, `leave`, `POST /groups` and `output/delay` answer `200` with what was applied, `alert` answers
 `200` with the zones it reached, and adding a favourite answers `201` with the favourite. The
 resulting state arrives over `/api/v1/events`.
 
@@ -714,11 +724,15 @@ PATCH  /api/v1/zones/{id}/favorites  {"play": 1}                 start it
 DELETE /api/v1/zones/{id}/favorites  {"id": 1}                   remove
 DELETE /api/v1/zones/{id}/recents                                clear the history
 
-PUT    /api/v1/zones/{id}/group      {"members": [7, 9]}   group these behind this zone
-PUT    /api/v1/zones/{id}/group      {"members": []}       ungroup
 POST   /api/v1/zones/{id}/join/{room}                      play with the group that room is in
 POST   /api/v1/zones/{id}/join                             play with the music that last started
 POST   /api/v1/zones/{id}/leave                            play alone again, the rest plays on
+
+GET    /api/v1/groups                                      every group
+GET    /api/v1/groups/{id}
+POST   /api/v1/groups          {"leader": 3, "members": [3, 7, 9]}   these rooms together
+DELETE /api/v1/groups/{id}                                 dissolve it
+PUT    /api/v1/groups/{id}/volume  {"volume": 30}  or  {"delta": -5}
 ```
 
 `powerState.power` is the current physical amplifier/player power. `powerState.target` is the
@@ -1313,7 +1327,7 @@ by themselves.
 A `422` means the alerts layer refused it — most often no text-to-speech provider is set up
 — with `error` naming the reason. A `2xx` means it started, not that you heard it.
 
-### Favourites, recents and groups
+### Favourites and recents
 
 A favourite's `id` is its handle, for renaming, reordering, playing and removing. Beside
 its `name` it carries `artist` and `album` as a recent does, so a list of favourites can be
@@ -1328,26 +1342,44 @@ when it last started in that zone, so the lists of several zones can be read as 
 of the house. It is `null` on an entry from before the server kept the time: treat such an
 entry as older than any that has one, and keep the order its own list gives it.
 
-Grouping answers **200 with the resulting group**, not 204. Frame mirroring works between
-outputs of one protocol, so unless the server allows mixed groups a member on another
-protocol cannot join — it comes back under `rejected` with a reason, instead of leaving
-you to diff what you asked for against the next zone event. An empty `members` list
-ungroups.
+### Groups
 
-That list is the whole group, so changing one room with it means reading the group first.
-`join` and `leave` move one room and need nothing else: they name the room that moves, as the
-join button on a speaker does. `POST /zones/9/join/2` puts room 9 in the group room 2 is in,
-whoever leads it, or starts a group led by 2 when it plays alone. Without a room, `join` goes
-to the music that plays elsewhere and that this room can play with, and of several the one
-that started last. `POST /zones/9/leave` takes room 9 out, and the others play on. A room in
-another group leaves that one first.
+A group is the music, not its leader. It has an `id` of its own that stays while rooms join and
+leave and while another room comes to lead it, and a room is in one group at most. The leader is
+the room whose stream the others play: transport on any member acts on the group, volume and mute
+stay with each room. `kind` says where the group comes from, and so what can change it:
 
-Both answer `200` with the room's group as it is now (`members` empty when it plays alone),
-and asking twice changes nothing the second time, so a switch can send them blindly. A `409`
-says why the room did not move: `nothing-playing`, `protocol-mismatch`, `leads-group` (the
-leader cannot leave or join elsewhere, the others follow its music; ungroup it instead) or
-`fixed-group` (a room of a Loxone fixed group cannot leave it, only Loxone Config changes that
-group; joining elsewhere takes the whole fixed group along, as any group does). `target-not-found` is a `404`.
+- `sonn` — made here: through this API, the Loxone app or a Sendspin client.
+- `fixed` — a Loxone fixed group from Loxone Config. A room can join it; its own rooms cannot
+  leave it, and it cannot be dissolved: only Loxone Config changes it. A room that joins turns it
+  into a `sonn` group with the fixed group inside, and when that room leaves it is the fixed
+  group again.
+- `speaker` — made in a speaker's own app (Sonos, B&O). Shown because those rooms play together,
+  but the speakers own it, so nothing here changes it.
+
+**One room moving** goes through the room, which needs no group in hand — the way a speaker's
+join button works. `POST /zones/9/join/2` puts room 9 in the group room 2 is in, whoever leads
+it, or starts a group led by 2 when it plays alone. Without a room, `join` goes to the music that
+plays elsewhere and that this room can play with, and of several the one that started last.
+`POST /zones/9/leave` takes room 9 out, and the others play on. A room in another group leaves
+that one first. Asking twice changes nothing the second time, so a wall switch can send them
+blindly.
+
+**A whole group at once**, as a scene sets it, is `POST /groups` with a leader and the rooms.
+A group that leader leads takes this shape and keeps its id; rooms in other groups leave them;
+rooms of the group that are not in the list play alone again. `DELETE /groups/{id}` dissolves a
+group: its rooms play alone, the leader on with its music. `PUT /groups/{id}/volume` moves the
+group's volume — `volume` is the leader's new level, and each room keeps its distance from it,
+also when one runs into the end of the scale and back.
+
+`join`, `leave` and `POST /groups` answer **200 with the room's group as it is now**
+(`{"group": …, "rejected": […]}`, `group` `null` when the room plays alone). Frame mirroring works
+between outputs of one protocol, so unless the server allows mixed groups a room on another
+protocol cannot join; in `POST /groups` it comes back under `rejected` with a reason instead of
+being left out quietly. A `409` says why nothing moved: `nothing-playing`, `protocol-mismatch`,
+`leads-group` (the leader cannot leave or join elsewhere — the others follow its music; dissolve
+the group instead), `fixed-group` or `speaker-group`. `target-not-found` and `group-not-found`
+are a `404`.
 
 ### Output delay
 
@@ -1434,8 +1466,8 @@ Errors are `4xx` with `{"error":"…"}`: `zone-not-found`, `not-found`, `invalid
 `invalid-queue-patch`, `invalid-queue-delete`, `queue-item-not-found`,
 `invalid-target-zone`, `handoff-not-possible`,
 `invalid-favorite-patch`, `invalid-favorite-delete`, `invalid-favorite-order`,
-`favorite-not-found`, `invalid-members`, `target-not-found`, and as a `409` `nothing-playing`,
-`protocol-mismatch`, `leads-group` and `fixed-group`,
+`favorite-not-found`, `invalid-members`, `target-not-found`, `group-not-found`, and as a `409`
+`nothing-playing`, `protocol-mismatch`, `leads-group`, `fixed-group` and `speaker-group`,
 `invalid-alert-kind`, `invalid-text`, `invalid-url`, `invalid-zones`, `alert-failed` (422),
 `invalid-input`, `input-not-found`, `invalid-query`, `destination-not-found`, `no-waveform`,
 `method-not-allowed`. Three are not the caller's fault: `handoff-failed` and `group-failed`
@@ -1474,7 +1506,7 @@ sonn/zones/3/output/protocol    sendspin
 The per-field topics, under `zones/<id>/`: `name`, `state`, `volume`, `muted`, `position`,
 `duration`, `repeat`, `shuffle`, `power/state`, `power/target`, `power/managed`,
 `power/idleTimeoutMs`, `track/title`, `track/artist`, `track/album`, `track/coverUrl`,
-`source/kind`, `source/name`, `source/id`, `group/leader`, `group/isLeader`, `output/protocol`
+`source/kind`, `source/name`, `source/id`, `group/id`, `group/kind`, `group/leader`, `group/isLeader`, `output/protocol`
 and `output/device`. Power is read at `power/state` and written at `set/power`.
 
 Two shapes on purpose. The `zones/<id>` topic carries the whole object as JSON. The

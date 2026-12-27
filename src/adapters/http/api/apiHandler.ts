@@ -45,8 +45,8 @@ import type {
   ApiSearchResult,
   ApiService,
   ApiFavorite,
+  ApiGroup,
   ApiGroupChange,
-  ApiGroupResult,
   ApiFavorites,
   ApiOutput,
   ApiPowerState,
@@ -118,11 +118,19 @@ export type ApiHandlerDeps = {
   clearRecents: (zoneId: number) => Promise<void>;
   /** Lists the audioservers known through the Loxone installation configuration. */
   listAudioServers: () => ApiAudioServers;
+  /** Every group: made here, Loxone fixed groups, and those of the speakers' own apps. */
+  getGroups: () => ApiGroup[];
+  getGroupById: (id: string) => ApiGroup | null;
   /**
-   * Puts a zone at the head of a group with these members, or ungroups it when the list
-   * is empty. Returns what the group became, including anything rejected.
+   * Puts these rooms together around the leader, as a scene does: a group the leader leads takes
+   * this shape and keeps its id, rooms in other groups leave them. A room that cannot come is
+   * named in `rejected` with why.
    */
-  setGroup: (zoneId: number, members: number[]) => ApiGroupResult | null;
+  createGroup: (leader: number, members: number[]) => ApiGroupChange;
+  /** Dissolves a group made here; its rooms play alone, the leader on with its music. */
+  dissolveGroup: (id: string) => ApiGroupChange;
+  /** Moves the group's volume, keeping how its rooms stand to each other. */
+  setGroupVolume: (id: string, level: { volume: number } | { delta: number }) => Promise<ApiGroupChange>;
   /**
    * Puts a room in the group another room is in, whoever leads it, or with no room named in the
    * music that last started elsewhere. The rest of the group plays on.
@@ -164,7 +172,7 @@ export type ApiHandlerDeps = {
    */
   getWaveform: (audiopath: string) => { buckets: number[]; durationMs: number | null } | null;
   /** Which zones play as one, leader first. Not derivable from zone state; see toGroup. */
-  getGroup: (zoneId: number) => { id?: string; leader: number; members: number[] } | null;
+  getGroup: (zoneId: number) => ApiGroup | null;
   /**
    * Persist and apply a zone's output delay. `clientId` targets one Sendspin satellite instead of
    * the zone's own output. `applied` is false when no live output took it — the value is still
@@ -780,6 +788,13 @@ export class ApiHandler {
     //
     // Only playback verbs are reachable this way. Grouping, favourites, recents and the queue
     // stay on `/zones/…` because they are things only a configured zone has.
+    const groupsMatch = /^\/groups(?:\/([^/]+))?(?:\/([a-z]+))?$/.exec(pathname);
+    if (groupsMatch) {
+      const id = groupsMatch[1] === undefined ? undefined : decodeURIComponent(groupsMatch[1]);
+      await this.handleGroups(req, res, method, id, groupsMatch[2]);
+      return;
+    }
+
     // Join and leave name the room that moves, as a B&O speaker's join button does: the switch in
     // the room needs to know nothing about the group it joins, not even who leads it (#538).
     const joinMatch = /^\/zones\/(\d+)\/(join|leave)(?:\/(\d+))?$/.exec(pathname);
@@ -814,10 +829,6 @@ export class ApiHandler {
       }
       if (action === 'recents') {
         await this.handleRecents(res, method, zoneId, url);
-        return;
-      }
-      if (action === 'group') {
-        await this.handleGroup(req, res, method, zoneId);
         return;
       }
       if (action === 'cover') {
@@ -1198,18 +1209,6 @@ export class ApiHandler {
   }
 
   /**
-   * A zone's sync group, as the membership it has rather than the Loxone dialect's
-   * `dgroup/update/<id>/<csv>` plus a separate `dgroup/update/new/...` for creating one.
-   * Putting a zone at the head of a list is the same operation either way.
-   *
-   *   PUT {members: [ids…]}   group these zones behind this one
-   *   PUT {members: []}       ungroup
-   *
-   * Answers 200 rather than 204, because the result is worth reading: a member on a
-   * different output protocol cannot join unless mixed groups are enabled, and saying so
-   * beats leaving the caller to diff what it asked for against the next zone event.
-   */
-  /**
    * Sets the delay a zone's speaker chain adds after its audio output.
    *
    * The one control an installer needs that is not a playback verb, and it points the opposite way
@@ -1273,9 +1272,9 @@ export class ApiHandler {
    *   POST /zones/{id}/join            play with the music that last started elsewhere
    *   POST /zones/{id}/leave           play alone again; the rest plays on
    *
-   * The `PUT .../group` list cannot do this without a read first: the Loxone app sends the whole
-   * list because it holds the group, a wall switch holds nothing. Both answer what the room's group
-   * is now, and asking twice changes nothing the second time.
+   * A whole member list cannot do this without a read first: the Loxone app sends the whole list
+   * because it holds the group, a wall switch holds nothing. Both answer what the room's group is
+   * now, and asking twice changes nothing the second time.
    */
   private handleJoinLeave(
     res: ServerResponse,
@@ -1293,54 +1292,123 @@ export class ApiHandler {
       this.sendJson(res, 400, { error: 'invalid-target-zone' });
       return;
     }
-    const result = verb === 'join' ? this.deps.joinGroup(zoneId, targetId) : this.deps.leaveGroup(zoneId);
-    if (result.ok) {
-      this.sendJson(res, 200, result.group);
-      return;
-    }
-    const status =
-      result.error === 'zone-not-found' || result.error === 'target-not-found'
-        ? 404
-        : result.error === 'group-failed'
-          ? 500
-          : 409;
-    this.sendJson(res, status, { error: result.error });
+    this.sendGroupChange(res, verb === 'join' ? this.deps.joinGroup(zoneId, targetId) : this.deps.leaveGroup(zoneId));
   }
 
-  private async handleGroup(
+  /**
+   * The groups, as a resource of their own: a group is the music, with an id that outlives its
+   * leader, not a property of one zone (#538).
+   *
+   *   GET    /groups                every group: made here, fixed, and the speakers' own
+   *   GET    /groups/{id}
+   *   POST   /groups                {leader, members}: these rooms together, as a scene sets them
+   *   DELETE /groups/{id}           dissolve one made here
+   *   PUT    /groups/{id}/volume    {volume} or {delta}: the group's volume, rooms kept apart
+   *
+   * One room moving goes through `/zones/{id}/join` and `/leave`, which need no group in hand.
+   */
+  private async handleGroups(
     req: IncomingMessage,
     res: ServerResponse,
     method: string,
-    zoneId: number,
+    id: string | undefined,
+    sub: string | undefined,
   ): Promise<void> {
-    if (method !== 'PUT') {
-      this.sendJson(res, 405, { error: 'method-not-allowed' });
+    if (id === undefined) {
+      if (method === 'GET') {
+        this.sendJson(res, 200, { groups: this.deps.getGroups() });
+        return;
+      }
+      if (method !== 'POST') {
+        this.sendJson(res, 405, { error: 'method-not-allowed' });
+        return;
+      }
+      const body = await this.readJsonBodyOrFail(req, res);
+      if (!body) return;
+      const leader = this.clampInt(body.leader, 1, Number.MAX_SAFE_INTEGER);
+      const members: unknown[] | null = Array.isArray(body.members) ? body.members : null;
+      if (
+        leader === null ||
+        !members ||
+        !members.every((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0) ||
+        !members.some((v) => v !== leader)
+      ) {
+        this.sendJson(res, 400, { error: 'invalid-members' });
+        return;
+      }
+      this.sendGroupChange(res, this.deps.createGroup(leader, members as number[]));
       return;
     }
-    let body: Record<string, unknown>;
+    if (sub === 'volume') {
+      if (method !== 'PUT') {
+        this.sendJson(res, 405, { error: 'method-not-allowed' });
+        return;
+      }
+      const body = await this.readJsonBodyOrFail(req, res);
+      if (!body) return;
+      const volume = this.clampInt(body.volume, 0, 100);
+      const delta = this.clampInt(body.delta, -100, 100);
+      if (volume === null && delta === null) {
+        this.sendJson(res, 400, { error: 'invalid-volume' });
+        return;
+      }
+      const result = await this.deps.setGroupVolume(id, volume !== null ? { volume } : { delta: delta! });
+      if (result.ok) {
+        res.writeHead(204).end();
+        return;
+      }
+      this.sendGroupChange(res, result);
+      return;
+    }
+    if (sub !== undefined) {
+      this.sendJson(res, 404, { error: 'not-found' });
+      return;
+    }
+    if (method === 'GET') {
+      const group = this.deps.getGroupById(id);
+      if (group) {
+        this.sendJson(res, 200, group);
+      } else {
+        this.sendJson(res, 404, { error: 'group-not-found' });
+      }
+      return;
+    }
+    if (method === 'DELETE') {
+      const result = this.deps.dissolveGroup(id);
+      if (result.ok) {
+        res.writeHead(204).end();
+        return;
+      }
+      this.sendGroupChange(res, result);
+      return;
+    }
+    this.sendJson(res, 405, { error: 'method-not-allowed' });
+  }
+
+  /** A group change answered: 200 with what the group is now, or the refusal with its status. */
+  private sendGroupChange(res: ServerResponse, change: ApiGroupChange): void {
+    if (change.ok) {
+      this.sendJson(res, 200, change.result);
+      return;
+    }
+    const status =
+      change.error === 'zone-not-found' || change.error === 'target-not-found' || change.error === 'group-not-found'
+        ? 404
+        : change.error === 'invalid-members'
+          ? 400
+          : change.error === 'group-failed'
+            ? 500
+            : 409;
+    this.sendJson(res, status, { error: change.error });
+  }
+
+  private async readJsonBodyOrFail(req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
     try {
-      body = await this.readJsonBody(req);
+      return await this.readJsonBody(req);
     } catch {
       this.sendJson(res, 400, { error: 'invalid-json' });
-      return;
+      return null;
     }
-    if (!Array.isArray(body.members)) {
-      this.sendJson(res, 400, { error: 'invalid-members' });
-      return;
-    }
-    const members = body.members.filter(
-      (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0,
-    );
-    if (members.length !== body.members.length) {
-      this.sendJson(res, 400, { error: 'invalid-members' });
-      return;
-    }
-    const result = this.deps.setGroup(zoneId, members);
-    if (!result) {
-      this.sendJson(res, 404, { error: 'zone-not-found' });
-      return;
-    }
-    this.sendJson(res, 200, result);
   }
 
   /**
@@ -2256,7 +2324,11 @@ export class ApiHandler {
     const visible = (zoneId: number): boolean => !this.deps.getLocalDestinationOwner(zoneId);
     const unsubscribe = this.deps.eventHub.subscribe((event) => {
       const zoneId =
-        event.type === 'zone.changed' ? event.zone.id : 'id' in event ? event.id : null;
+        event.type === 'zone.changed'
+          ? event.zone.id
+          : 'id' in event && typeof event.id === 'number'
+            ? event.id
+            : null;
       if (zoneId !== null && !visible(zoneId)) {
         return;
       }
