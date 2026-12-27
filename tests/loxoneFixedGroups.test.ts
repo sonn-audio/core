@@ -72,6 +72,7 @@ function setUp() {
     syncGroupMembersToLeader: () => {},
     applyPatch: () => {},
     handleCommand: (id: number, command: string) => commands.push(`${id}:${command}`),
+    showOwnQueueAfterGroup: () => {},
     replaceAll: async () => {},
   } as unknown as ZoneManagerFacade;
 
@@ -344,6 +345,58 @@ test('dissolving a dynamic group led from a fixed group stops only the room it a
     assert.equal(getGroupByZone(15)?.leader, 14, 'the fixed group is back around the same leader');
     assert.equal(getGroupByZone(15)?.source, 'fixed');
     assert.deepEqual(commands, ['16:stop'], 'only the added room is stopped');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('taking the added room out of a dynamic group led from a fixed group leaves the fixed group (#537)', async () => {
+  // As the Loxone app does when it drops one room. It stayed in the group and played on.
+  const { groupManager, setconfig, commands, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    groupManager.upsert({ leader: 14, members: [14, 16], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    commands.length = 0;
+
+    assert.equal(groupManager.removeMember(16), true, 'the room is out');
+    assert.equal(getGroupByZone(16), undefined);
+    assert.equal(getGroupByZone(15)?.leader, 14, 'the fixed group plays on around the same leader');
+    assert.equal(getGroupByZone(15)?.source, 'fixed');
+    assert.deepEqual(commands, ['16:stop'], 'only the room taken out is stopped');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('setting a dynamic group to exactly its fixed group leaves the fixed group (#537)', async () => {
+  // As the REST API does for a group of the leader and its fixed partners only.
+  const { groupManager, setconfig, commands, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    groupManager.upsert({ leader: 14, members: [14, 16], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    commands.length = 0;
+
+    groupManager.upsert({ leader: 14, members: [14, 15], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    assert.equal(getGroupByZone(16), undefined, 'the added room is out');
+    assert.equal(getGroupByZone(15)?.leader, 14);
+    assert.equal(getGroupByZone(15)?.source, 'fixed');
+    assert.deepEqual(commands, ['16:stop'], 'only the added room is stopped');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a fixed group player cannot reshape a dynamic group another room leads (#537)', async () => {
+  const { groupManager, setconfig, commands, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    groupManager.upsert({ leader: 16, members: [16, 14, 19], externalId: 'group-16', backend: 'Unknown', source: 'manual' });
+    commands.length = 0;
+
+    groupManager.upsert({ leader: 14, members: [14, 15], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    assert.equal(getGroupByZone(14)?.leader, 16, 'the group of 16 stays as it was');
+    assert.deepEqual(getGroupByZone(19)?.members, [16, 14, 15, 19]);
+    assert.deepEqual(commands, [], 'nothing is stopped');
   } finally {
     cleanUp();
   }

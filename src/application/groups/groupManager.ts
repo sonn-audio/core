@@ -397,7 +397,14 @@ export class GroupManager {
         const all = Array.from(new Set([...zones, ...touched.flatMap((definition) => definition.members)]));
         const only = touched.length === 1 ? touched[0]! : null;
         if (only && all.length === only.members.length) {
-          // Exactly the fixed group: nothing to form, only who leads it.
+          // Exactly the fixed group: nothing to form, only who leads it. A group made in sonn
+          // that this leader leads gives way to it, so the rooms it added are out and stopped. It
+          // stayed as it was, and a room taken out of it played on (#537). A group another room
+          // leads is not this leader's to change.
+          const holder = getGroupByZone(record.leader);
+          if (holder && holder.source !== 'fixed' && holder.leader === record.leader) {
+            this.removeGroup(holder.leader);
+          }
           this.leadFixedGroup(record.leader);
           return;
         }
