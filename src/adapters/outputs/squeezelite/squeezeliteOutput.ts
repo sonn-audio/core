@@ -757,6 +757,15 @@ export class SqueezeliteOutput implements ZoneOutput {
     this.ports.outputHandlers.onOutputState(this.zoneId, { position: elapsedMs / 1000 });
   }
 
+  /**
+   * This room drives its group now. The group change has every player of a sync group play the
+   * group's stream again, together, this one included (`maybeResyncGroup`), so there is nothing
+   * to start here: another start would have them all flush once more.
+   */
+  public carryGroup(_from: number): Promise<boolean> {
+    return Promise.resolve(this.ports.squeezeliteGroup.isSyncGroup(this.zoneId));
+  }
+
   private async maybeResyncGroup(source: 'group_change'): Promise<void> {
     const group = this.ports.groupTracker.getGroupByZone(this.zoneId);
     if (!group || !this.ports.squeezeliteGroup.isSyncGroup(this.zoneId)) {
@@ -1153,7 +1162,8 @@ export class SqueezeliteOutput implements ZoneOutput {
       // IMPORTANT: make the sync stream URL unique per playback session.
       // Otherwise, some players may keep an existing HTTP connection open across track switches,
       // causing `expect=N` to never be satisfied and groups to start via the 10s timeout.
-      const streamSyncId = `${groupInfo.leaderZoneId}-${session.stream?.id ?? 'current'}`;
+      // Named by the group's music, not by the room driving it, which can change under it.
+      const streamSyncId = `${this.ports.audioManager.keyOfRoom(leaderZoneId)}-${session.stream?.id ?? 'current'}`;
       let syncId = streamSyncId;
       if (options.restart) {
         groupRestarts += 1;

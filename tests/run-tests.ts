@@ -2622,6 +2622,29 @@ test("a room that no protocol of the group reaches plays the group's music on it
   }
 });
 
+test('a squeezelite room that comes to drive its group leaves the start to the group resync (#538)', async () => {
+  const LEADER = 57;
+  const MEMBER = 58;
+  const { zoneManager, groupTracker } = await setUpSqueezeliteGroup(LEADER, MEMBER, 'group-538s');
+  const repo = (zoneManager as unknown as ZoneRepoView).zoneRepo;
+  const output = repo.get(MEMBER)!.outputs.find((candidate) => candidate.type === 'squeezelite')!;
+  // The harness's group controller plays no sync groups; this one has the two players in one.
+  const group = (output as unknown as { ports: { squeezeliteGroup: { isSyncGroup: (id: number) => boolean } } })
+    .ports.squeezeliteGroup;
+  const realIsSyncGroup = group.isSyncGroup;
+  group.isSyncGroup = (zoneId) => (groupTracker.getGroupByZone(zoneId)?.members.length ?? 0) >= 2;
+  try {
+    // Every player of the group plays the group's stream again as the group changes; a start of
+    // its own would have them all flush once more.
+    assert.equal(await output.carryGroup!(LEADER), true);
+    groupTracker.removeGroupByLeader(LEADER);
+    assert.equal(await output.carryGroup!(LEADER), false, 'alone it starts the music itself');
+  } finally {
+    group.isSyncGroup = realIsSyncGroup;
+    groupTracker.removeGroupByLeader(LEADER);
+  }
+});
+
 test('the players of a Loxone fixed group follow the leader the app drives (#434)', async () => {
   // The Loxone app sends every command for a fixed group to its first player only; the
   // other players hear nothing from it. They play along through the same group following a
