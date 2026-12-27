@@ -67,20 +67,7 @@ export class GroupManager {
           // Taken down to be put up again around another leader or as part of a larger group:
           // its rooms keep playing, so none of them is stopped on the way.
           if (record?.members?.length && !this.regrouping) {
-            void this.airplayGroup.stopGroupMembers(record.leader, record.members);
-            const membersToStop = record.members.filter((memberId) => memberId !== record.leader);
-            membersToStop.forEach((memberId) => {
-              try {
-                this.zones.handleCommand(memberId, 'stop');
-                this.zones.showOwnQueueAfterGroup(memberId);
-              } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                this.log.warn('failed to stop zone after group removal', {
-                  zoneId: memberId,
-                  message,
-                });
-              }
-            });
+            this.stopFormerMembers(record.leader, record.members);
           }
           // A fixed group is announced from `fixedDefinitions`, not from its tracked record: it
           // stays listed while it changes leader or a dynamic group holds its players, and
@@ -367,7 +354,23 @@ export class GroupManager {
       return;
     }
 
-    const removed = removeGroupByLeader(record.leader);
+    // The rooms of a fixed group its leader is in come back as that fixed group, around the same
+    // leader, so they play on. Stopped with the others, a Sonos speaker that still followed the
+    // leader left its group, and only the leader played on (#537).
+    const kept = new Set(
+      this.fixedDefinitions
+        .filter((definition) => definition.members.includes(record.leader))
+        .flatMap((definition) => definition.members),
+    );
+    const removed = kept.size
+      ? this.regroup(() => removeGroupByLeader(record.leader))
+      : removeGroupByLeader(record.leader);
+    if (removed && kept.size) {
+      this.stopFormerMembers(
+        record.leader,
+        record.members.filter((memberId) => !kept.has(memberId)),
+      );
+    }
     if (!removed) {
       this.log.warn('failed to remove group', { identifier });
       return;
@@ -626,10 +629,25 @@ export class GroupManager {
     }
   }
 
-  private regroup(step: () => void): void {
+  /** Stop the rooms that played along with `leader` in a group that is gone; the leader plays on. */
+  private stopFormerMembers(leader: number, members: readonly number[]): void {
+    void this.airplayGroup.stopGroupMembers(leader, [...members]);
+    for (const memberId of members) {
+      if (memberId === leader) continue;
+      try {
+        this.zones.handleCommand(memberId, 'stop');
+        this.zones.showOwnQueueAfterGroup(memberId);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log.warn('failed to stop zone after group removal', { zoneId: memberId, message });
+      }
+    }
+  }
+
+  private regroup<T>(step: () => T): T {
     this.regrouping = true;
     try {
-      step();
+      return step();
     } finally {
       this.regrouping = false;
     }

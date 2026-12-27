@@ -329,6 +329,26 @@ test('a dynamic group with a player of a fixed group takes in all of them, and g
   }
 });
 
+test('dissolving a dynamic group led from a fixed group stops only the room it added (#537)', async () => {
+  // The fixed group comes back around the same leader and plays on. Its rooms were stopped with
+  // the added one, and a Sonos speaker stopped while it still followed the leader left its group.
+  const { groupManager, setconfig, commands, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    groupManager.upsert({ leader: 14, members: [14, 16], externalId: 'group-14', backend: 'Unknown', source: 'manual' });
+    assert.deepEqual(getGroupByZone(16)?.members, [14, 15, 16], 'the fixed partner comes along');
+    commands.length = 0;
+
+    groupManager.removeGroup(14);
+    assert.equal(getGroupByZone(16), undefined, 'the added room is out');
+    assert.equal(getGroupByZone(15)?.leader, 14, 'the fixed group is back around the same leader');
+    assert.equal(getGroupByZone(15)?.source, 'fixed');
+    assert.deepEqual(commands, ['16:stop'], 'only the added room is stopped');
+  } finally {
+    cleanUp();
+  }
+});
+
 test('content started on another player of a fixed group makes it the leader (#430)', async () => {
   // Loxone gives a fixed group no master: whichever player is played, the group plays it.
   const { groupManager, setconfig, commands, cleanUp } = setUp();
