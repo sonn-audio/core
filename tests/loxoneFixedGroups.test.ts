@@ -431,6 +431,27 @@ test('rooms join and leave a fixed group one by one, the fixed group playing on 
   }
 });
 
+test('a room the Loxone app put with a fixed group leaves it through the API, whichever room the group plays through (#537)', async () => {
+  // The fixed group's first player in the Miniserver's config is 14; the app adds 16 from the
+  // other player. Taking 16 out went by the room leading the group, which the API caller could
+  // not know; now the room leaves by its own id.
+  const { groupManager, setconfig, handlers, commands, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    await handlers.audioCfgDynamicGroup('audio/cfg/dgroup/update/new/15,14,16');
+    assert.deepEqual([...(getGroupByZone(16)?.members ?? [])].sort(), [14, 15, 16]);
+    commands.length = 0;
+
+    assert.deepEqual(groupManager.leave(16), { ok: true, changed: true, leader: 16, members: [] });
+    assert.equal(getGroupByZone(16), undefined);
+    assert.equal(getGroupByZone(14)?.id, GROUP, 'the fixed group is what is left');
+    assert.deepEqual([...(getGroupByZone(14)?.members ?? [])].sort(), [14, 15]);
+    assert.deepEqual(commands, ['16:stop'], 'only the room that left is stopped');
+  } finally {
+    cleanUp();
+  }
+});
+
 test('joining or leaving twice changes nothing the second time (#538)', async () => {
   const { groupManager, setconfig, commands, cleanUp } = setUp();
   try {
