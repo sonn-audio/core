@@ -345,6 +345,7 @@ import './mixedGroupFanout.test';
 import './loxoneZoneProjection.test';
 import './loxoneConnectGroupSnapshot.test';
 import './loxoneFixedGroups.test';
+import './groupQuickChanges.test';
 import './loxoneSetConfig.test';
 import './adminZonesUpdateLoxone.test';
 import './loxonePlayerCfg.test';

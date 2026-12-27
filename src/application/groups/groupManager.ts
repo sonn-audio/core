@@ -33,6 +33,7 @@ export class GroupManager {
   private readonly log = createLogger('Groups', 'Manager');
   private readonly volumeBalance = new GroupVolumeBalance();
   private readonly lastSyncAt = new Map<number, number>();
+  private readonly pendingSyncs = new Map<number, NodeJS.Timeout>();
   private notifier: NotifierPort;
   private zoneManager: ZoneManagerFacade | null = null;
   private readonly airplayGroup: AirplayGroupCoordinator;
@@ -199,7 +200,15 @@ export class GroupManager {
     const now = Date.now();
     const last = this.lastSyncAt.get(leader) ?? 0;
     if (now - last < 1000) {
-      this.log.debug('airplay group sync skipped (debounced)', { leader, delayMs: now - last });
+      // Put off rather than dropped: rooms picked quickly one after another all have to join.
+      if (!this.pendingSyncs.has(leader)) {
+        const timer = setTimeout(() => {
+          this.pendingSyncs.delete(leader);
+          this.syncAirplayGroup(leader);
+        }, last + 1000 - now);
+        timer.unref();
+        this.pendingSyncs.set(leader, timer);
+      }
       return;
     }
     this.lastSyncAt.set(leader, now);
