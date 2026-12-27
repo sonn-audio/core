@@ -35,11 +35,14 @@ import type { MemberPauseControl, OutputDeviceLink, OutputSyncStatus, ZoneOutput
 import type { InputsPort } from '@/ports/InputsPort';
 import type { PlaybackErrorOrigin, PlaybackMetadata, PlaybackSession } from '@/ports/types/playback';
 import type {
+  MusicContext,
   QueueAuthority,
   QueueItem,
   QueueState,
   ZoneContext,
 } from '@/application/zones/internal/zoneTypes';
+import { createZoneContext } from '@/application/zones/internal/musicContext';
+import { zoneSessionKey, type SessionKey } from '@/ports/types/SessionKey';
 import { ZoneStateStore } from '@/application/zones/ZoneStateStore';
 import { ZoneRepository } from '@/application/zones/ZoneRepository';
 import { StateControllerManager } from '@/application/zones/state/StateControllerManager';
@@ -288,6 +291,12 @@ export class ZoneManager {
     this.contentPort = contentPort;
     this.configPort = configPort;
     this.audioManager = audioManager;
+    // The engine finds a room's session by the key of the music the room plays, and a session's
+    // room by the room that music plays through.
+    this.audioManager.setMusicDirectory?.({
+      keyOf: (zoneId) => this.zoneRepo.get(zoneId)?.music?.key ?? null,
+      roomOf: (key) => this.zoneRepo.list().find((ctx) => ctx.music?.key === key)?.music.room ?? null,
+    });
     this.externalStateRouter = new ExternalStateRouter({
       zones: this.zoneRepo,
       audioManager: this.audioManager,
@@ -1899,9 +1908,47 @@ export class ZoneManager {
       normalizePlaybackPreDelayMs(config.powerManager?.playbackPreDelayMs),
     );
     const outputs = this.outputsPort.buildOutputs(config);
-    const requiresPcm = this.outputsRequirePcm(outputs);
-    const player = new ZonePlayer(this.audioManager, config.id, config.name, config.sourceMac, requiresPcm);
-    this.playbackCoordinator.setupPlayerListeners(player, outputs, config.id, config.name, config.sourceMac);
+    const music = this.createMusic(config.id, zoneSessionKey(config.id));
+    const context = createZoneContext(
+      {
+        id: config.id,
+        name: config.name,
+        sourceMac: config.sourceMac,
+        config,
+        state: buildInitialState(config),
+        outputs,
+        outputTimingActive: false,
+        lastOutputTimingAt: 0,
+        lastZoneBroadcastAt: 0,
+        lastMetadataDispatchAt: 0,
+        activeOutputTypes: new Set(),
+        activeOutput: null,
+        alert: undefined,
+      },
+      music,
+    );
+    this.zoneRepo.set(config.id, context);
+    registerPlayer(config.id, music.player);
+    this.stateStore.setInitial(config.id, context.state);
+    void this.restoreQueue(context);
+  }
+
+  /**
+   * Make a music, stopped and empty, that plays through `room`.
+   *
+   * Everything it calls back goes to the room it plays through at that moment (`music.room`), not
+   * to the room it was made for: a group's music outlives the room it started in.
+   */
+  private createMusic(room: number, key: SessionKey): MusicContext {
+    const roomCtx = (): ZoneContext | undefined => this.zoneRepo.get(music.room);
+    const player = new ZonePlayer(
+      this.audioManager,
+      key,
+      '',
+      '',
+      () => this.zoneRepo.list().some((ctx) => ctx.music === music && this.outputsRequirePcm(ctx.outputs)),
+    );
+    this.playbackCoordinator.setupPlayerListeners(player, () => music.room);
     const queue: QueueState = {
       items: [],
       shuffle: false,
@@ -1910,11 +1957,14 @@ export class ZoneManager {
       authority: 'local',
     };
     const queueController = new PlaybackQueueNavigator(queue);
-    registerPlayer(config.id, player);
     const inputAdapter = new InputAdapter({
       player,
-      zoneName: config.name,
-      sourceMac: config.sourceMac,
+      get zoneName() {
+        return roomCtx()?.name ?? '';
+      },
+      get sourceMac() {
+        return roomCtx()?.sourceMac ?? '';
+      },
       replaceQueue: (items, startIndex = 0) => {
         queueController.setItems(items, startIndex);
         queue.shuffle = false;
@@ -1922,51 +1972,38 @@ export class ZoneManager {
         // zone rather than to the list, and the client is never told it was cleared. See #371.
         return queueController.current();
       },
-      applyPatch: (patch) => this.applyPatch(config.id, patch),
+      applyPatch: (patch) => this.applyPatch(music.room, patch),
       getDefaultSpotifyAccountId: () => this.contentPort.getDefaultSpotifyAccountId(),
     });
     const spotifyAdapter = new SpotifyInputAdapter(inputAdapter, {
       startPlayback: (_zoneId, label, source, metadata) =>
-        this.playbackCoordinator.playInputSource(config.id, label, source, metadata),
-      updateMetadata: (zoneId, metadata) => this.playbackCoordinator.updateInputMetadata(zoneId, metadata),
-      updateCover: (zoneId, cover) => this.playbackCoordinator.updateInputCover(zoneId, cover),
-      updateVolume: (zoneId, volume) => this.playbackCoordinator.updateInputVolume(zoneId, volume),
-      updateTiming: (zoneId, elapsed, duration) =>
-        this.playbackCoordinator.updateInputTiming(zoneId, elapsed, duration),
-      pausePlayback: (zoneId) => this.playbackCoordinator.pauseInputSource(zoneId),
-      resumePlayback: (zoneId) => this.playbackCoordinator.resumeInputSource(zoneId),
-      stopPlayback: (zoneId) => this.playbackCoordinator.stopInputSource(zoneId),
-    }, config.id);
-    const context: ZoneContext = {
-      id: config.id,
-      name: config.name,
-      sourceMac: config.sourceMac,
-      config,
-      state: buildInitialState(config),
-      metadata: {},
+        this.playbackCoordinator.playInputSource(music.room, label, source, metadata),
+      updateMetadata: (_zoneId, metadata) => this.playbackCoordinator.updateInputMetadata(music.room, metadata),
+      updateCover: (_zoneId, cover) => this.playbackCoordinator.updateInputCover(music.room, cover),
+      updateVolume: (_zoneId, volume) => this.playbackCoordinator.updateInputVolume(music.room, volume),
+      updateTiming: (_zoneId, elapsed, duration) =>
+        this.playbackCoordinator.updateInputTiming(music.room, elapsed, duration),
+      pausePlayback: () => this.playbackCoordinator.pauseInputSource(music.room),
+      resumePlayback: () => this.playbackCoordinator.resumeInputSource(music.room),
+      stopPlayback: () => this.playbackCoordinator.stopInputSource(music.room),
+    }, room);
+    const music: MusicContext = {
+      key,
+      room,
       queue,
       queueController,
+      player,
       inputAdapter,
       spotifyAdapter,
-      outputs,
-      player,
-      outputTimingActive: false,
-      lastOutputTimingAt: 0,
-      lastZoneBroadcastAt: 0,
+      metadata: {},
+      inputMode: null,
+      activeInput: null,
       lastPositionUpdateAt: 0,
       lastPositionValue: 0,
       lastPlaybackErrorAt: 0,
       lastPlaybackErrorReason: undefined,
-      lastMetadataDispatchAt: 0,
-      activeOutputTypes: new Set(),
-      activeOutput: null,
-      activeInput: null,
-      inputMode: null,
-      alert: undefined,
     };
-    this.zoneRepo.set(config.id, context);
-    this.stateStore.setInitial(config.id, context.state);
-    void this.restoreQueue(context);
+    return music;
   }
 
   /**

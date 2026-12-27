@@ -1051,13 +1051,8 @@ export class PlaybackCoordinator {
     return Boolean(ctx.lastPlaybackErrorReason && ctx.lastPlaybackErrorReason.trim());
   }
 
-  public setupPlayerListeners(
-    player: ZoneContext['player'],
-    outputs: ZoneOutput[],
-    zoneId: number,
-    zoneName: string,
-    sourceMac: string,
-  ): void {
+  /** Wire a music's player to the room it plays in, asked at every event (`attachPlayerListeners`). */
+  public setupPlayerListeners(player: ZoneContext['player'], roomOf: () => number): void {
     attachPlayerListeners({
       coordinator: {
         getZone: (id) => this.zoneRepo.get(id),
@@ -1073,10 +1068,7 @@ export class PlaybackCoordinator {
         onCrossfadePosition: this.onCrossfadePosition.bind(this),
       },
       player,
-      outputs,
-      zoneId,
-      zoneName,
-      sourceMac,
+      roomOf,
     });
   }
 

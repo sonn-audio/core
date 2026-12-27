@@ -84,10 +84,7 @@ function harness(alert: Record<string, unknown> | undefined) {
       handlePlaybackError: () => {},
     },
     player,
-    outputs: [],
-    zoneId: 4,
-    zoneName: 'Wohnzimmer',
-    sourceMac: '00:00:00:00:00:00',
+    roomOf: () => 4,
   });
   return { player, stops, ends };
 }

@@ -1257,10 +1257,7 @@ test("bluos registrations: mute goes to the player during sonn's own session; th
         handlePlaybackError: () => undefined,
       },
       player: player as never,
-      outputs: [],
-      zoneId: 7,
-      zoneName: 'Living Room',
-      sourceMac: '00:00:00:00:00:07',
+      roomOf: () => 7,
     });
     player.emit('started', session('s1'));
     return { dispatched, volume: Object.assign({}, ...patches).volume as number };

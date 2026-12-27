@@ -6,6 +6,7 @@ import type { SpotifyInputAdapter } from '@/application/playback/adapters/Spotif
 import type { ZoneOutput } from '@/ports/OutputsTypes';
 import type { ZonePlayer } from '@/application/playback/zonePlayer';
 import type { QueueItem } from '@/ports/types/queueTypes';
+import type { SessionKey } from '@/ports/types/SessionKey';
 
 export type { QueueItem } from '@/ports/types/queueTypes';
 
@@ -63,8 +64,53 @@ export interface ActiveAlertState {
   snapshot: AlertSnapshot;
 }
 
+/**
+ * The fields of a zone that are its music rather than its room: what plays, from where, and how
+ * far along. A room plays its own music, or the music of the group it is in; these fields of a
+ * `ZoneContext` read and write the music the room plays now (`MusicContext`).
+ */
+export const MUSIC_FIELDS = [
+  'queue',
+  'queueController',
+  'player',
+  'inputAdapter',
+  'spotifyAdapter',
+  'metadata',
+  'inputMode',
+  'activeInput',
+  'lastPositionUpdateAt',
+  'lastPositionValue',
+  'lastPlaybackErrorAt',
+  'lastPlaybackErrorReason',
+  'playerActive',
+  'queueHeld',
+  'yieldCount',
+  'stopCount',
+  'pauseCount',
+  'pauseStands',
+] as const satisfies ReadonlyArray<keyof ZoneContext>;
+
+export type MusicField = (typeof MUSIC_FIELDS)[number];
+
+/**
+ * A music: a queue, a player and the input that feeds it, with a session of its own in the engine.
+ *
+ * Every room starts with one of its own. A group plays one music: the rooms in it read and steer
+ * that one, and a room that leaves gets a music of its own again while the group plays on. The
+ * music plays through `room`, the room whose outputs carry it, and is set up with that room's
+ * settings.
+ */
+export type MusicContext = Pick<ZoneContext, MusicField> & {
+  /** The key of its session in the engine, which its stream urls carry. */
+  key: SessionKey;
+  /** The room it plays through now. */
+  room: number;
+};
+
 export interface ZoneContext {
   id: number;
+  /** The music this room plays: its own, or its group's. The music fields below read it. */
+  music: MusicContext;
   name: string;
   sourceMac: string;
   config: ZoneConfig;

@@ -47,25 +47,47 @@ type PlayerListenerCoordinator = {
   onCrossfadePosition?: (zoneId: number, time: number, duration: number) => void;
 };
 
+/**
+ * Wire a music's player to the room it plays in. `roomOf` is asked at every event: a group's
+ * music plays through the room that holds the group's outputs, and that can be another room by
+ * the time the player says something.
+ */
 export function attachPlayerListeners(args: {
   coordinator: PlayerListenerCoordinator;
   player: ZoneContext['player'];
-  outputs: ZoneOutput[];
-  zoneId: number;
-  zoneName: string;
-  sourceMac: string;
+  roomOf: () => number;
 }): void {
-  const { coordinator, player, outputs, zoneId, zoneName, sourceMac } = args;
-  player.on('paused', (session) => onPlayerPaused(coordinator, zoneId, outputs, session));
-  player.on('started', (session) => onPlayerStarted(coordinator, zoneId, outputs, session));
-  player.on('resumed', (session) => onPlayerResumed(coordinator, zoneId, outputs, session));
-  player.on('stopped', (session) => onPlayerStopped(coordinator, zoneId, outputs, session));
-  player.on('position', (time, duration) => onPlayerPosition(coordinator, zoneId, time, duration));
-  player.on('metadata', (metadata) => onPlayerMetadata(coordinator, zoneId, metadata));
-  player.on('cover', (relative) => onPlayerCover(coordinator, zoneId, relative));
-  player.on('volume', (level) => onPlayerVolume(coordinator, zoneId, outputs, level));
-  player.on('ended', () => onPlayerEnded(coordinator, zoneId));
-  player.on('error', (reason) => onPlayerError(coordinator, zoneId, reason, zoneName, sourceMac));
+  const { coordinator, player, roomOf } = args;
+  const outputsOf = (zoneId: number): ZoneOutput[] => coordinator.getZone(zoneId)?.outputs ?? [];
+  player.on('paused', (session) => {
+    const zoneId = roomOf();
+    onPlayerPaused(coordinator, zoneId, outputsOf(zoneId), session);
+  });
+  player.on('started', (session) => {
+    const zoneId = roomOf();
+    onPlayerStarted(coordinator, zoneId, outputsOf(zoneId), session);
+  });
+  player.on('resumed', (session) => {
+    const zoneId = roomOf();
+    onPlayerResumed(coordinator, zoneId, outputsOf(zoneId), session);
+  });
+  player.on('stopped', (session) => {
+    const zoneId = roomOf();
+    onPlayerStopped(coordinator, zoneId, outputsOf(zoneId), session);
+  });
+  player.on('position', (time, duration) => onPlayerPosition(coordinator, roomOf(), time, duration));
+  player.on('metadata', (metadata) => onPlayerMetadata(coordinator, roomOf(), metadata));
+  player.on('cover', (relative) => onPlayerCover(coordinator, roomOf(), relative));
+  player.on('volume', (level) => {
+    const zoneId = roomOf();
+    onPlayerVolume(coordinator, zoneId, outputsOf(zoneId), level);
+  });
+  player.on('ended', () => onPlayerEnded(coordinator, roomOf()));
+  player.on('error', (reason) => {
+    const zoneId = roomOf();
+    const ctx = coordinator.getZone(zoneId);
+    onPlayerError(coordinator, zoneId, reason, ctx?.name ?? '', ctx?.sourceMac ?? '');
+  });
 }
 
 const RESET_VOLUME_ON_PAUSE_DELAY_MS = 20000;

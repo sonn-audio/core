@@ -29,6 +29,8 @@ import type { OutputRouter } from '../src/application/zones/OutputRouter';
 import type { ZoneAudioHelpers } from '../src/application/zones/internal/zoneAudioHelpers';
 import type { RecentsManager } from '../src/application/zones/recents/recentsManager';
 import type { ComponentLogger } from '../src/shared/logging/logger';
+import { createZoneContext } from '../src/application/zones/internal/musicContext';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 const baseConfig: AudioServerConfig = {
   system: {
@@ -700,32 +702,38 @@ function createHarness(options?: {
     makeOutput('local', stopCalls),
   ];
 
-  const ctx: ZoneContext = {
-    id: config.id,
-    name: config.name,
-    sourceMac: config.sourceMac,
-    config,
-    state: buildInitialState(config),
-    metadata: {},
-    queue,
-    queueController: playbackQueue,
-    inputAdapter: { playInput: () => {} } as any,
-    spotifyAdapter: {} as any,
-    outputs,
-    player: player as any,
-    outputTimingActive: false,
-    lastOutputTimingAt: 0,
-    lastZoneBroadcastAt: 0,
-    lastPositionUpdateAt: 0,
-    lastPositionValue: 0,
-    lastPlaybackErrorAt: 0,
-    activeOutputTypes: new Set(),
-    activeOutput: null,
-    activeInput: null,
-    lastMetadataDispatchAt: 0,
-    inputMode: null,
-    alert: undefined,
-  };
+  const ctx: ZoneContext = createZoneContext(
+    {
+      id: config.id,
+      name: config.name,
+      sourceMac: config.sourceMac,
+      config,
+      state: buildInitialState(config),
+      outputs,
+      outputTimingActive: false,
+      lastOutputTimingAt: 0,
+      lastZoneBroadcastAt: 0,
+      activeOutputTypes: new Set(),
+      activeOutput: null,
+      lastMetadataDispatchAt: 0,
+      alert: undefined,
+    },
+    {
+      key: zoneSessionKey(config.id),
+      room: config.id,
+      metadata: {},
+      queue,
+      queueController: playbackQueue,
+      inputAdapter: { playInput: () => {} } as any,
+      spotifyAdapter: {} as any,
+      player: player as any,
+      lastPositionUpdateAt: 0,
+      lastPositionValue: 0,
+      lastPlaybackErrorAt: 0,
+      activeInput: null,
+      inputMode: null,
+    },
+  );
 
   zoneRepo.set(ctx.id, ctx);
 
@@ -753,7 +761,7 @@ function createHarness(options?: {
    * so a zone without them does not exist. Leaving them off made the harness assert
    * behaviour that only the (now removed) duplicate volume dispatch provided.
    */
-  coordinator.setupPlayerListeners(ctx.player as any, ctx.outputs, ctx.id, ctx.name, ctx.sourceMac);
+  coordinator.setupPlayerListeners(ctx.player as any, () => ctx.music.room);
 
   return {
     coordinator,

@@ -190,10 +190,7 @@ test('player position updates do not overwrite duration when radioControllable i
   attachPlayerListeners({
     coordinator,
     player,
-    outputs: [],
-    zoneId: 1,
-    zoneName: 'Zone',
-    sourceMac: '00:00:00:00:00:00',
+    roomOf: () => 1,
   });
 
   player.emit('position', 5, 999);

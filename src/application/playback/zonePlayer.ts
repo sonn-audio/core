@@ -37,7 +37,8 @@ export class ZonePlayer {
     private readonly musicKey: number,
     _zoneName: string,
     _sourceMac: string,
-    private readonly requiresPcm: boolean,
+    /** Whether the rooms it plays in need PCM; asked at each start, as rooms come and go. */
+    private readonly requiresPcm: boolean | (() => boolean),
   ) {}
 
   private get key(): SessionKey {
@@ -50,7 +51,7 @@ export class ZonePlayer {
       this.key,
       uri,
       metadata,
-      this.requiresPcm,
+      typeof this.requiresPcm === 'function' ? this.requiresPcm() : this.requiresPcm,
       { startAtSec: normalizedStartAt },
     );
     if (!session) {
@@ -87,7 +88,7 @@ export class ZonePlayer {
       label,
       playbackSource,
       metadata,
-      this.requiresPcm,
+      typeof this.requiresPcm === 'function' ? this.requiresPcm() : this.requiresPcm,
       { startAtSec: normalizedStartAt },
     );
     if (!session) {

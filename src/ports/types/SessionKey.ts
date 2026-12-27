@@ -33,3 +33,17 @@ export function allocateEphemeralSessionKey(): SessionKey {
   ephemeralSeq = (ephemeralSeq + 1) % 1_000_000_000;
   return (-1 - ephemeralSeq) as SessionKey;
 }
+
+/** Where music keys start: far above any room id a config can hold. */
+const MUSIC_KEY_BASE = 100_000_000;
+let musicSeq = 0;
+
+/**
+ * Allocate the key of a music that is not a room's first: a room's own music after it left a
+ * group, or a fresh music after a dissolve. Positive, so it rides a stream url like a room's key,
+ * and above every room id, so it never stands for a room.
+ */
+export function allocateMusicKey(): SessionKey {
+  musicSeq = (musicSeq + 1) % 1_000_000_000;
+  return (MUSIC_KEY_BASE + musicSeq) as SessionKey;
+}

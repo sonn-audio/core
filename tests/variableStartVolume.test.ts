@@ -57,7 +57,7 @@ function startStoppedZone(config: ZoneConfig, volume: number): number[] {
     audioHelpers: {},
   };
   const player = new EventEmitter() as any;
-  attachPlayerListeners({ coordinator, player, outputs: [], zoneId: 4, zoneName: 'Werkkamer', sourceMac: 'aa' });
+  attachPlayerListeners({ coordinator, player, roomOf: () => 4 });
   player.emit('started', { metadata: { title: 'Track' } });
   assert.equal(ctx.state.volume, dispatched[0]);
   return dispatched;
