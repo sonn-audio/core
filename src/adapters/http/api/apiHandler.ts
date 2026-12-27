@@ -171,7 +171,7 @@ export type ApiHandlerDeps = {
    * the caller cannot and need not tell apart: both mean draw what you have and ask again later.
    */
   getWaveform: (audiopath: string) => { buckets: number[]; durationMs: number | null } | null;
-  /** Which zones play as one, leader first. Not derivable from zone state; see toGroup. */
+  /** Which zones play as one. Not derivable from zone state; see toGroup. */
   getGroup: (zoneId: number) => ApiGroup | null;
   /**
    * Persist and apply a zone's output delay. `clientId` targets one Sendspin satellite instead of

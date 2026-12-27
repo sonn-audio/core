@@ -281,7 +281,7 @@ function withoutRoutingTag(sourceName: string | undefined): string {
 }
 
 /**
- * Which zones play as one, leader first, and where the group comes from.
+ * Which zones play as one, and where the group's music comes from.
  *
  * Read from a lookup rather than from `ZoneState`, because it is not in there. `state.syncedzones`
  * is typed on `ZoneState` and never assigned: the Loxone projection *computes* it per emit from the
@@ -295,7 +295,7 @@ function toGroup(state: ZoneState, groupLookup?: GroupLookup): ApiGroup | null {
   return group && group.members.length > 1 ? { ...group, members: [...group.members] } : null;
 }
 
-/** A zone's group, leader first, or null/undefined when it plays on its own. */
+/** A zone's group, or null/undefined when it plays on its own. */
 export type GroupLookup = (zoneId: number) => ApiGroup | null | undefined;
 
 /**

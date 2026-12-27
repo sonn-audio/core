@@ -790,8 +790,8 @@ function handleGroups(res: ServerResponse, deps: MiscHandlerDeps): void {
     });
     const groups = deps.groupManager.getAllGroups().map((group) => ({
       id: group.id,
-      leader: group.leader,
-      leaderName: zoneNameMap.get(group.leader) ?? `Zone ${group.leader}`,
+      origin: group.leader,
+      originName: zoneNameMap.get(group.leader) ?? `Zone ${group.leader}`,
       members: group.members,
       memberNames: group.members.map((id) => zoneNameMap.get(id) ?? `Zone ${id}`),
       source: group.source,

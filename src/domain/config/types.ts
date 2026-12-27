@@ -845,7 +845,8 @@ export interface GroupConfig {
 export interface PersistedAudioGroup {
   /** The group's own id; it stays the same while rooms come and go (#538). */
   id: string;
-  leader: number;
+  /** The room the group's music came from, where it is played on after a restart. */
+  origin: number;
   members: number[];
 }
 

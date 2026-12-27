@@ -710,7 +710,7 @@ export class GroupManager {
       if (!cfg.groups) cfg.groups = { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] };
       cfg.groups.audioGroups = getAllGroups()
         .filter((record) => record.source === 'manual')
-        .map((record) => ({ id: record.id, leader: record.leader, members: [...record.members] }));
+        .map((record) => ({ id: record.id, origin: record.leader, members: [...record.members] }));
     });
   }
 }

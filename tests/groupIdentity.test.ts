@@ -153,10 +153,10 @@ test('the groups made in sonn are stored as they are now, by id (#538)', async (
     await new Promise((resolve) => setImmediate(resolve));
     const stored = cfg.groups?.audioGroups ?? [];
     assert.deepEqual(
-      stored.map((group) => [group.members, group.id === first.id]),
+      stored.map((group) => [group.origin, group.members, group.id === first.id]),
       [
-        [[1, 2], true],
-        [[4, 3], false],
+        [1, [1, 2], true],
+        [4, [4, 3], false],
       ],
       'the room the second group took is gone from the first in the store too',
     );
@@ -165,12 +165,13 @@ test('the groups made in sonn are stored as they are now, by id (#538)', async (
   }
 });
 
-test('a group stored before groups had an id of their own keeps the id it had (#538)', async () => {
+test('a group stored before groups had an id or an origin of their own keeps them (#538)', async () => {
   const stored = {
     groups: {
       audioGroups: [
         { leader: 1, members: [1, 2], externalId: 'grp-1-sendspin-abc' },
         { leader: 3, members: [3, 4] },
+        { id: 'grp-5', origin: 5, members: [5, 6] },
       ],
     },
   };
@@ -179,7 +180,10 @@ test('a group stored before groups had an id of their own keeps the id it had (#
     writeJson: async () => {},
   } as unknown as StoragePort;
   const cfg = await new ConfigRepository(storage).load();
-  assert.deepEqual(cfg.groups?.audioGroups, [{ id: 'grp-1-sendspin-abc', leader: 1, members: [1, 2] }]);
+  assert.deepEqual(cfg.groups?.audioGroups, [
+    { id: 'grp-1-sendspin-abc', origin: 1, members: [1, 2] },
+    { id: 'grp-5', origin: 5, members: [5, 6] },
+  ]);
 });
 
 test('a group change reaches the API as a group event, music from another room as one change (#538)', () => {
