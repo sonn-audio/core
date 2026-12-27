@@ -111,6 +111,11 @@ export interface ZoneContext {
   id: number;
   /** The music this room plays: its own, or its group's. The music fields below read it. */
   music: MusicContext;
+  /**
+   * The room's own music, stopped, while it plays its group's: what it shows and plays again
+   * once it is out of the group (#409). Absent when it plays its own.
+   */
+  ownMusic?: MusicContext;
   name: string;
   sourceMac: string;
   config: ZoneConfig;

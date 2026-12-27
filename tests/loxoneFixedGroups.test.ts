@@ -70,6 +70,7 @@ function setUp() {
     getAllZoneStates: () => [...zones.values()],
     getTechnicalSnapshot: () => null,
     syncGroupMembersToLeader: () => {},
+    syncMusicToGroups: () => {},
     applyPatch: () => {},
     handleCommand: (id: number, command: string) => commands.push(`${id}:${command}`),
     showOwnQueueAfterGroup: () => {},

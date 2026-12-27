@@ -27,7 +27,7 @@ import { SpotifyInputAdapter } from '@/application/playback/adapters/SpotifyInpu
 import { registerPlayer, unregisterPlayer, clearPlayers } from '@/application/playback/playerRegistry';
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
 import type { MixedGroupCoordinator } from '@/application/groups/mixedGroupController';
-import { getGroupByZone } from '@/application/groups/groupTracker';
+import { getAllGroups, getGroupByZone } from '@/application/groups/groupTracker';
 import { groupVolume } from '@/application/groups/groupVolumeBalance';
 import { followsLeaderStream } from '@/application/zones/helpers/groupFollower';
 import type { OutputsPort } from '@/ports/OutputsPort';
@@ -42,7 +42,7 @@ import type {
   ZoneContext,
 } from '@/application/zones/internal/zoneTypes';
 import { createZoneContext } from '@/application/zones/internal/musicContext';
-import { zoneSessionKey, type SessionKey } from '@/ports/types/SessionKey';
+import { allocateMusicKey, zoneSessionKey, type SessionKey } from '@/ports/types/SessionKey';
 import { ZoneStateStore } from '@/application/zones/ZoneStateStore';
 import { ZoneRepository } from '@/application/zones/ZoneRepository';
 import { StateControllerManager } from '@/application/zones/state/StateControllerManager';
@@ -102,6 +102,8 @@ type QueueUpdateHandler = (zoneId: number, items: QueueItem[], currentIndex: num
 
 /** What a zone that is playing takes with it when every zone is rebuilt; see `ZoneManager.replaceAll`. */
 type CarriedPlayback = {
+  /** The key of the music the room carries, so the rebuilt room's player drives the same session. */
+  key: SessionKey;
   player: ZonePlayer;
   queue: QueueState;
   metadata: Record<string, unknown>;
@@ -154,25 +156,16 @@ export type ZoneInputController = Pick<
 >;
 
 /**
- * Commands a member that follows its leader's stream hands to that leader (#409): they steer
- * the music, and the music is the group's. Volume and mute stay with the room.
- */
-const GROUP_LEADER_COMMANDS: ReadonlySet<string> = new Set([
-  'queueplus',
-  'queueminus',
-  'next',
-  'previous',
-  'position',
-  'queueplaycurrent',
-  'shuffle',
-  'repeat',
-]);
-
-/**
  * Commands besides play that a member whose speaker is in its leader's group on the devices hands
  * to that leader (#481): its own speaker cannot act on the group. Stop is not one of them: it takes
  * the room out of the group instead (`routeDeviceGroupMemberStop`).
  */
+/** Transport that `handleCommand` settles for a room of a group after its other routes. */
+const GROUP_TRANSPORT_COMMANDS: ReadonlySet<string> = new Set(['play', 'resume', 'pause', 'stop', 'off']);
+
+/** Commands for the room rather than its music: a room in a group keeps its own level. */
+const ROOM_COMMANDS: ReadonlySet<string> = new Set(['volume', 'volume_set', 'mute']);
+
 const DEVICE_GROUP_LEADER_COMMANDS: ReadonlySet<string> = new Set([
   'pause',
   'next',
@@ -212,6 +205,8 @@ export class ZoneManager {
   private contentStartHook: ((zoneId: number) => void) | null = null;
   /** Takes a zone out of the group made in sonn it is in; see `setGroupLeaveHook`. */
   private groupLeaveHook: ((zoneId: number) => boolean) | null = null;
+  /** Rooms playing an alert outside their group's music, with the own music they had aside. */
+  private readonly alertStepOuts = new Map<number, MusicContext | undefined>();
   private readonly zoneRepo = new ZoneRepository();
   private readonly stateStore: ZoneStateStore;
   private readonly queueController: ZoneQueueController;
@@ -442,6 +437,8 @@ export class ZoneManager {
       zoneAudioPrefs: this.zoneAudioPrefs,
       configPort: this.configPort,
       resumeLiveInput: (zoneId) => this.inputsPort.resumeAirplaySession(zoneId),
+      alertPlays: (zoneId) => this.stepOutForAlert(zoneId),
+      alertEnded: (zoneId) => this.stepBackAfterAlert(zoneId),
     });
     this.heartbeat = new ZoneHeartbeatService({
       listZones: () => this.zoneRepo.list(),
@@ -525,8 +522,13 @@ export class ZoneManager {
     this.disposeAllOutputs();
     this.clearZoneContexts();
     clearPlayers();
-    zoneConfigs.forEach((cfg) => this.registerZone(cfg));
+    zoneConfigs.forEach((cfg) => this.registerZone(cfg, carried.get(cfg.id)?.key));
     this.carryPlaybackOver(carried);
+    // The rooms of a group that played on through it play the music of the room carrying it again.
+    this.syncMusicToGroups();
+    for (const group of getAllGroups()) {
+      this.groupingCoordinator.syncGroupMembersToLeader(group.leader);
+    }
     this.sharedPowerGroupManager.configure(groups?.powerGroups, zoneConfigs);
     this.applyWakeUpDelays();
     this.inputConfigurator.configure();
@@ -576,6 +578,7 @@ export class ZoneManager {
 
     // Register the new/updated zones.
     zoneConfigs.forEach((cfg) => this.registerZone(cfg));
+    this.syncMusicToGroups();
     await this.stateControllers.replaceZones(zoneConfigs);
 
     // Refresh input services using the full current set.
@@ -629,14 +632,17 @@ export class ZoneManager {
     const carried = new Map<number, CarriedPlayback>();
     for (const ctx of this.zoneRepo.list()) {
       const cfg = next.get(ctx.id);
-      const session = this.audioManager.getSession(this.audioManager.keyOfRoom(ctx.id));
-      if (!cfg || !session || session.state === 'stopped') continue;
+      const session = this.audioManager.getSession(ctx.music.key);
+      // A room that plays its group's music has nothing of its own to carry: it plays the music of
+      // the room carrying it again once the zones are back.
+      if (!cfg || !session || session.state === 'stopped' || ctx.music.room !== ctx.id) continue;
       if (JSON.stringify(primaryZoneOutput(ctx.config)) !== JSON.stringify(primaryZoneOutput(cfg))) continue;
       const state: Partial<ZoneState> = {};
       for (const key of CARRIED_STATE_KEYS) {
         (state as Record<string, unknown>)[key] = ctx.state[key];
       }
       carried.set(ctx.id, {
+        key: ctx.music.key,
         player: ctx.player,
         queue: { ...ctx.queue, items: [...ctx.queue.items] },
         metadata: { ...ctx.metadata },
@@ -684,7 +690,8 @@ export class ZoneManager {
     this.zoneAudioPrefs.setPlaybackPreDelayMs(zoneId, null);
     this.powerManager.clearZone(zoneId);
     try {
-      const session = ctx.player.stop('reconfigure');
+      // A room that plays its group's music leaves the music to the room carrying it.
+      const session = ctx.music.room === ctx.id ? ctx.player.stop('reconfigure') : null;
       await this.stopOutputs(ctx.outputs, session);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -799,13 +806,13 @@ export class ZoneManager {
     const started = this.zoneRepo.get(zoneId);
     if (started) started.queueHeld = false;
     this.announceContentStart(zoneId);
-    // Music started in a room that follows its leader's stream is music for the group. Started
-    // on the member it became a session of the member's own, which its speaker never played:
-    // the room showed a track the group was not playing until the leader moved on (#409).
-    const leader = this.followedLeader(zoneId);
-    if (leader !== null) {
-      this.log.debug('content started on a group member goes to its leader', { zoneId, leader, type });
-      return this.playbackCoordinator.playContent(leader, uri, type, metadata, options);
+    // Music started in a room of a group is the group's music, played through the room that
+    // carries it. Started on the room itself it became a session of the room's own, which its
+    // speaker never played: the room showed a track the group was not playing (#409).
+    const carrier = this.musicCarrierOf(zoneId);
+    if (carrier !== zoneId) {
+      this.log.debug('content started in a group goes to the room that carries its music', { zoneId, carrier, type });
+      return this.playbackCoordinator.playContent(carrier, uri, type, metadata, options);
     }
     return this.playbackCoordinator.playContent(zoneId, uri, type, metadata, options);
   }
@@ -963,16 +970,16 @@ export class ZoneManager {
       } else if (transport === 'play' || transport === 'resume') {
         ctx.pauseStands = false;
       }
-      if (this.forwardToFollowedLeader(ctx, command, payload, context?.groupedTargets)) {
-        return;
-      }
       if (command === 'queueplaycurrent') {
-        // An item picked in the zone's own queue is content started on it, as `playContent` is:
-        // a fixed group is handed to it first. Left with the leader it had, the zone played its
-        // own stream while its speaker joined the leader's, which played nothing: a Spotify
-        // track picked again after a restart, which puts the group back on its first player,
-        // stayed silent (#524).
+        // An item picked in the zone's queue is content started on it, as `playContent` is: a
+        // fixed group is handed to it first. Left with the leader it had, the zone played its own
+        // stream while its speaker joined the leader's, which played nothing: a Spotify track
+        // picked again after a restart, which puts the group back on its first player, stayed
+        // silent (#524).
         this.announceContentStart(zoneId);
+      }
+      if (!GROUP_TRANSPORT_COMMANDS.has(command) && this.routeToMusicCarrier(ctx, command, payload, context?.groupedTargets)) {
+        return;
       }
       if (this.routeDeviceGroupMemberTransport(ctx, command, payload, context?.groupedTargets)) {
         return;
@@ -995,6 +1002,9 @@ export class ZoneManager {
         return;
       }
       if (this.routeGroupMemberTransport(ctx, command, context?.groupedTargets)) {
+        return;
+      }
+      if (this.routeToMusicCarrier(ctx, command, payload, context?.groupedTargets)) {
         return;
       }
     }
@@ -1155,56 +1165,56 @@ export class ZoneManager {
   }
 
   /**
-   * Hand a member's queue and transport commands to the leader whose stream it plays.
+   * Hand a command for the music to the room that carries it, for a room that plays its group's
+   * music (`syncMusicToGroups`).
    *
-   * Such a member has no music of its own to step or seek through. Next on it stepped the
-   * queue the zone still kept from before it joined and started that track as a session of
-   * its own, which its speaker never played: the room kept sounding like the group while it
-   * showed another track, until the leader changed track and the mirror caught up (#409). So
-   * these act on the group, through its leader. A member held out of the group stays held:
-   * the leader's next track is not mirrored onto it as `play`, and its player is left out of
-   * the group's start.
+   * The music is the group's, so play, pause, next, a seek or an item picked from the queue in any
+   * of its rooms acts on the group, through the room whose outputs the others follow. Run in this
+   * room it acted on the room's outputs, which follow that room, and not on the group (#409).
+   * Volume and mute stay with the room. A grouped command that reaches the carrying room by itself
+   * is not sent there twice: this room's copy is dropped.
    *
-   * A grouped command that already goes to the leader does not go there twice: the member's
-   * copy is dropped. Volume and mute stay with the room; pause, play and stop are the
-   * member's own business and are settled in `routeGroupMemberTransport`.
+   * Stop and off are the room's own: a Loxone automation stops a room nobody is in any more, not
+   * the house (#481). So they take the room out of a group made in sonn, and the rest of the group
+   * plays on. A room of a fixed group cannot leave it (#434), and its players always play the same
+   * source, so there they stop the group.
+   *
+   * Pause, play and stop of a member with a speaker of its own in a group on the devices, and of
+   * a squeezelite member that can sit the group out, are settled before this
+   * (`routeDeviceGroupMemberTransport`, `routeGroupMemberTransport`).
    */
-  private forwardToFollowedLeader(
+  private routeToMusicCarrier(
     ctx: ZoneContext,
     command: string,
     payload: string | undefined,
     groupedTargets: readonly number[] | undefined,
   ): boolean {
-    if (!GROUP_LEADER_COMMANDS.has(command)) {
+    if (ROOM_COMMANDS.has(command)) {
       return false;
     }
-    const leader = this.followedLeader(ctx.id);
-    if (leader === null) {
+    const carrier = this.musicCarrierOf(ctx.id);
+    if (carrier === ctx.id) {
       return false;
     }
-    if (groupedTargets?.includes(leader)) {
+    if (groupedTargets?.includes(carrier)) {
       return true;
     }
-    if (command === 'queueplaycurrent') {
-      // The item was picked in the queue this zone shows (`queue/play`, `queueandplay`),
-      // which is its own and not the leader's, so the leader's current item is not it. It
-      // is started on the leader as anything else picked on this room would be.
-      const current = ctx.queueController.current();
-      if (current?.audiopath) {
-        void this.playContent(leader, current.audiopath, 'queue', {
-          title: current.title,
-          artist: current.artist,
-          album: current.album,
-          coverurl: current.coverurl,
-          audiopath: current.audiopath,
-          duration: current.duration,
-          station: current.station,
-        });
+    const isStop = command === 'stop' || command === 'off';
+    if (isStop) {
+      const group = getGroupByZone(ctx.id);
+      if (group && group.source !== 'fixed' && this.groupLeaveHook?.(ctx.id)) {
+        this.log.debug('stop in a group takes the room out of it', { zoneId: ctx.id, carrier, command });
+        // The group manager stopped the room as it let it go; it plays its own music, stopped.
+        this.applyPatch(ctx.id, { mode: 'stop' });
+        return true;
       }
+    }
+    if ((command === 'play' || command === 'resume') && this.getState(carrier)?.mode === 'play') {
+      this.applyPatch(ctx.id, { mode: 'play', clientState: 'on', power: 'on' });
       return true;
     }
-    this.log.debug('group member command goes to its leader', { zoneId: ctx.id, leader, command });
-    this.handleCommand(leader, command, payload);
+    this.log.debug('command in a group goes to the room that carries its music', { zoneId: ctx.id, carrier, command });
+    this.handleCommand(carrier, command, payload);
     return true;
   }
 
@@ -1687,25 +1697,144 @@ export class ZoneManager {
   }
 
   /**
-   * Bring a group's members in line with their leader, as the group is formed or changed.
+   * Give every room the music its group says it plays.
    *
-   * A member whose speaker now plays the leader's stream first ends whatever it played on
-   * its own (#409). Nothing else did: a room that had another Spotify account on, paused on
-   * its own Connect device, kept that session after it joined. It played to nobody, but it
-   * was still the room's — its pause and play went there instead of to the group, and
-   * minutes later Soloist could pick it up again and play it into the speaker that was
-   * meant to follow the leader.
+   * A group plays one music, which the room leading it on the devices carries: its outputs are
+   * what the others follow. Every other room of the group refers to that music, so whatever is
+   * started, stepped or paused in any of them is the group's. A room that is in no group plays a
+   * music of its own: the one it had before it joined, stopped, or else a new one. The room that
+   * carries a music is the one that keeps it when a group comes apart.
+   *
+   * Called after every change of the groups. While the group manager takes a group down to put
+   * it up again around another room, nothing is undone here: the rooms go on sharing the music
+   * until the new group says who carries it.
    */
-  public syncGroupMembersToLeader(leaderId: number): void {
-    const group = getGroupByZone(leaderId);
-    if (group?.leader === leaderId) {
+  public syncMusicToGroups(): void {
+    for (const group of getAllGroups()) {
+      const carrier = this.zoneRepo.get(group.leader);
+      if (!carrier) continue;
+      if (carrier.music.room !== carrier.id) {
+        this.carryMusic(carrier);
+      }
       for (const memberId of group.members) {
-        const ctx = memberId === leaderId ? undefined : this.zoneRepo.get(memberId);
-        if (ctx && this.followedLeader(memberId) === leaderId) {
-          this.endOwnSession(ctx, 'joined_group');
+        const member = memberId === carrier.id ? undefined : this.zoneRepo.get(memberId);
+        // A room playing an alert on a music of its own comes back once it is over.
+        if (member && member.music !== carrier.music && !this.alertStepOuts.has(memberId)) {
+          this.shareMusic(member, carrier.music);
         }
       }
     }
+    for (const ctx of this.zoneRepo.list()) {
+      if (ctx.music.room !== ctx.id && !getGroupByZone(ctx.id)) {
+        this.playOwnMusic(ctx);
+      }
+    }
+  }
+
+  /**
+   * Have a room that plays its group's music play an alert on a music of its own, so the group's
+   * music goes on in the other rooms: played on the group's player, the alert stopped the group
+   * and took it over. The room's own music, if it has one waiting, is kept aside meanwhile. The
+   * room that carries the music plays the alert on it, as a room playing alone does.
+   */
+  private stepOutForAlert(zoneId: number): void {
+    const ctx = this.zoneRepo.get(zoneId);
+    if (!ctx || ctx.music.room === ctx.id || this.alertStepOuts.has(zoneId)) {
+      return;
+    }
+    this.alertStepOuts.set(zoneId, ctx.ownMusic);
+    delete ctx.ownMusic;
+    ctx.music = this.createMusic(ctx.id, allocateMusicKey());
+    registerPlayer(ctx.id, ctx.music.player);
+    this.log.debug('room steps out of its group\'s music for an alert', { zoneId });
+  }
+
+  /** Put a room that stepped out for an alert back in its group's music (`stepOutForAlert`). */
+  private stepBackAfterAlert(zoneId: number): void {
+    if (!this.alertStepOuts.has(zoneId)) {
+      return;
+    }
+    const own = this.alertStepOuts.get(zoneId);
+    this.alertStepOuts.delete(zoneId);
+    this.syncMusicToGroups();
+    const ctx = this.zoneRepo.get(zoneId);
+    if (!ctx || !own) {
+      return;
+    }
+    if (ctx.music.room !== ctx.id) {
+      // Back in the group: the music of its own it had before is what it keeps aside.
+      ctx.ownMusic = own;
+    } else if (ctx.music.player.getState().mode === 'stopped') {
+      // Out of the group by now: it plays the music it had of its own again.
+      own.room = ctx.id;
+      ctx.music = own;
+      registerPlayer(ctx.id, own.player);
+    }
+    if (ctx.music.room !== ctx.id) {
+      this.groupingCoordinator.syncMemberToLeader(ctx.id, ctx.music.room);
+    }
+  }
+
+  /** The room that carries the music `zoneId` plays: itself, or the room its group plays through. */
+  public musicCarrierOf(zoneId: number): number {
+    const room = this.zoneRepo.get(zoneId)?.music?.room;
+    return room !== undefined && this.zoneRepo.get(room) ? room : zoneId;
+  }
+
+  /**
+   * Make `ctx` the room its music plays through, as the room that carried it leaves the group. A
+   * music that is playing goes on: its session is handed to this room's outputs as it is.
+   */
+  private carryMusic(ctx: ZoneContext): void {
+    const from = ctx.music.room;
+    ctx.music.room = ctx.id;
+    delete ctx.ownMusic;
+    const session = this.audioManager.getSession(ctx.music.key);
+    this.log.info('room carries its group\'s music now', { zoneId: ctx.id, from, session: session?.state ?? null });
+    if (session && session.state === 'playing') {
+      this.outputRouter.dispatchOutputs(ctx, ctx.outputs, 'play', session);
+    }
+  }
+
+  /**
+   * Have `ctx` play `music`, the music of the group it joined. What the room played on its own is
+   * ended and kept, stopped, for when it leaves again.
+   */
+  private shareMusic(ctx: ZoneContext, music: MusicContext): void {
+    if (ctx.music.room === ctx.id) {
+      this.endOwnSession(ctx, 'joined_group');
+      ctx.ownMusic = ctx.music;
+    }
+    ctx.music = music;
+    registerPlayer(ctx.id, music.player);
+    this.log.debug('room plays its group\'s music', { zoneId: ctx.id, carrier: music.room, key: music.key });
+  }
+
+  /**
+   * Give a room out of its group a music of its own again: the one it had, stopped, or a new one.
+   * The group's music stays with the room that carries it.
+   */
+  private playOwnMusic(ctx: ZoneContext): void {
+    const own = ctx.ownMusic ?? this.createMusic(ctx.id, allocateMusicKey());
+    delete ctx.ownMusic;
+    own.room = ctx.id;
+    ctx.music = own;
+    registerPlayer(ctx.id, own.player);
+    this.log.debug('room plays its own music again', { zoneId: ctx.id, key: own.key });
+  }
+
+  /**
+   * Bring a group's rooms in line with the room that carries its music, as the group is formed or
+   * changed: they play its music (`syncMusicToGroups`) and show its state.
+   *
+   * Whatever a room played on its own is ended as it joins (#409). Nothing did that before: a room
+   * that had another Spotify account on, paused on its own Connect device, kept that session after
+   * it joined. It played to nobody, but it was still the room's — its pause and play went there
+   * instead of to the group, and minutes later Soloist could pick it up again and play it into the
+   * speaker that was meant to follow the group.
+   */
+  public syncGroupMembersToLeader(leaderId: number): void {
+    this.syncMusicToGroups();
     this.groupingCoordinator.syncGroupMembersToLeader(leaderId);
   }
 
@@ -1902,13 +2031,13 @@ export class ZoneManager {
     return output?.getDeviceLink?.() ?? null;
   }
 
-  private registerZone(config: ZoneConfig): void {
+  private registerZone(config: ZoneConfig, musicKey?: SessionKey): void {
     this.zoneAudioPrefs.setPlaybackPreDelayMs(
       config.id,
       normalizePlaybackPreDelayMs(config.powerManager?.playbackPreDelayMs),
     );
     const outputs = this.outputsPort.buildOutputs(config);
-    const music = this.createMusic(config.id, zoneSessionKey(config.id));
+    const music = this.createMusic(config.id, musicKey ?? zoneSessionKey(config.id));
     const context = createZoneContext(
       {
         id: config.id,
@@ -1948,7 +2077,10 @@ export class ZoneManager {
       '',
       () => this.zoneRepo.list().some((ctx) => ctx.music === music && this.outputsRequirePcm(ctx.outputs)),
     );
-    this.playbackCoordinator.setupPlayerListeners(player, () => music.room);
+    // A music that no room plays any more (one a room put aside, or left behind) tells nobody.
+    this.playbackCoordinator.setupPlayerListeners(player, () =>
+      this.zoneRepo.list().some((ctx) => ctx.music === music) ? music.room : null,
+    );
     const queue: QueueState = {
       items: [],
       shuffle: false,

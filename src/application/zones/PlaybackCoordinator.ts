@@ -1052,7 +1052,7 @@ export class PlaybackCoordinator {
   }
 
   /** Wire a music's player to the room it plays in, asked at every event (`attachPlayerListeners`). */
-  public setupPlayerListeners(player: ZoneContext['player'], roomOf: () => number): void {
+  public setupPlayerListeners(player: ZoneContext['player'], roomOf: () => number | null): void {
     attachPlayerListeners({
       coordinator: {
         getZone: (id) => this.zoneRepo.get(id),

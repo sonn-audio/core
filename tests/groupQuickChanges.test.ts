@@ -24,6 +24,7 @@ test('a group changed twice within a second syncs its AirPlay rooms after the se
       getAllZoneStates: () => [],
       getTechnicalSnapshot: () => null,
       syncGroupMembersToLeader: () => {},
+      syncMusicToGroups: () => {},
       showOwnQueueAfterGroup: () => {},
       applyPatch: () => {},
       handleCommand: () => {},

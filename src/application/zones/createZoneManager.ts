@@ -60,6 +60,8 @@ export type ZoneManagerFacade = Pick<
   | 'prepareAlertStart'
   | 'stopAlert'
   | 'syncGroupMembersToLeader'
+  | 'syncMusicToGroups'
+  | 'musicCarrierOf'
   | 'showOwnQueueAfterGroup'
   | 'refreshContentProviders'
   | 'setNotifier'

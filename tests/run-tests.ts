@@ -1709,8 +1709,8 @@ test('content started on a squeezelite member is started on its leader (#409)', 
     await zoneManager.playContent(MEMBER, 'spotify:track:abc', 'serviceplay');
     assert.deepEqual(spy.calls, [`${LEADER}:playContent(spotify:track:abc,serviceplay)`]);
 
-    // A queue row picked on the member: the row is from the queue the member shows, so it
-    // is that row the group plays, not the leader's current one.
+    // A queue row picked on the member: the member shows the group's queue, so the row is
+    // picked in it and the group plays it, through its leader.
     spy.calls.length = 0;
     const repo = (zoneManager as unknown as {
       zoneRepo: { get: (id: number) => import('../src/application/zones/internal/zoneTypes').ZoneContext | undefined };
@@ -1723,8 +1723,9 @@ test('content started on a squeezelite member is started on its leader (#409)', 
       0,
     );
     assert.ok(zoneManager.queue.seekInQueue(MEMBER, 'u2'));
+    assert.equal(repo.get(LEADER)!.queueController.current()?.unique_id, 'u2', 'one queue for the group');
     zoneManager.handleCommand(MEMBER, 'queueplaycurrent');
-    assert.deepEqual(spy.calls, [`${LEADER}:playContent(spotify:track:two,queue)`]);
+    assert.deepEqual(spy.calls, [`${LEADER}:queueplaycurrent`]);
 
     groupTracker.removeGroupByLeader(LEADER);
     spy.calls.length = 0;
@@ -2383,17 +2384,28 @@ test("a squeezelite member's own playback does not reach the speaker that follow
     zoneManager.handleCommand(MEMBER, 'pause');
     assert.deepEqual(stub.calls, [`${MEMBER}:hold`]);
 
-    // The room's own session comes back and runs through its play, pause, resume and stop.
+    // The room's own music, put aside while it plays the group's, comes back to life and runs
+    // through its play, pause, resume and stop.
+    const own = repo.get(MEMBER)!.ownMusic!.player as unknown as { emit: (event: string, ...args: unknown[]) => void };
     for (const event of ['started', 'paused', 'resumed', 'stopped']) {
-      emit(MEMBER, event, session(MEMBER));
+      own.emit(event, session(MEMBER));
     }
-    assert.deepEqual(stub.calls, [`${MEMBER}:hold`], 'none of it reached the member speaker');
+    // And the group's music, which the room plays, goes through the leader.
+    emit(MEMBER, 'started', session(LEADER));
+    assert.deepEqual(stub.calls, [`${MEMBER}:hold`, `${LEADER}:play`], 'none of it reached the member speaker');
     assert.ok(stub.held.has(MEMBER), 'which is still held');
     assert.equal(repo.get(MEMBER)!.activeOutput, null);
 
-    // An alert is still heard in the room.
+    // An alert is still heard in the room: it plays on a music of the room's own.
+    const alerts = zoneManager as unknown as {
+      stepOutForAlert: (zoneId: number) => void;
+      stepBackAfterAlert: (zoneId: number) => void;
+    };
+    alerts.stepOutForAlert(MEMBER);
     emit(MEMBER, 'started', session(MEMBER, { isAlert: true }));
     assert.equal(stub.calls.at(-1), `${MEMBER}:play`, 'an alert plays on the member speaker');
+    alerts.stepBackAfterAlert(MEMBER);
+    assert.equal(repo.get(MEMBER)!.music, repo.get(LEADER)!.music, 'and the room plays the group\'s music again');
 
     // The leader drives its own speaker as before.
     stub.calls.length = 0;
@@ -2410,6 +2422,79 @@ test("a squeezelite member's own playback does not reach the speaker that follow
     proto.play = realPlay;
     groupTracker.removeGroupByLeader(LEADER);
     stub.restore();
+  }
+});
+
+type ZoneRepoView = {
+  zoneRepo: { get: (id: number) => import('../src/application/zones/internal/zoneTypes').ZoneContext | undefined };
+};
+
+const queueRows = (...rows: Array<[string, string]>) =>
+  rows.map(([unique_id, title]) => ({ audiopath: `spotify:track:${unique_id}`, title, unique_id })) as never;
+
+test("a room that joins a group plays the group's music, and its own again once it leaves (#538)", async () => {
+  const CARRIER = 61;
+  const ROOM = 62;
+  const { zoneManager, groupManager, groupTracker } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(CARRIER, 'Kitchen'), createZoneConfig(ROOM, 'Living')], { spotify: {} });
+  const repo = (zoneManager as unknown as ZoneRepoView).zoneRepo;
+  repo.get(ROOM)!.queueController.setItems(queueRows(['own1', 'Own']), 0);
+  try {
+    assert.ok(groupManager.join(ROOM, CARRIER).ok);
+    assert.equal(repo.get(ROOM)!.music, repo.get(CARRIER)!.music, 'one music for the group');
+    assert.equal(zoneManager.musicCarrierOf(ROOM), CARRIER);
+
+    // What is in the queue of either room is the group's.
+    repo.get(CARRIER)!.queueController.setItems(queueRows(['g1', 'Group']), 0);
+    assert.equal(repo.get(ROOM)!.queueController.current()?.unique_id, 'g1');
+
+    assert.ok(groupManager.leave(ROOM).ok);
+    assert.notEqual(repo.get(ROOM)!.music, repo.get(CARRIER)!.music);
+    assert.equal(repo.get(ROOM)!.queueController.current()?.unique_id, 'own1', 'its own queue is back');
+    assert.equal(zoneManager.getState(ROOM)?.title, 'Own', 'and shown');
+    assert.equal(repo.get(CARRIER)!.queueController.current()?.unique_id, 'g1', 'the group keeps its music');
+    assert.equal(zoneManager.musicCarrierOf(ROOM), ROOM);
+  } finally {
+    groupTracker.removeGroupByLeader(CARRIER);
+  }
+});
+
+test("a command in a room of a group is the group's, but the room's volume and stop are its own (#538)", async () => {
+  const CARRIER = 63;
+  const ROOM = 64;
+  const { zoneManager, groupManager, groupTracker } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(CARRIER, 'Kitchen'), createZoneConfig(ROOM, 'Living')], { spotify: {} });
+  assert.ok(groupManager.join(ROOM, CARRIER).ok);
+  const spy = spyZonePlayback(zoneManager);
+  try {
+    zoneManager.handleCommand(ROOM, 'next');
+    zoneManager.handleCommand(ROOM, 'pause');
+    zoneManager.handleCommand(ROOM, 'position', '30');
+    zoneManager.handleCommand(ROOM, 'volume', '40');
+    await zoneManager.playContent(ROOM, 'spotify:track:abc', 'serviceplay');
+    assert.deepEqual(spy.calls, [
+      `${CARRIER}:next`,
+      `${CARRIER}:pause`,
+      `${CARRIER}:position(30)`,
+      `${ROOM}:volume(40)`,
+      `${CARRIER}:playContent(spotify:track:abc,serviceplay)`,
+    ]);
+
+    // A grouped command reaches the carrying room by itself; the room's copy is not sent twice.
+    spy.calls.length = 0;
+    zoneManager.handleCommand(ROOM, 'next', undefined, { groupedTargets: [CARRIER, ROOM] });
+    assert.deepEqual(spy.calls, []);
+  } finally {
+    spy.restore();
+  }
+  try {
+    // A stop in the room is the room's: it leaves the group, which plays on.
+    zoneManager.handleCommand(ROOM, 'stop');
+    assert.equal(groupTracker.getGroupByZone(ROOM), undefined, 'the room is out');
+    assert.equal(zoneManager.musicCarrierOf(ROOM), ROOM, 'with music of its own');
+    assert.equal(zoneManager.getState(ROOM)?.mode, 'stop');
+  } finally {
+    groupTracker.removeGroupByLeader(CARRIER);
   }
 });
 

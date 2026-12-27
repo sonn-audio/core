@@ -79,6 +79,11 @@ export class GroupManager {
           break;
         case 'remove': {
           this.log.info('group removed', context);
+          // Taken down to be put up again: the rooms share the music until the new group says
+          // who carries it.
+          if (!this.regrouping) {
+            this.zones.syncMusicToGroups();
+          }
           // Taken down to be put up again around another leader or as part of a larger group:
           // its rooms keep playing, so none of them is stopped on the way.
           if (!this.regrouping) {

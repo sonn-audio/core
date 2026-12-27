@@ -49,42 +49,35 @@ type PlayerListenerCoordinator = {
 
 /**
  * Wire a music's player to the room it plays in. `roomOf` is asked at every event: a group's
- * music plays through the room that holds the group's outputs, and that can be another room by
- * the time the player says something.
+ * music plays through the room that carries the group's outputs, and that can be another room by
+ * the time the player says something. A music no room plays any more has nobody to tell (null).
  */
 export function attachPlayerListeners(args: {
   coordinator: PlayerListenerCoordinator;
   player: ZoneContext['player'];
-  roomOf: () => number;
+  roomOf: () => number | null;
 }): void {
   const { coordinator, player, roomOf } = args;
-  const outputsOf = (zoneId: number): ZoneOutput[] => coordinator.getZone(zoneId)?.outputs ?? [];
-  player.on('paused', (session) => {
-    const zoneId = roomOf();
-    onPlayerPaused(coordinator, zoneId, outputsOf(zoneId), session);
-  });
-  player.on('started', (session) => {
-    const zoneId = roomOf();
-    onPlayerStarted(coordinator, zoneId, outputsOf(zoneId), session);
-  });
-  player.on('resumed', (session) => {
-    const zoneId = roomOf();
-    onPlayerResumed(coordinator, zoneId, outputsOf(zoneId), session);
-  });
-  player.on('stopped', (session) => {
-    const zoneId = roomOf();
-    onPlayerStopped(coordinator, zoneId, outputsOf(zoneId), session);
-  });
-  player.on('position', (time, duration) => onPlayerPosition(coordinator, roomOf(), time, duration));
-  player.on('metadata', (metadata) => onPlayerMetadata(coordinator, roomOf(), metadata));
-  player.on('cover', (relative) => onPlayerCover(coordinator, roomOf(), relative));
-  player.on('volume', (level) => {
-    const zoneId = roomOf();
-    onPlayerVolume(coordinator, zoneId, outputsOf(zoneId), level);
-  });
-  player.on('ended', () => onPlayerEnded(coordinator, roomOf()));
-  player.on('error', (reason) => {
-    const zoneId = roomOf();
+  const on = <E extends Parameters<ZoneContext['player']['on']>[0]>(
+    event: E,
+    handle: (zoneId: number, outputs: ZoneOutput[], ...args: never[]) => void,
+  ): void => {
+    player.on(event, ((...eventArgs: never[]) => {
+      const zoneId = roomOf();
+      if (zoneId === null) return;
+      handle(zoneId, coordinator.getZone(zoneId)?.outputs ?? [], ...eventArgs);
+    }) as never);
+  };
+  on('paused', (zoneId, outputs, session: PlaybackSession | null) => onPlayerPaused(coordinator, zoneId, outputs, session));
+  on('started', (zoneId, outputs, session: PlaybackSession | null) => onPlayerStarted(coordinator, zoneId, outputs, session));
+  on('resumed', (zoneId, outputs, session: PlaybackSession | null) => onPlayerResumed(coordinator, zoneId, outputs, session));
+  on('stopped', (zoneId, outputs, session: PlaybackSession | null) => onPlayerStopped(coordinator, zoneId, outputs, session));
+  on('position', (zoneId, _outputs, time: number, duration: number) => onPlayerPosition(coordinator, zoneId, time, duration));
+  on('metadata', (zoneId, _outputs, metadata: PlaybackMetadata) => onPlayerMetadata(coordinator, zoneId, metadata));
+  on('cover', (zoneId, _outputs, relative: string) => onPlayerCover(coordinator, zoneId, relative));
+  on('volume', (zoneId, outputs, level: number) => onPlayerVolume(coordinator, zoneId, outputs, level));
+  on('ended', (zoneId) => onPlayerEnded(coordinator, zoneId));
+  on('error', (zoneId, _outputs, reason: string | undefined) => {
     const ctx = coordinator.getZone(zoneId);
     onPlayerError(coordinator, zoneId, reason, ctx?.name ?? '', ctx?.sourceMac ?? '');
   });

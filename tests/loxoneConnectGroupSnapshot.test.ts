@@ -50,6 +50,7 @@ test('a client that connects after a group was restored is sent the group list',
     getState: (id: number) => zones.get(id),
     getAllZoneStates: () => [...zones.values()],
     syncGroupMembersToLeader: () => {},
+    syncMusicToGroups: () => {},
     applyPatch: () => {},
     handleCommand: () => {},
   } as unknown as ZoneManagerFacade;
@@ -139,6 +140,7 @@ test('the miniserver is sent the group list again when it reports ready', async 
     getState: (id: number) => zones.get(id),
     getAllZoneStates: () => [...zones.values()],
     syncGroupMembersToLeader: () => {},
+    syncMusicToGroups: () => {},
     applyPatch: () => {},
     handleCommand: () => {},
   } as unknown as ZoneManagerFacade;

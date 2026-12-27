@@ -59,6 +59,13 @@ type AlertsCoordinatorDeps = {
    * gone, in which case there is nothing to resume.
    */
   resumeLiveInput?: (zoneId: number) => boolean;
+  /**
+   * Called as an alert is about to play on the zone's player, and once it is over and what the
+   * zone played is back. A room that plays its group's music plays an alert on a music of its own,
+   * so the group's music does not stop for it.
+   */
+  alertPlays?: (zoneId: number) => void;
+  alertEnded?: (zoneId: number) => void;
 };
 
 type NativeAlertOutput = ZoneOutput & {
@@ -79,6 +86,8 @@ export class AlertsCoordinator {
   private readonly zoneAudioPrefs: ZoneAudioPreferences;
   private readonly configPort: ConfigPort;
   private readonly resumeLiveInput: (zoneId: number) => boolean;
+  private readonly alertPlays?: (zoneId: number) => void;
+  private readonly alertEnded?: (zoneId: number) => void;
   // Per-zone serialization. Concurrent start/stop calls used to corrupt the
   // restore snapshot — caller B could capture state mid-flight from caller A
   // and on stopAlert restore to A's alert metadata instead of the original
@@ -95,6 +104,8 @@ export class AlertsCoordinator {
     this.zoneAudioPrefs = deps.zoneAudioPrefs;
     this.configPort = deps.configPort;
     this.resumeLiveInput = deps.resumeLiveInput ?? (() => false);
+    this.alertPlays = deps.alertPlays;
+    this.alertEnded = deps.alertEnded;
   }
 
   public startAlert(
@@ -154,6 +165,7 @@ export class AlertsCoordinator {
       return;
     }
 
+    this.alertPlays?.(zoneId);
     const snapshot = this.createAlertSnapshot(ctx);
     const rawDurationMs =
       !media.loop && typeof media.duration === 'number' && media.duration > 0
@@ -571,10 +583,21 @@ export class AlertsCoordinator {
 
   private async stopAlertLocked(zoneId: number): Promise<void> {
     const ctx = this.zoneRepo.get(zoneId);
-    const activeAlert = ctx?.alert;
-    if (!ctx || !activeAlert) {
+    if (!ctx?.alert) {
       return;
     }
+    try {
+      await this.endAlert(zoneId, ctx, ctx.alert);
+    } finally {
+      this.alertEnded?.(zoneId);
+    }
+  }
+
+  private async endAlert(
+    zoneId: number,
+    ctx: ZoneContext,
+    activeAlert: NonNullable<ZoneContext['alert']>,
+  ): Promise<void> {
     if (activeAlert.stopTimer) {
       clearTimeout(activeAlert.stopTimer);
     }
