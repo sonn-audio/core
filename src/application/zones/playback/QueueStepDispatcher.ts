@@ -145,7 +145,7 @@ export class QueueStepDispatcher {
           zoneId,
           delta: step as 1 | -1,
         });
-        const ready = await this.deps.audioManager.waitForFirstChunk(zoneId, 'pcm', 1500);
+        const ready = await this.deps.audioManager.waitForFirstChunk(this.deps.audioManager.keyOfRoom(zoneId), 'pcm', 1500);
         if (!ready) {
           break;
         }

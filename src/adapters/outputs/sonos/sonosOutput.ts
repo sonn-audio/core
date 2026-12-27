@@ -2,7 +2,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '@/shared/logging/logger';
 import { safeReadText } from '@/shared/bestEffort';
 import type { PlaybackSession } from '@/ports/types/playback';
-import { zoneSessionKey } from '@/ports/types/SessionKey';
 import type {
   HttpPreferences,
   NativeAlertRequest,
@@ -342,7 +341,7 @@ export class SonosOutput implements ZoneOutput {
       return;
     }
     const profile = session.profiles?.find((p) => p === 'mp3' || p === 'aac') ?? 'mp3';
-    const key = zoneSessionKey(this.zoneId);
+    const key = this.ports.audioManager.keyOfRoom(this.zoneId);
     const startedAt = Date.now();
     const ready = await this.ports.engine.waitForFirstChunk(key, profile, FIRST_AUDIO_WAIT_MS);
     const waitedMs = Date.now() - startedAt;

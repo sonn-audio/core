@@ -700,7 +700,7 @@ export class GoogleCastOutput implements ZoneOutput {
     // Signature must be stable across time; do not include `prime` decisions.
     const streamUrl = resolveStreamUrl({
       baseUrl,
-      zoneId: this.zoneId,
+      musicKey: this.ports.audioManager.keyOfRoom(this.zoneId),
       streamPath: session.stream?.url,
       defaultExt: this.streamProfile() === 'flac' ? 'flac' : 'mp3',
     });
@@ -737,7 +737,7 @@ export class GoogleCastOutput implements ZoneOutput {
     const prime = this.shouldPrimeStream(session) ? undefined : '0';
     const streamUrl = resolveStreamUrl({
       baseUrl,
-      zoneId: this.zoneId,
+      musicKey: this.ports.audioManager.keyOfRoom(this.zoneId),
       streamPath: session.stream?.url,
       defaultExt: this.streamProfile() === 'flac' ? 'flac' : 'mp3',
       // Prime sends buffered audio immediately, which typically shortens cast "BUFFERING" time.

@@ -4,6 +4,7 @@ import type { ConfigPort } from '@/ports/ConfigPort';
 import { BLUOS_OUTPUT_ID } from '@/domain/outputs/bluosOutputConfig';
 import { playableRatesUpTo } from '@/adapters/outputs/playableRates';
 import { BLUOS_NOT_FOLLOWED, bluOsStreamBaseUrl, bluOsStreamUrl, type BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
+import { musicKeyOfStreamUrl } from '@/shared/streamUrl';
 import { createLogger } from '@/shared/logging/logger';
 
 /**
@@ -144,6 +145,7 @@ export class BluOsOutput implements ZoneOutput {
 
   private streamUrl(session: PlaybackSession): string {
     const baseUrl = bluOsStreamBaseUrl(this.configPort.getSystemConfig().audioserver?.ip);
-    return bluOsStreamUrl(baseUrl, this.zoneId, session.stream.id);
+    // The session's own url carries the key of the music the room plays.
+    return bluOsStreamUrl(baseUrl, musicKeyOfStreamUrl(session.stream.url) ?? this.zoneId, session.stream.id);
   }
 }

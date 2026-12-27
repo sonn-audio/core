@@ -1,5 +1,6 @@
 import { createLogger } from '@/shared/logging/logger';
 import type { AudioManager } from '@/application/playback/audioManager';
+import type { SessionKey } from '@/ports/types/SessionKey';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import type { CoverArtPayload, PlaybackMetadata, PlaybackSession } from '@/ports/types/playback';
 import { resolveSourcePreDelayMs } from '@/application/playback/playbackPreDelay';
@@ -16,7 +17,7 @@ type Listener<T> = (payload: T) => void;
 const TICK_INTERVAL_MS = 250;
 
 export class ZonePlayer {
-  private readonly log = createLogger('Audio', `Player:${this.zoneId}`);
+  private readonly log = createLogger('Audio', `Player:${this.musicKey}`);
   private readonly listeners = new Map<PlayerEvent, Set<Listener<any>>>();
   private state: PlayerState = { mode: 'stopped', time: 0, duration: 0, playbackSource: null };
   private tickTimer?: NodeJS.Timeout;
@@ -32,16 +33,21 @@ export class ZonePlayer {
 
   constructor(
     private readonly audioManager: AudioManager,
-    private readonly zoneId: number,
+    /** The key of the music this player plays; a room's first music has its zone id. */
+    private readonly musicKey: number,
     _zoneName: string,
     _sourceMac: string,
     private readonly requiresPcm: boolean,
   ) {}
 
+  private get key(): SessionKey {
+    return this.musicKey as SessionKey;
+  }
+
   public playUri(uri: string, metadata?: PlaybackMetadata, startAtSec?: number): PlaybackSession | null {
     const normalizedStartAt = this.normalizeStartAtSec(startAtSec, metadata?.duration ?? 0);
     const session = this.audioManager.startPlayback(
-      this.zoneId,
+      this.key,
       uri,
       metadata,
       this.requiresPcm,
@@ -77,7 +83,7 @@ export class ZonePlayer {
   ): PlaybackSession | null {
     const normalizedStartAt = this.normalizeStartAtSec(startAtSec, metadata?.duration ?? 0);
     const session = this.audioManager.startExternalPlayback(
-      this.zoneId,
+      this.key,
       label,
       playbackSource,
       metadata,
@@ -107,7 +113,7 @@ export class ZonePlayer {
   }
 
   public pause(): PlaybackSession | null {
-    const session = this.audioManager.pausePlayback(this.zoneId);
+    const session = this.audioManager.pausePlayback(this.key);
     if (session) {
       this.state.mode = 'paused';
       this.stopTicker();
@@ -117,7 +123,7 @@ export class ZonePlayer {
   }
 
   public resume(): PlaybackSession | null {
-    const session = this.audioManager.resumePlayback(this.zoneId);
+    const session = this.audioManager.resumePlayback(this.key);
     if (session) {
       this.state.mode = 'playing';
       this.endedEmitted = false;
@@ -128,7 +134,7 @@ export class ZonePlayer {
   }
 
   public stop(reason?: string): PlaybackSession | null {
-    const session = this.audioManager.stopPlayback(this.zoneId);
+    const session = this.audioManager.stopPlayback(this.key);
     this.stopTicker();
     this.state.mode = 'stopped';
     this.state.time = 0;
@@ -162,7 +168,7 @@ export class ZonePlayer {
 
   /** The playing track was moved to `elapsed` in place: the clock and the session follow it. */
   public seekInPlace(elapsed: number, duration: number): void {
-    this.audioManager.moveSessionClock(this.zoneId, elapsed);
+    this.audioManager.moveSessionClock(this.key, elapsed);
     this.updateTiming(elapsed, duration);
   }
 
@@ -172,7 +178,7 @@ export class ZonePlayer {
   }
 
   public updateCover(cover?: CoverArtPayload): string | undefined {
-    const relative = this.audioManager.updateSessionCover(this.zoneId, cover);
+    const relative = this.audioManager.updateSessionCover(this.key, cover);
     this.emit('cover', relative);
     return relative;
   }
@@ -229,7 +235,7 @@ export class ZonePlayer {
   }
 
   public getSession(): PlaybackSession | null {
-    return this.audioManager.getSession(this.zoneId);
+    return this.audioManager.getSession(this.key);
   }
 
   public getState(): PlayerState {
@@ -254,7 +260,7 @@ export class ZonePlayer {
         (fn as (...a: Parameters<PlayerEventMap[E]>) => void)(...args);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        this.log.warn('player listener error', { zoneId: this.zoneId, event, message });
+        this.log.warn('player listener error', { musicKey: this.musicKey, event, message });
       }
     });
   }
@@ -279,7 +285,7 @@ export class ZonePlayer {
     const profiles = session.profiles ?? [];
     const profile = profiles.includes('pcm') ? 'pcm' : profiles[0] ?? 'mp3';
     const timeoutMs = 15000;
-    void this.audioManager.waitForFirstChunk(this.zoneId, profile, timeoutMs).then((ready) => {
+    void this.audioManager.waitForFirstChunk(this.key, profile, timeoutMs).then((ready) => {
       if (this.tickerToken !== token) {
         return;
       }
@@ -303,7 +309,7 @@ export class ZonePlayer {
           : null;
         this.lastPlayRequestAtLogged = session.playRequestAt;
         this.log.info('playback first audio ready', {
-          zoneId: this.zoneId,
+          musicKey: this.musicKey,
           source: session.source,
           profile,
           ready,
@@ -313,7 +319,7 @@ export class ZonePlayer {
         });
       }
       if (!ready) {
-        this.log.debug('ticker started without first chunk', { zoneId: this.zoneId, timeoutMs });
+        this.log.debug('ticker started without first chunk', { musicKey: this.musicKey, timeoutMs });
       }
       // The engine prepends the amp's wake-up silence to the stream (see
       // AudioManager.applyZonePlaybackPreDelay), and that silence arrives as ordinary
@@ -324,7 +330,7 @@ export class ZonePlayer {
       // clock until the silence has run out.
       const preDelayMs = resolveSourcePreDelayMs(session.playbackSource);
       if (preDelayMs > 0) {
-        this.log.debug('clock waits out amp wake-up silence', { zoneId: this.zoneId, preDelayMs });
+        this.log.debug('clock waits out amp wake-up silence', { musicKey: this.musicKey, preDelayMs });
         this.tickStartTimer = setTimeout(() => {
           this.tickStartTimer = undefined;
           if (this.tickerToken !== token) {

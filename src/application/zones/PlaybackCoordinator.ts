@@ -410,7 +410,7 @@ export class PlaybackCoordinator {
 
   /** Whether the zone's session is the one reading this input stream. */
   public playsStream(zoneId: number, stream: NodeJS.ReadableStream): boolean {
-    const source = this.audioManager.getSession(zoneId)?.playbackSource;
+    const source = this.audioManager.getSession(this.audioManager.keyOfRoom(zoneId))?.playbackSource;
     return source?.kind === 'pipe' && source.stream === stream;
   }
 
@@ -458,7 +458,7 @@ export class PlaybackCoordinator {
 
     // Keep audio session metadata in sync so HTTP clients (e.g. Squeezelite)
     // can receive dynamic "now playing" updates via ICY metadata blocks.
-    const session = this.audioManager.getSession(zoneId);
+    const session = this.audioManager.getSession(this.audioManager.keyOfRoom(zoneId));
     if (!session) {
       return;
     }
@@ -481,7 +481,7 @@ export class PlaybackCoordinator {
     if (!next.title) {
       return;
     }
-    this.audioManager.updateSessionMetadata(zoneId, next);
+    this.audioManager.updateSessionMetadata(this.audioManager.keyOfRoom(zoneId), next);
   }
 
   public updateInputCover(zoneId: number, cover?: CoverArtPayload): string | undefined {
@@ -585,7 +585,7 @@ export class PlaybackCoordinator {
       if (!url) {
         this.log.warn('tunein gave no stream for the station', { zoneId: ctx.id, audiopath });
         this.handlePlaybackError(ctx.id, 'TuneIn stream unavailable', 'output');
-        this.audioManager.clearPlayRequest(ctx.id);
+        this.audioManager.clearPlayRequest(this.audioManager.keyOfRoom(ctx.id));
         return null;
       }
       // Wrapped as a station, so what plays still says it is one; the zone keeps the lasting path.
@@ -624,7 +624,7 @@ export class PlaybackCoordinator {
         zoneId: ctx.id,
         audiopath,
       });
-      this.audioManager.clearPlayRequest(ctx.id);
+      this.audioManager.clearPlayRequest(this.audioManager.keyOfRoom(ctx.id));
       return null;
     }
     this.zonesMissingOutput.delete(ctx.id);
@@ -678,12 +678,12 @@ export class PlaybackCoordinator {
       }
       // Taking over is switched off and the account plays somewhere else. Not a failure of this
       // track: the zone says where Spotify is, and whoever walks the queue stops on it.
-      this.audioManager.clearPlayRequest(ctx.id);
+      this.audioManager.clearPlayRequest(this.audioManager.keyOfRoom(ctx.id));
       this.handlePlaybackError(ctx.id, playingElsewhereReason(device), 'player');
       return null;
     }
     if (!session) {
-      this.audioManager.clearPlayRequest(ctx.id);
+      this.audioManager.clearPlayRequest(this.audioManager.keyOfRoom(ctx.id));
       const report =
         plan.playExternalLabel === 'musicassistant'
           ? MUSIC_ASSISTANT_FAILURE_REPORT
@@ -783,7 +783,7 @@ export class PlaybackCoordinator {
     const startedAt = Date.now();
     const profiles = ctx.player.getSession()?.profiles ?? [];
     const profile: OutputProfile = profiles.includes('pcm') ? 'pcm' : profiles[0] ?? 'mp3';
-    const ready = await this.audioManager.waitForFirstChunk(ctx.id, profile, timeoutMs);
+    const ready = await this.audioManager.waitForFirstChunk(this.audioManager.keyOfRoom(ctx.id), profile, timeoutMs);
     return ready ? Math.max(0, Date.now() - startedAt) : null;
   }
 

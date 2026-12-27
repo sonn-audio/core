@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { SendspinOutput } from '../src/adapters/outputs/sendspin/sendspinOutput';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // A resume burst asked for a stream while one was still starting. The second start was dropped at
 // debug level and nothing retried: the zone said it played while nothing more was sent (#457).
@@ -15,7 +16,7 @@ function bareOutput() {
     streamStarting: false,
     pendingStart: null,
     streamToken: 0,
-    ports: { audioManager: { getSession: () => (sessionReads.push(Date.now()), null) } },
+    ports: { audioManager: { keyOfRoom: zoneSessionKey, getSession: () => (sessionReads.push(Date.now()), null) } },
   });
   out.isOwner = () => true;
   return { out, sessionReads };

@@ -200,7 +200,13 @@ async function icyStreamRequest(httpPrefs: Record<string, unknown>): Promise<{ h
   const handler = new AudioStreamHandler(
     { createStream: () => audio, start: () => undefined } as any,
     { recordStreamRequest: () => undefined } as any,
-    { getSession: () => session, isStreamIdActive: () => true, registerSubscriberHandle: () => () => undefined } as any,
+    {
+      getSession: () => session,
+      isStreamIdActive: () => true,
+      registerSubscriberHandle: () => () => undefined,
+      keyOfRoom: (zoneId: number) => zoneId,
+      roomOfKey: (key: number) => key,
+    } as any,
     {
       getEffectiveOutputSettings: () => ({ ...ICY_OUTPUT }),
       getHttpPreferences: () => ({ icyEnabled: true, icyInterval: 1024, ...httpPrefs }),

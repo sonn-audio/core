@@ -20,6 +20,8 @@ type StateControllerManagerOptions = {
   configPort: ConfigPort;
   /** Whether sonn has a session of its own on the zone, playing or paused, or is starting one (BluOS). */
   hasOwnSession?: (zoneId: number) => boolean;
+  /** The key of the music a zone plays, which its stream urls carry. Unset, the zone's id. */
+  musicKeyOf?: (zoneId: number) => number;
   /** Where a BluOS controller makes itself known to the output and the presets. */
   bluOsPlaybacks?: BluOsZonePlaybacks;
 };
@@ -32,10 +34,12 @@ export class StateControllerManager {
   private readonly onExternalTakeover?: (zoneId: number, takeover: ExternalTakeover) => void;
   private readonly configPort: ConfigPort;
   private readonly hasOwnSession?: (zoneId: number) => boolean;
+  private readonly musicKeyOf: (zoneId: number) => number;
   private readonly bluOsPlaybacks?: BluOsZonePlaybacks;
 
   constructor(options: StateControllerManagerOptions) {
     this.hasOwnSession = options.hasOwnSession;
+    this.musicKeyOf = options.musicKeyOf ?? ((zoneId) => zoneId);
     this.bluOsPlaybacks = options.bluOsPlaybacks;
     this.onStatePatch = options.onStatePatch;
     this.onQueueMirror = options.onQueueMirror;
@@ -206,7 +210,10 @@ export class StateControllerManager {
         onExternalTakeover: this.onExternalTakeover,
         // sonn's address is read when it is needed, so a change of it applies without a restart.
         ownStreamUrl: (url) =>
-          isSonnStreamUrl(url, { baseUrl: bluOsStreamBaseUrl(this.configPort.getSystemConfig().audioserver?.ip), zoneId }),
+          isSonnStreamUrl(url, {
+            baseUrl: bluOsStreamBaseUrl(this.configPort.getSystemConfig().audioserver?.ip),
+            musicKey: this.musicKeyOf(zoneId),
+          }),
         hasOwnSession: hasOwnSession ? () => hasOwnSession(zoneId) : undefined,
         playbacks: this.bluOsPlaybacks,
       });

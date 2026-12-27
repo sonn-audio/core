@@ -172,7 +172,7 @@ export class SnapcastCore {
   }
 
   private buildStreamProperties(stream: SnapcastStreamContext): SnapcastStreamProperties {
-    const session = this.audioManager.getSession(stream.zoneId);
+    const session = this.audioManager.getSession(this.audioManager.keyOfRoom(stream.zoneId));
     const meta = session?.metadata;
     const zoneState = this.zones.getZoneState(stream.zoneId);
     const hasSession = Boolean(session);
@@ -227,7 +227,7 @@ export class SnapcastCore {
         this.zones.handleCommand(zoneId, 'pause');
         return { ok: true };
       case 'playPause': {
-        const session = this.audioManager.getSession(zoneId);
+        const session = this.audioManager.getSession(this.audioManager.keyOfRoom(zoneId));
         if (session?.state === 'playing') {
           this.zones.handleCommand(zoneId, 'pause');
         } else {
@@ -257,7 +257,7 @@ export class SnapcastCore {
         if (!Number.isFinite(offset)) {
           return { ok: false, error: { code: -32602, message: "seek requires parameter 'offset'" } };
         }
-        const session = this.audioManager.getSession(zoneId);
+        const session = this.audioManager.getSession(this.audioManager.keyOfRoom(zoneId));
         const target = (session?.elapsed ?? 0) + offset;
         this.zones.handleCommand(zoneId, 'position', String(target));
         return { ok: true };

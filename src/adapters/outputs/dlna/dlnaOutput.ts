@@ -422,8 +422,8 @@ export class DlnaOutput implements ZoneOutput {
       return;
     }
     const mp3Uri = uri.replace(/\.flac(?=$|[?#])/i, '.mp3');
-    const session = this.pendingMetadataSession ?? this.ports.audioManager.getSession(this.zoneId);
-    const running = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.pendingMetadataSession ?? this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
+    const running = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     if (!this.hiResFailed && isHiResSession(running?.outputSettings)) {
       this.hiResFailed = true;
       this.log.warn('DLNA renderer did not take the hi-res stream; this track as mp3, 16-bit from the next', {

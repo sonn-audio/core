@@ -8,7 +8,8 @@ export type BaseUrlOptions = {
 
 export type StreamUrlOptions = {
   baseUrl: string;
-  zoneId: number;
+  /** The key of the music the stream plays, which every `/streams/` url carries (not a room's id). */
+  musicKey: number;
   streamPath?: string | null;
   defaultExt?: string;
   prime?: string | number | boolean | null;
@@ -58,7 +59,7 @@ export function upsertQueryParam(url: string, key: string, value: string): strin
 
 export function resolveStreamUrl(options: StreamUrlOptions): string {
   const ext = options.defaultExt ?? 'mp3';
-  const stablePath = `/streams/${options.zoneId}/current.${ext}`;
+  const stablePath = `/streams/${options.musicKey}/current.${ext}`;
   const baseCandidate = resolveAbsoluteUrl(options.baseUrl, options.streamPath);
   const url = baseCandidate ?? `${options.baseUrl}${stablePath}`;
   if (options.prime === null || options.prime === undefined) {
@@ -83,11 +84,19 @@ export function normalizeStreamUrl(
   if (!match) {
     return url;
   }
-  const zoneId = Number(match[1]);
-  if (!Number.isFinite(zoneId)) {
+  const musicKey = Number(match[1]);
+  if (!Number.isFinite(musicKey)) {
     return url;
   }
   const ext = match[2]?.toLowerCase() || exts[0];
-  const stablePath = `/streams/${zoneId}/current.${ext}`;
+  const stablePath = `/streams/${musicKey}/current.${ext}`;
   return resolveAbsoluteUrl(baseUrl, stablePath) ?? url;
+}
+
+/** The music key a sonn stream url carries (`/streams/<key>/…`), or null when it carries none. */
+export function musicKeyOfStreamUrl(url: string | null | undefined): number | null {
+  const match = url?.match(/\/streams\/(\d+)\//);
+  if (!match) return null;
+  const key = Number(match[1]);
+  return Number.isFinite(key) ? key : null;
 }

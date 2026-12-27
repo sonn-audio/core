@@ -13,7 +13,7 @@ import type { ExternalTakeover } from '@/application/zones/state/StateController
 
 export type ExternalStateRouterDeps = {
   zones: ZoneRepository;
-  audioManager: Pick<AudioManager, 'hasActiveLocalSession' | 'getSession' | 'stopPlayback'> &
+  audioManager: Pick<AudioManager, 'hasActiveLocalSession' | 'getSession' | 'stopPlayback' | 'keyOfRoom'> &
     Partial<Pick<AudioManager, 'outputHasTakenStream'>>;
   applyPatch: (zoneId: number, patch: Partial<ZoneState>, force?: boolean) => void;
   notifyQueueUpdated: (zoneId: number, queueSize: number) => void;
@@ -84,7 +84,7 @@ export class ExternalStateRouter {
     if (controllerId === 'internal') return;
     if ((this.deps.deviceGroupLeaderOf?.(zoneId) ?? null) !== null) return;
     // A pause of sonn's own keeps its session, and that session is the resume point.
-    if (this.deps.audioManager.getSession(zoneId)) return;
+    if (this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId))) return;
     this.foreignPausesReportedAsStop.add(zoneId);
     this.deps.log.info('paused external source reported as stop after power off', {
       zoneId,
@@ -101,7 +101,7 @@ export class ExternalStateRouter {
     }
     let patch = incoming;
     if (this.foreignPausesReportedAsStop.has(zoneId) && 'mode' in patch) {
-      if (patch.mode === 'pause' && !this.deps.audioManager.getSession(zoneId)) {
+      if (patch.mode === 'pause' && !this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId))) {
         patch = { ...patch };
         delete patch.mode;
         if (Object.keys(patch).length === 0) return;
@@ -134,7 +134,7 @@ export class ExternalStateRouter {
       return;
     }
     this.deviceGroupLeaders.delete(zoneId);
-    const hasActiveLocalSession = this.deps.audioManager.hasActiveLocalSession(zoneId);
+    const hasActiveLocalSession = this.deps.audioManager.hasActiveLocalSession(this.deps.audioManager.keyOfRoom(zoneId));
     if (hasActiveLocalSession) {
       const propagated: Partial<ZoneState> = { ...patch };
       delete propagated.time;
@@ -146,7 +146,7 @@ export class ExternalStateRouter {
       if (propagated.audiopath === '') {
         delete propagated.audiopath;
       }
-      if ('mode' in propagated && this.deps.audioManager.outputHasTakenStream?.(zoneId) === false) {
+      if ('mode' in propagated && this.deps.audioManager.outputHasTakenStream?.(this.deps.audioManager.keyOfRoom(zoneId)) === false) {
         // The speaker has not connected to this stream yet, so what it says plays is what it played
         // before. A Sonos ends the previous stream's session when it is handed the next one, and
         // its stop in that moment went to Loxone, whose app showed playback as failed between two
@@ -165,7 +165,7 @@ export class ExternalStateRouter {
       this.deps.applyPatch(zoneId, propagated);
       return;
     }
-    const session = this.deps.audioManager.getSession(zoneId);
+    const session = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId));
     if (session) {
       if (isOwnPauseEcho(session, patch, stateControllerReportsItsTakeovers(controllerId))) {
         // Not a stale session: it is the pause we just performed, coming back at us. Sonos does
@@ -196,7 +196,7 @@ export class ExternalStateRouter {
         return;
       }
       // Session object can outlive real output playback; drop it before accepting external authority.
-      this.deps.audioManager.stopPlayback(zoneId);
+      this.deps.audioManager.stopPlayback(this.deps.audioManager.keyOfRoom(zoneId));
       this.deps.log.info('cleared stale local session before external state patch', {
         zoneId,
         controller: controllerId,
@@ -252,7 +252,7 @@ export class ExternalStateRouter {
     if (!ctx) return;
     // Only mirror MA's queue when there's no local audio session — when we're
     // streaming our own content into MA, the local queue is authoritative.
-    if (this.deps.audioManager.hasActiveLocalSession(zoneId)) {
+    if (this.deps.audioManager.hasActiveLocalSession(this.deps.audioManager.keyOfRoom(zoneId))) {
       return;
     }
     const safeIndex = Math.max(0, Math.min(items.length - 1, Math.floor(currentIndex)));

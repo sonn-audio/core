@@ -6,7 +6,7 @@ import type { PlaybackSession } from '@/ports/types/playback';
 import type { ZoneAudioPreferences, ZoneHttpPreferences } from '@/application/playback/ZoneAudioPreferences';
 import type { EnginePort } from '@/ports/EnginePort';
 import type { OutputProfile } from '@/ports/EngineTypes';
-import { zoneSessionKey } from '@/ports/types/SessionKey';
+import type { SessionKey } from '@/ports/types/SessionKey';
 import { resolveSessionCover } from '@/shared/coverArt';
 import { resolveAbsoluteUrl } from '@/shared/streamUrl';
 import { looksLikeAudiopath } from '@/domain/zones/audiopath';
@@ -70,14 +70,18 @@ export class AudioStreamHandler {
     const isPcm = streamToken.endsWith('.pcm');
     const isAac = streamToken.endsWith('.aac');
     const isFlac = streamToken.endsWith('.flac');
-    const zoneId = Number(zoneStr);
+    const pathId = Number(zoneStr);
     const isCoverRequest = resourceToken === 'cover';
-    if (!Number.isFinite(zoneId) || !streamId) {
+    if (!Number.isFinite(pathId) || !streamId) {
       this.notFound(res);
       return;
     }
+    // A stream url carries the key of the music it plays, not a room; the settings it is served
+    // with are those of a room that plays that music.
+    const key = pathId as SessionKey;
+    const zoneId = this.audioManager.roomOfKey(key);
 
-    const session = this.audioManager.getSession(zoneId);
+    const session = this.audioManager.getSession(this.audioManager.keyOfRoom(zoneId));
     if (!session) {
       this.log.debug('no active session for stream request', { zoneId, streamId });
       this.notFound(res);
@@ -86,7 +90,7 @@ export class AudioStreamHandler {
     const requestedMatches =
       streamId === 'current'
         ? true
-        : this.audioManager.isStreamIdActive(zoneId, streamId);
+        : this.audioManager.isStreamIdActive(this.audioManager.keyOfRoom(zoneId), streamId);
     if (!requestedMatches) {
       this.log.debug('stream id mismatch', {
         zoneId,
@@ -165,15 +169,15 @@ export class AudioStreamHandler {
     }
     const clientLabel = this.buildClientLabel(req, outputProfile);
     const primeWithBuffer = this.shouldPrimeWithBuffer(req);
-    let audioStream = this.engine.createStream(zoneSessionKey(zoneId), outputProfile, {
+    let audioStream = this.engine.createStream(this.audioManager.keyOfRoom(zoneId), outputProfile, {
       label: clientLabel,
       primeWithBuffer,
     });
     if (!audioStream && session.playbackSource) {
       // Start the engine with the requested profile (plus PCM for local consumers).
       const profiles = Array.from(new Set<OutputProfile>([outputProfile, 'pcm']));
-      this.engine.start(zoneSessionKey(zoneId), session.playbackSource, profiles);
-      audioStream = this.engine.createStream(zoneSessionKey(zoneId), outputProfile, {
+      this.engine.start(this.audioManager.keyOfRoom(zoneId), session.playbackSource, profiles);
+      audioStream = this.engine.createStream(this.audioManager.keyOfRoom(zoneId), outputProfile, {
         label: clientLabel,
         primeWithBuffer,
       });
@@ -287,7 +291,7 @@ export class AudioStreamHandler {
       unregisterHandle?.();
       unregisterHandle = undefined;
     };
-    unregisterHandle = this.audioManager.registerSubscriberHandle(zoneId, streamId, dispose);
+    unregisterHandle = this.audioManager.registerSubscriberHandle(this.audioManager.keyOfRoom(zoneId), streamId, dispose);
 
     req.on('close', dispose);
     req.on('aborted', dispose);
@@ -836,15 +840,15 @@ export class AudioStreamHandler {
     }
 
     const clientLabel = `sync:${syncId}`;
-    let audioStream = this.engine.createStream(zoneSessionKey(zoneId), outputProfile, {
+    let audioStream = this.engine.createStream(this.audioManager.keyOfRoom(zoneId), outputProfile, {
       label: clientLabel,
       // Avoid priming a backlog for sync groups; it can overwhelm some clients and cause early underruns.
       // Only a sync stream that asks for it is primed (see `requestsPrimedSync`).
       primeWithBuffer,
     });
     if (!audioStream && session.playbackSource) {
-      this.engine.start(zoneSessionKey(zoneId), session.playbackSource, Array.from(new Set<OutputProfile>([outputProfile, 'pcm'])));
-      audioStream = this.engine.createStream(zoneSessionKey(zoneId), outputProfile, {
+      this.engine.start(this.audioManager.keyOfRoom(zoneId), session.playbackSource, Array.from(new Set<OutputProfile>([outputProfile, 'pcm'])));
+      audioStream = this.engine.createStream(this.audioManager.keyOfRoom(zoneId), outputProfile, {
         label: clientLabel,
         primeWithBuffer,
       });

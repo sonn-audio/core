@@ -767,7 +767,7 @@ export class SqueezeliteOutput implements ZoneOutput {
       return;
     }
     const leaderZoneId = group.leader;
-    const leaderSession = this.ports.audioManager.getSession(leaderZoneId);
+    const leaderSession = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(leaderZoneId));
     if (!leaderSession || leaderSession.state !== 'playing') {
       return;
     }
@@ -855,7 +855,7 @@ export class SqueezeliteOutput implements ZoneOutput {
     ) {
       return;
     }
-    const session = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     if (!session || session.state !== 'playing' || !session.playbackSource) {
       return;
     }
@@ -902,7 +902,7 @@ export class SqueezeliteOutput implements ZoneOutput {
       return false;
     }
     const leaderZoneId = group.leader;
-    const leaderSession = this.ports.audioManager.getSession(leaderZoneId);
+    const leaderSession = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(leaderZoneId));
     if (!leaderSession || leaderSession.state !== 'playing') {
       return false;
     }
@@ -975,7 +975,7 @@ export class SqueezeliteOutput implements ZoneOutput {
     // Keep this as FLAC for non-sync situations; for syncgroups we trigger a full group resync instead.
     return resolveStreamUrl({
       baseUrl,
-      zoneId: leaderZoneId,
+      musicKey: this.ports.audioManager.keyOfRoom(leaderZoneId),
       streamPath: undefined,
       defaultExt: 'flac',
       // Disable priming when joining mid-stream; otherwise we can dump a backlog and drift far behind the leader.
@@ -1069,7 +1069,7 @@ export class SqueezeliteOutput implements ZoneOutput {
     });
     let url = resolveStreamUrl({
       baseUrl,
-      zoneId: this.zoneId,
+      musicKey: this.ports.audioManager.keyOfRoom(this.zoneId),
       streamPath: session.stream?.url,
       defaultExt: 'flac',
       prime: '1',
@@ -1100,7 +1100,7 @@ export class SqueezeliteOutput implements ZoneOutput {
     }
     this.alertSourceLostTimer = setTimeout(() => {
       this.alertSourceLostTimer = undefined;
-      const current = this.ports.audioManager.getSession(this.zoneId);
+      const current = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
       if (
         !current ||
         current.state !== 'playing' ||
@@ -1137,7 +1137,7 @@ export class SqueezeliteOutput implements ZoneOutput {
     const leaderZoneId = groupInfo?.grouped ? groupInfo.leaderZoneId : this.zoneId;
     const url = resolveStreamUrl({
       baseUrl,
-      zoneId: leaderZoneId,
+      musicKey: this.ports.audioManager.keyOfRoom(leaderZoneId),
       streamPath: groupInfo?.grouped ? undefined : session.stream?.url,
       // IMPORTANT: for sync-groups, request the same profile that the leader session already exposes.
       // If we request a profile that is not active (e.g. mp3 while the session runs flac),

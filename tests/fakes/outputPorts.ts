@@ -1,3 +1,4 @@
+import { zoneSessionKey } from '../../src/ports/types/SessionKey';
 import { BluOsZonePlaybacks } from '../../src/shared/bluos/bluosOwnStream';
 import { audioOutputSettings } from '../../src/ports/types/audioFormat';
 import { AudioAnalysisService } from '../../src/application/audio/audioAnalysisService';
@@ -21,6 +22,7 @@ export const noopAudioManager = {
   getSession: () => null,
   getOutputSettings: () => null,
   startExternalPlayback: () => null,
+  keyOfRoom: (zoneId: number) => zoneSessionKey(zoneId),
 };
 
 export const noopZoneAudioPrefs = {

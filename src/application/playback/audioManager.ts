@@ -42,6 +42,12 @@ type OutputState = {
   uri?: string;
 };
 
+/** Which music a room plays, and a room of a music. See `setMusicDirectory`. */
+export type MusicDirectory = {
+  keyOf: (zoneId: number) => SessionKey | null;
+  roomOf: (key: SessionKey) => number | null;
+};
+
 type OutputNotifier = {
   notifyOutputError: (zoneId: number, reason?: string) => void;
   notifyOutputState: (zoneId: number, state: OutputState) => void;
@@ -99,7 +105,7 @@ export class AudioManager {
    * HTTP responses currently serving a given streamId. Each entry registers a
    * dispose() callback; calling closeSubscribersForStreamId() ends them all so
    * the squeezelite client gets a clean EOF on the OLD URL after a URL rotation.
-   * Keyed by `${zoneId}:${streamId}`.
+   * Keyed by `${key}:${streamId}`, the session key of the music.
    */
   private readonly subscriberHandles = new Map<string, Set<() => void>>();
 
@@ -110,6 +116,37 @@ export class AudioManager {
    * this manager. Unset, every file stays undeclared and the engine resamples as it always did.
    */
   private declaredFileFormat: ((filePath: string) => DeclaredFileFormat | null) | null = null;
+
+  /**
+   * The room a music's settings and notices belong to: the music's own room, or for a group's
+   * music a room of the group. A session is the music's, keyed by the music's key, while what it
+   * is set up with (format, equalizer, delay) and who hears of it is a room's.
+   *
+   * Set during bootstrap, as the rooms are built after this manager. Unset, a key is its room,
+   * which holds for every music that has not moved to a group.
+   */
+  private musicDirectory: MusicDirectory | null = null;
+
+  public setMusicDirectory(directory: MusicDirectory | null): void {
+    this.musicDirectory = directory;
+  }
+
+  private roomOf(key: SessionKey): number {
+    return this.roomOfKey(key);
+  }
+
+  /** A room that plays the music of this key, whose settings that music is set up with. */
+  public roomOfKey(key: SessionKey): number {
+    return this.musicDirectory?.roomOf(key) ?? (key as number);
+  }
+
+  /**
+   * The key of the music a room plays: its own, or its group's. What a room's output reads,
+   * subscribes to or asks about is that music's session.
+   */
+  public keyOfRoom(zoneId: number): SessionKey {
+    return this.musicDirectory?.keyOf(zoneId) ?? zoneSessionKey(zoneId);
+  }
 
   public setDeclaredFileFormatSource(
     lookup: ((filePath: string) => DeclaredFileFormat | null) | null,
@@ -142,9 +179,9 @@ export class AudioManager {
     this.outputNotifier = outputNotifier;
     this.prefs = prefs;
     this.equalizerScheduler = new EqualizerRestartScheduler({
-      getSession: (zoneId) => this.sessions.get(zoneId),
+      getSession: (key) => this.sessions.get(key),
       playbackService: this.playbackService,
-      getEqualizerBands: (zoneId) => this.prefs.getEqualizerResolver()?.(zoneId) ?? null,
+      getEqualizerBands: (key) => this.prefs.getEqualizerResolver()?.(this.roomOf(key)) ?? null,
       log: this.log,
     });
     this.playbackService.setSessionTerminationHandler((key, stats, reason) =>
@@ -152,8 +189,8 @@ export class AudioManager {
     );
   }
 
-  public markPlayRequest(zoneId: number, details?: { uri?: string; type?: string }): void {
-    this.playRequestTimes.set(zoneId, {
+  public markPlayRequest(key: SessionKey, details?: { uri?: string; type?: string }): void {
+    this.playRequestTimes.set(key, {
       requestedAt: Date.now(),
       uri: details?.uri,
       type: details?.type,
@@ -164,17 +201,17 @@ export class AudioManager {
    * Whether sonn has a session of its own on the zone, playing or paused, or was just asked to start
    * one (a recent `markPlayRequest`).
    */
-  public hasOwnSession(zoneId: number): boolean {
-    const session = this.getSession(zoneId);
-    return (session !== null && session.state !== 'stopped') || this.peekPlayRequest(zoneId) !== null;
+  public hasOwnSession(key: SessionKey): boolean {
+    const session = this.getSession(key);
+    return (session !== null && session.state !== 'stopped') || this.peekPlayRequest(key) !== null;
   }
 
-  public clearPlayRequest(zoneId: number): void {
-    this.playRequestTimes.delete(zoneId);
+  public clearPlayRequest(key: SessionKey): void {
+    this.playRequestTimes.delete(key);
   }
 
-  private peekPlayRequest(zoneId: number): { requestedAt: number; uri?: string; type?: string } | null {
-    const entry = this.playRequestTimes.get(zoneId);
+  private peekPlayRequest(key: SessionKey): { requestedAt: number; uri?: string; type?: string } | null {
+    const entry = this.playRequestTimes.get(key);
     if (!entry) {
       return null;
     }
@@ -184,12 +221,12 @@ export class AudioManager {
     return entry;
   }
 
-  private claimPlayRequest(zoneId: number): { requestedAt: number; uri?: string; type?: string } | null {
-    const entry = this.playRequestTimes.get(zoneId);
+  private claimPlayRequest(key: SessionKey): { requestedAt: number; uri?: string; type?: string } | null {
+    const entry = this.playRequestTimes.get(key);
     if (!entry) {
       return null;
     }
-    this.playRequestTimes.delete(zoneId);
+    this.playRequestTimes.delete(key);
     if (Date.now() - entry.requestedAt > this.playRequestMaxAgeMs) {
       return null;
     }
@@ -197,7 +234,7 @@ export class AudioManager {
   }
 
   private decorateRadioSource(
-    zoneId: number,
+    key: SessionKey,
     source: PlaybackSource | null,
     metadata?: PlaybackMetadata,
     rawSource?: string,
@@ -208,7 +245,7 @@ export class AudioManager {
     const headers: Record<string, string> = { ...(source.headers ?? {}) };
     headers['Icy-MetaData'] = '1';
     if (this.isProxyUrl(source.url)) {
-      headers['X-Loxone-Zone'] = String(zoneId);
+      headers['X-Loxone-Zone'] = String(key);
     }
     const realTime = this.shouldUseRealTime(rawSource ?? source.url);
     return { ...source, headers, ...(realTime ? { realTime: true } : {}) };
@@ -240,11 +277,11 @@ export class AudioManager {
     return { ...source, startAtSec };
   }
 
-  private applyZonePlaybackPreDelay(zoneId: number, source: PlaybackSource | null): PlaybackSource | null {
+  private applyZonePlaybackPreDelay(key: SessionKey, source: PlaybackSource | null): PlaybackSource | null {
     if (!source) {
       return source;
     }
-    const rawZoneDelay = this.prefs.getPlaybackPreDelayMs(zoneId);
+    const rawZoneDelay = this.prefs.getPlaybackPreDelayMs(this.roomOf(key));
     const zoneDelay =
       Number.isFinite(rawZoneDelay) && (rawZoneDelay ?? 0) > 0 ? Math.max(0, Math.round(rawZoneDelay ?? 0)) : 0;
     // The zone's own wake-up delay is skipped when its amp is already on, but a
@@ -252,11 +289,11 @@ export class AudioManager {
     // zone starts together even when some amps were already warm.
     let powerOn = false;
     try {
-      powerOn = this.prefs.getPowerStateResolver()?.(zoneId) === true;
+      powerOn = this.prefs.getPowerStateResolver()?.(this.roomOf(key)) === true;
     } catch {
       // Ignore resolver failures and keep safe fallback behavior.
     }
-    const rawFloor = this.prefs.getAlertPreDelayFloorMs(zoneId);
+    const rawFloor = this.prefs.getAlertPreDelayFloorMs(this.roomOf(key));
     const floor = Number.isFinite(rawFloor) && (rawFloor ?? 0) > 0 ? Math.max(0, Math.round(rawFloor ?? 0)) : 0;
     const sourceDelay = resolveSourcePreDelayMs(source);
     const effectiveDelay = Math.max(sourceDelay, floor, powerOn ? 0 : zoneDelay);
@@ -310,31 +347,31 @@ export class AudioManager {
   }
 
   public startPlayback(
-    zoneId: number,
+    key: SessionKey,
     source: string,
     metadata?: PlaybackMetadata,
     requiresPcm?: boolean,
     options?: { startAtSec?: number },
   ): PlaybackSession | null {
     if (typeof requiresPcm === 'boolean') {
-      this.prefs.setPcmPreference(zoneId, requiresPcm);
+      this.prefs.setPcmPreference(this.roomOf(key), requiresPcm);
     }
     const startAtSec = this.normalizeStartAtSec(options?.startAtSec);
     const playbackSource = this.declareFileFormat(
-      this.decorateRadioSource(zoneId, resolvePlaybackSource(source), metadata, source),
+      this.decorateRadioSource(key, resolvePlaybackSource(source), metadata, source),
     );
     const effectiveSource = this.applyStartAt(playbackSource, startAtSec, metadata);
     return this.startWithResolvedSource(
-      zoneId,
+      key,
       source,
-      this.applyZonePlaybackPreDelay(zoneId, effectiveSource),
+      this.applyZonePlaybackPreDelay(key, effectiveSource),
       metadata,
       requiresPcm,
     );
   }
 
   public startExternalPlayback(
-    zoneId: number,
+    key: SessionKey,
     label: string,
     playbackSource: PlaybackSource | null,
     metadata?: PlaybackMetadata,
@@ -342,7 +379,7 @@ export class AudioManager {
     options?: { startAtSec?: number },
   ): PlaybackSession | null {
     if (typeof requiresPcm === 'boolean') {
-      this.prefs.setPcmPreference(zoneId, requiresPcm);
+      this.prefs.setPcmPreference(this.roomOf(key), requiresPcm);
     }
     const startAtSec = this.normalizeStartAtSec(options?.startAtSec);
     const rawSource = playbackSource?.kind === 'url' ? playbackSource.url : undefined;
@@ -351,20 +388,20 @@ export class AudioManager {
     // resampled. `declareFileFormat` only ever fills a gap, so a source that already carries one
     // passes through untouched.
     const decorated = this.declareFileFormat(
-      this.decorateRadioSource(zoneId, playbackSource, metadata, rawSource),
+      this.decorateRadioSource(key, playbackSource, metadata, rawSource),
     );
     const effectiveSource = this.applyStartAt(decorated, startAtSec, metadata);
     return this.startWithResolvedSource(
-      zoneId,
+      key,
       label,
-      this.applyZonePlaybackPreDelay(zoneId, effectiveSource),
+      this.applyZonePlaybackPreDelay(key, effectiveSource),
       metadata,
       requiresPcm,
     );
   }
 
-  public pausePlayback(zoneId: number): PlaybackSession | null {
-    const session = this.sessions.get(zoneId);
+  public pausePlayback(key: SessionKey): PlaybackSession | null {
+    const session = this.sessions.get(key);
     if (!session || session.state !== 'playing') {
       return null;
     }
@@ -375,28 +412,28 @@ export class AudioManager {
     }
     session.state = 'paused';
     session.updatedAt = Date.now();
-    this.log.debug('playback paused', { zoneId, source: session.source });
+    this.log.debug('playback paused', { zoneId: key, source: session.source });
     return session;
   }
 
-  public resumePlayback(zoneId: number): PlaybackSession | null {
-    const session = this.sessions.get(zoneId);
+  public resumePlayback(key: SessionKey): PlaybackSession | null {
+    const session = this.sessions.get(key);
     if (!session) {
       return null;
     }
     if (session.state === 'playing') {
-      this.log.debug('resume ignored; already playing', { zoneId });
+      this.log.debug('resume ignored; already playing', { zoneId: key });
       return session;
     }
     if (!session.playbackSource) {
       session.state = 'playing';
       session.updatedAt = Date.now();
       session.startedAt = Date.now();
-      this.log.debug('playback resumed (output-only)', { zoneId, source: session.source });
+      this.log.debug('playback resumed (output-only)', { zoneId: key, source: session.source });
       return session;
     }
     // If we never tore down the engine, just flip state.
-    if (this.playbackService.hasSession(zoneSessionKey(zoneId))) {
+    if (this.playbackService.hasSession(key)) {
       const now = Date.now();
       session.state = 'playing';
       session.updatedAt = now;
@@ -408,7 +445,7 @@ export class AudioManager {
       // patch from the speaker tears the session down mid-resume.
       session.playbackStartedAt = now;
       session.firstAudioReadyAt = undefined;
-      this.log.debug('playback resumed (reusing engine session)', { zoneId, source: session.source });
+      this.log.debug('playback resumed (reusing engine session)', { zoneId: key, source: session.source });
       return session;
     }
     const rawElapsed = Number.isFinite(session.elapsed) ? Math.max(0, session.elapsed) : 0;
@@ -421,16 +458,16 @@ export class AudioManager {
       session.playbackSource;
     const profiles = this.computeProfiles(
       effectiveSource,
-      this.prefs.getPcmPreference(zoneId) ?? true,
+      this.prefs.getPcmPreference(this.roomOf(key)) ?? true,
       session.profiles,
     );
     const streamProfile = profiles.includes('flac') ? 'flac' : profiles.includes('aac') ? 'aac' : profiles.includes('mp3') ? 'mp3' : 'pcm';
-    const handles = this.createStreamHandles(zoneId, streamProfile);
+    const handles = this.createStreamHandles(key, streamProfile);
     session.stream = handles.stream;
     session.pcmStream = handles.pcmStream;
-    const effectiveOutput = this.prefs.getEffectiveOutputSettings(zoneId);
+    const effectiveOutput = this.prefs.getEffectiveOutputSettings(this.roomOf(key));
     const outputSignature = this.buildOutputSignature(effectiveOutput);
-    const startOptions = this.buildEngineStartOptions(zoneId, effectiveSource, profiles, effectiveOutput);
+    const startOptions = this.buildEngineStartOptions(key, effectiveSource, profiles, effectiveOutput);
     this.playbackService.start(startOptions);
     session.playbackSource = effectiveSource;
     session.profiles = profiles;
@@ -442,20 +479,20 @@ export class AudioManager {
     session.elapsed = boundedElapsed;
     session.firstAudioReadyAt = undefined;
     // A resume respawns ffmpeg, so the banner comes round again for a track that still has no length.
-    this.watchSourceDuration(zoneId);
-    this.log.debug('playback resumed', { zoneId, source: session.source });
+    this.watchSourceDuration(key);
+    this.log.debug('playback resumed', { zoneId: key, source: session.source });
     return session;
   }
 
-  public stopPlayback(zoneId: number): PlaybackSession | null {
-    const session = this.sessions.get(zoneId);
+  public stopPlayback(key: SessionKey): PlaybackSession | null {
+    const session = this.sessions.get(key);
     if (!session) {
       return null;
     }
-    this.playbackService.stop(zoneSessionKey(zoneId), 'stop', { discardSubscribers: true });
-    this.clearDurationWatch(zoneId);
-    this.sessions.delete(zoneId);
-    this.log.debug('playback stopped', { zoneId, source: session.source });
+    this.playbackService.stop(key, 'stop', { discardSubscribers: true });
+    this.clearDurationWatch(key);
+    this.sessions.delete(key);
+    this.log.debug('playback stopped', { zoneId: key, source: session.source });
     return session;
   }
 
@@ -468,8 +505,8 @@ export class AudioManager {
    * native-crossfade transitions where squeezelite's `STMd` event triggers the
    * enqueued next-track `strm` command.
    */
-  public softStopPlayback(zoneId: number): void {
-    this.playbackService.stop(zoneSessionKey(zoneId), 'crossfade-native', { discardSubscribers: false });
+  public softStopPlayback(key: SessionKey): void {
+    this.playbackService.stop(key, 'crossfade-native', { discardSubscribers: false });
     // Note: sessions.delete() is intentionally NOT called here — the session
     // object is retained so that startWithResolvedSource can inspect it and
     // start the new engine cleanly. The subsequent startPlayback call will
@@ -477,12 +514,12 @@ export class AudioManager {
     // cleaned by the engine), and then create a fresh session entry.
   }
 
-  public getStreamHandle(zoneId: number): AudioStreamHandle | null {
-    return this.sessions.get(zoneId)?.stream ?? null;
+  public getStreamHandle(key: SessionKey): AudioStreamHandle | null {
+    return this.sessions.get(key)?.stream ?? null;
   }
 
-  public getSession(zoneId: number): PlaybackSession | null {
-    return this.sessions.get(zoneId) ?? null;
+  public getSession(key: SessionKey): PlaybackSession | null {
+    return this.sessions.get(key) ?? null;
   }
 
   /**
@@ -490,8 +527,8 @@ export class AudioManager {
    * is a recently-rotated id whose grace window has not yet expired. Used by the HTTP
    * stream handler to keep old URL connections valid during a URL handover.
    */
-  public isStreamIdActive(zoneId: number, streamId: string): boolean {
-    const session = this.sessions.get(zoneId);
+  public isStreamIdActive(key: SessionKey, streamId: string): boolean {
+    const session = this.sessions.get(key);
     if (!session) return false;
     if (session.stream.id === streamId) return true;
     if (session.pcmStream?.id === streamId) return true;
@@ -508,13 +545,13 @@ export class AudioManager {
    * if there is no active session.
    */
   public rotateStreamId(
-    zoneId: number,
+    key: SessionKey,
     graceMs = 30_000,
   ): { oldId: string; newId: string; newUrl: string } | null {
-    const session = this.sessions.get(zoneId);
+    const session = this.sessions.get(key);
     if (!session) return null;
     const oldStream = session.stream;
-    const newComposite = `${zoneId}-${randomUUID()}`;
+    const newComposite = `${key}-${randomUUID()}`;
     const newUrl = oldStream.url.replace(oldStream.id, newComposite);
     const newCoverUrl = oldStream.coverUrl.replace(oldStream.id, newComposite);
     session.stream = {
@@ -529,7 +566,7 @@ export class AudioManager {
     recent.push({ id: oldStream.id, expiresAt: now + graceMs });
     session.recentStreamIds = recent;
     this.log.debug('stream id rotated', {
-      zoneId,
+      zoneId: key,
       oldId: oldStream.id,
       newId: newComposite,
       newUrl,
@@ -538,28 +575,28 @@ export class AudioManager {
   }
 
   /**
-   * Register an HTTP response that is serving `streamId` for `zoneId`. The returned
+   * Register an HTTP response that is serving `streamId` for `key`. The returned
    * function deregisters the entry; callers must invoke it when the response closes.
    * `closeSubscribersForStreamId` invokes every registered `dispose` for the streamId,
    * which is how the URL handover signals EOF to the OLD squeezelite connection.
    */
   public registerSubscriberHandle(
-    zoneId: number,
+    key: SessionKey,
     streamId: string,
     dispose: () => void,
   ): () => void {
-    const key = `${zoneId}:${streamId}`;
-    let bucket = this.subscriberHandles.get(key);
+    const handle = `${key}:${streamId}`;
+    let bucket = this.subscriberHandles.get(handle);
     if (!bucket) {
       bucket = new Set();
-      this.subscriberHandles.set(key, bucket);
+      this.subscriberHandles.set(handle, bucket);
     }
     bucket.add(dispose);
     return () => {
-      const current = this.subscriberHandles.get(key);
+      const current = this.subscriberHandles.get(handle);
       if (!current) return;
       current.delete(dispose);
-      if (current.size === 0) this.subscriberHandles.delete(key);
+      if (current.size === 0) this.subscriberHandles.delete(handle);
     };
   }
 
@@ -568,16 +605,16 @@ export class AudioManager {
    * handover after the new subscriber has had time to pre-buffer, so that
    * squeezelite gets a clean EOF on the OLD URL and transitions to the enqueued one.
    */
-  public closeSubscribersForStreamId(zoneId: number, streamId: string): number {
-    const key = `${zoneId}:${streamId}`;
-    const bucket = this.subscriberHandles.get(key);
+  public closeSubscribersForStreamId(key: SessionKey, streamId: string): number {
+    const handle = `${key}:${streamId}`;
+    const bucket = this.subscriberHandles.get(handle);
     if (!bucket || bucket.size === 0) return 0;
     const count = bucket.size;
     for (const dispose of Array.from(bucket)) {
       try { dispose(); } catch { /* ignore */ }
     }
-    this.subscriberHandles.delete(key);
-    this.log.debug('closed subscribers for stream id', { zoneId, streamId, count });
+    this.subscriberHandles.delete(handle);
+    this.log.debug('closed subscribers for stream id', { zoneId: key, streamId, count });
     return count;
   }
 
@@ -589,19 +626,19 @@ export class AudioManager {
    * Whether an output has taken the zone's current stream: is reading it now, or has read it and
    * let go. False only while nothing has connected to it yet; true when it cannot be told.
    */
-  public outputHasTakenStream(zoneId: number): boolean {
-    if (!this.playbackService.hasSession(zoneSessionKey(zoneId))) {
+  public outputHasTakenStream(key: SessionKey): boolean {
+    if (!this.playbackService.hasSession(key)) {
       return true;
     }
-    const stats = this.playbackService.getSessionStats(zoneSessionKey(zoneId));
+    const stats = this.playbackService.getSessionStats(key);
     if (!stats.length) {
       return true;
     }
     return stats.some((stat) => (Number(stat.subscribers) || 0) > 0 || (stat.lastEmptiedAt ?? 0) > 0);
   }
 
-  public hasActiveLocalSession(zoneId: number): boolean {
-    const session = this.sessions.get(zoneId);
+  public hasActiveLocalSession(key: SessionKey): boolean {
+    const session = this.sessions.get(key);
     if (!session) {
       return false;
     }
@@ -612,10 +649,10 @@ export class AudioManager {
       // Output-only sessions do not own engine playback and should not block external state.
       return false;
     }
-    if (!this.playbackService.hasSession(zoneSessionKey(zoneId))) {
+    if (!this.playbackService.hasSession(key)) {
       return false;
     }
-    const stats = this.playbackService.getSessionStats(zoneSessionKey(zoneId));
+    const stats = this.playbackService.getSessionStats(key);
     if (!stats.length) {
       return true;
     }
@@ -649,19 +686,19 @@ export class AudioManager {
    * resume can reuse it — those commands must stay with the playback coordinator
    * rather than being deflected to an external state controller.
    */
-  public hasLocalEngineSession(zoneId: number): boolean {
-    const session = this.sessions.get(zoneId);
+  public hasLocalEngineSession(key: SessionKey): boolean {
+    const session = this.sessions.get(key);
     if (!session) {
       return false;
     }
     if (!session.playbackSource) {
       return false;
     }
-    return this.playbackService.hasSession(zoneSessionKey(zoneId));
+    return this.playbackService.hasSession(key);
   }
 
-  public updateSessionCover(zoneId: number, cover?: CoverArtPayload): string | undefined {
-    const session = this.sessions.get(zoneId);
+  public updateSessionCover(key: SessionKey, cover?: CoverArtPayload): string | undefined {
+    const session = this.sessions.get(key);
     if (!session) {
       return undefined;
     }
@@ -682,9 +719,9 @@ export class AudioManager {
    * nothing else; it is a map lookup twice a second, only for a zone that is missing a length, and it
    * stops the moment one arrives.
    */
-  private watchSourceDuration(zoneId: number): void {
-    this.clearDurationWatch(zoneId);
-    const session = this.sessions.get(zoneId);
+  private watchSourceDuration(key: SessionKey): void {
+    this.clearDurationWatch(key);
+    const session = this.sessions.get(key);
     if (!session || (session.duration ?? 0) > 0) {
       return;
     }
@@ -701,22 +738,22 @@ export class AudioManager {
     }
     const startedAt = Date.now();
     const timer = setInterval(() => {
-      const current = this.sessions.get(zoneId);
+      const current = this.sessions.get(key);
       if (!current || current.state !== 'playing' || (current.duration ?? 0) > 0) {
-        this.clearDurationWatch(zoneId);
+        this.clearDurationWatch(key);
         return;
       }
-      const learned = this.readEngineSourceDuration(zoneId);
+      const learned = this.readEngineSourceDuration(key);
       if (learned) {
-        this.adoptSourceDuration(zoneId, learned, 'ffmpeg banner');
+        this.adoptSourceDuration(key, learned, 'ffmpeg banner');
         return;
       }
       if (Date.now() - startedAt >= this.durationWatchMs) {
-        this.clearDurationWatch(zoneId);
+        this.clearDurationWatch(key);
       }
     }, this.durationPollMs);
     timer.unref?.();
-    this.durationWatchers.set(zoneId, timer);
+    this.durationWatchers.set(key, timer);
   }
 
   /**
@@ -731,21 +768,21 @@ export class AudioManager {
    * goes on converting whatever actually arrives — a station that has changed its rate in the
    * meantime costs one more converted session, never a wrong pitch.
    */
-  private learnSourceRateSoon(zoneId: number, key: string): void {
+  private learnSourceRateSoon(key: SessionKey, rateKey: string): void {
     const timer = setTimeout(() => {
-      const session = this.sessions.get(zoneId);
-      if (!session || (session.metadata?.audiopath ?? session.source) !== key) {
+      const session = this.sessions.get(key);
+      if (!session || (session.metadata?.audiopath ?? session.source) !== rateKey) {
         return;
       }
-      if (!this.playbackService.hasSession(zoneSessionKey(zoneId))) {
+      if (!this.playbackService.hasSession(key)) {
         return;
       }
-      for (const stat of this.playbackService.getSessionStats(zoneSessionKey(zoneId))) {
+      for (const stat of this.playbackService.getSessionStats(key)) {
         const rate = stat.sourceFormat?.sampleRate;
         if (typeof rate === 'number' && Number.isFinite(rate) && rate > 0) {
           // Oldest out first: a Map keeps insertion order, and re-setting a key moves it to the end.
-          this.learnedSourceRates.delete(key);
-          this.learnedSourceRates.set(key, rate);
+          this.learnedSourceRates.delete(rateKey);
+          this.learnedSourceRates.set(rateKey, rate);
           if (this.learnedSourceRates.size > LEARNED_SOURCE_RATES_MAX) {
             const oldest = this.learnedSourceRates.keys().next().value;
             if (oldest !== undefined) this.learnedSourceRates.delete(oldest);
@@ -757,20 +794,20 @@ export class AudioManager {
     timer.unref?.();
   }
 
-  private clearDurationWatch(zoneId: number): void {
-    const timer = this.durationWatchers.get(zoneId);
+  private clearDurationWatch(key: SessionKey): void {
+    const timer = this.durationWatchers.get(key);
     if (timer) {
       clearInterval(timer);
-      this.durationWatchers.delete(zoneId);
+      this.durationWatchers.delete(key);
     }
   }
 
   /** The length ffmpeg read off this zone's source, or null while it has not said. */
-  private readEngineSourceDuration(zoneId: number): number | null {
-    if (!this.playbackService.hasSession(zoneSessionKey(zoneId))) {
+  private readEngineSourceDuration(key: SessionKey): number | null {
+    if (!this.playbackService.hasSession(key)) {
       return null;
     }
-    for (const stat of this.playbackService.getSessionStats(zoneSessionKey(zoneId))) {
+    for (const stat of this.playbackService.getSessionStats(key)) {
       const value = stat.sourceDurationSec;
       if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
         return Math.round(value);
@@ -785,9 +822,9 @@ export class AudioManager {
    * The session is not enough: `ZonePlayer` was handed the length at start and owns it from then on, so
    * without the notification the progress bar would fill in while the track still never ended.
    */
-  private adoptSourceDuration(zoneId: number, durationSec: number, via: string): void {
-    this.clearDurationWatch(zoneId);
-    const session = this.sessions.get(zoneId);
+  private adoptSourceDuration(key: SessionKey, durationSec: number, via: string): void {
+    this.clearDurationWatch(key);
+    const session = this.sessions.get(key);
     if (!session || (session.duration ?? 0) > 0 || sourceLoops(session.playbackSource)) {
       return;
     }
@@ -796,8 +833,8 @@ export class AudioManager {
       session.metadata.duration = durationSec;
     }
     session.updatedAt = Date.now();
-    this.log.info('source duration learned', { zoneId, durationSec, via });
-    this.outputNotifier.notifySourceDuration(zoneId, durationSec);
+    this.log.info('source duration learned', { zoneId: key, durationSec, via });
+    this.outputNotifier.notifySourceDuration(this.roomOf(key), durationSec);
   }
 
   /**
@@ -805,8 +842,8 @@ export class AudioManager {
    * is now is not the time since it started. A pause works the position out from the start time,
    * and after such a seek it came out at the old place (#479).
    */
-  public moveSessionClock(zoneId: number, elapsedSec: number): void {
-    const session = this.sessions.get(zoneId);
+  public moveSessionClock(key: SessionKey, elapsedSec: number): void {
+    const session = this.sessions.get(key);
     if (!session) {
       return;
     }
@@ -818,8 +855,8 @@ export class AudioManager {
     session.updatedAt = now;
   }
 
-  public updateSessionTiming(zoneId: number, elapsed: number, duration: number): void {
-    const session = this.sessions.get(zoneId);
+  public updateSessionTiming(key: SessionKey, elapsed: number, duration: number): void {
+    const session = this.sessions.get(key);
     if (!session) {
       return;
     }
@@ -836,12 +873,12 @@ export class AudioManager {
     session.updatedAt = Date.now();
   }
 
-  public getOutputSettings(zoneId: number): Pick<AudioOutputSettings, 'sampleRate' | 'channels' | 'pcmBitDepth'> | null {
-    return this.sessions.get(zoneId)?.outputSettings ?? null;
+  public getOutputSettings(key: SessionKey): Pick<AudioOutputSettings, 'sampleRate' | 'channels' | 'pcmBitDepth'> | null {
+    return this.sessions.get(key)?.outputSettings ?? null;
   }
 
-  public updateSessionMetadata(zoneId: number, metadata: PlaybackMetadata): PlaybackSession | null {
-    const session = this.sessions.get(zoneId);
+  public updateSessionMetadata(key: SessionKey, metadata: PlaybackMetadata): PlaybackSession | null {
+    const session = this.sessions.get(key);
     if (!session) {
       return null;
     }
@@ -854,23 +891,23 @@ export class AudioManager {
   }
 
   public waitForFirstChunk(
-    zoneId: number,
+    key: SessionKey,
     profile: OutputProfile = 'mp3',
     timeoutMs = 2000,
   ): Promise<boolean> {
-    return this.playbackService.waitForFirstChunk(zoneSessionKey(zoneId), profile, timeoutMs);
+    return this.playbackService.waitForFirstChunk(key, profile, timeoutMs);
   }
 
   public createStream(
-    zoneId: number,
+    key: SessionKey,
     profile: OutputProfile = 'mp3',
     options?: { primeWithBuffer?: boolean; label?: string },
   ): PassThrough | null {
-    return this.playbackService.createStream(zoneSessionKey(zoneId), profile, options);
+    return this.playbackService.createStream(key, profile, options);
   }
 
   public createLocalPcmTap(
-    zoneId: number,
+    key: SessionKey,
     source: PlaybackSource,
     options?: {
       outputSettings?: Pick<AudioOutputSettings, 'sampleRate' | 'channels' | 'pcmBitDepth'>;
@@ -878,7 +915,7 @@ export class AudioManager {
       label?: string;
     },
   ): { stream: PassThrough; stop: () => void } | null {
-    const base = this.prefs.getEffectiveOutputSettings(zoneId);
+    const base = this.prefs.getEffectiveOutputSettings(this.roomOf(key));
     const outputSettings: AudioOutputSettings = {
       ...base,
       sampleRate: options?.outputSettings?.sampleRate ?? base.sampleRate,
@@ -890,7 +927,7 @@ export class AudioManager {
         ? { ...source, startAtSec: options?.startAtSec }
         : source;
     const local = this.playbackService.createLocalSession(
-      zoneSessionKey(zoneId),
+      key,
       playbackSource,
       'pcm',
       outputSettings,
@@ -901,7 +938,7 @@ export class AudioManager {
     local.start();
     const stream = local.createSubscriber({
       primeWithBuffer: false,
-      label: options?.label ?? `local-${zoneId}`,
+      label: options?.label ?? `local-${key}`,
     });
     if (!stream) {
       local.stop();
@@ -915,11 +952,11 @@ export class AudioManager {
   }
 
   private createStreamHandles(
-    zoneId: number,
+    key: SessionKey,
     streamProfile: OutputProfile = 'mp3',
   ): { stream: AudioStreamHandle; pcmStream: AudioStreamHandle } {
-    const id = `${zoneId}-${randomUUID()}`;
-    const basePath = `/streams/${zoneId}/${id}`;
+    const id = `${key}-${randomUUID()}`;
+    const basePath = `/streams/${key}/${id}`;
     const createdAt = Date.now();
     const streamExt =
       streamProfile === 'aac'
@@ -973,21 +1010,21 @@ export class AudioManager {
   }
 
   private buildEngineStartOptions(
-    zoneId: number,
+    key: SessionKey,
     playbackSource: PlaybackSource,
     profiles: OutputProfile[],
     outputSettings: AudioOutputSettings,
     handoff?: EngineStartOptions['handoff'],
   ): EngineStartOptions {
     const options: EngineStartOptions = {
-      zoneId: zoneSessionKey(zoneId),
+      zoneId: key,
       input: toEngineInputSpec(playbackSource),
       outputs: this.buildEngineOutputSpecs(profiles, outputSettings),
     };
     if (typeof handoff !== 'undefined') {
       options.handoff = handoff;
     }
-    const eqBands = this.prefs.getEqualizerResolver()?.(zoneId) ?? null;
+    const eqBands = this.prefs.getEqualizerResolver()?.(this.roomOf(key)) ?? null;
     if (eqBands && eqBands.length > 0) {
       options.equalizer = { bands: eqBands };
     }
@@ -1001,7 +1038,7 @@ export class AudioManager {
    * would have been as a start of its own.
    */
   private normalizeSource(
-    zoneId: number,
+    key: SessionKey,
     playbackSource: PlaybackSource | null,
     metadata?: PlaybackMetadata,
   ): PlaybackSource | null {
@@ -1024,7 +1061,7 @@ export class AudioManager {
       // sources) will keep playback aligned without relying on ffmpeg's `-re`.
       effectiveSource = { ...effectiveSource, realTime: false };
     }
-    const inputPrefs = this.prefs.getInputPreferences(zoneId);
+    const inputPrefs = this.prefs.getInputPreferences(this.roomOf(key));
     if (inputPrefs?.fileRealTime === false && effectiveSource?.kind === 'file') {
       effectiveSource = { ...effectiveSource, realTime: false };
     }
@@ -1045,29 +1082,29 @@ export class AudioManager {
   }
 
   private startWithResolvedSource(
-    zoneId: number,
+    key: SessionKey,
     label: string,
     playbackSource: PlaybackSource | null,
     metadata?: PlaybackMetadata,
     requiresPcm?: boolean,
   ): PlaybackSession | null {
-    const effectiveSource = this.normalizeSource(zoneId, playbackSource, metadata);
+    const effectiveSource = this.normalizeSource(key, playbackSource, metadata);
     this.log.info('startWithResolvedSource', {
-      zoneId,
+      zoneId: key,
       label,
       sourceKind: effectiveSource?.kind ?? null,
       hasStream: effectiveSource ? 'stream' in effectiveSource && !!(effectiveSource as { stream?: unknown }).stream : false,
     });
-    const existing = this.sessions.get(zoneId);
+    const existing = this.sessions.get(key);
     const startAtSec = this.getStartAtSec(effectiveSource);
     const effectivePcmPreference =
       typeof requiresPcm === 'boolean'
         ? requiresPcm
-        : this.prefs.getPcmPreference(zoneId) ?? true;
+        : this.prefs.getPcmPreference(this.roomOf(key)) ?? true;
     if (typeof requiresPcm === 'boolean') {
-      this.prefs.setPcmPreference(zoneId, requiresPcm);
+      this.prefs.setPcmPreference(this.roomOf(key), requiresPcm);
     }
-    const preferredProfile = this.prefs.getProfileOverride(zoneId);
+    const preferredProfile = this.prefs.getProfileOverride(this.roomOf(key));
     const profiles = this.computeProfiles(
       effectiveSource,
       effectivePcmPreference,
@@ -1076,19 +1113,19 @@ export class AudioManager {
     // Before the settings are read: the rate they carry depends on what is about to play.
     const rateKey = metadata?.audiopath ?? label;
     const declaredRate = declaredSourceRate(effectiveSource);
-    this.prefs.matchSourceRate(zoneId, declaredRate ?? this.learnedSourceRates.get(rateKey) ?? null);
-    this.prefs.matchSourceDepth(zoneId, declaredSourceDepth(effectiveSource));
+    this.prefs.matchSourceRate(this.roomOf(key), declaredRate ?? this.learnedSourceRates.get(rateKey) ?? null);
+    this.prefs.matchSourceDepth(this.roomOf(key), declaredSourceDepth(effectiveSource));
     if (declaredRate === null && (effectiveSource?.kind === 'url' || effectiveSource?.kind === 'file')) {
-      this.learnSourceRateSoon(zoneId, rateKey);
+      this.learnSourceRateSoon(key, rateKey);
     }
-    const effectiveOutput = this.prefs.getEffectiveOutputSettings(zoneId);
+    const effectiveOutput = this.prefs.getEffectiveOutputSettings(this.roomOf(key));
     const outputSignature = this.buildOutputSignature(effectiveOutput);
     const outputOnly =
       !effectiveSource && (label.toLowerCase() === 'spotify' || label.toLowerCase() === 'musicassistant');
 
     const sameSource = Boolean(existing && this.isSamePlaybackSource(existing.playbackSource, effectiveSource));
     const isSpotifyPipe = sameSource && effectiveSource?.kind === 'pipe' && label.toLowerCase() === 'spotify';
-    const pendingPlayRequest = this.peekPlayRequest(zoneId);
+    const pendingPlayRequest = this.peekPlayRequest(key);
     const spotifyExplicitServicePlay = isSpotifyPipe && pendingPlayRequest?.type === 'serviceplay';
     const spotifyExplicitTargetChanged =
       spotifyExplicitServicePlay &&
@@ -1116,7 +1153,7 @@ export class AudioManager {
     // keep the existing stream URLs and engine session running.
     if (sameSource && !forcePipeRestartOnTrackChange && existing) {
       const now = Date.now();
-      const playRequest = this.claimPlayRequest(zoneId);
+      const playRequest = this.claimPlayRequest(key);
       existing.source = label;
       if (effectiveSource) {
         existing.playbackSource = effectiveSource;
@@ -1146,26 +1183,26 @@ export class AudioManager {
         existing.outputSettings.channels !== outputSignature.channels ||
         existing.outputSettings.pcmBitDepth !== outputSignature.pcmBitDepth;
       // Ensure engine session exists (resume after a pause).
-      if (effectiveSource && (outputChanged || profilesChanged || !this.playbackService.hasSession(zoneSessionKey(zoneId)))) {
-        if ((outputChanged || profilesChanged) && this.playbackService.hasSession(zoneSessionKey(zoneId))) {
+      if (effectiveSource && (outputChanged || profilesChanged || !this.playbackService.hasSession(key))) {
+        if ((outputChanged || profilesChanged) && this.playbackService.hasSession(key)) {
           this.log.info('restarting audio engine to apply output format', {
-            zoneId,
+            zoneId: key,
             sampleRate: outputSignature.sampleRate,
             channels: outputSignature.channels,
             pcmBitDepth: outputSignature.pcmBitDepth,
             profiles,
           });
-          this.playbackService.stop(zoneSessionKey(zoneId), 'reconfigure', { discardSubscribers: true });
+          this.playbackService.stop(key, 'reconfigure', { discardSubscribers: true });
         }
-        const startOptions = this.buildEngineStartOptions(zoneId, effectiveSource, profiles, effectiveOutput);
+        const startOptions = this.buildEngineStartOptions(key, effectiveSource, profiles, effectiveOutput);
         this.playbackService.start(startOptions);
       }
       existing.outputSettings = outputSignature;
-      this.log.debug('playback continued on same source', { zoneId, source: label });
+      this.log.debug('playback continued on same source', { zoneId: key, source: label });
       return existing;
     }
     if (forcePipeRestartOnTrackChange) {
-      this.log.info('restarting audio engine for pipe track change', { zoneId, source: label });
+      this.log.info('restarting audio engine for pipe track change', { zoneId: key, source: label });
     }
 
     const isAppleMusic = label.toLowerCase() === 'applemusic';
@@ -1174,34 +1211,34 @@ export class AudioManager {
       effectiveSource?.kind === 'url' &&
       Boolean(existing);
     if (!wantsHandoff) {
-      this.playbackService.stop(zoneSessionKey(zoneId), 'switch', { discardSubscribers: true });
+      this.playbackService.stop(key, 'switch', { discardSubscribers: true });
     }
     if (!effectiveSource && !outputOnly) {
       this.log.warn('unable to resolve playback source; skipping session', {
-        zoneId,
+        zoneId: key,
         source: label,
       });
       return null;
     }
     if (effectiveSource) {
-      this.log.info('starting audio engine', { zoneId, kind: effectiveSource.kind, profiles, handoff: wantsHandoff });
+      this.log.info('starting audio engine', { zoneId: key, kind: effectiveSource.kind, profiles, handoff: wantsHandoff });
       if (wantsHandoff) {
-        const startOptions = this.buildEngineStartOptions(zoneId, effectiveSource, profiles, effectiveOutput, {
+        const startOptions = this.buildEngineStartOptions(key, effectiveSource, profiles, effectiveOutput, {
           waitProfile: 'pcm',
           timeoutMs: isAppleMusic ? 15000 : 8000,
         });
         this.playbackService.startWithHandoff(startOptions);
       } else {
-        const startOptions = this.buildEngineStartOptions(zoneId, effectiveSource, profiles, effectiveOutput);
+        const startOptions = this.buildEngineStartOptions(key, effectiveSource, profiles, effectiveOutput);
         this.playbackService.start(startOptions);
       }
     }
     const streamProfile = profiles.includes('flac') ? 'flac' : profiles.includes('aac') ? 'aac' : 'mp3';
-    const { stream, pcmStream } = this.createStreamHandles(zoneId, streamProfile);
-    const playRequest = this.claimPlayRequest(zoneId);
+    const { stream, pcmStream } = this.createStreamHandles(key, streamProfile);
+    const playRequest = this.claimPlayRequest(key);
     const now = Date.now();
     const session: PlaybackSession = {
-      zoneId,
+      zoneId: key,
       source: label,
       metadata,
       stream,
@@ -1221,10 +1258,10 @@ export class AudioManager {
       playbackStartedAt: now,
       firstAudioReadyAt: undefined,
     };
-    this.sessions.set(zoneId, session);
-    this.watchSourceDuration(zoneId);
+    this.sessions.set(key, session);
+    this.watchSourceDuration(key);
     this.log.info(outputOnly ? 'playback started (output-only)' : 'playback started', {
-      zoneId,
+      zoneId: key,
       source: label,
       stream: stream.id,
       title: metadata?.title,
@@ -1360,10 +1397,9 @@ export class AudioManager {
     stats: EngineSessionStats | null,
     reason?: string,
   ): void {
-    // For zone playback the session key IS the zoneId; a non-zone (ephemeral)
-    // key never lands in the zone sessions map, so it falls out here as a no-op.
-    const zoneId = key as number;
-    const session = this.sessions.get(zoneId);
+    // A key the manager did not start (an ephemeral one) is not in its sessions map, so it falls
+    // out here as a no-op.
+    const session = this.sessions.get(key);
     if (!session) return;
     const exitCode = stats?.lastExitCode;
     const exitSignal = stats?.lastExitSignal;
@@ -1375,10 +1411,10 @@ export class AudioManager {
     if ((session.duration ?? 0) <= 0 && !session.metadata?.isRadio) {
       const learned = stats?.sourceDurationSec;
       if (typeof learned === 'number' && Number.isFinite(learned) && learned > 0) {
-        this.adoptSourceDuration(zoneId, Math.round(learned), 'ffmpeg banner at end of source');
+        this.adoptSourceDuration(key, Math.round(learned), 'ffmpeg banner at end of source');
       }
     }
-    this.clearDurationWatch(zoneId);
+    this.clearDurationWatch(key);
     const duration = session.duration ?? session.metadata?.duration ?? 0;
     const elapsedFromClock = session.startedAt
       ? Math.round(Math.max(0, Date.now() - session.startedAt) / 1000)
@@ -1392,12 +1428,12 @@ export class AudioManager {
       observedElapsed >= Math.max(0, duration - 1);
     if (reason === 'pause') {
       this.log.debug('engine stopped for pause; keeping session', {
-        zoneId,
+        zoneId: key,
         source: session.source,
       });
       return;
     }
-    this.sessions.delete(zoneId);
+    this.sessions.delete(key);
     // Whether ffmpeg succeeded is its exit status, never what it printed. At `-loglevel info`
     // — which every source without a probed native format gets, see `FfmpegArgBuilder.getLogLevel`
     // — a flawless run still writes the input banner and, for FLAC into a pipe, "unable to rewrite
@@ -1407,14 +1443,14 @@ export class AudioManager {
     const isFiniteFile = session.playbackSource?.kind === 'file' && !session.metadata?.isRadio;
     if (!reason && cleanExit && (shouldEmitEnded || isFiniteFile)) {
       this.log.info('playback ended', {
-        zoneId,
+        zoneId: key,
         source: session.source,
         duration,
         elapsed: observedElapsed,
       });
     } else {
       this.log.warn('playback session terminated by engine', {
-        zoneId,
+        zoneId: key,
         source: session.source,
         reason,
         exitCode,
@@ -1423,7 +1459,7 @@ export class AudioManager {
       });
     }
     if (shouldEmitEnded) {
-      this.outputNotifier.notifyOutputState(zoneId, {
+      this.outputNotifier.notifyOutputState(this.roomOf(key), {
         status: 'stopped',
         position: duration,
         duration,
@@ -1432,7 +1468,7 @@ export class AudioManager {
     }
     if (reason) {
       this.log.debug('suppressing output error; engine stopped intentionally', {
-        zoneId,
+        zoneId: key,
         source: session.source,
         reason,
       });
@@ -1443,7 +1479,7 @@ export class AudioManager {
         const detail =
           stderr ||
           (typeof exitCode === 'number' ? `ffmpeg exited (${exitCode})` : exitSignal ? `ffmpeg exited (${exitSignal})` : 'ffmpeg exited');
-        this.outputNotifier.notifyOutputError(zoneId, `${session.source} stream failed: ${detail}`);
+        this.outputNotifier.notifyOutputError(this.roomOf(key), `${session.source} stream failed: ${detail}`);
       }
     }
     // Attempt to restart once for pipe sources to recover from transient ffmpeg exits.
@@ -1455,16 +1491,16 @@ export class AudioManager {
             (pipeStream as { destroyed?: boolean }).destroyed),
       );
       if (streamEnded) {
-        this.log.info('pipe source ended; skipping restart', { zoneId, source: session.source });
+        this.log.info('pipe source ended; skipping restart', { zoneId: key, source: session.source });
         return;
       }
       setTimeout(() => {
         this.startWithResolvedSource(
-          zoneId,
+          key,
           session.source,
           session.playbackSource,
           session.metadata,
-          this.prefs.getPcmPreference(zoneId),
+          this.prefs.getPcmPreference(this.roomOf(key)),
         );
       }, 250);
     }
@@ -1499,26 +1535,26 @@ export class AudioManager {
    * @returns what the engine reported once the next track took over, or null when it will not.
    */
   public async armGapless(
-    zoneId: number,
+    key: SessionKey,
     nextSource: PlaybackSource,
     metadata: PlaybackMetadata,
   ): Promise<{ frames: number; sampleRate: number; source: PlaybackSource; engineSession: number | null } | null> {
-    const session = this.sessions.get(zoneId);
+    const session = this.sessions.get(key);
     const kind = session?.playbackSource?.kind;
     if (!session || session.state !== 'playing' || (kind !== 'file' && kind !== 'url')) {
       return null;
     }
-    const source = this.normalizeSource(zoneId, this.declareFileFormat(nextSource), metadata);
+    const source = this.normalizeSource(key, this.declareFileFormat(nextSource), metadata);
     if (!source || (source.kind !== 'file' && source.kind !== 'url')) {
       return null;
     }
     const rate = declaredSourceRate(source) ?? this.learnedSourceRates.get(metadata.audiopath ?? '') ?? null;
-    if (!this.prefs.keepsFormatFor(zoneId, rate, declaredSourceDepth(source))) {
-      this.log.debug('next track needs another session format; not joined', { zoneId, rate });
+    if (!this.prefs.keepsFormatFor(this.roomOf(key), rate, declaredSourceDepth(source))) {
+      this.log.debug('next track needs another session format; not joined', { zoneId: key, rate });
       return null;
     }
-    const splice = await this.playbackService.armNext(zoneSessionKey(zoneId), toEngineInputSpec(source));
-    return splice ? { ...splice, source, engineSession: this.engineSessionId(zoneId) } : null;
+    const splice = await this.playbackService.armNext(key, toEngineInputSpec(source));
+    return splice ? { ...splice, source, engineSession: this.engineSessionId(key) } : null;
   }
 
   /**
@@ -1528,27 +1564,27 @@ export class AudioManager {
    * one, so following on needs nothing from the engine: the next run plays into the stream the
    * engine is already reading. Null unless the zone is playing such a stream.
    */
-  public pipeContinuation(zoneId: number): { source: PlaybackSource; engineSession: number | null } | null {
-    const session = this.sessions.get(zoneId);
+  public pipeContinuation(key: SessionKey): { source: PlaybackSource; engineSession: number | null } | null {
+    const session = this.sessions.get(key);
     const source = session?.playbackSource;
     if (!session || session.state !== 'playing' || source?.kind !== 'pipe') {
       return null;
     }
-    return { source, engineSession: this.engineSessionId(zoneId) };
+    return { source, engineSession: this.engineSessionId(key) };
   }
 
   /** Whether the zone is still on the engine session a join was made in. */
-  public isOnEngineSession(zoneId: number, engineSession: number | null): boolean {
-    return this.engineSessionId(zoneId) === engineSession;
+  public isOnEngineSession(key: SessionKey, engineSession: number | null): boolean {
+    return this.engineSessionId(key) === engineSession;
   }
 
   /** Which engine session a zone is on, so that a join made in one is not claimed for another. */
-  private engineSessionId(zoneId: number): number | null {
-    return this.playbackService.getSessionStats(zoneSessionKey(zoneId))[0]?.startedAt ?? null;
+  private engineSessionId(key: SessionKey): number | null {
+    return this.playbackService.getSessionStats(key)[0]?.startedAt ?? null;
   }
 
-  public disarmGapless(zoneId: number): void {
-    this.playbackService.disarmNext(zoneSessionKey(zoneId));
+  public disarmGapless(key: SessionKey): void {
+    this.playbackService.disarmNext(key);
   }
 
   /**
@@ -1559,14 +1595,14 @@ export class AudioManager {
    * play; the stream every output holds simply turns out to continue.
    */
   public adoptGaplessNext(
-    zoneId: number,
+    key: SessionKey,
     source: PlaybackSource,
     metadata: PlaybackMetadata,
     engineSession: number | null,
   ): PlaybackSession | null {
-    const session = this.sessions.get(zoneId);
+    const session = this.sessions.get(key);
     // A seek or a restart since the join replaced the engine session, and the join went with it.
-    if (!session || session.state !== 'playing' || this.engineSessionId(zoneId) !== engineSession) {
+    if (!session || session.state !== 'playing' || this.engineSessionId(key) !== engineSession) {
       return null;
     }
     const now = Date.now();
@@ -1580,13 +1616,13 @@ export class AudioManager {
     // first track of the run. This is the anchor that says where the current one began.
     session.crossfadedAt = now;
     session.updatedAt = now;
-    this.watchSourceDuration(zoneId);
-    this.log.info('next track joined without a gap', { zoneId, title: metadata.title });
+    this.watchSourceDuration(key);
+    this.log.info('next track joined without a gap', { zoneId: key, title: metadata.title });
     return session;
   }
 
   public async inlineCrossfadePlayback(
-    zoneId: number,
+    key: SessionKey,
     fadeIn:
       | { kind: 'file'; path: string }
       | { kind: 'url'; url: string; headers?: Record<string, string>; decryptionKey?: string }
@@ -1602,7 +1638,7 @@ export class AudioManager {
     // `onCrossfadePosition` think the new track is `crossfadeSec` seconds further
     // along than it really is — the next crossfade would fire `crossfadeSec` early
     // and the user sees the metadata jump *crossfadeSec* before the song actually ends.
-    const session = this.sessions.get(zoneId);
+    const session = this.sessions.get(key);
     if (session) {
       session.metadata = metadata ?? session.metadata;
       session.source = metadata?.audiopath ?? metadata?.title ?? 'crossfade';
@@ -1611,12 +1647,12 @@ export class AudioManager {
       session.updatedAt = Date.now();
     }
     this.log.info('inline crossfade started', {
-      zoneId,
+      zoneId: key,
       durationSec,
       title: metadata?.title,
     });
 
-    const success = await this.playbackService.inlineCrossfade(zoneSessionKey(zoneId), fadeIn, durationSec);
+    const success = await this.playbackService.inlineCrossfade(key, fadeIn, durationSec);
     if (!success) return null;
 
     // Reset wall-clock anchors AFTER the blend completes — at this moment the new
@@ -1640,7 +1676,7 @@ export class AudioManager {
    * it omitted `sampleRate`, `channels` and `pcmBitDepth`, so the format the engine reports
    * was reaching callers at runtime but invisible to the type checker.
    */
-  public getStreamStats(zoneId: number): EngineSessionStats[] {
-    return this.playbackService.getSessionStats(zoneSessionKey(zoneId));
+  public getStreamStats(key: SessionKey): EngineSessionStats[] {
+    return this.playbackService.getSessionStats(key);
   }
 }

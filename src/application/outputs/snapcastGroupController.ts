@@ -70,10 +70,10 @@ class SnapcastGroupController {
     const memberIds = new Set([group.leader, ...group.members]);
     let leaderZoneId = group.leader;
     let leaderOutput = this.outputs.get(leaderZoneId);
-    const leaderSession = this.audioManager.getSession(leaderZoneId);
+    const leaderSession = this.audioManager.getSession(this.audioManager.keyOfRoom(leaderZoneId));
     if (!leaderSession) {
       for (const memberId of memberIds) {
-        const candidateSession = this.audioManager.getSession(memberId);
+        const candidateSession = this.audioManager.getSession(this.audioManager.keyOfRoom(memberId));
         const candidate = this.outputs.get(memberId);
         if (candidate && candidateSession) {
           leaderZoneId = memberId;

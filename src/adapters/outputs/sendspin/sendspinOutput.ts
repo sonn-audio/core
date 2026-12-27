@@ -7,7 +7,6 @@ import {
   type AudioOutputSettings,
   type PcmBitDepth,
 } from '@/ports/types/audioFormat';
-import { zoneSessionKey } from '@/ports/types/SessionKey';
 import {
   AudioCodec,
   MediaCommand,
@@ -454,7 +453,7 @@ export class SendspinOutput implements ZoneOutput {
           return;
         }
         // If there is an active audio session, reflect that state immediately.
-        const audioSession = this.ports.audioManager.getSession(this.zoneId);
+        const audioSession = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
         if (audioSession?.state) {
           this.playbackState = audioSession.state;
         }
@@ -503,7 +502,7 @@ export class SendspinOutput implements ZoneOutput {
         if (this.activeSession !== sendspinSession || !this.isOwner()) {
           return;
         }
-        const current = this.ports.audioManager.getSession(this.zoneId);
+        const current = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
         if (!current) {
           return;
         }
@@ -1244,7 +1243,7 @@ export class SendspinOutput implements ZoneOutput {
 
   /** Where playback currently stands, in ms — the anchor a relative seek moves from. */
   private currentPositionMs(): number {
-    const session = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     const zoneState = this.ports.zoneManager.getZoneState(this.zoneId);
     const seconds = session?.elapsed ?? zoneState?.time ?? 0;
     return Math.max(0, Math.round(seconds * 1000));
@@ -1353,7 +1352,7 @@ export class SendspinOutput implements ZoneOutput {
   }
 
   public async updateMetadata(session: PlaybackSession | null): Promise<void> {
-    const current = session ?? this.ports.audioManager.getSession(this.zoneId);
+    const current = session ?? this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     if (!current) {
       return;
     }
@@ -1438,7 +1437,7 @@ export class SendspinOutput implements ZoneOutput {
     try {
 
       // Ensure there is an active PCM session for this zone; start one if missing.
-      const current = this.ports.audioManager.getSession(this.zoneId);
+      const current = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
       if (!current?.playbackSource) {
         this.log.debug('Sendspin stream start skipped; no playback source', {
           zoneId: this.zoneId,
@@ -1497,7 +1496,7 @@ export class SendspinOutput implements ZoneOutput {
         this.activeOutputFormat.sampleRate === chosenFormat.sampleRate &&
         this.activeOutputFormat.channels === chosenFormat.channels &&
         this.activeOutputFormat.bitDepth === chosenFormat.bitDepth;
-      const sessionOutput = this.ports.audioManager.getOutputSettings(this.zoneId);
+      const sessionOutput = this.ports.audioManager.getOutputSettings(this.ports.audioManager.keyOfRoom(this.zoneId));
       const outputMismatch =
         this.activeOutputFormat === null &&
         sessionOutput != null &&
@@ -1564,7 +1563,7 @@ export class SendspinOutput implements ZoneOutput {
       this.streamToken += 1;
       token = this.streamToken;
 
-      const sessionStats = this.ports.engine.getSessionStats(zoneSessionKey(this.zoneId));
+      const sessionStats = this.ports.engine.getSessionStats(this.ports.audioManager.keyOfRoom(this.zoneId));
       // Match the *format*, not just the profile. A leftover 48 kHz FLAC session
       // satisfies `profile === 'flac'` for a 96 kHz request, so the engine was not
       // restarted and kept emitting 48 kHz frames while stream/start announced
@@ -1579,19 +1578,19 @@ export class SendspinOutput implements ZoneOutput {
       );
       let startedEngine = false;
       if ((shouldRestartForFormat || !hasTargetProfile) && current?.playbackSource) {
-        this.ports.engine.start(zoneSessionKey(this.zoneId), current.playbackSource, [profile], sendspinOutputSettings);
+        this.ports.engine.start(this.ports.audioManager.keyOfRoom(this.zoneId), current.playbackSource, [profile], sendspinOutputSettings);
         startedEngine = true;
       }
 
-      let pcmStream = this.ports.engine.createStream(zoneSessionKey(this.zoneId), profile, {
+      let pcmStream = this.ports.engine.createStream(this.ports.audioManager.keyOfRoom(this.zoneId), profile, {
         primeWithBuffer: true,
         label: 'sendspin',
       });
       // Fallback: if we expected an existing session but couldn't attach, start a fresh one.
       if (!pcmStream && !startedEngine && current?.playbackSource) {
-        this.ports.engine.start(zoneSessionKey(this.zoneId), current.playbackSource, [profile], sendspinOutputSettings);
+        this.ports.engine.start(this.ports.audioManager.keyOfRoom(this.zoneId), current.playbackSource, [profile], sendspinOutputSettings);
         startedEngine = true;
-        pcmStream = this.ports.engine.createStream(zoneSessionKey(this.zoneId), profile, {
+        pcmStream = this.ports.engine.createStream(this.ports.audioManager.keyOfRoom(this.zoneId), profile, {
           primeWithBuffer: true,
           label: 'sendspin',
         });
@@ -2205,7 +2204,7 @@ export class SendspinOutput implements ZoneOutput {
   public async reanchorForGroup(): Promise<void> {
     // Hard restart stream with fresh anchor so grouped members can align to leader.
     this.teardown({ preserveAnchor: false });
-    const session = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     if (session?.playbackSource && this.playbackState === 'playing') {
       await this.startStream({ preserveAnchor: false });
     }
@@ -2218,7 +2217,7 @@ export class SendspinOutput implements ZoneOutput {
     if (this.playbackState !== 'playing') {
       return;
     }
-    const session = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     if (!session?.playbackSource) {
       return;
     }
@@ -2311,7 +2310,7 @@ export class SendspinOutput implements ZoneOutput {
 
   /** Track extent in ms for `seek_max_ms`, or null when nothing seekable is playing. */
   private resolveSeekMaxMs(zoneState: { duration?: number | null } | null | undefined): number | null {
-    const session = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     const durationSeconds = session?.metadata?.duration ?? zoneState?.duration ?? null;
     if (typeof durationSeconds !== 'number' || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
       return null;
@@ -2329,7 +2328,7 @@ export class SendspinOutput implements ZoneOutput {
   }
 
   private sendProgressUpdate(): void {
-    const session = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     const zoneState = this.ports.zoneManager.getZoneState(this.zoneId);
     const now = Date.now();
     const baseElapsed =
@@ -2536,7 +2535,7 @@ export class SendspinOutput implements ZoneOutput {
     if (sendspinClientOwners.has(this.clientId)) {
       return false;
     }
-    const session = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     if (session?.state !== 'playing' || !session.playbackSource) {
       return false;
     }
@@ -2575,7 +2574,7 @@ export class SendspinOutput implements ZoneOutput {
   private sendCurrentSnapshot(): void {
     // Push latest playback state + metadata to a newly connected client.
     this.pushPlaybackState(this.playbackState);
-    const session = this.ports.audioManager.getSession(this.zoneId);
+    const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     const payload = this.buildMetadataPayload(session);
     if (payload) {
       this.lastMetadataSignature = this.buildMetadataSignature(payload);

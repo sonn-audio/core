@@ -6,6 +6,7 @@ import { PlaybackService } from '../src/application/playback/PlaybackService';
 import type { EnginePort, EngineSessionStats } from '../src/ports/EnginePort';
 import type { EngineStartOptions, PlaybackSource } from '../src/ports/EngineTypes';
 import type { SessionKey } from '../src/ports/types/SessionKey';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 class EngineSpy implements EnginePort {
   public lastStartOptions: EngineStartOptions | null = null;
@@ -72,7 +73,7 @@ test('audio manager applies zone playback pre-delay to external URL sources', ()
   const manager = new AudioManager(service, outputNotifier, prefs);
   prefs.setPlaybackPreDelayMs(1, 1200);
 
-  manager.startExternalPlayback(1, 'custom', { kind: 'url', url: 'https://example.com/stream.mp3' }, undefined, true);
+  manager.startExternalPlayback(zoneSessionKey(1), 'custom', { kind: 'url', url: 'https://example.com/stream.mp3' }, undefined, true);
 
   assert.equal(engine.lastStartOptions?.input.kind, 'url');
   assert.equal((engine.lastStartOptions?.input as any).preDelayMs, 1200);
@@ -86,7 +87,7 @@ test('audio manager keeps larger source pre-delay over zone playback pre-delay',
   prefs.setPlaybackPreDelayMs(1, 600);
 
   manager.startExternalPlayback(
-    1,
+    zoneSessionKey(1),
     'custom',
     { kind: 'file', path: '/tmp/test.mp3', preDelayMs: 1500 },
     undefined,
@@ -105,7 +106,7 @@ test('audio manager skips zone playback pre-delay when zone power is already on'
   prefs.setPlaybackPreDelayMs(1, 1200);
   prefs.setZonePowerStateResolver((zoneId) => zoneId === 1);
 
-  manager.startExternalPlayback(1, 'custom', { kind: 'url', url: 'https://example.com/stream.mp3' }, undefined, true);
+  manager.startExternalPlayback(zoneSessionKey(1), 'custom', { kind: 'url', url: 'https://example.com/stream.mp3' }, undefined, true);
 
   assert.equal(engine.lastStartOptions?.input.kind, 'url');
   assert.equal((engine.lastStartOptions?.input as any).preDelayMs, undefined);
@@ -121,7 +122,7 @@ test('audio manager forces alert pre-delay floor even when zone power is already
   prefs.setZonePowerStateResolver((zoneId) => zoneId === 1);
   prefs.setAlertPreDelayFloorMs(1, 2000);
 
-  manager.startExternalPlayback(1, 'custom', { kind: 'url', url: 'https://example.com/stream.mp3' }, undefined, true);
+  manager.startExternalPlayback(zoneSessionKey(1), 'custom', { kind: 'url', url: 'https://example.com/stream.mp3' }, undefined, true);
 
   assert.equal(engine.lastStartOptions?.input.kind, 'url');
   assert.equal((engine.lastStartOptions?.input as any).preDelayMs, 2000);
@@ -148,18 +149,18 @@ test('audio manager runs a source at the rate it turned out to have, the next ti
   const station = { kind: 'url', url: 'https://radio.example/live' } as const;
   const metadata = { title: '', artist: '', album: '', audiopath: 'radio:example', isRadio: true };
 
-  manager.startExternalPlayback(1, 'radio', station, metadata, false);
+  manager.startExternalPlayback(zoneSessionKey(1), 'radio', station, metadata, false);
   assert.equal(engine.lastStartOptions?.outputs[0]?.sampleRate, 44100, 'nothing known yet: the default');
 
   await new Promise((resolve) => setTimeout(resolve, 30));
-  manager.stopPlayback(1);
-  manager.startExternalPlayback(1, 'radio', station, metadata, false);
+  manager.stopPlayback(zoneSessionKey(1));
+  manager.startExternalPlayback(zoneSessionKey(1), 'radio', station, metadata, false);
   assert.equal(engine.lastStartOptions?.outputs[0]?.sampleRate, 48000);
 
   // A source that states its own rate is believed over anything remembered.
-  manager.stopPlayback(1);
+  manager.stopPlayback(zoneSessionKey(1));
   manager.startExternalPlayback(
-    1,
+    zoneSessionKey(1),
     'radio',
     { ...station, nativeFormat: { sampleRate: 44100, channels: 2, lossless: false } },
     metadata,
@@ -189,20 +190,20 @@ test('audio manager lines a next track up only when it fits the running session'
     nativeFormat: { sampleRate, channels: 2, bitDepth: 16, lossless: true },
   });
   const meta = (n: number) => ({ title: `T${n}`, artist: '', album: '', audiopath: `library:${n}`, duration: 200 });
-  manager.startExternalPlayback(1, 'library', flac('/m/1.flac', 44100), meta(1), false);
+  manager.startExternalPlayback(zoneSessionKey(1), 'library', flac('/m/1.flac', 44100), meta(1), false);
 
-  const joined = await manager.armGapless(1, flac('/m/2.flac', 44100), meta(2));
+  const joined = await manager.armGapless(zoneSessionKey(1), flac('/m/2.flac', 44100), meta(2));
   assert.equal(joined?.engineSession, 7);
   assert.equal((armed[0] as { path: string }).path, '/m/2.flac');
   assert.equal((armed[0] as { realTime?: boolean }).realTime, undefined, 'opened as a start of its own would be');
   assert.equal((armed[0] as { knownDurationSec?: number }).knownDurationSec, 200);
 
   // A 48 kHz track would have been given a 48 kHz session; it is left to start one.
-  assert.equal(await manager.armGapless(1, flac('/m/3.flac', 48000), meta(3)), null);
+  assert.equal(await manager.armGapless(zoneSessionKey(1), flac('/m/3.flac', 48000), meta(3)), null);
   assert.equal(armed.length, 1);
 
-  const adopted = manager.adoptGaplessNext(1, joined!.source, meta(2), 7);
+  const adopted = manager.adoptGaplessNext(zoneSessionKey(1), joined!.source, meta(2), 7);
   assert.equal(adopted?.metadata?.title, 'T2');
   assert.equal(adopted?.elapsed, 0);
-  assert.equal(manager.adoptGaplessNext(1, joined!.source, meta(2), 8), null, 'not from another engine session');
+  assert.equal(manager.adoptGaplessNext(zoneSessionKey(1), joined!.source, meta(2), 8), null, 'not from another engine session');
 });

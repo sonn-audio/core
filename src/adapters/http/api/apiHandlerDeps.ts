@@ -285,7 +285,7 @@ export function createApiHandlerDeps(
         zones: deps.zoneManager.getAllZoneStates().map((state) => {
           // A zone has one session but a session can encode several profiles, so fold
           // them into the worst case: any profile failing means this zone is failing.
-          const stats = deps.audioManager.getStreamStats(state.id);
+          const stats = deps.audioManager.getStreamStats(deps.audioManager.keyOfRoom(state.id));
           return {
             id: state.id,
             name: state.name,
@@ -403,7 +403,7 @@ export function createApiHandlerDeps(
       );
     },
     getZoneCover: (zoneId, targetSize) => {
-      const session = deps.audioManager.getSession(zoneId);
+      const session = deps.audioManager.getSession(deps.audioManager.keyOfRoom(zoneId));
       // Inline bytes win: embedded artwork has no url to hand out.
       if (session?.cover) {
         return session.cover;

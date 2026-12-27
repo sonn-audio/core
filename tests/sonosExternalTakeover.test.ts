@@ -7,6 +7,7 @@ import { createLogger } from '../src/shared/logging/logger';
 import type { ZoneContext } from '../src/application/zones/internal/zoneTypes';
 import type { ZoneState } from '../src/domain/zones/zoneState';
 import type { ExternalTakeover } from '../src/application/zones/state/StateController';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // #430: a Sonos soundbar that switches itself to TV audio while it plays a Spotify session of ours.
 // The session went on, and its next track was handed to the speaker again, taking it back from
@@ -131,6 +132,7 @@ function createRouter(controller: string) {
   const router = new ExternalStateRouter({
     zones,
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       hasActiveLocalSession: () => ownSession,
       getSession: () => null,
       stopPlayback: () => null,

@@ -4,6 +4,7 @@ import type { ServerResponse } from 'node:http';
 import { test } from './testHarness';
 import { buildZonesRoutes } from '../src/adapters/http/adminApi/zones/zonesHandlers';
 import { AudioType, FileType } from '../src/domain/zones/enums';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // /admin/api/zones/states is diagnostics for our own Admin UI. It used to double as
 // a now-playing feed, which is why third parties polled it; that job belongs to
@@ -49,7 +50,7 @@ function deps(mode: 'play' | 'pause' | 'stop' | null, snapshot: Record<string, u
     deps: {
       log: { warn: () => {}, info: () => {}, debug: () => {} },
       configPort: { getConfig: () => ({ zones: [{ id: 3, name: 'Kitchen' }] }) },
-      audioManager: { getSession: () => undefined, getStreamStats: () => [] },
+      audioManager: { keyOfRoom: zoneSessionKey, getSession: () => undefined, getStreamStats: () => [] },
       // Production always returns settings, falling back to defaults — never undefined.
       zoneAudioPrefs: {
         getEffectiveOutputSettings: () => ({

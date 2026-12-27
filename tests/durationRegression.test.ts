@@ -148,6 +148,7 @@ test('ZoneStateStore allows duration to decrease when track changes (title chang
       notifyAudioSyncEvent: () => {},
     },
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: () => null,
       updateSessionTiming: () => {},
       updateSessionMetadata: () => {},
@@ -269,6 +270,7 @@ test('radio metadata clears duration when controllable and duration is unavailab
       notifyAudioSyncEvent: () => {},
     },
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: () => null,
       updateSessionTiming: () => {},
       updateSessionMetadata: () => {},
@@ -348,6 +350,7 @@ test('ZoneStateStore clears stale session metadata on audiopath boundary change'
       notifyAudioSyncEvent: () => {},
     },
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: () => ({
         metadata: {
           title: 'Old Title',

@@ -4,7 +4,6 @@ import { artworkService } from '@/application/artwork/artworkService';
 import { createLogger } from '@/shared/logging/logger';
 import type { PassThrough } from 'node:stream';
 import type { PlaybackSession } from '@/ports/types/playback';
-import { zoneSessionKey } from '@/ports/types/SessionKey';
 import type { PreferredOutput, OutputConfigDefinition, ZoneOutput } from '@/ports/OutputsTypes';
 import { computeGroupAnchorNtp } from '@/adapters/outputs/airplay/ap2Sender';
 import { AirplayLaneSender } from '@/adapters/outputs/airplay/laneSender';
@@ -181,7 +180,9 @@ export class AirPlayOutput implements ZoneOutput {
       },
       { zoneId, zoneName },
     );
-    this.streamSession = new AirplayStreamSession(zoneId, this.ports.engine);
+    this.streamSession = new AirplayStreamSession(zoneId, this.ports.engine, () =>
+      this.ports.audioManager.keyOfRoom(zoneId),
+    );
     // On a track-change source swap, flush the device buffer + ring and re-bind to
     // the fresh stream so the old track's buffered tail is dropped at the seam.
     this.streamSession.setOnResubscribe((stream) => this.sender.rebind(stream));
@@ -577,7 +578,7 @@ export class AirPlayOutput implements ZoneOutput {
   }
 
   public async updateMetadata(session: PlaybackSession | null): Promise<void> {
-    const current = session ?? this.ports.audioManager.getSession(this.zoneId);
+    const current = session ?? this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     if (!current) return;
     const meta = current.metadata;
     if (!meta) return;
@@ -613,7 +614,7 @@ export class AirPlayOutput implements ZoneOutput {
       return;
     }
     this.fetchedCover = { url: coverUrl, data };
-    const now = this.ports.audioManager.getSession(this.zoneId);
+    const now = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
     const nowUrl = (now?.metadata?.coverurl ?? now?.stream?.coverUrl)?.trim();
     if (nowUrl === coverUrl) {
       send({ data, mime: 'image/jpeg' });
@@ -679,7 +680,7 @@ export class AirPlayOutput implements ZoneOutput {
     // backpressure-stall the whole engine session — which would silence every
     // member a couple seconds after the group starts. Recreated on solo return.
     this.streamSession.dispose();
-    const stream = this.ports.engine.createStream(zoneSessionKey(leaderZoneId), 'pcm', {
+    const stream = this.ports.engine.createStream(this.ports.audioManager.keyOfRoom(leaderZoneId), 'pcm', {
       label: `airplay-group-${this.zoneId}`,
       primeWithBuffer: true,
     });
@@ -774,13 +775,13 @@ export class AirPlayOutput implements ZoneOutput {
   private async waitForEngine(retries = 5, delayMs = 150): Promise<boolean> {
     let attempts = 0;
     while (attempts <= retries) {
-      if (this.ports.engine.hasSession(zoneSessionKey(this.zoneId))) {
+      if (this.ports.engine.hasSession(this.ports.audioManager.keyOfRoom(this.zoneId))) {
         return true;
       }
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       attempts++;
     }
-    return this.ports.engine.hasSession(zoneSessionKey(this.zoneId));
+    return this.ports.engine.hasSession(this.ports.audioManager.keyOfRoom(this.zoneId));
   }
 
   /** Push playback progress to the device periodically so its UI stays in sync. */
@@ -790,7 +791,7 @@ export class AirPlayOutput implements ZoneOutput {
       return;
     }
     this.progressTimer = setInterval(() => {
-      const session = this.ports.audioManager.getSession(this.zoneId);
+      const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
       if (!session || !Number.isFinite(session.duration) || session.duration <= 0) {
         return;
       }

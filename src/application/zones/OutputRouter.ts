@@ -99,7 +99,7 @@ export class OutputRouter {
       return;
     }
     ctx.lastMetadataDispatchAt = now;
-    const session = this.audioManager.getSession(zoneId);
+    const session = this.audioManager.getSession(this.audioManager.keyOfRoom(zoneId));
     const targets =
       ctx.activeOutput !== null
         ? ctx.outputs.filter((t) => t.type === ctx.activeOutput)

@@ -1,7 +1,6 @@
 import { createLogger } from '@/shared/logging/logger';
 import type { PlaybackSession } from '@/ports/types/playback';
 import { pcmCodecFromBitDepth, audioOutputSettings } from '@/ports/types/audioFormat';
-import { zoneSessionKey } from '@/ports/types/SessionKey';
 import type { PreferredOutput, OutputConfigDefinition, ZoneOutput } from '@/ports/OutputsTypes';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 
@@ -177,7 +176,7 @@ export class SnapcastOutput implements ZoneOutput {
       return;
     }
 
-    const pcmStream = this.ports.engine.createStream(zoneSessionKey(this.zoneId), 'pcm', {
+    const pcmStream = this.ports.engine.createStream(this.ports.audioManager.keyOfRoom(this.zoneId), 'pcm', {
       label: 'snapcast',
       primeWithBuffer: false,
     });
@@ -188,7 +187,7 @@ export class SnapcastOutput implements ZoneOutput {
     // Snapcast timestamps audio against the server clock. If we register the stream before the first PCM
     // bytes exist, snapclient can briefly see "old" chunks and drop them. Waiting here keeps the initial
     // timeline aligned without delaying the main playback pipeline.
-    const ready = await this.ports.engine.waitForFirstChunk(zoneSessionKey(this.zoneId), 'pcm', 1500);
+    const ready = await this.ports.engine.waitForFirstChunk(this.ports.audioManager.keyOfRoom(this.zoneId), 'pcm', 1500);
     if (generation !== this.streamGeneration) {
       // A play and the resume right behind it both started a stream while neither had registered
       // one yet. Both then registered the zone's stream, the second replaced the first, and the

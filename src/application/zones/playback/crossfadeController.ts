@@ -91,7 +91,7 @@ export class CrossfadeController {
     const crossfadeSec = this.deps.configPort.getSystemConfig()?.audioserver?.crossfadeSec;
     if (!crossfadeSec || crossfadeSec <= 0) return;
     if (!this.deps.isLocalQueueAuthority(ctx.queue.authority)) return;
-    const session = this.deps.audioManager.getSession(zoneId);
+    const session = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId));
     const srcKind = session?.playbackSource?.kind;
     if (!srcKind) return;
     if (session.metadata?.isRadio) return;
@@ -203,7 +203,7 @@ export class CrossfadeController {
       // we were resolving (async services), fire immediately rather than waiting for
       // the next zone-timer tick.
       if (!current.triggered) {
-        const session = this.deps.audioManager.getSession(zoneId);
+        const session = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId));
         const accurateElapsed =
           typeof session?.elapsed === 'number' && session.elapsed > 0
             ? session.elapsed
@@ -265,7 +265,7 @@ export class CrossfadeController {
     // returns a promise that resolves when the actual PCM blend completes
     // ~`crossfadeSec` seconds from now.
     const blendPromise = this.deps.audioManager.inlineCrossfadePlayback(
-      zoneId,
+      this.deps.audioManager.keyOfRoom(zoneId),
       fadeIn,
       crossfadeSec,
       nextPlaybackSource,
@@ -276,7 +276,7 @@ export class CrossfadeController {
     // can flip the visible player state to the NEW track at fade-in start (instead
     // of after the 10 s blend completes). Without this the audio_event keeps the
     // OLD title/artist/cover until the blend is finished.
-    const earlySession = this.deps.audioManager.getSession(zoneId);
+    const earlySession = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId));
     if (earlySession) {
       ctx.queueController.setCurrentIndex(state.nextQueueIndex);
       // Player state: title, duration, time=0 — same call we used to make AFTER
@@ -355,7 +355,7 @@ export class CrossfadeController {
     }
 
     // Update early metadata so the UI shows the new track title immediately.
-    const earlySession = this.deps.audioManager.getSession(zoneId);
+    const earlySession = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId));
     if (earlySession && state.resolvedMetadata) {
       earlySession.metadata = state.resolvedMetadata;
       earlySession.source = state.nextAudiopath ?? state.resolvedMetadata.title ?? 'crossfade';
@@ -398,7 +398,7 @@ export class CrossfadeController {
     // `_nextMedia` — which is set by `orchestrateGroupEnqueue()` (called inside
     // `play()` below). Without the clean EOF, squeezelite fires `STMu` (stream
     // underrun) instead, which clears `_nextMedia` and the enqueue is lost.
-    this.deps.audioManager.softStopPlayback(zoneId);
+    this.deps.audioManager.softStopPlayback(this.deps.audioManager.keyOfRoom(zoneId));
 
     // Start the new audio session. The old engine was already stopped above; the
     // playbackService.stop() inside startWithResolvedSource is a no-op. play()
@@ -444,10 +444,10 @@ export class CrossfadeController {
       (o) => typeof o.enqueueRotation === 'function' && !followsLeaderStream([o]),
     );
     if (candidates.length === 0) return;
-    const rotation = this.deps.audioManager.rotateStreamId(ctx.id);
+    const rotation = this.deps.audioManager.rotateStreamId(this.deps.audioManager.keyOfRoom(ctx.id));
     if (!rotation) return;
     // Re-fetch the session AFTER rotation so it carries the new stream.url.
-    const rotatedSession = this.deps.audioManager.getSession(ctx.id);
+    const rotatedSession = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(ctx.id));
     if (!rotatedSession) return;
     let enqueuedAtLeastOne = false;
     for (const output of candidates) {
@@ -470,9 +470,9 @@ export class CrossfadeController {
       // 2. All players disconnected before the crossfade completed (e.g. squeezelite
       //    closed the connection when elapsed >= duration) — in this case we must
       //    dispatch a fresh play to restart the group on the new rotated stream URL.
-      const currentSession = this.deps.audioManager.getSession(ctx.id);
+      const currentSession = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(ctx.id));
       if (currentSession && currentSession.state === 'playing') {
-        const streamStats = this.deps.audioManager.getStreamStats(ctx.id);
+        const streamStats = this.deps.audioManager.getStreamStats(this.deps.audioManager.keyOfRoom(ctx.id));
         const hasSubscribers = streamStats.some((s) => s.subscribers > 0);
         if (!hasSubscribers) {
           this.deps.log.debug(
@@ -496,7 +496,7 @@ export class CrossfadeController {
     // the producer stalled at the same time as the rotation.
     setTimeout(() => {
       try {
-        this.deps.audioManager.closeSubscribersForStreamId(ctx.id, rotation.oldId);
+        this.deps.audioManager.closeSubscribersForStreamId(this.deps.audioManager.keyOfRoom(ctx.id), rotation.oldId);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         this.deps.log.warn('closeSubscribersForStreamId failed', {

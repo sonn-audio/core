@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { ZonePlayer } from '../src/application/playback/zonePlayer';
 import type { PlaybackSession } from '../src/ports/types/playback';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 type Scheduled = { ms: number; fn: () => void };
 
@@ -61,6 +62,7 @@ function captureTimers(): {
 test('zone clock waits out the amp wake-up silence before it starts counting (#293)', async () => {
   const session = buildSession(3000);
   const audioManager = {
+    keyOfRoom: zoneSessionKey,
     startPlayback: () => session,
     waitForFirstChunk: () => Promise.resolve(true),
     getSession: () => session,
@@ -90,6 +92,7 @@ test('zone clock waits out the amp wake-up silence before it starts counting (#2
 test('zone clock starts on the first chunk when nothing is prepended', async () => {
   const session = buildSession();
   const audioManager = {
+    keyOfRoom: zoneSessionKey,
     startPlayback: () => session,
     waitForFirstChunk: () => Promise.resolve(true),
     getSession: () => session,
@@ -116,6 +119,7 @@ test('zone clock starts on the first chunk when nothing is prepended', async () 
 test('stopping playback cancels a clock that is still waiting on the silence', async () => {
   const session = buildSession(3000);
   const audioManager = {
+    keyOfRoom: zoneSessionKey,
     startPlayback: () => session,
     stopPlayback: () => session,
     waitForFirstChunk: () => Promise.resolve(true),
@@ -145,6 +149,7 @@ test('a position the input reports before the first audio is not reset to the st
   session.duration = 409;
   let firstChunk: (ready: boolean) => void = () => undefined;
   const audioManager = {
+    keyOfRoom: zoneSessionKey,
     startExternalPlayback: () => session,
     waitForFirstChunk: () =>
       new Promise<boolean>((resolve) => {

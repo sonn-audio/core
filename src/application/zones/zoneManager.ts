@@ -319,7 +319,8 @@ export class ZoneManager {
         this.externalStateRouter.onQueueMirror(zoneId, items, currentIndex),
       onExternalTakeover: (zoneId, takeover) => this.externalStateRouter.onExternalTakeover(zoneId, takeover),
       configPort,
-      hasOwnSession: (zoneId) => this.audioManager.hasOwnSession(zoneId),
+      hasOwnSession: (zoneId) => this.audioManager.hasOwnSession(this.audioManager.keyOfRoom(zoneId)),
+      musicKeyOf: (zoneId) => this.audioManager.keyOfRoom(zoneId),
       bluOsPlaybacks: bluOsPlaybacks ?? undefined,
     });
     this.zoneAudioPrefs = zoneAudioPrefs;
@@ -619,7 +620,7 @@ export class ZoneManager {
     const carried = new Map<number, CarriedPlayback>();
     for (const ctx of this.zoneRepo.list()) {
       const cfg = next.get(ctx.id);
-      const session = this.audioManager.getSession(ctx.id);
+      const session = this.audioManager.getSession(this.audioManager.keyOfRoom(ctx.id));
       if (!cfg || !session || session.state === 'stopped') continue;
       if (JSON.stringify(primaryZoneOutput(ctx.config)) !== JSON.stringify(primaryZoneOutput(cfg))) continue;
       const state: Partial<ZoneState> = {};
@@ -973,8 +974,8 @@ export class ZoneManager {
       // being deflected to an external state controller that may not own the
       // current output path.
       const hasActiveLocalSession =
-        this.audioManager.hasActiveLocalSession(zoneId) ||
-        this.audioManager.hasLocalEngineSession(zoneId);
+        this.audioManager.hasActiveLocalSession(this.audioManager.keyOfRoom(zoneId)) ||
+        this.audioManager.hasLocalEngineSession(this.audioManager.keyOfRoom(zoneId));
       const shouldUseExternalController = shouldUseStateControllerForCommand(
         controllerId,
         hasActiveLocalSession,
@@ -1481,7 +1482,7 @@ export class ZoneManager {
       typeof volumeBefore === 'number' &&
       loudnessContourChanges(volumeBefore, ctx.state.volume)
     ) {
-      this.audioManager.equalizerScheduler.schedule(zoneId);
+      this.audioManager.equalizerScheduler.schedule(this.audioManager.keyOfRoom(zoneId));
     }
   }
 
@@ -1492,7 +1493,7 @@ export class ZoneManager {
     // While the speaker plays something of its own, its controller says what the controls do;
     // the local queue is not what is playing (#451).
     const ownSession =
-      this.audioManager.hasActiveLocalSession(zoneId) || this.audioManager.hasLocalEngineSession(zoneId);
+      this.audioManager.hasActiveLocalSession(this.audioManager.keyOfRoom(zoneId)) || this.audioManager.hasLocalEngineSession(this.audioManager.keyOfRoom(zoneId));
     if (!ownSession && resolveZoneStateControllerId(ctx.config) !== 'internal') {
       // A member's next, previous and seek go to its leader (`routeDeviceGroupMemberTransport`),
       // so the leader's speaker says what they do. The member's own speaker cannot read the group
@@ -1543,7 +1544,7 @@ export class ZoneManager {
     if (ctx) {
       ctx.config.equalizer = applyLoudnessFlag(ctx.config.equalizer, enabled);
     }
-    this.audioManager.equalizerScheduler.schedule(zoneId);
+    this.audioManager.equalizerScheduler.schedule(this.audioManager.keyOfRoom(zoneId));
     return enabled;
   }
 
@@ -1608,7 +1609,7 @@ export class ZoneManager {
     this.applyPatch(zoneId, { eq: [...normalized] as EqualizerBands }, true);
 
     if (ctx?.config.equalizer?.provider === 'builtin') {
-      this.audioManager.equalizerScheduler.schedule(zoneId);
+      this.audioManager.equalizerScheduler.schedule(this.audioManager.keyOfRoom(zoneId));
     }
 
     return {
@@ -1744,7 +1745,7 @@ export class ZoneManager {
       ctx.queueHeld = true;
       ctx.yieldCount = (ctx.yieldCount ?? 0) + 1;
     }
-    if (!this.audioManager.getSession(ctx.id) && !input) {
+    if (!this.audioManager.getSession(this.audioManager.keyOfRoom(ctx.id)) && !input) {
       if (reason === 'switch_to_external') {
         // Our session can have ended just before the speaker went elsewhere, and still leave the
         // Spotify run that fed it alive, holding the account and moving on to the next track.
@@ -1810,7 +1811,7 @@ export class ZoneManager {
     return speakerSourceSystem({
       controllerId: resolveZoneStateControllerId(ctx.config),
       mode: ctx.state?.mode,
-      hasSession: Boolean(this.audioManager.getSession(playsAs)),
+      hasSession: Boolean(this.audioManager.getSession(this.audioManager.keyOfRoom(playsAs))),
       input: ctx.activeInput ?? ctx.inputMode,
     });
   }

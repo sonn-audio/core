@@ -161,7 +161,7 @@ export class PlayRequestService {
       }
     }
 
-    this.deps.audioManager.markPlayRequest(zoneId, { uri, type });
+    this.deps.audioManager.markPlayRequest(this.deps.audioManager.keyOfRoom(zoneId), { uri, type });
     forgetPlayContext(ctx);
 
     if (hasSlowStreamResolution(req.provider)) {
@@ -225,7 +225,7 @@ export class PlayRequestService {
           zoneId: ctx.id,
           uri: req.uri,
         });
-        this.deps.audioManager.clearPlayRequest(ctx.id);
+        this.deps.audioManager.clearPlayRequest(this.deps.audioManager.keyOfRoom(ctx.id));
         return;
       }
       await this.startFromCurrentQueueItem(ctx, req, queueBuild, options?.startAtSec, pausesAtStart, stopsAtStart);
@@ -304,7 +304,7 @@ export class PlayRequestService {
     const current = ctx.queueController.current();
     if (!current) {
       this.deps.log.warn('queue seek failed; no current item', { zoneId: ctx.id, target: req.normalizedTarget });
-      this.deps.audioManager.clearPlayRequest(ctx.id);
+      this.deps.audioManager.clearPlayRequest(this.deps.audioManager.keyOfRoom(ctx.id));
       return true;
     }
     const session = await this.deps.startQueuePlayback(
@@ -329,7 +329,7 @@ export class PlayRequestService {
         this.deps.notifier.notifyQueueUpdated(ctx.id, ctx.queue.items.length);
       }
     } else {
-      this.deps.audioManager.clearPlayRequest(ctx.id);
+      this.deps.audioManager.clearPlayRequest(this.deps.audioManager.keyOfRoom(ctx.id));
       this.handleUnplayableSource(ctx, current.audiopath);
     }
     return true;
@@ -582,7 +582,7 @@ export class PlayRequestService {
     let current = ctx.queueController.current();
     if (!current) {
       this.deps.log.warn('playback skipped; empty queue after build', { zoneId: ctx.id, uri: req.uri });
-      this.deps.audioManager.clearPlayRequest(ctx.id);
+      this.deps.audioManager.clearPlayRequest(this.deps.audioManager.keyOfRoom(ctx.id));
       return;
     }
 
@@ -647,11 +647,11 @@ export class PlayRequestService {
       if ((ctx.stopCount ?? 0) !== stopsAtStart) {
         // Stopped while this item was starting: the walk ends with the zone where the stop left it.
         this.deps.log.debug('start given up; the zone was stopped', { zoneId: ctx.id, audiopath: current.audiopath });
-        this.deps.audioManager.clearPlayRequest(ctx.id);
+        this.deps.audioManager.clearPlayRequest(this.deps.audioManager.keyOfRoom(ctx.id));
         return;
       }
 
-      this.deps.audioManager.clearPlayRequest(ctx.id);
+      this.deps.audioManager.clearPlayRequest(this.deps.audioManager.keyOfRoom(ctx.id));
 
       if (refusedForEveryTrack(ctx, attemptedAt)) {
         this.handleUnplayableSource(ctx, current.audiopath);

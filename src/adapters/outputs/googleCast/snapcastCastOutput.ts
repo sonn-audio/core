@@ -1,7 +1,6 @@
 import { URL } from 'node:url';
 import { createLogger } from '@/shared/logging/logger';
 import { bestEffort } from '@/shared/bestEffort';
-import { zoneSessionKey } from '@/ports/types/SessionKey';
 import type { ZoneConfig, ZoneTransportConfig } from '@/domain/config/types';
 import type { PlaybackSession } from '@/ports/types/playback';
 import { audioOutputSettings } from '@/ports/types/audioFormat';
@@ -173,7 +172,7 @@ export class SnapcastCastOutput implements ZoneOutput {
       return;
     }
     this.stopStream();
-    const pcmStream = this.ports.engine.createStream(zoneSessionKey(this.zoneId), 'pcm', {
+    const pcmStream = this.ports.engine.createStream(this.ports.audioManager.keyOfRoom(this.zoneId), 'pcm', {
       label: 'snapcast-cast',
       primeWithBuffer: false,
     });
@@ -181,7 +180,7 @@ export class SnapcastCastOutput implements ZoneOutput {
       // Try to reconfigure the session to expose a PCM profile.
       try {
         this.ports.audioManager.startExternalPlayback(
-          this.zoneId,
+          this.ports.audioManager.keyOfRoom(this.zoneId),
           session.source ?? this.zoneName,
           session.playbackSource,
           session.metadata,
@@ -190,7 +189,7 @@ export class SnapcastCastOutput implements ZoneOutput {
       } catch {
         // ignore
       }
-      const retry = this.ports.engine.createStream(zoneSessionKey(this.zoneId), 'pcm', {
+      const retry = this.ports.engine.createStream(this.ports.audioManager.keyOfRoom(this.zoneId), 'pcm', {
         label: 'snapcast-cast',
         primeWithBuffer: false,
       });

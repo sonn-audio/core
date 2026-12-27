@@ -24,12 +24,15 @@ export function bluOsStreamBaseUrl(audioserverIp: string | null | undefined): st
  * in sonn's stream handler; `prime` makes every session's URL its own, so the player always sees a
  * new URL for a new session.
  */
-export function bluOsStreamUrl(baseUrl: string, zoneId: number, streamId: string): string {
-  return resolveStreamUrl({ baseUrl, zoneId, defaultExt: 'flac', prime: streamId });
+export function bluOsStreamUrl(baseUrl: string, musicKey: number, streamId: string): string {
+  return resolveStreamUrl({ baseUrl, musicKey, defaultExt: 'flac', prime: streamId });
 }
 
-/** True when `url` is one of this zone's streams on sonn's own address (any session, any format). */
-export function isSonnStreamUrl(url: string | null | undefined, options: { baseUrl: string; zoneId: number }): boolean {
+/**
+ * True when `url` is one of the streams of this music on sonn's own address (any session, any
+ * format). `musicKey` is the key of the music the zone plays, which the url carries.
+ */
+export function isSonnStreamUrl(url: string | null | undefined, options: { baseUrl: string; musicKey: number }): boolean {
   if (!url) return false;
   let candidate: URL;
   let base: URL;
@@ -39,7 +42,7 @@ export function isSonnStreamUrl(url: string | null | undefined, options: { baseU
   } catch {
     return false;
   }
-  return candidate.protocol === 'http:' && candidate.host === base.host && candidate.pathname.startsWith(`/streams/${options.zoneId}/`);
+  return candidate.protocol === 'http:' && candidate.host === base.host && candidate.pathname.startsWith(`/streams/${options.musicKey}/`);
 }
 
 /** Why a play of sonn's on a BluOS zone was not even tried: no controller follows the player. */

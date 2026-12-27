@@ -88,7 +88,7 @@ class MixedGroupController implements MixedGroupCoordinator {
     if (patch.mode || patch.audiopath) {
       this.syncMembersToLeader(group, nextState);
     } else if (hasMetadataPatch) {
-      const leaderSession = this.audioManager.getSession(group.leader);
+      const leaderSession = this.audioManager.getSession(this.audioManager.keyOfRoom(group.leader));
       const streamId = leaderSession?.stream?.id ?? '';
       const lastStreamId = this.lastLeaderStreamId.get(group.leader) ?? '';
       if (streamId && streamId !== lastStreamId) {
@@ -261,14 +261,14 @@ class MixedGroupController implements MixedGroupCoordinator {
       return null;
     }
     const outputSettings =
-      this.audioManager.getOutputSettings(leaderId) ?? {
+      this.audioManager.getOutputSettings(this.audioManager.keyOfRoom(leaderId)) ?? {
         sampleRate: audioOutputSettings.sampleRate,
         channels: audioOutputSettings.channels,
         pcmBitDepth: audioOutputSettings.pcmBitDepth,
       };
     if (leaderSession.profiles?.includes('pcm')) {
       this.stopLocalPcmTap(leaderId);
-      const stream = this.audioManager.createStream(leaderId, 'pcm', {
+      const stream = this.audioManager.createStream(this.audioManager.keyOfRoom(leaderId), 'pcm', {
         label: `mixed-${leaderId}`,
         primeWithBuffer: false,
       });
@@ -315,7 +315,7 @@ class MixedGroupController implements MixedGroupCoordinator {
       shouldSeek && Number.isFinite(duration) && duration > 1
         ? Math.min(candidate, Math.max(0, Math.round(duration) - 1))
         : candidate;
-    const tap = this.audioManager.createLocalPcmTap(leaderId, source, {
+    const tap = this.audioManager.createLocalPcmTap(this.audioManager.keyOfRoom(leaderId), source, {
       outputSettings,
       startAtSec: clamped > 0 ? clamped : undefined,
       label: `mixed-local-${leaderId}`,
@@ -434,7 +434,7 @@ class MixedGroupController implements MixedGroupCoordinator {
       return;
     }
 
-    const leaderSession = this.audioManager.getSession(group.leader);
+    const leaderSession = this.audioManager.getSession(this.audioManager.keyOfRoom(group.leader));
     this.lastLeaderStreamId.set(group.leader, leaderSession?.stream?.id ?? '');
     const metadata = leaderSession?.metadata ?? this.buildMetadata(leaderState);
     if (leaderSession?.playbackSource?.kind === 'pipe' && leaderSession.playbackSource.stream) {
@@ -491,7 +491,7 @@ class MixedGroupController implements MixedGroupCoordinator {
     }
 
     for (const memberId of members) {
-      const memberSession = this.audioManager.getSession(memberId);
+      const memberSession = this.audioManager.getSession(this.audioManager.keyOfRoom(memberId));
       if (!memberSession) {
         void this.zones.playContent(
           memberId,
@@ -537,7 +537,7 @@ class MixedGroupController implements MixedGroupCoordinator {
 
     for (const memberId of members) {
       const memberStream = fanout.ensureMember(memberId);
-      const memberSession = this.audioManager.getSession(memberId);
+      const memberSession = this.audioManager.getSession(this.audioManager.keyOfRoom(memberId));
       if (
         memberSession?.playbackSource?.kind === 'pipe' &&
         memberSession.playbackSource.stream === memberStream
@@ -587,7 +587,7 @@ class MixedGroupController implements MixedGroupCoordinator {
 
     for (const memberId of members) {
       const memberStream = fanout.ensureMember(memberId);
-      const memberSession = this.audioManager.getSession(memberId);
+      const memberSession = this.audioManager.getSession(this.audioManager.keyOfRoom(memberId));
       if (
         memberSession?.playbackSource?.kind === 'pipe' &&
         memberSession.playbackSource.stream === memberStream

@@ -438,10 +438,11 @@ export function createRuntime(): Runtime {
     engine,
     audioAnalysis,
     audioManager: {
-      getSession: (zoneId) => audioManager.getSession(zoneId),
-      getOutputSettings: (zoneId) => audioManager.getOutputSettings(zoneId),
-      startExternalPlayback: (zoneId, label, playbackSource, metadata, requiresPcm) =>
-        audioManager.startExternalPlayback(zoneId, label, playbackSource, metadata, requiresPcm),
+      getSession: (key) => audioManager.getSession(key),
+      getOutputSettings: (key) => audioManager.getOutputSettings(key),
+      startExternalPlayback: (key, label, playbackSource, metadata, requiresPcm) =>
+        audioManager.startExternalPlayback(key, label, playbackSource, metadata, requiresPcm),
+      keyOfRoom: (zoneId) => audioManager.keyOfRoom(zoneId),
     },
     zoneAudioPrefs: {
       getEffectiveOutputSettings: (zoneId) => zoneAudioPrefs.getEffectiveOutputSettings(zoneId),
@@ -926,7 +927,7 @@ export function createRuntime(): Runtime {
           const registered = browserZoneRegistry?.recordOf(tab.id);
           return {
             ...tab,
-            streamStats: audioManager.getStreamStats(tab.id),
+            streamStats: audioManager.getStreamStats(audioManager.keyOfRoom(tab.id)),
             ...(registered?.client ? { client: registered.client } : {}),
             ...(registered?.address ? { address: registered.address } : {}),
           };

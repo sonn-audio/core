@@ -221,7 +221,7 @@ type HarnessOptions = {
 };
 
 const SONN = 'http://192.0.2.20:7090';
-const isTestZoneStream = (url: string): boolean => isSonnStreamUrl(url, { baseUrl: SONN, zoneId: 7 });
+const isTestZoneStream = (url: string): boolean => isSonnStreamUrl(url, { baseUrl: SONN, musicKey: 7 });
 
 function zoneConfig(output: Record<string, unknown>, volumes: Partial<ZoneConfig['volumes']> = {}): ZoneConfig {
   return {
@@ -1362,7 +1362,7 @@ test("bluos own stream: the zone's stream URL, and what is recognised as one", (
   assert.equal(bluOsStreamBaseUrl('192.0.2.20'), SONN);
   assert.equal(bluOsStreamBaseUrl(' '), 'http://127.0.0.1:7090');
   assert.equal(bluOsStreamUrl(SONN, 7, 'abc'), 'http://192.0.2.20:7090/streams/7/current.flac?prime=abc');
-  const own = { baseUrl: SONN, zoneId: 7 };
+  const own = { baseUrl: SONN, musicKey: 7 };
   assert.equal(isSonnStreamUrl(CAPTURED_STATUS_HTTP_STREAM_URL, own), true);
   assert.equal(isSonnStreamUrl('http://192.0.2.20:7090/streams/7/7-5d1e.mp3', own), true, 'any session, any format');
   for (const other of [

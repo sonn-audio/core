@@ -21,6 +21,7 @@ function createOutput() {
         tryJoinLeader: async () => false,
         syncGroupMembers: async () => undefined,
       },
+      audioManager: { keyOfRoom: (zoneId: number) => zoneId },
       engine: {
         waitForFirstChunk: (_key: unknown, profile: string) => {
           waits.push(profile);

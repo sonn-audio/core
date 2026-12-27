@@ -51,6 +51,7 @@ test('a cast load overtaken by a newer one is not retried over it', async () => 
   try {
     const ports = {
       config: { getSystemConfig: () => ({ audioserver: { ip: '10.0.0.2' } }) },
+      audioManager: { keyOfRoom: (zoneId: number) => zoneId },
     } as unknown as OutputPorts;
     const output = new GoogleCastOutput(2, 'Probe 2', { host: '10.0.0.9' }, ports);
 

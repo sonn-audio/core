@@ -23,6 +23,7 @@ test('a play overtaken by a resume registers one stream, the latest (#457)', asy
       setStream: (_id: string, _zone: number, _settings: unknown, stream: { name: string }) =>
         void registered.push(stream.name),
     },
+    audioManager: { keyOfRoom: (zoneId: number) => zoneId },
     engine: {
       createStream: () => {
         const name = `stream-${++created}`;

@@ -331,6 +331,10 @@ class FakeZoneAudioPreferences {
 }
 
 class FakeAudioManager {
+  public keyOfRoom(zoneId: number): number {
+    return zoneId;
+  }
+
   public readonly playRequests: Array<{ zoneId: number; req: { uri: string; type: string } }> = [];
   public readonly clearedPlayRequests: number[] = [];
   public readonly sessionMetadataUpdates: Array<{ zoneId: number; metadata: PlaybackMetadata }> = [];

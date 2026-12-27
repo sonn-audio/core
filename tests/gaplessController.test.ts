@@ -5,6 +5,7 @@ import { PlaybackQueueNavigator } from '../src/application/playback/PlaybackQueu
 import { ZoneRepository } from '../src/application/zones/ZoneRepository';
 import type { SongStation } from '../src/application/zones/playback/gaplessController';
 import type { QueueItem, QueueState, ZoneContext } from '../src/application/zones/internal/zoneTypes';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // The end of a track stopped its session and started another, with every output told to play a
 // new stream. Here the next track is lined up in the engine ahead of time and, when the zone
@@ -65,6 +66,7 @@ function harness(
   const controller = new GaplessController({
     zoneRepo: zones,
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: () => session,
       armGapless: (_zone: number, source: { path?: string; url?: string }) => {
         calls.push(`arm:${source.path ?? source.url}`);
@@ -360,6 +362,7 @@ function spotifyHarness(options: { items?: QueueItem[] } = {}) {
   const controller = new GaplessController({
     zoneRepo: zones,
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: () => session,
       armGapless: () => {
         calls.push('arm');

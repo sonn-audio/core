@@ -855,12 +855,12 @@ test('audio manager active local session detection ignores stale no-subscriber s
     notifySourceDuration: () => {},
   }, new ZoneAudioPreferences());
 
-  manager.startPlayback(1, 'https://example.com/test.mp3', {
+  manager.startPlayback(zoneSessionKey(1), 'https://example.com/test.mp3', {
     title: 'Track',
     artist: 'Artist',
     album: 'Album',
   });
-  const session = manager.getSession(1);
+  const session = manager.getSession(zoneSessionKey(1));
   assert.ok(session);
   if (!session) {
     return;
@@ -868,28 +868,28 @@ test('audio manager active local session detection ignores stale no-subscriber s
 
   session.playbackStartedAt = Date.now() - 10_000;
   session.startedAt = Date.now() - 10_000;
-  assert.equal(manager.hasActiveLocalSession(1), false);
+  assert.equal(manager.hasActiveLocalSession(zoneSessionKey(1)), false);
 
   stats[0]!.subscribers = 1;
-  assert.equal(manager.hasActiveLocalSession(1), true);
+  assert.equal(manager.hasActiveLocalSession(zoneSessionKey(1)), true);
 
   stats[0]!.subscribers = 0;
   session.playbackStartedAt = Date.now() - 1000;
   session.startedAt = Date.now() - 1000;
-  assert.equal(manager.hasActiveLocalSession(1), true);
+  assert.equal(manager.hasActiveLocalSession(zoneSessionKey(1)), true);
 
   // A speaker reconnecting, long after the start: the session stays its own for a moment (#486).
   session.playbackStartedAt = Date.now() - 60_000;
   session.startedAt = Date.now() - 60_000;
   stats[0]!.lastEmptiedAt = Date.now() - 100;
-  assert.equal(manager.hasActiveLocalSession(1), true);
+  assert.equal(manager.hasActiveLocalSession(zoneSessionKey(1)), true);
 
   // Nobody came back: stale after all.
   stats[0]!.lastEmptiedAt = Date.now() - 10_000;
-  assert.equal(manager.hasActiveLocalSession(1), false);
+  assert.equal(manager.hasActiveLocalSession(zoneSessionKey(1)), false);
 
   hasEngineSession = false;
-  assert.equal(manager.hasActiveLocalSession(1), false);
+  assert.equal(manager.hasActiveLocalSession(zoneSessionKey(1)), false);
 });
 
 test('spotify pipe track change after pause restarts engine instead of continuing same source', () => {
@@ -937,13 +937,13 @@ test('spotify pipe track change after pause restarts engine instead of continuin
     stream: pipe,
   };
 
-  manager.startExternalPlayback(1, 'spotify', playbackSource, {
+  manager.startExternalPlayback(zoneSessionKey(1), 'spotify', playbackSource, {
     title: 'Old Track',
     artist: 'Artist',
     album: 'Album',
   });
-  manager.pausePlayback(1);
-  manager.startExternalPlayback(1, 'spotify', playbackSource, {
+  manager.pausePlayback(zoneSessionKey(1));
+  manager.startExternalPlayback(zoneSessionKey(1), 'spotify', playbackSource, {
     title: 'New Track',
     artist: 'Artist',
     album: 'Album',
@@ -1000,23 +1000,23 @@ test('spotify explicit serviceplay restarts same pipe when request uri changed b
     stream: pipe,
   };
 
-  manager.markPlayRequest(1, { type: 'serviceplay', uri: 'spotify:track:old' });
-  manager.startExternalPlayback(1, 'spotify', playbackSource, {
+  manager.markPlayRequest(zoneSessionKey(1), { type: 'serviceplay', uri: 'spotify:track:old' });
+  manager.startExternalPlayback(zoneSessionKey(1), 'spotify', playbackSource, {
     title: 'Old Track',
     artist: 'Artist',
     album: 'Album',
     audiopath: 'spotify:track:old',
   });
 
-  manager.updateSessionMetadata(1, {
+  manager.updateSessionMetadata(zoneSessionKey(1), {
     title: 'New Track',
     artist: 'Artist',
     album: 'Album',
     audiopath: 'spotify:track:new',
   });
 
-  manager.markPlayRequest(1, { type: 'serviceplay', uri: 'spotify:track:new' });
-  manager.startExternalPlayback(1, 'spotify', playbackSource, {
+  manager.markPlayRequest(zoneSessionKey(1), { type: 'serviceplay', uri: 'spotify:track:new' });
+  manager.startExternalPlayback(zoneSessionKey(1), 'spotify', playbackSource, {
     title: 'New Track',
     artist: 'Artist',
     album: 'Album',
@@ -1555,7 +1555,7 @@ test('a member still holding a session of its own is paused and played as a memb
   const ownSession = { zoneId: MEMBER, state: 'paused', source: 'spotify:track:other' };
   const realGetSession = audioManager.getSession.bind(audioManager);
   (audioManager as unknown as { getSession: (zoneId: number) => unknown }).getSession = (zoneId) =>
-    zoneId === MEMBER ? ownSession : realGetSession(zoneId);
+    zoneId === MEMBER ? ownSession : realGetSession(zoneSessionKey(zoneId));
   try {
     zoneManager.applyPatch(LEADER, { mode: 'play', title: 'One' });
 
@@ -2166,7 +2166,7 @@ test('a zone joining a squeezelite group ends its own session but not its player
   };
   const realGetSession = audioManager.getSession.bind(audioManager);
   (audioManager as unknown as { getSession: (zoneId: number) => unknown }).getSession = (zoneId) =>
-    zoneId === MEMBER ? ownSession : realGetSession(zoneId);
+    zoneId === MEMBER ? ownSession : realGetSession(zoneSessionKey(zoneId));
   const member = repo.get(MEMBER)!;
   const playerStops: number[] = [];
   const realPlayerStop = member.player.stop.bind(member.player);
@@ -2250,7 +2250,7 @@ test('a zone whose speaker went to another source ends its session but leaves th
   };
   const realGetSession = audioManager.getSession.bind(audioManager);
   (audioManager as unknown as { getSession: (zoneId: number) => unknown }).getSession = (zoneId) =>
-    zoneId === ZONE ? ownSession : realGetSession(zoneId);
+    zoneId === ZONE ? ownSession : realGetSession(zoneSessionKey(zoneId));
   const ctx = internals.zoneRepo.get(ZONE)!;
   const playerStops: number[] = [];
   const realPlayerStop = ctx.player.stop.bind(ctx.player);
@@ -2510,12 +2510,12 @@ test('a zone asked to play counts as starting until its session starts or the re
     notifyOutputState: () => {},
     notifySourceDuration: () => {},
   }, new ZoneAudioPreferences());
-  assert.equal(manager.hasOwnSession(7), false);
-  manager.markPlayRequest(7, { uri: 'spotify:track:x', type: 'serviceplay' });
-  assert.equal(manager.hasOwnSession(7), true);
-  assert.equal(manager.hasOwnSession(8), false);
-  manager.clearPlayRequest(7);
-  assert.equal(manager.hasOwnSession(7), false);
+  assert.equal(manager.hasOwnSession(zoneSessionKey(7)), false);
+  manager.markPlayRequest(zoneSessionKey(7), { uri: 'spotify:track:x', type: 'serviceplay' });
+  assert.equal(manager.hasOwnSession(zoneSessionKey(7)), true);
+  assert.equal(manager.hasOwnSession(zoneSessionKey(8)), false);
+  manager.clearPlayRequest(zoneSessionKey(7));
+  assert.equal(manager.hasOwnSession(zoneSessionKey(7)), false);
 });
 
 test("a BluOS player's preset goes to the player, never to sonn's queue", async () => {

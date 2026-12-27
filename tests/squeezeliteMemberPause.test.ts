@@ -6,6 +6,7 @@ import { getGroupByZone, removeGroupByLeader, upsertGroup } from '../src/applica
 import { SqueezeliteOutput } from '../src/adapters/outputs/squeezelite/squeezeliteOutput';
 import type { OutputPorts } from '../src/adapters/outputs/outputPorts';
 import type { PlaybackSession } from '../src/ports/types/playback';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // Pausing one member of a squeezelite sync-group (#409). The member's pause used to ask
 // the whole group to pause, which silenced the leader while its session ran on; and a
@@ -76,6 +77,7 @@ function harness() {
 
   const ports = {
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: (zoneId: number) => (zoneId === LEADER ? leaderSession : undefined),
       getOutputSettings: () => null,
       startExternalPlayback: () => null,

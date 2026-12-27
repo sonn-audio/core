@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { ZonePlayer } from '../src/application/playback/zonePlayer';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 test('zone player emits ended when end guard is configured', () => {
-  const audioManager = { getSession: () => null } as any;
+  const audioManager = { keyOfRoom: zoneSessionKey, getSession: () => null } as any;
   const player = new ZonePlayer(audioManager, 1, 'Zone', '00:00:00:00:00:00', true);
 
   let ended = false;

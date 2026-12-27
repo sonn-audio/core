@@ -9,7 +9,7 @@ import type {
 } from '@/ports/OutputsTypes';
 import type { PlaybackSession } from '@/ports/types/playback';
 import type { ConfigPort } from '@/ports/ConfigPort';
-import { buildBaseUrl, resolveStreamUrl } from '@/shared/streamUrl';
+import { buildBaseUrl, resolveStreamUrl, musicKeyOfStreamUrl } from '@/shared/streamUrl';
 import {
   acquireMaApiForBridge,
   findMusicAssistantBridge,
@@ -274,7 +274,8 @@ export class MusicAssistantOutput implements ZoneOutput {
     });
     const url = resolveStreamUrl({
       baseUrl,
-      zoneId: this.zoneId,
+      // The session's own url carries the key of the music the room plays.
+      musicKey: musicKeyOfStreamUrl(session?.stream?.url) ?? this.zoneId,
       // The extension selects which profile the stream handler serves, so it has to follow the choice.
       defaultExt: this.streamProfile() === 'flac' ? 'flac' : 'mp3',
       // Cache-bust per session id so MA refetches when our session rotates.

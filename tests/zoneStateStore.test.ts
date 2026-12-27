@@ -6,6 +6,7 @@ import { ZoneRepository } from '../src/application/zones/ZoneRepository';
 import type { ZoneContext } from '../src/application/zones/internal/zoneTypes';
 import type { ZoneState } from '../src/domain/zones/zoneState';
 import { AudioType } from '../src/domain/zones/enums';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -92,6 +93,7 @@ function buildStore(opts: {
     // Only these three are ever reached; typing the literal through Pick keeps the
     // parameters inferred, and the cast stays narrow and visible.
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: () => fakes.audioSession as never,
       updateSessionTiming: (zoneId, elapsed, duration) => {
         fakes.sessionTimingCalls.push({ zoneId, elapsed, duration });
@@ -105,7 +107,7 @@ function buildStore(opts: {
       },
     } satisfies Pick<
       AudioManager,
-      'getSession' | 'updateSessionTiming' | 'updateSessionMetadata'
+      'getSession' | 'updateSessionTiming' | 'updateSessionMetadata' | 'keyOfRoom'
     > as unknown as AudioManager,
   });
 

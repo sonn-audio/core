@@ -40,6 +40,7 @@ test('a cast output whose speaker was unreachable dials it again on the next pla
   try {
     const ports = {
       config: { getSystemConfig: () => ({ audioserver: { ip: '10.0.0.2' } }) },
+      audioManager: { keyOfRoom: (zoneId: number) => zoneId },
     } as unknown as OutputPorts;
     const output = new GoogleCastOutput(2, 'Probe 2', { host: '10.0.0.9' }, ports);
     const session = {
@@ -84,6 +85,7 @@ async function stoppedCastOutput(frontAppId: string) {
   })) as unknown as typeof loader.loadGoogleCastModule;
   const ports = {
     config: { getSystemConfig: () => ({ audioserver: { ip: '10.0.0.2' } }) },
+    audioManager: { keyOfRoom: (zoneId: number) => zoneId },
   } as unknown as OutputPorts;
   const output = new GoogleCastOutput(2, 'Probe 2', { host: '10.0.0.9' }, ports);
   (output as unknown as { receiverReleaseDelayMs: number }).receiverReleaseDelayMs = 5;

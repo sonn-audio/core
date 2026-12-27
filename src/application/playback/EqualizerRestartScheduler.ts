@@ -1,12 +1,12 @@
 import type { ComponentLogger } from '@/shared/logging/logger';
 import type { PlaybackService } from '@/application/playback/PlaybackService';
 import type { PlaybackSession } from '@/ports/types/playback';
-import { zoneSessionKey } from '@/ports/types/SessionKey';
+import type { SessionKey } from '@/ports/types/SessionKey';
 
 export type EqualizerRestartSchedulerDeps = {
-  getSession: (zoneId: number) => PlaybackSession | undefined;
+  getSession: (key: SessionKey) => PlaybackSession | undefined;
   playbackService: Pick<PlaybackService, 'hasSession' | 'restartZoneForEqualizer'>;
-  getEqualizerBands: (zoneId: number) => ReadonlyArray<number> | null;
+  getEqualizerBands: (key: SessionKey) => ReadonlyArray<number> | null;
   log: ComponentLogger;
 };
 
@@ -27,25 +27,25 @@ export class EqualizerRestartScheduler {
     this.debounceMs = debounceMs;
   }
 
-  public schedule(zoneId: number): void {
-    const existing = this.timers.get(zoneId);
+  public schedule(key: SessionKey): void {
+    const existing = this.timers.get(key);
     if (existing) {
       clearTimeout(existing);
     }
     const timer = setTimeout(() => {
-      this.timers.delete(zoneId);
-      this.apply(zoneId);
+      this.timers.delete(key);
+      this.apply(key);
     }, this.debounceMs);
     timer.unref?.();
-    this.timers.set(zoneId, timer);
+    this.timers.set(key, timer);
   }
 
-  private apply(zoneId: number): void {
-    const session = this.deps.getSession(zoneId);
+  private apply(key: SessionKey): void {
+    const session = this.deps.getSession(key);
     if (!session || !session.playbackSource) {
       return;
     }
-    if (!this.deps.playbackService.hasSession(zoneSessionKey(zoneId))) {
+    if (!this.deps.playbackService.hasSession(key)) {
       return;
     }
     if (session.state !== 'playing') {
@@ -55,10 +55,10 @@ export class EqualizerRestartScheduler {
     // Cast, ...) stay attached. The standard PlaybackService.start path
     // calls stop({ discardSubscribers: true }) which destroys their
     // PassThrough streams and forces the user to press Play again.
-    const bands = this.deps.getEqualizerBands(zoneId);
+    const bands = this.deps.getEqualizerBands(key);
     const resumeAtSec = resumePosition(session);
-    this.deps.log.info('restarting audio engine to apply equalizer change', { zoneId, resumeAtSec });
-    this.deps.playbackService.restartZoneForEqualizer(zoneSessionKey(zoneId), bands, resumeAtSec);
+    this.deps.log.info('restarting audio engine to apply equalizer change', { zoneId: key, resumeAtSec });
+    this.deps.playbackService.restartZoneForEqualizer(key, bands, resumeAtSec);
   }
 }
 

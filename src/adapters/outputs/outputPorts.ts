@@ -38,7 +38,7 @@ type OutputHandlers = {
 
 type AudioManagerHandle = Pick<
   AudioManager,
-  'getSession' | 'getOutputSettings' | 'startExternalPlayback'
+  'getSession' | 'getOutputSettings' | 'startExternalPlayback' | 'keyOfRoom'
 >;
 
 type ZoneAudioPrefsHandle = Pick<ZoneAudioPreferences, 'getEffectiveOutputSettings'>;

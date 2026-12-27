@@ -6,6 +6,7 @@ import { getGroupByZone, removeGroupByLeader, upsertGroup } from '../src/applica
 import { SqueezeliteOutput } from '../src/adapters/outputs/squeezelite/squeezeliteOutput';
 import type { OutputPorts } from '../src/adapters/outputs/outputPorts';
 import type { PlaybackSession } from '../src/ports/types/playback';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // A doorbell rung in two Squeezelite rooms (#359) — the reporter's hall, which was playing
 // music, and kitchen, which was off. Each room played the bell as a stream of its own, and
@@ -84,6 +85,7 @@ function harness() {
 
   const ports = {
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: (zoneId: number) => sessions.get(zoneId) ?? null,
       getOutputSettings: () => null,
       startExternalPlayback: () => null,

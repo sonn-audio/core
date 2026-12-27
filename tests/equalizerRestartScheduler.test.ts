@@ -3,6 +3,7 @@ import { test } from './testHarness';
 import { EqualizerRestartScheduler } from '../src/application/playback/EqualizerRestartScheduler';
 import { createLogger } from '../src/shared/logging/logger';
 import type { PlaybackSession } from '../src/ports/types/playback';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -55,7 +56,7 @@ test('EqualizerRestartScheduler triggers restart after debounce when session is 
   fakes.hasSession.add(1);
   fakes.bands.set(1, [0, 0, 0, 0, 0]);
 
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(20);
 
   assert.equal(fakes.restartCalls.length, 1);
@@ -69,11 +70,11 @@ test('EqualizerRestartScheduler debounces repeated schedules into a single resta
   fakes.hasSession.add(1);
   fakes.bands.set(1, null);
 
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(2);
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(2);
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(40);
 
   assert.equal(fakes.restartCalls.length, 1);
@@ -81,7 +82,7 @@ test('EqualizerRestartScheduler debounces repeated schedules into a single resta
 
 test('EqualizerRestartScheduler skips restart when there is no session', async () => {
   const { scheduler, fakes } = buildScheduler(5);
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(20);
   assert.equal(fakes.restartCalls.length, 0);
 });
@@ -91,7 +92,7 @@ test('EqualizerRestartScheduler skips restart when session has no playbackSource
   fakes.sessions.set(1, makeSession('playing', false));
   fakes.hasSession.add(1);
 
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(20);
 
   assert.equal(fakes.restartCalls.length, 0);
@@ -101,7 +102,7 @@ test('EqualizerRestartScheduler skips restart when playbackService no longer hol
   const { scheduler, fakes } = buildScheduler(5);
   fakes.sessions.set(1, makeSession('playing'));
 
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(20);
 
   assert.equal(fakes.restartCalls.length, 0);
@@ -112,7 +113,7 @@ test('EqualizerRestartScheduler skips restart when session is paused', async () 
   fakes.sessions.set(1, makeSession('paused'));
   fakes.hasSession.add(1);
 
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(20);
 
   assert.equal(fakes.restartCalls.length, 0);
@@ -127,8 +128,8 @@ test('EqualizerRestartScheduler keeps zones independent', async () => {
   fakes.bands.set(1, [1]);
   fakes.bands.set(2, [2]);
 
-  scheduler.schedule(1);
-  scheduler.schedule(2);
+  scheduler.schedule(zoneSessionKey(1));
+  scheduler.schedule(zoneSessionKey(2));
   await wait(20);
 
   assert.equal(fakes.restartCalls.length, 2);
@@ -142,7 +143,7 @@ test('EqualizerRestartScheduler reads bands at apply-time, not schedule-time', a
   fakes.hasSession.add(1);
   fakes.bands.set(1, [0, 0]);
 
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   // Bands change between schedule and apply — apply should see the new value.
   fakes.bands.set(1, [9, 9]);
   await wait(30);
@@ -168,7 +169,7 @@ test('a track restart resumes at the current position instead of rewinding', asy
   fakes.sessions.set(1, makeTrackSession(42.7, 300));
   fakes.hasSession.add(1);
 
-  scheduler.schedule(1);
+  scheduler.schedule(zoneSessionKey(1));
   await wait(20);
 
   assert.equal(fakes.restartCalls[0]?.resumeAtSec, 42);
@@ -188,8 +189,8 @@ test('live and unpositionable sources restart without a seek', async () => {
   fakes.hasSession.add(1);
   fakes.hasSession.add(2);
 
-  scheduler.schedule(1);
-  scheduler.schedule(2);
+  scheduler.schedule(zoneSessionKey(1));
+  scheduler.schedule(zoneSessionKey(2));
   await wait(20);
 
   assert.equal(fakes.restartCalls.length, 2);

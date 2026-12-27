@@ -118,7 +118,12 @@ test('a sync stream starts primed only when its url asks for it (#359)', () => {
       return new EventEmitter();
     },
   };
-  const handler = new AudioStreamHandler(engine as any, {} as any, {} as any, {} as any) as any;
+  const handler = new AudioStreamHandler(
+    engine as any,
+    {} as any,
+    { keyOfRoom: (zoneId: number) => zoneId } as any,
+    {} as any,
+  ) as any;
   const open = (url: string, syncId: string) => {
     const entry = handler.getOrCreateSyncEntry(
       syncId,

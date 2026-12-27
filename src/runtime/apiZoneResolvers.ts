@@ -119,7 +119,7 @@ export function createApiZoneResolvers(deps: ApiZoneResolverDeps): ApiZoneResolv
      * Read from the engine's session stats, the same source the admin UI's
      * `tech.streamStats` uses.
      */
-    resolveStreamFormat: (zoneId) => toApiAudioFormat(deps.audioManager().getStreamStats(zoneId)),
+    resolveStreamFormat: (zoneId) => toApiAudioFormat(deps.audioManager().getStreamStats(deps.audioManager().keyOfRoom(zoneId))),
 
     resolvePowerState: (zoneId) => deps.zoneManager().getPowerState(zoneId),
   };

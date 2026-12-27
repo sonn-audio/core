@@ -6,6 +6,7 @@ import { getGroupByZone, removeGroupByLeader, upsertGroup } from '../src/applica
 import { SqueezeliteOutput } from '../src/adapters/outputs/squeezelite/squeezeliteOutput';
 import type { OutputPorts } from '../src/adapters/outputs/outputPorts';
 import type { PlaybackSession } from '../src/ports/types/playback';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // Grouping in squeezelite is leader-centric: members follow the leader's stream URL and
 // are unpaused against its clock. A mixed group has a leader on another protocol, so none
@@ -160,6 +161,7 @@ function outputHarness(options: {
 
   const ports = {
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: () => session,
       getOutputSettings: () => null,
       startExternalPlayback: () => null,

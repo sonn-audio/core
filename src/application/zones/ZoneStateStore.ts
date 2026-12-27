@@ -258,12 +258,12 @@ export class ZoneStateStore {
     }
     this.deps.onStatePatch?.(zoneId, patch, nextState);
     this.deps.syncGroupMembersPatch(zoneId, patch, force);
-    const session = this.deps.audioManager.getSession(zoneId);
+    const session = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId));
     if (session) {
       if ('time' in patch || 'duration' in patch) {
         const elapsed = typeof ctx.state.time === 'number' ? ctx.state.time : session.elapsed;
         const duration = typeof ctx.state.duration === 'number' ? ctx.state.duration : session.duration;
-        this.deps.audioManager.updateSessionTiming(zoneId, elapsed, duration);
+        this.deps.audioManager.updateSessionTiming(this.deps.audioManager.keyOfRoom(zoneId), elapsed, duration);
       }
       const hasMetadataUpdate =
         'title' in patch ||
@@ -326,7 +326,7 @@ export class ZoneStateStore {
           prev.audiopath === nextMetadata.audiopath &&
           prev.station === nextMetadata.station;
         if (!unchanged) {
-          this.deps.audioManager.updateSessionMetadata(zoneId, nextMetadata);
+          this.deps.audioManager.updateSessionMetadata(this.deps.audioManager.keyOfRoom(zoneId), nextMetadata);
         }
       }
     }

@@ -7,6 +7,7 @@ import type { EnginePort, EngineSessionStats, EngineSessionTerminationHandler } 
 import type { EngineStartOptions, PlaybackSource } from '../src/ports/EngineTypes';
 import type { SessionKey } from '../src/ports/types/SessionKey';
 import { ZonePlayer } from '../src/application/playback/zonePlayer';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 /*
  * #350: a track whose length nobody could state used to be given a hardcoded 120, and the zone clock
@@ -94,19 +95,19 @@ test('a track that starts without a length gets the one ffmpeg reads, and the zo
   const { manager, engine, learned } = buildManager();
 
   manager.startExternalPlayback(
-    1,
+    zoneSessionKey(1),
     'applemusic',
     { kind: 'url', url: 'https://example.invalid/track.m4a' },
     { title: 'Perfume', artist: 'X', album: 'Y' },
     true,
   );
-  assert.equal(manager.getSession(1)?.duration, 0, 'nothing is invented at start');
+  assert.equal(manager.getSession(zoneSessionKey(1))?.duration, 0, 'nothing is invented at start');
   assert.equal(learned.length, 0, 'and nothing is claimed before ffmpeg speaks');
 
   engine.sourceDurationSec = 240;
   await afterAPoll();
 
-  assert.equal(manager.getSession(1)?.duration, 240, 'the session adopts the real length');
+  assert.equal(manager.getSession(zoneSessionKey(1))?.duration, 240, 'the session adopts the real length');
   assert.deepEqual(learned, [{ zoneId: 1, durationSec: 240 }], 'and the zone clock is told exactly once');
 });
 
@@ -114,7 +115,7 @@ test('a length that only turns up when the source runs out is still adopted', as
   const { manager, engine, learned } = buildManager();
 
   manager.startExternalPlayback(
-    1,
+    zoneSessionKey(1),
     'applemusic',
     { kind: 'url', url: 'https://example.invalid/no-index-up-front.m4a' },
     { title: 'Perfume', artist: '', album: '' },
@@ -133,7 +134,7 @@ test('a live source is left with no length all the way through the manager', asy
   const { manager, engine, learned } = buildManager();
 
   manager.startExternalPlayback(
-    1,
+    zoneSessionKey(1),
     'tunein',
     { kind: 'url', url: 'https://example.invalid/stream' },
     { title: 'Station', artist: '', album: '', isRadio: true },
@@ -152,7 +153,7 @@ test('a looped alarm is not given the length of one pass of its clip', async () 
   // #494: the alarm clip is four seconds long and loops until the alarm is switched off. ffmpeg
   // reads those four seconds off the file, and a zone told so ended the alarm after one pass.
   manager.startExternalPlayback(
-    1,
+    zoneSessionKey(1),
     'alert',
     { kind: 'file', path: '/data/alerts/alarm.mp3', loop: true },
     { title: 'alarm', artist: '', album: '', isAlert: true },
@@ -161,7 +162,7 @@ test('a looped alarm is not given the length of one pass of its clip', async () 
   engine.sourceDurationSec = 4;
   await afterAPoll();
 
-  assert.equal(manager.getSession(1)?.duration, 0, 'a loop has no length');
+  assert.equal(manager.getSession(zoneSessionKey(1))?.duration, 0, 'a loop has no length');
   assert.equal(learned.length, 0, 'so the zone clock is given none to end it on');
 });
 
@@ -169,7 +170,7 @@ test('a length the provider already stated is passed to the engine so it keeps f
   const { manager, engine } = buildManager();
 
   manager.startExternalPlayback(
-    1,
+    zoneSessionKey(1),
     'applemusic',
     { kind: 'url', url: 'https://example.invalid/known.m4a' },
     { title: 'Perfume', artist: '', album: '', duration: 240 },
@@ -198,6 +199,7 @@ function playerWithSession(durationSec: number) {
     profiles: ['mp3'],
   };
   const audioManager: any = {
+    keyOfRoom: zoneSessionKey,
     startExternalPlayback: () => session,
     waitForFirstChunk: () => Promise.resolve(true),
     getSession: () => session,

@@ -6,6 +6,7 @@ import { createLogger } from '../src/shared/logging/logger';
 import type { ZoneContext } from '../src/application/zones/internal/zoneTypes';
 import type { ZoneState } from '../src/domain/zones/zoneState';
 import type { PlaybackSession } from '../src/ports/types/playback';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 type RouterFakes = {
   zones: ZoneRepository;
@@ -43,6 +44,7 @@ function buildRouter(opts: { controller?: string; forgetRadioStation?: (zoneId: 
   const router = new ExternalStateRouter({
     zones,
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       hasActiveLocalSession: (zoneId) => fakes.activeLocal.has(zoneId),
       outputHasTakenStream: (zoneId) => !fakes.notYetTaken.has(zoneId),
       getSession: (zoneId) => fakes.sessions.get(zoneId) ?? null,

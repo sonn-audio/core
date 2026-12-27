@@ -161,7 +161,7 @@ async function handleZoneStates(res: ServerResponse, deps: ZonesHandlerDeps): Pr
     const clockOffsetMs = await deps.getClockOffsetMs();
     const zones = (cfg.zones ?? []).map((zone) => {
       const state = deps.zoneManager.getState(zone.id);
-      const session = deps.audioManager.getSession(zone.id);
+      const session = deps.audioManager.getSession(deps.audioManager.keyOfRoom(zone.id));
       const playbackSource = session?.playbackSource;
       const effectiveOutput = deps.zoneAudioPrefs.getEffectiveOutputSettings(zone.id);
       const techSnapshot = deps.zoneManager.getTechnicalSnapshot(zone.id);
@@ -197,7 +197,7 @@ async function handleZoneStates(res: ServerResponse, deps: ZonesHandlerDeps): Pr
             pcm: session.pcmStream?.url ?? null,
           }
         : undefined;
-      const streamStats = deps.audioManager.getStreamStats(zone.id);
+      const streamStats = deps.audioManager.getStreamStats(deps.audioManager.keyOfRoom(zone.id));
       // Any registered zone has a technical snapshot, so an idle zone still reports its
       // configured transports. This used to key on whether a squeezelite player
       // happened to match, which meant an idle Sonos or Cast zone reported no `tech`

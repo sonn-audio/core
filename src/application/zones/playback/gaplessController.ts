@@ -135,7 +135,7 @@ export class GaplessController {
     if (entry.spotify) {
       this.deps.dropSpotifyLineUp?.(zoneId);
     } else {
-      this.deps.audioManager.disarmGapless(zoneId);
+      this.deps.audioManager.disarmGapless(this.deps.audioManager.keyOfRoom(zoneId));
     }
   }
 
@@ -144,13 +144,13 @@ export class GaplessController {
     if (lined) {
       // A join belongs to the engine session it was made in. A stop, a seek or a restart since then
       // replaced that session, and what was joined onto it went with it.
-      if (!lined.joined || this.deps.audioManager.isOnEngineSession(zoneId, lined.joined.engineSession)) {
+      if (!lined.joined || this.deps.audioManager.isOnEngineSession(this.deps.audioManager.keyOfRoom(zoneId), lined.joined.engineSession)) {
         return;
       }
       this.state.delete(zoneId);
     }
     if (!this.enabled()) return;
-    const session = this.deps.audioManager.getSession(zoneId);
+    const session = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId));
     // A station's song has its length on the session. The zone's clock reports none for it: what
     // the zone shows as the length is the station's to say, so the clock's own is held back, and
     // with a length of nothing no song was ever lined up.
@@ -269,7 +269,7 @@ export class GaplessController {
     if (!source || this.state.get(zoneId) !== entry) {
       return false;
     }
-    const splice = await this.deps.audioManager.armGapless(zoneId, source, entry.metadata);
+    const splice = await this.deps.audioManager.armGapless(this.deps.audioManager.keyOfRoom(zoneId), source, entry.metadata);
     if (!splice || this.state.get(zoneId) !== entry) {
       return false;
     }
@@ -293,7 +293,7 @@ export class GaplessController {
     entry: GaplessEntry,
     spotify: NonNullable<GaplessEntry['spotify']>,
   ): Promise<boolean> {
-    const continuation = this.deps.audioManager.pipeContinuation(zoneId);
+    const continuation = this.deps.audioManager.pipeContinuation(this.deps.audioManager.keyOfRoom(zoneId));
     if (!continuation || !this.deps.lineUpSpotify) {
       return false;
     }
@@ -301,7 +301,7 @@ export class GaplessController {
     if (
       !played ||
       this.state.get(zoneId) !== entry ||
-      !this.deps.audioManager.isOnEngineSession(zoneId, continuation.engineSession)
+      !this.deps.audioManager.isOnEngineSession(this.deps.audioManager.keyOfRoom(zoneId), continuation.engineSession)
     ) {
       return false;
     }
@@ -404,7 +404,7 @@ export class GaplessController {
         }
       : entry.metadata;
     const session = this.deps.audioManager.adoptGaplessNext(
-      zoneId,
+      this.deps.audioManager.keyOfRoom(zoneId),
       entry.joined.source,
       metadata,
       entry.joined.engineSession,

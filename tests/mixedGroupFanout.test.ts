@@ -7,6 +7,7 @@ import type { ZoneManagerFacade } from '../src/application/zones/createZoneManag
 import type { ConfigPort } from '../src/ports/ConfigPort';
 import type { AudioManager } from '../src/application/playback/audioManager';
 import type { ZoneState } from '../src/domain/zones/zoneState';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // Which members the mixed group controller has to feed is not "do the protocols differ".
 // It is "will anything else feed them". Two DLNA zones share a protocol and still have no
@@ -27,6 +28,7 @@ function controllerFor(zones: Record<number, ZoneSpec>, options: { mixedEnabled:
   } as unknown as ConfigPort;
 
   const audioManager = {
+    keyOfRoom: zoneSessionKey,
     // No session for the leader: the controller falls back to replaying its audiopath,
     // which is the branch that shows which members it decided to feed.
     getSession: () => undefined,
@@ -134,6 +136,7 @@ test('a member whose session let go of its pipe is dropped, not fed forever (#42
   const memberStreams = new Map<number, PassThrough>();
   const configPort = { getConfig: () => ({ groups: { mixedGroupEnabled: false } }) } as unknown as ConfigPort;
   const audioManager = {
+    keyOfRoom: zoneSessionKey,
     getSession: (zoneId: number) =>
       zoneId === LEADER
         ? { playbackSource: { kind: 'url', url: 'http://x' }, profiles: ['pcm'], stream: { id: 's1' }, metadata: {} }

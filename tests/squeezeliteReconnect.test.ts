@@ -4,6 +4,7 @@ import { SqueezeliteOutput } from '../src/adapters/outputs/squeezelite/squeezeli
 import { EventType, PlayerState } from '@sonn-audio/node-slimproto';
 import type { OutputPorts } from '../src/adapters/outputs/outputPorts';
 import type { PlaybackSession } from '../src/ports/types/playback';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // A squeezelite client that drops and comes back left the server streaming into a socket
 // nobody read: the session stayed alive, the zone still said `play`, and the returning
@@ -77,6 +78,7 @@ function harness(
 
   const ports = {
     audioManager: {
+      keyOfRoom: zoneSessionKey,
       getSession: () => session,
       getOutputSettings: () => null,
       startExternalPlayback: () => null,

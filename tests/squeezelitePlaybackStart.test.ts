@@ -4,6 +4,7 @@ import { SqueezeliteOutput } from '../src/adapters/outputs/squeezelite/squeezeli
 import { EventType, PlayerState } from '@sonn-audio/node-slimproto';
 import type { OutputPorts } from '../src/adapters/outputs/outputPorts';
 import type { PlaybackSession } from '../src/ports/types/playback';
+import { zoneSessionKey } from '../src/ports/types/SessionKey';
 
 // A doorbell over music put a Squeezelite room at bell volume before the bell could be
 // heard (#359). The player flushes, reconnects and refills its buffer before the alert
@@ -48,7 +49,7 @@ function harness() {
   } as unknown as PlaybackSession;
 
   const ports = {
-    audioManager: { getSession: () => session, getOutputSettings: () => null },
+    audioManager: { keyOfRoom: zoneSessionKey, getSession: () => session, getOutputSettings: () => null },
     groupTracker: { getGroupByZone: () => null, onGroupChanged: () => () => undefined },
     squeezeliteCore: {
       getPlayer: () => player,
