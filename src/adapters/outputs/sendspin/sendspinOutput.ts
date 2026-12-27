@@ -1170,9 +1170,19 @@ export class SendspinOutput implements ZoneOutput {
       case 'pause':
         this.ports.zoneManager.handleCommand(this.zoneId, 'pause');
         break;
-      case 'stop':
-        this.ports.zoneManager.handleCommand(this.zoneId, 'stop');
+      case 'stop': {
+        // A controller's stop is the group's, as its other commands are: sent to every room of the
+        // group as a grouped command, it stops the group rather than taking this room out of it.
+        const group = this.ports.groupTracker.getGroupByZone(this.zoneId);
+        if (!group) {
+          this.ports.zoneManager.handleCommand(this.zoneId, 'stop');
+          break;
+        }
+        for (const zoneId of group.members) {
+          this.ports.zoneManager.handleCommand(zoneId, 'stop', undefined, { groupedTargets: group.members });
+        }
         break;
+      }
       case 'next':
         this.ports.zoneManager.handleCommand(this.zoneId, 'next');
         break;

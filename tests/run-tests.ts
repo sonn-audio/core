@@ -2497,6 +2497,43 @@ test("a command in a room of a group is the group's, but the room's volume and s
   }
 });
 
+test("a stop in the room carrying a group's music takes that room out too; a grouped stop stops the group (#538)", async () => {
+  const FIRST = 68;
+  const SECOND = 69;
+  const THIRD = 70;
+  const { zoneManager, groupManager, groupTracker } = await getZoneHarness();
+  await zoneManager.replaceAll(
+    [createZoneConfig(FIRST, 'Kitchen'), createZoneConfig(SECOND, 'Living'), createZoneConfig(THIRD, 'Study')],
+    { spotify: {} },
+  );
+  zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
+  assert.ok(groupManager.join(SECOND, FIRST).ok);
+  assert.ok(groupManager.join(THIRD, FIRST).ok);
+  assert.equal(zoneManager.musicCarrierOf(THIRD), FIRST);
+  const spy = spyZonePlayback(zoneManager);
+  try {
+    // A grouped stop reaches every room: the group's music stops, and nobody leaves.
+    for (const zoneId of [FIRST, SECOND, THIRD]) {
+      zoneManager.handleCommand(zoneId, 'stop', undefined, { groupedTargets: [FIRST, SECOND, THIRD] });
+    }
+    assert.deepEqual(spy.calls, [`${FIRST}:stop`]);
+    assert.deepEqual(groupTracker.getGroupByZone(FIRST)?.members, [FIRST, SECOND, THIRD]);
+
+    // A stop in the room carrying the music is that room leaving, as in any other.
+    spy.calls.length = 0;
+    zoneManager.handleCommand(FIRST, 'stop');
+    assert.equal(groupTracker.getGroupByZone(FIRST), undefined, 'the room is out');
+    assert.deepEqual(groupTracker.getGroupByZone(SECOND)?.members, [SECOND, THIRD]);
+    assert.equal(zoneManager.musicCarrierOf(THIRD), SECOND, 'the music goes on in another room');
+    assert.equal(zoneManager.getState(FIRST)?.mode, 'stop');
+    assert.ok(!spy.calls.some((call) => call.startsWith(`${SECOND}:`) || call.startsWith(`${THIRD}:`)), 'the group is not stopped');
+  } finally {
+    spy.restore();
+    groupTracker.removeGroupByLeader(SECOND);
+    groupTracker.removeGroupByLeader(FIRST);
+  }
+});
+
 test("the room carrying a group's music can leave, and the music goes on in the group (#538)", async () => {
   const FIRST = 65;
   const SECOND = 66;

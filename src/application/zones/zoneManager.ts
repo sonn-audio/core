@@ -979,6 +979,9 @@ export class ZoneManager {
       if (!GROUP_TRANSPORT_COMMANDS.has(command) && this.routeToMusicCarrier(ctx, command, payload, context?.groupedTargets)) {
         return;
       }
+      if (this.leaveGroupOnStop(ctx, transport, context?.groupedTargets)) {
+        return;
+      }
       if (this.routeDeviceGroupMemberTransport(ctx, command, payload, context?.groupedTargets)) {
         return;
       }
@@ -1174,13 +1177,47 @@ export class ZoneManager {
    *
    * Stop and off are the room's own: a Loxone automation stops a room nobody is in any more, not
    * the house (#481). So they take the room out of a group made in sonn, and the rest of the group
-   * plays on. A room of a fixed group cannot leave it (#434), and its players always play the same
-   * source, so there they stop the group.
+   * plays on; in the room that carries the music as well (`leaveGroupOnStop`). A room of a fixed
+   * group cannot leave it (#434), and its players always play the same source, so there they stop
+   * the group.
    *
    * Pause, play and stop of a member with a speaker of its own in a group on the devices, and of
    * a squeezelite member that can sit the group out, are settled before this
    * (`routeDeviceGroupMemberTransport`, `routeGroupMemberTransport`).
    */
+  /**
+   * A stop or off in the room that carries its group's music takes that room out of the group, as
+   * one in any other room of it does (`routeToMusicCarrier`): the music is handed to another room
+   * of the group and plays on there. Settled before the room's speaker controller, which would
+   * stop the speakers of the whole group.
+   *
+   * A grouped stop is sent to every room of the group, the one carrying the music too, and stops
+   * the group. A room of a fixed group stops it as well, as it cannot leave (#434).
+   */
+  private leaveGroupOnStop(ctx: ZoneContext, transport: string, groupedTargets: readonly number[] | undefined): boolean {
+    if ((transport !== 'stop' && transport !== 'off') || groupedTargets?.length) {
+      return false;
+    }
+    if (this.musicCarrierOf(ctx.id) !== ctx.id) {
+      return false;
+    }
+    const group = getGroupByZone(ctx.id);
+    if (!group || group.source === 'fixed' || group.members.length < 2) {
+      return false;
+    }
+    if (!this.groupLeaveHook?.(ctx.id)) {
+      return false;
+    }
+    this.log.debug('stop in the room that carries a group\'s music takes it out of the group', {
+      zoneId: ctx.id,
+      command: transport,
+      carrier: this.musicCarrierOf(ctx.id),
+    });
+    // The group manager stopped the room as it let it go; it plays its own music, stopped.
+    this.applyPatch(ctx.id, { mode: 'stop' });
+    return true;
+  }
+
   private routeToMusicCarrier(
     ctx: ZoneContext,
     command: string,
