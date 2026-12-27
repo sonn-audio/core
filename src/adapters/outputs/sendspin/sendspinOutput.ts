@@ -1,6 +1,7 @@
 import { Jimp, JimpMime } from 'jimp';
 import { createLogger } from '@/shared/logging/logger';
 import type { PlaybackSession } from '@/ports/types/playback';
+import type { SessionKey } from '@/ports/types/SessionKey';
 import {
   audioOutputSettings,
   pcmBitDepthFromFormat,
@@ -918,6 +919,55 @@ export class SendspinOutput implements ZoneOutput {
 
   /** Start playback for this zone on the Sendspin client. */
   public async play(session: PlaybackSession): Promise<void> {
+    await this.startPlaying(session);
+  }
+
+  /**
+   * This room drives its group now, the room that did having left or handed it on (#538). The
+   * group's music plays on in the engine, so this zone starts its stream on it as it runs: in the
+   * format the engine already makes it in, when this zone's client takes that, since the source
+   * may be one that cannot start over (a Spotify or AirPlay stream). The stream this client and the
+   * group's other clients heard from the room before is ended first, as a pause does, so what
+   * starts is one stream with one timeline.
+   */
+  public async carryGroup(_from: number): Promise<boolean> {
+    const key = this.ports.audioManager.keyOfRoom(this.zoneId);
+    const session = this.ports.audioManager.getSession(key);
+    if (!session?.playbackSource || session.state !== 'playing') {
+      return false;
+    }
+    this.claimOwnership();
+    this.endClientStreams();
+    const running = this.runningEngineFormat(key);
+    const takes =
+      running !== null &&
+      declaresFormat(this.getDeclaredFormats(), running) &&
+      this.groupMembersAccept(running);
+    await this.startPlaying(session, takes ? { formatOverride: running } : {});
+    return true;
+  }
+
+  /** The PCM format the engine makes the music in now, or null when it makes none. */
+  private runningEngineFormat(key: SessionKey): SendspinFormat | null {
+    const latest = this.ports.engine
+      .getSessionStats(key)
+      .filter((stats) => stats.profile === 'pcm')
+      .sort((a, b) => b.startedAt - a.startedAt)[0];
+    if (!latest) {
+      return null;
+    }
+    return {
+      codec: AudioCodec.PCM,
+      sampleRate: latest.sampleRate,
+      channels: latest.channels,
+      bitDepth: latest.pcmBitDepth as PcmBitDepth,
+    };
+  }
+
+  private async startPlaying(
+    session: PlaybackSession,
+    options: { formatOverride?: Partial<SendspinFormat> } = {},
+  ): Promise<void> {
     this.lastPlayRequestAtMs = Date.now();
     this.firstFrameLogged = false;
     this.lastStreamStartSentAtMs = null;
@@ -947,7 +997,7 @@ export class SendspinOutput implements ZoneOutput {
       this.resumeGateResolve = null;
       this.resumeGate = null;
     }
-    await this.startStream();
+    await this.startStream(options);
     this.pushPlaybackState('playing');
   }
 
@@ -1518,7 +1568,12 @@ export class SendspinOutput implements ZoneOutput {
         this.activeOutputFormat.sampleRate === chosenFormat.sampleRate &&
         this.activeOutputFormat.channels === chosenFormat.channels &&
         this.activeOutputFormat.bitDepth === chosenFormat.bitDepth;
-      const sessionOutput = this.ports.audioManager.getOutputSettings(this.ports.audioManager.keyOfRoom(this.zoneId));
+      // What the engine makes now, which a zone before this one may have started it in; the
+      // settings the session was opened with only when it makes nothing yet.
+      const running = this.runningEngineFormat(this.ports.audioManager.keyOfRoom(this.zoneId));
+      const sessionOutput = running
+        ? { sampleRate: running.sampleRate, channels: running.channels, pcmBitDepth: running.bitDepth }
+        : this.ports.audioManager.getOutputSettings(this.ports.audioManager.keyOfRoom(this.zoneId));
       const outputMismatch =
         this.activeOutputFormat === null &&
         sessionOutput != null &&
