@@ -14,8 +14,14 @@ import { resolveDataDir } from '@/shared/utils/file';
 
 const log = createLogger('Content', 'CollectionStore');
 
-/** Bumped when a stored shelf can no longer be read as the current shape. */
-const SHELF_VERSION = 1;
+/**
+ * Bumped when a reading puts more on a shelf than an older core did: version 2 knows when a record
+ * was added. A shelf of an earlier version is still shown, and read again at once.
+ */
+const SHELF_VERSION = 2;
+
+/** Bumped when a stored shelf can no longer be shown as the current shape; older ones are dropped. */
+const OLDEST_SHOWN = 1;
 
 /** One collected item, reduced to what a listing shows and what it takes to open or play it. */
 export type CollectionEntry = {
@@ -42,6 +48,8 @@ export type CollectionShelf = {
   /** True when a folder was longer than is kept, so the shelf is the start of it. */
   truncated: boolean;
   entries: CollectionEntry[];
+  /** Set on loading a shelf an older core wrote: it is shown, but read again at the first round. */
+  outdated?: true;
 };
 
 export interface CollectionStore {
@@ -77,8 +85,9 @@ export class FileCollectionStore implements CollectionStore {
           version?: number;
           shelf?: CollectionShelf;
         };
-        if (parsed.version === SHELF_VERSION && parsed.shelf && Array.isArray(parsed.shelf.entries)) {
-          shelves.push(parsed.shelf);
+        const version = parsed.version ?? 0;
+        if (version >= OLDEST_SHOWN && version <= SHELF_VERSION && parsed.shelf && Array.isArray(parsed.shelf.entries)) {
+          shelves.push(version < SHELF_VERSION ? { ...parsed.shelf, outdated: true } : parsed.shelf);
         }
       } catch (error) {
         // A shelf that will not read is read from the service again; nothing is lost but time.
@@ -96,7 +105,9 @@ export class FileCollectionStore implements CollectionStore {
     const target = this.fileFor(shelf.service);
     // Written beside and renamed over, so a restart mid-write leaves the old shelf, not half a one.
     const partial = `${target}.partial`;
-    await fs.writeFile(partial, JSON.stringify({ version: SHELF_VERSION, shelf }), 'utf-8');
+    // What is written is of this version, whatever the shelf was loaded as.
+    const { outdated: _outdated, ...current } = shelf;
+    await fs.writeFile(partial, JSON.stringify({ version: SHELF_VERSION, shelf: current }), 'utf-8');
     await fs.rename(partial, target);
   }
 

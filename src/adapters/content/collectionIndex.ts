@@ -283,7 +283,7 @@ export class CollectionIndex {
       return false;
     }
     const shelf = this.shelves.get(service.key);
-    return force || !shelf || this.now() - shelf.readAt >= SHELF_MAX_AGE_MS;
+    return force || !shelf || shelf.outdated === true || this.now() - shelf.readAt >= SHELF_MAX_AGE_MS;
   }
 
   private start(force: boolean): void {

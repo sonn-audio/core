@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { CollectionIndex } from '../src/adapters/content/collectionIndex';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { FileCollectionStore } from '../src/adapters/content/collectionStore';
 import type { CollectionShelf, CollectionStore } from '../src/adapters/content/collectionStore';
 import { CollectionService } from '../src/adapters/http/api/collectionService';
 import { compareSortKeys, foldName, letterOf, letterRuns, mergeKey, sortKey } from '../src/domain/media/collection';
@@ -454,6 +458,47 @@ test('collection: when a record was added is kept between restarts', async () =>
   assert.equal(entries.find((entry) => entry.name === 'Out of the Void')!.addedAt, 1_700_000_000_000);
   // A service that does not say when is not given a time.
   assert.ok(!('addedAt' in entries.find((entry) => entry.name === '21')!));
+});
+
+test('collection: a shelf an older core wrote is shown, read again at once, and written anew', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sonn-collection-'));
+  try {
+    const apple = fakeService('applemusic', {
+      root: [container('al', 'Albums')],
+      al: [{ ...album('am-void', 'Out of the Void', 'The Veils'), addedAt: 1_700_000_000_000 }],
+    });
+    const old = { service: 'applemusic', readAt: 1_000_000, truncated: false, entries: [
+      { kind: 'album', id: 'am-void', audiopath: '', name: 'Out of the Void', artist: 'The Veils', album: '', coverurl: '', duration: 0 },
+    ] };
+    await fs.writeFile(path.join(dir, 'applemusic.json'), JSON.stringify({ version: 1, shelf: old }));
+    // One from before any version this core can show is left to its reading.
+    await fs.writeFile(path.join(dir, 'spotify.json'), JSON.stringify({ shelf: { ...old, service: 'spotify' } }));
+
+    const store = new FileCollectionStore({ dir });
+    const loaded = await store.load();
+    assert.deepEqual(loaded.map((shelf) => [shelf.service, shelf.outdated]), [['applemusic', true]]);
+
+    // Within its hour, but outdated: served as it is while it is read again.
+    const index = new CollectionIndex({
+      services: () => [apple],
+      store,
+      onChange: () => undefined,
+      now: () => 1_000_000 + 60_000,
+      pause: async () => undefined,
+    });
+    await index.ensure();
+    assert.equal(index.building, true);
+    assert.equal(index.rows('album').length, 1);
+    await index.settled();
+    assert.equal(index.rows('album')[0]!.versions[0]!.entry.addedAt, 1_700_000_000_000);
+
+    const written = JSON.parse(await fs.readFile(path.join(dir, 'applemusic.json'), 'utf-8'));
+    assert.equal(written.version, 2);
+    assert.ok(!('outdated' in written.shelf));
+    assert.deepEqual((await new FileCollectionStore({ dir }).load()).map((shelf) => shelf.outdated), [undefined]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('collection: the API answers in browse items, with the versions where there are several', async () => {
