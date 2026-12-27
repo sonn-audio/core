@@ -133,6 +133,13 @@ export class SnapcastCore {
     this.core.clearStream(zoneId);
   }
 
+  public releaseStream(streamId: string, zoneId: number): void {
+    const streams = (this.core as unknown as { streams?: Map<string, { zoneId?: number }> }).streams;
+    if (streams?.get(streamId)?.zoneId === zoneId) {
+      this.core.clearStream(streamId);
+    }
+  }
+
   private computeBufferMs(output: AudioOutputSettings): number {
     const denom = output.sampleRate * output.channels * (output.pcmBitDepth / 8);
     const computed =

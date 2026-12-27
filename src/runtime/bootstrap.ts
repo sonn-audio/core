@@ -376,7 +376,7 @@ export function createRuntime(): Runtime {
   const zoneAudioPrefs = new ZoneAudioPreferences();
   const audioManager = new AudioManager(new PlaybackService(engine), outputNotifier, zoneAudioPrefs);
   const airplayGroupController = createAirplayGroupController(audioManager);
-  const snapcastGroupController = createSnapcastGroupController(audioManager);
+  const snapcastGroupController = createSnapcastGroupController();
   const squeezeliteGroupController = createSqueezeliteGroupController();
   const snapcastCore = new SnapcastCore(audioManager);
   const squeezeliteCore = new SqueezeliteCore(configPort);

@@ -21,6 +21,8 @@ export interface SnapcastCorePort {
     clientIds: string[],
   ) => void;
   clearStream: (zoneId: number) => void;
+  /** Drop the stream registered under `streamId`, if `zoneId` registered it. */
+  releaseStream: (streamId: string, zoneId: number) => void;
   setClientStream: (clientId: string, streamId: string) => void;
   setClientVolumes: (clientIds: string[], volume: number) => void;
 }

@@ -3,6 +3,7 @@ import type { PlaybackSession } from '@/ports/types/playback';
 import { pcmCodecFromBitDepth, audioOutputSettings } from '@/ports/types/audioFormat';
 import type { PreferredOutput, OutputConfigDefinition, ZoneOutput } from '@/ports/OutputsTypes';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
+import type { SnapcastHandedStream } from '@/application/outputs/snapcastGroupController';
 
 export interface SnapcastOutputConfig {
   /** Optional list of client IDs that should be mapped to this stream. */
@@ -56,6 +57,8 @@ export class SnapcastOutput implements ZoneOutput {
   private configuredLatencyMs: number | null;
   private effectiveStreamId: string;
   private effectiveClientIds: string[];
+  /** The room whose stream this output took over last, until `carryGroup` asks. */
+  private adoptedFrom: number | null = null;
 
   constructor(
     private readonly zoneId: number,
@@ -83,7 +86,41 @@ export class SnapcastOutput implements ZoneOutput {
       baseStreamId: this.baseStreamId,
       baseClientIds: this.baseClientIds,
       refresh: () => this.refreshGrouping(),
+      handOffStream: () => this.handOffStream(),
+      adoptStream: (handed, from) => this.adoptStream(handed, from),
     });
+  }
+
+  /**
+   * This room drives its group now, and its output took the group's stream over from the room
+   * that drove it (`adoptStream`): the clients play on, and there is nothing to start.
+   */
+  public carryGroup(from: number): Promise<boolean> {
+    const adopted = this.adoptedFrom === from && this.currentStream !== null;
+    this.adoptedFrom = null;
+    return Promise.resolve(adopted);
+  }
+
+  /** Give the stream this output feeds the group up, running, to the room that drives it now. */
+  private handOffStream(): SnapcastHandedStream | null {
+    if (!this.currentStream) {
+      return null;
+    }
+    const handed = { stream: this.currentStream, settings: this.activeOutputSettings };
+    // A start still waiting for its first audio gives up; the stream is not this output's any more.
+    this.streamGeneration += 1;
+    this.currentStream = null;
+    return handed;
+  }
+
+  /** Feed the group from the stream the room that drove it gave up; registered by `refreshGrouping`. */
+  private adoptStream(handed: SnapcastHandedStream, from: number): void {
+    if (this.currentStream && this.currentStream !== handed.stream) {
+      this.stopStream();
+    }
+    this.currentStream = handed.stream;
+    this.activeOutputSettings = handed.settings;
+    this.adoptedFrom = from;
   }
 
   public async play(session: PlaybackSession): Promise<void> {
@@ -248,6 +285,10 @@ export class SnapcastOutput implements ZoneOutput {
       this.baseStreamId,
       this.baseClientIds,
     );
+    if (this.currentStream && plan.streamId !== this.effectiveStreamId) {
+      // Fed under another id from here on: the old registration would read the same stream too.
+      this.ports.snapcastCore.releaseStream(this.effectiveStreamId, this.zoneId);
+    }
     this.effectiveStreamId = plan.streamId;
     this.effectiveClientIds = plan.clientIds;
     // Keep client mappings in sync even when this output is not actively streaming.

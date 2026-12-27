@@ -98,6 +98,9 @@ export const noopSnapcastCorePort: SnapcastCorePort = {
   clearStream: () => {
     /* noop */
   },
+  releaseStream: () => {
+    /* noop */
+  },
   setClientStream: () => {
     /* noop */
   },
