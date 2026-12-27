@@ -63,8 +63,15 @@ export type GroupChangeEvent = 'new' | 'update' | 'remove';
 
 /**
  * Told of every change, after the tracker is consistent again: a zone taken into one group has
- * already left the other when the other's change is told. A new leader under the same id is told
- * as `remove` of the group around the old one and `new` around the new one, because what follows a
- * leader (streams, sync state) is keyed by it.
+ * already left the other when the other's change is told.
+ *
+ * An `update` comes with the group as it was. Another room leading the same group is an `update`
+ * too: the group and its music go on, and only the room whose outputs drive it on the devices
+ * changed. A listener that keeps something per leader moves it over rather than starting again.
  */
-export type GroupChangeListener = (event: GroupChangeEvent, leader: number, record: GroupRecord) => void;
+export type GroupChangeListener = (
+  event: GroupChangeEvent,
+  leader: number,
+  record: GroupRecord,
+  previous?: GroupRecord,
+) => void;

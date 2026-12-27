@@ -389,12 +389,8 @@ export class GroupManager {
       }
     }
     const previous = getGroupById(record.id);
-    // Another room leading the same group is told as the group coming down around the old leader
-    // and up around the new one; its rooms play on through that.
-    const { changed } =
-      previous && previous.leader !== record.leader
-        ? this.regroup(() => upsertGroup(record))
-        : upsertGroup(record);
+    // Another room leading the same group is an update of it: its rooms play on through that.
+    const { changed } = upsertGroup(record);
     if (changed) {
       // Stop members that were removed compared to previous state; keep leader playing.
       if (previous) {
@@ -607,11 +603,12 @@ export class GroupManager {
   }
 
   /**
-   * Make `zoneId` the leader of the fixed group it is in. True when the group was handed over.
+   * Make `zoneId` the room that drives the fixed group it is in. True when the group was handed
+   * over. The group stays up meanwhile, and its music with it.
    *
-   * With `endPreviousLeader` the old leader's own playback is ended first: content is about to
-   * be started on the new one, and what the old leader played would otherwise go on as a session
-   * nobody hears. A regroup from the app leaves it alone.
+   * With `endPreviousLeader` the group's music is stopped first: content is about to be started in
+   * this room, and handed over playing, the old music would be started on its outputs only to be
+   * replaced. A regroup from the app leaves it alone.
    */
   public leadFixedGroup(zoneId: number, opts: { endPreviousLeader?: boolean } = {}): boolean {
     const record = getGroupByZone(zoneId);
@@ -627,8 +624,6 @@ export class GroupManager {
       from: record.leader,
       to: zoneId,
     });
-    // Down before the old leader is stopped: stopped as a member, it would stop the whole group.
-    this.regroup(() => removeTrackedGroup(record.id));
     if (opts.endPreviousLeader) {
       try {
         this.zones.handleCommand(record.leader, 'stop');

@@ -33,13 +33,13 @@ function normalizeMembers(leader: number, members: readonly number[]): number[] 
   return [leader, ...Array.from(unique).sort((a, b) => a - b)];
 }
 
-type Change = { event: GroupChangeEvent; leader: number; record: GroupRecord };
+type Change = { event: GroupChangeEvent; leader: number; record: GroupRecord; previous?: GroupRecord };
 
 function emit(changes: readonly Change[]): void {
-  for (const { event, leader, record } of changes) {
+  for (const { event, leader, record, previous } of changes) {
     for (const listener of listeners) {
       try {
-        listener(event, leader, record);
+        listener(event, leader, record, previous);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         log.warn('group change listener failed', { event, leader, id: record.id, message });
@@ -91,7 +91,7 @@ export function upsertGroup(input: GroupRecordInput): { record: GroupRecord; cha
     } else {
       const shrunk: GroupRecord = { ...other, members: rest, updatedAt: Date.now() };
       store(shrunk);
-      changes.push({ event: 'update', leader: shrunk.leader, record: shrunk });
+      changes.push({ event: 'update', leader: shrunk.leader, record: shrunk, previous: other });
     }
   }
 
@@ -106,11 +106,8 @@ export function upsertGroup(input: GroupRecordInput): { record: GroupRecord; cha
 
   if (!previous) {
     changes.push({ event: 'new', leader, record });
-  } else if (previous.leader !== leader) {
-    changes.push({ event: 'remove', leader: previous.leader, record: previous });
-    changes.push({ event: 'new', leader, record });
   } else if (changed) {
-    changes.push({ event: 'update', leader, record });
+    changes.push({ event: 'update', leader, record, previous });
   }
   emit(changes);
   return { record, changed };

@@ -85,15 +85,17 @@ test('a room taken into another group leaves the first, which plays on without i
 
 test('a group keeps its id when another room leads it (#538)', () => {
   const told: string[] = [];
-  const off = onGroupChanged((event, leader, record) => told.push(`${event}:${leader}:${record.id}`));
+  const off = onGroupChanged((event, leader, record, previous) =>
+    told.push(`${event}:${leader}:${record.id}:${previous?.leader ?? '-'}`),
+  );
   try {
     const { record } = upsertGroup({ leader: 1, members: [1, 2], source: 'manual' });
     told.length = 0;
     upsertGroup({ id: record.id, leader: 2, members: [2, 1], source: 'manual' });
     assert.equal(getGroupByZone(1)?.id, record.id);
     assert.equal(getGroupByZone(1)?.leader, 2);
-    // What follows a leader is keyed by it, so it hears the group come down and up again.
-    assert.deepEqual(told, [`remove:1:${record.id}`, `new:2:${record.id}`]);
+    // The group and its music go on: one update, which says who drove it before.
+    assert.deepEqual(told, [`update:2:${record.id}:1`]);
   } finally {
     off();
     clearGroups();
