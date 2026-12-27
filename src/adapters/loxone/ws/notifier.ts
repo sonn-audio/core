@@ -13,6 +13,7 @@ import type { AudioEventType } from '@/domain/zones/enums';
 import type { AudioSyncGroupPayload } from '@/application/groups/types/AudioSyncGroupPayload';
 import type { ConnectionRegistry, LoxoneClient } from '@/adapters/loxone/ws/connectionRegistry';
 import type { GroupTrackerPort } from '@/ports/GroupTrackerPort';
+import { groupVolume } from '@/application/groups/groupVolumeBalance';
 import type { PlaybackFailure } from '@/ports/NotifierPort';
 import {
   DialogThrottle,
@@ -212,13 +213,15 @@ export class LoxoneWsNotifier {
    */
   public projectForLoxone(state: ZoneState): LoxoneZoneState {
     const group = this.groupTracker.getGroupByZone(state.id);
-    const isLeader = group?.leader === state.id;
     return this.rewriteCovers(toLoxoneZoneState(state, {
       group: group ? { leader: group.leader, members: group.members } : null,
-      leaderVolume:
-        !group || isLeader
-          ? state.volume
-          : (this.zoneStateLookup?.(group.leader)?.volume ?? state.volume),
+      groupVolume: group
+        ? groupVolume(
+            group.members.map((memberId) =>
+              memberId === state.id ? state.volume : (this.zoneStateLookup?.(memberId)?.volume ?? 0),
+            ),
+          )
+        : state.volume,
       outputProtocol: this.outputProtocolLookup?.(state.id) ?? state.outputProtocol,
       mixedGroupEnabled: this.mixedGroupLookup?.() ?? state.mixedGroupEnabled,
       // No-op when the translator is unset or the path isn't a bridged

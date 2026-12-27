@@ -61,7 +61,7 @@ const project = (
 ) =>
   toLoxoneZoneState(zoneState(state), {
     group: null,
-    leaderVolume: 0,
+    groupVolume: 0,
     audiopathToLoxone: toLoxone,
     playContext,
     serviceAccounts: () => services,

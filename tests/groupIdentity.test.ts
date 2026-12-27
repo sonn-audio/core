@@ -169,17 +169,17 @@ test('a group stored before groups had an id of their own keeps the id it had (#
   assert.deepEqual(cfg.groups?.audioGroups, [{ id: 'grp-1-sendspin-abc', leader: 1, members: [1, 2] }]);
 });
 
-test('a group change reaches the API as a group event, a new leader as one change (#538)', () => {
+test('a group change reaches the API as a group event, music from another room as one change (#538)', () => {
   const events: string[] = [];
   const hub = new ApiEventHub();
   const unsubscribe = hub.subscribe((event) => {
-    if (event.type === 'group.changed') events.push(`changed:${event.group.id}:${event.group.leader}`);
+    if (event.type === 'group.changed') events.push(`changed:${event.group.id}:${event.group.origin}`);
     if (event.type === 'group.removed') events.push(`removed:${event.id}`);
   });
   const lookup = (zoneId: number): ApiGroup | null => {
     const group = getGroupByZone(zoneId);
     return group && group.members.length > 1
-      ? { id: group.id, kind: 'sonn', leader: group.leader, members: group.members }
+      ? { id: group.id, kind: 'sonn', members: group.members, origin: group.leader, volume: 0 }
       : null;
   };
   const off = publishGroupEvents(hub, createGroupTrackerPort(), lookup);

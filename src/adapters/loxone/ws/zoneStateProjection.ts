@@ -87,8 +87,8 @@ export interface LoxoneZoneState {
 export type ZoneStateProjectionContext = {
   /** Sync group this zone belongs to, if any. */
   group: { leader: number; members: number[] } | null;
-  /** Volume of the group leader, used for `mastervolume`. */
-  leaderVolume: number;
+  /** The group's volume, the average of its rooms, used for `mastervolume`. */
+  groupVolume: number;
   outputProtocol?: string;
   mixedGroupEnabled?: boolean;
   /**
@@ -292,9 +292,9 @@ export function toLoxoneZoneState(
     type: state.type,
     volume: state.volume,
     syncedzones,
-    // Computed here rather than carried in ZoneState: it is a view of the group's
-    // leader, which only this payload needs.
-    mastervolume: ctx.group ? clamp01to100(ctx.leaderVolume) : 0,
+    // Computed here rather than carried in ZoneState: it is the group's, which only this
+    // payload needs.
+    mastervolume: ctx.group ? clamp01to100(ctx.groupVolume) : 0,
     outputProtocol: ctx.outputProtocol,
     mixedGroupEnabled: ctx.mixedGroupEnabled,
   };

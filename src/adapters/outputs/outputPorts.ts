@@ -51,7 +51,7 @@ type ZoneManagerHandle = Pick<ZoneManagerFacade, 'getZoneState' | 'handleCommand
   >;
 };
 
-type GroupManagerHandle = Pick<GroupManager, 'applySpecGroupVolume' | 'leave'>;
+type GroupManagerHandle = Pick<GroupManager, 'setGroupVolume' | 'getGroupVolume' | 'leave'>;
 
 export type OutputPorts = {
   engine: EnginePort;

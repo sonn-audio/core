@@ -142,7 +142,7 @@ host and port you already know, which is what a Docker setup on another network 
     }
   },
   "source": { "kind": "track", "name": "Library", "id": "library://track/9", "seekable": true },
-  "group": { "id": "grp-mjc2k0a1b2c3", "kind": "sonn", "leader": 3, "members": [3, 7] },
+  "group": { "id": "grp-mjc2k0a1b2c3", "kind": "sonn", "members": [3, 7], "origin": 3, "volume": 40 },
   "output": {
     "protocol": "sendspin",
     "capabilities": {
@@ -175,7 +175,7 @@ host and port you already know, which is what a Docker setup on another network 
 | `autoplay` | boolean | Whether the room plays on when its queue runs out. See below. |
 | `track` | object \| **null** | `null` when the zone has nothing loaded. |
 | `source` | object \| **null** | Where the audio comes from. |
-| `group` | object \| **null** | `null` when the zone plays on its own; `members` lists leader first. `id` is the group's own and stays while rooms come and go and another room leads it; `kind` is `sonn`, `fixed` or `speaker`. See [Groups](#groups). |
+| `group` | object \| **null** | `null` when the zone plays on its own. `id` is the group's own and stays while rooms come and go; `kind` is `sonn`, `fixed` or `speaker`; `members` are its rooms in ascending order, `origin` the room its music came from, `volume` the group's volume. See [Groups](#groups). |
 | `output` | object \| **null** | `protocol` is e.g. `sendspin`, `snapcast`, `googlecast`, `dlna`, `sonos`, `airplay`. |
 | `format` | object \| **null** | The source audio and output audio format. |
 | `session` | object \| **null** | Counters for the current run of playback: `startedAt` (Unix ms), `tracks`, `bitPerfect` (how many of those reached the output untouched), `formatChanges`, `clockResyncs`. A run survives a pause and ends at a stop. |
@@ -286,7 +286,8 @@ itself puts beside that one, and what each is known for, at most two from each n
 service that names no neighbours gives more of the same artist, and a track whose artist the
 service does not have gives nothing: then the queue ends as it would have. It only follows a
 song on the server's own queue, never a station or an input, and `repeat` goes first when it is
-on. It is a setting of the room, kept in its configuration, and in a group the leader's counts.
+on. It is a setting of the room, kept in its configuration, and in a group the setting of the
+room the music came from counts.
 
 `source.id` is an **opaque** provider-native identifier. You may store it and pass it
 back, but do not parse it: its internal form is service-specific and explicitly not part
@@ -384,7 +385,7 @@ data: {"type":"zone.changed","zone":{ … }}
 
 data: {"type":"zone.progress","id":3,"position":44}
 
-data: {"type":"group.changed","group":{"id":"grp-mjc2k0a1b2c3","kind":"sonn","leader":3,"members":[3,7]}}
+data: {"type":"group.changed","group":{"id":"grp-mjc2k0a1b2c3","kind":"sonn","members":[3,7],"origin":3,"volume":40}}
 
 data: {"type":"group.removed","id":"grp-mjc2k0a1b2c3"}
 
@@ -730,7 +731,7 @@ POST   /api/v1/zones/{id}/leave                            play alone again, the
 
 GET    /api/v1/groups                                      every group
 GET    /api/v1/groups/{id}
-POST   /api/v1/groups          {"leader": 3, "members": [3, 7, 9]}   these rooms together
+POST   /api/v1/groups          {"members": [3, 7, 9], "origin": 3}   these rooms together
 DELETE /api/v1/groups/{id}                                 dissolve it
 PUT    /api/v1/groups/{id}/volume  {"volume": 30}  or  {"delta": -5}
 ```
@@ -1344,10 +1345,11 @@ entry as older than any that has one, and keep the order its own list gives it.
 
 ### Groups
 
-A group is the music, not its leader. It has an `id` of its own that stays while rooms join and
-leave and while another room comes to lead it, and a room is in one group at most. The leader is
-the room whose stream the others play: transport on any member acts on the group, volume and mute
-stay with each room. `kind` says where the group comes from, and so what can change it:
+A group is the music, and no room leads it. It has an `id` of its own that stays while rooms join
+and leave, and a room is in one group at most. Transport on any of its rooms acts on the group;
+volume and mute stay with each room, and the group has a volume of its own on top. `origin` is the
+room the group's music came from: only information, and where the music stays when the group is
+dissolved. `kind` says where the group comes from, and so what can change it:
 
 - `sonn` — made here: through this API, the Loxone app or a Sendspin client.
 - `fixed` — a Loxone fixed group from Loxone Config. A room can join it; its own rooms cannot
@@ -1358,27 +1360,32 @@ stay with each room. `kind` says where the group comes from, and so what can cha
   but the speakers own it, so nothing here changes it.
 
 **One room moving** goes through the room, which needs no group in hand — the way a speaker's
-join button works. `POST /zones/9/join/2` puts room 9 in the group room 2 is in, whoever leads
-it, or starts a group led by 2 when it plays alone. Without a room, `join` goes to the music that
+join button works. `POST /zones/9/join/2` puts room 9 in the group room 2 is in, or starts a
+group with room 2's music when 2 plays alone. Without a room, `join` goes to the music that
 plays elsewhere and that this room can play with, and of several the one that started last.
 `POST /zones/9/leave` takes room 9 out, and the others play on. A room in another group leaves
 that one first. Asking twice changes nothing the second time, so a wall switch can send them
 blindly.
 
-**A whole group at once**, as a scene sets it, is `POST /groups` with a leader and the rooms.
-A group that leader leads takes this shape and keeps its id; rooms in other groups leave them;
-rooms of the group that are not in the list play alone again. `DELETE /groups/{id}` dissolves a
-group: its rooms play alone, the leader on with its music. `PUT /groups/{id}/volume` moves the
-group's volume — `volume` is the leader's new level, and each room keeps its distance from it,
-also when one runs into the end of the scale and back.
+**A whole group at once**, as a scene sets it, is `POST /groups` with the rooms and, if you want
+to say which music, the room it comes from as `origin`; without it the group takes the music of
+the room that plays, of several the one that started last. Rooms in other groups leave them.
+`DELETE /groups/{id}` dissolves a group: the music plays on in its `origin` room, if that room is
+still in it, and the other rooms stop.
+
+**The group's volume** is the average of its rooms. `PUT /groups/{id}/volume` sets it: every room
+moves by the same amount and keeps how it stands to the others. A room that runs into 0 or 100
+stops there and the others take what it could not, so the group lands where it was set; how the
+rooms stood is remembered, so a group turned down to nothing and up again sounds as it did. A
+Sendspin controller shows and sets this same volume, and so does the Loxone app as `mastervolume`.
 
 `join`, `leave` and `POST /groups` answer **200 with the room's group as it is now**
 (`{"group": …, "rejected": […]}`, `group` `null` when the room plays alone). Frame mirroring works
 between outputs of one protocol, so unless the server allows mixed groups a room on another
 protocol cannot join; in `POST /groups` it comes back under `rejected` with a reason instead of
 being left out quietly. A `409` says why nothing moved: `nothing-playing`, `protocol-mismatch`,
-`leads-group` (the leader cannot leave or join elsewhere — the others follow its music; dissolve
-the group instead), `fixed-group` or `speaker-group`. `target-not-found` and `group-not-found`
+`leads-group` (for now the `origin` room cannot leave or join elsewhere while the others play its
+music; dissolve the group instead), `fixed-group` or `speaker-group`. `target-not-found` and `group-not-found`
 are a `404`.
 
 ### Output delay
@@ -1506,7 +1513,7 @@ sonn/zones/3/output/protocol    sendspin
 The per-field topics, under `zones/<id>/`: `name`, `state`, `volume`, `muted`, `position`,
 `duration`, `repeat`, `shuffle`, `power/state`, `power/target`, `power/managed`,
 `power/idleTimeoutMs`, `track/title`, `track/artist`, `track/album`, `track/coverUrl`,
-`source/kind`, `source/name`, `source/id`, `group/id`, `group/kind`, `group/leader`, `group/isLeader`, `output/protocol`
+`source/kind`, `source/name`, `source/id`, `group/id`, `group/kind`, `group/members`, `group/origin`, `group/volume`, `output/protocol`
 and `output/device`. Power is read at `power/state` and written at `set/power`.
 
 Two shapes on purpose. The `zones/<id>` topic carries the whole object as JSON. The

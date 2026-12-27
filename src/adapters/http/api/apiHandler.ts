@@ -122,18 +122,18 @@ export type ApiHandlerDeps = {
   getGroups: () => ApiGroup[];
   getGroupById: (id: string) => ApiGroup | null;
   /**
-   * Puts these rooms together around the leader, as a scene does: a group the leader leads takes
-   * this shape and keeps its id, rooms in other groups leave them. A room that cannot come is
-   * named in `rejected` with why.
+   * Puts these rooms together, as a scene does, playing the music of `origin`: by default the
+   * room of them that plays, of several the one that started last. Rooms in other groups leave
+   * them. A room that cannot come is named in `rejected` with why.
    */
-  createGroup: (leader: number, members: number[]) => ApiGroupChange;
-  /** Dissolves a group made here; its rooms play alone, the leader on with its music. */
+  createGroup: (members: number[], origin: number | null) => ApiGroupChange;
+  /** Dissolves a group made here; the music plays on in the room it came from, the others stop. */
   dissolveGroup: (id: string) => ApiGroupChange;
   /** Moves the group's volume, keeping how its rooms stand to each other. */
-  setGroupVolume: (id: string, level: { volume: number } | { delta: number }) => Promise<ApiGroupChange>;
+  setGroupVolume: (id: string, level: { volume: number } | { delta: number }) => ApiGroupChange;
   /**
-   * Puts a room in the group another room is in, whoever leads it, or with no room named in the
-   * music that last started elsewhere. The rest of the group plays on.
+   * Puts a room in the group another room is in, or with no room named in the music that last
+   * started elsewhere. The rest of the group plays on.
    */
   joinGroup: (zoneId: number, targetId: number | null) => ApiGroupChange;
   /** Takes a room out of its group, the rest playing on. */
@@ -1296,12 +1296,12 @@ export class ApiHandler {
   }
 
   /**
-   * The groups, as a resource of their own: a group is the music, with an id that outlives its
-   * leader, not a property of one zone (#538).
+   * The groups, as a resource of their own: a group is the music, with an id of its own that
+   * outlives any of its rooms, not a property of one zone (#538).
    *
    *   GET    /groups                every group: made here, fixed, and the speakers' own
    *   GET    /groups/{id}
-   *   POST   /groups                {leader, members}: these rooms together, as a scene sets them
+   *   POST   /groups                {members, origin?}: these rooms together, as a scene sets them
    *   DELETE /groups/{id}           dissolve one made here
    *   PUT    /groups/{id}/volume    {volume} or {delta}: the group's volume, rooms kept apart
    *
@@ -1325,18 +1325,18 @@ export class ApiHandler {
       }
       const body = await this.readJsonBodyOrFail(req, res);
       if (!body) return;
-      const leader = this.clampInt(body.leader, 1, Number.MAX_SAFE_INTEGER);
       const members: unknown[] | null = Array.isArray(body.members) ? body.members : null;
+      const origin = body.origin === undefined ? null : this.clampInt(body.origin, 1, Number.MAX_SAFE_INTEGER);
       if (
-        leader === null ||
         !members ||
         !members.every((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0) ||
-        !members.some((v) => v !== leader)
+        new Set(members).size < 2 ||
+        (body.origin !== undefined && (origin === null || !members.includes(origin)))
       ) {
         this.sendJson(res, 400, { error: 'invalid-members' });
         return;
       }
-      this.sendGroupChange(res, this.deps.createGroup(leader, members as number[]));
+      this.sendGroupChange(res, this.deps.createGroup(members as number[], origin));
       return;
     }
     if (sub === 'volume') {
@@ -1352,7 +1352,7 @@ export class ApiHandler {
         this.sendJson(res, 400, { error: 'invalid-volume' });
         return;
       }
-      const result = await this.deps.setGroupVolume(id, volume !== null ? { volume } : { delta: delta! });
+      const result = this.deps.setGroupVolume(id, volume !== null ? { volume } : { delta: delta! });
       if (result.ok) {
         res.writeHead(204).end();
         return;

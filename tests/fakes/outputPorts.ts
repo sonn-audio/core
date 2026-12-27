@@ -197,9 +197,8 @@ const noopZoneManager: OutputPorts['zoneManager'] = {
 
 const noopGroupManager: OutputPorts['groupManager'] = {
   leave: (zoneId) => ({ ok: true, changed: false, leader: zoneId, members: [] }),
-  applySpecGroupVolume: () => {
-    /* noop */
-  },
+  setGroupVolume: () => false,
+  getGroupVolume: () => null,
 };
 
 export const noopSonosGroupController: SonosGroupCoordinator = {

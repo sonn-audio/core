@@ -121,17 +121,23 @@ export interface ApiVolumeLimits {
 export type ApiGroupKind = 'sonn' | 'fixed' | 'speaker';
 
 /**
- * Zones playing as one. A group is the music, not its leader: `id` stays while rooms join and
- * leave and while another room leads it (#538). It has no name.
+ * Zones playing as one. A group is the music: no room leads it, `id` stays while rooms join and
+ * leave, and transport on any of its rooms acts on the group (#538). It has no name.
  */
 export interface ApiGroup {
-  /** `grp-…` for a group made here, the Loxone uuid for a fixed group, `speaker-<leader>` for one of the speakers'. */
+  /** `grp-…` for a group made here, the Loxone uuid for a fixed group, `speaker-…` for one of the speakers'. */
   id: string;
   kind: ApiGroupKind;
-  /** The zone whose stream the group plays; transport on any member acts on it. */
-  leader: number;
-  /** Zone ids of all members, leader first. */
+  /** Zone ids of its rooms, in ascending order. */
   members: number[];
+  /**
+   * The room the group's music came from. Only information: the room can leave like any other,
+   * and the music plays on in the group. When the group is dissolved the music stays here, if
+   * the room is still in it.
+   */
+  origin: number;
+  /** The group's volume: the average of its rooms. Setting it moves every room by the same amount. */
+  volume: number;
 }
 
 /** How the zone reaches its speakers. */

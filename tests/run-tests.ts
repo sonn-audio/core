@@ -1958,7 +1958,13 @@ test('a group made in the Sonos app is shown, as the speakers own it (#538)', as
     [MEMBER, { playerId: 'RINCON_A', coordinatorId: 'RINCON_B' }],
   ]);
   const { zoneManager } = await setUpSpeakerGroup([[LEADER, 'Room B'], [MEMBER, 'Room A']], groups);
-  const shown = { id: `speaker-${LEADER}`, kind: 'speaker', leader: LEADER, members: [LEADER, MEMBER] };
+  const shown = {
+    id: `speaker-${LEADER}`,
+    kind: 'speaker',
+    members: [LEADER, MEMBER].sort((x, y) => x - y),
+    origin: LEADER,
+    volume: zoneManager.getGroupMembership(LEADER)?.volume,
+  };
   assert.deepEqual(zoneManager.getGroupMembership(MEMBER), shown);
   assert.deepEqual(zoneManager.getGroupMembership(LEADER), shown, 'the same group from either room');
 
@@ -2428,8 +2434,9 @@ test('the players of a Loxone fixed group follow the leader the app drives (#434
     assert.deepEqual(zoneManager.getGroupMembership(MEMBER), {
       id: '2197102c-0107-dfc5-ffff4decce15e82a',
       kind: 'fixed',
-      leader: LEADER,
-      members: [LEADER, MEMBER],
+      members: [LEADER, MEMBER].sort((x, y) => x - y),
+      origin: LEADER,
+      volume: 30,
     });
 
     zoneManager.applyPatch(LEADER, { mode: 'play', title: 'One', artist: 'Someone' });

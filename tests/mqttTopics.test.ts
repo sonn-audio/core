@@ -92,22 +92,18 @@ test('booleans are 1 and 0, for consumers wiring them to a digital input', () =>
 });
 
 test('grouping is readable without parsing the group object', () => {
-  const leader = asMap(
-    zoneMessages('sonn', zone({ group: { id: 'grp-a1', kind: 'sonn', leader: 3, members: [3, 7] } })),
-  );
-  assert.equal(leader.get('sonn/zones/3/group/id'), 'grp-a1');
-  assert.equal(leader.get('sonn/zones/3/group/kind'), 'sonn');
-  assert.equal(leader.get('sonn/zones/3/group/leader'), '3');
-  assert.equal(leader.get('sonn/zones/3/group/isLeader'), '1');
-
-  const member = asMap(
-    zoneMessages('sonn', zone({ id: 7, group: { id: 'grp-a1', kind: 'sonn', leader: 3, members: [3, 7] } })),
-  );
-  assert.equal(member.get('sonn/zones/7/group/leader'), '3');
-  assert.equal(member.get('sonn/zones/7/group/isLeader'), '0');
+  const group = { id: 'grp-a1', kind: 'sonn' as const, members: [3, 7], origin: 3, volume: 40 };
+  const grouped = asMap(zoneMessages('sonn', zone({ id: 7, group })));
+  assert.equal(grouped.get('sonn/zones/7/group/id'), 'grp-a1');
+  assert.equal(grouped.get('sonn/zones/7/group/kind'), 'sonn');
+  assert.equal(grouped.get('sonn/zones/7/group/members'), '3,7');
+  assert.equal(grouped.get('sonn/zones/7/group/origin'), '3');
+  assert.equal(grouped.get('sonn/zones/7/group/volume'), '40');
+  assert.equal(grouped.get('sonn/zones/7/group/leader'), undefined, 'a group has no leader');
 
   const alone = asMap(zoneMessages('sonn', zone({ group: null })));
-  assert.equal(alone.get('sonn/zones/3/group/leader'), '');
+  assert.equal(alone.get('sonn/zones/3/group/id'), '');
+  assert.equal(alone.get('sonn/zones/3/group/origin'), '');
 });
 
 test('a progress tick moves only the scalar, and is not retained', () => {

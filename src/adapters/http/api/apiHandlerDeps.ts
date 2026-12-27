@@ -170,13 +170,13 @@ export function createApiHandlerDeps(
     return changed;
   };
   /**
-   * Whether `memberId` can play in a group `leaderId` leads. The rule the Loxone path applies too:
+   * Whether `memberId` can play in a group with `otherId`. The rule the Loxone path applies too:
    * grouping mirrors frames between outputs of one protocol, so a room on another cannot join
    * unless mixed groups are on.
    */
-  const canGroup = (leaderId: number, memberId: number): boolean =>
+  const canGroup = (otherId: number, memberId: number): boolean =>
     deps.configPort.getConfig().groups?.mixedGroupEnabled === true ||
-    deps.resolveOutputProtocol(memberId) === deps.resolveOutputProtocol(leaderId);
+    deps.resolveOutputProtocol(memberId) === deps.resolveOutputProtocol(otherId);
   /**
    * The music a join without a room goes to, as the join button of a B&O speaker does: the group
    * that plays, is not this room's own and can take it, and of several the one whose run of
@@ -184,20 +184,27 @@ export function createApiHandlerDeps(
    */
   const membership = (zoneId: number): ApiGroup | null => deps.zoneManager.getGroupMembership(zoneId);
   const playingElsewhere = (zoneId: number): number | null => {
-    const own = membership(zoneId)?.leader ?? zoneId;
-    let best: { leader: number; startedAt: number } | null = null;
+    const own = membership(zoneId)?.id;
+    let best: { zoneId: number; startedAt: number } | null = null;
     for (const state of deps.zoneManager.getAllZoneStates()) {
+      if (state.id === zoneId || state.mode !== 'play') continue;
       const group = membership(state.id);
-      const leader = group?.leader ?? state.id;
-      if (leader !== state.id || leader === own || state.mode !== 'play') continue;
+      if (group && group.id === own) continue;
       // The speakers' own groups are theirs to join, and a room on another protocol cannot.
-      if (group?.kind === 'speaker' || !canGroup(leader, zoneId)) continue;
-      const startedAt = deps.resolveZoneSession(leader)?.startedAt ?? 0;
+      if (group?.kind === 'speaker' || !canGroup(state.id, zoneId)) continue;
+      const startedAt = startedAtOf(group?.origin ?? state.id);
       if (!best || startedAt > best.startedAt) {
-        best = { leader, startedAt };
+        best = { zoneId: state.id, startedAt };
       }
     }
-    return best?.leader ?? null;
+    return best?.zoneId ?? null;
+  };
+  const startedAtOf = (zoneId: number): number => deps.resolveZoneSession(zoneId)?.startedAt ?? 0;
+  /** The room of `members` whose music a new group takes: the one that plays, of several the latest. */
+  const originOf = (members: readonly number[]): number => {
+    const playing = members.filter((id) => deps.zoneManager.getZoneState(id)?.mode === 'play');
+    if (!playing.length) return members[0]!;
+    return playing.reduce((best, id) => (startedAtOf(id) > startedAtOf(best) ? id : best));
   };
   /** Every group once, from the zones: made here, fixed, and the speakers' own. */
   const allGroups = (): ApiGroup[] => {
@@ -495,32 +502,34 @@ export function createApiHandlerDeps(
     },
     getGroups: () => allGroups(),
     getGroupById: (id) => groupById(id),
-    createGroup: (leader, members) => {
-      if (!deps.zoneManager.getZoneState(leader)) {
+    createGroup: (members, requestedOrigin) => {
+      const known = [...new Set(members)].filter((id) => deps.zoneManager.getZoneState(id));
+      const origin = requestedOrigin ?? (known.length ? originOf(known) : members[0]!);
+      if (!deps.zoneManager.getZoneState(origin)) {
         return { ok: false, error: 'zone-not-found' };
       }
-      if (membership(leader)?.kind === 'speaker') {
+      if (membership(origin)?.kind === 'speaker') {
         return { ok: false, error: 'speaker-group' };
       }
       const rejected: ApiGroupResult['rejected'] = [];
       const accepted: number[] = [];
       for (const id of new Set(members)) {
-        if (id === leader) continue;
+        if (id === origin) continue;
         if (!deps.zoneManager.getZoneState(id)) {
           rejected.push({ id, reason: 'zone-not-found' });
         } else if (membership(id)?.kind === 'speaker') {
           rejected.push({ id, reason: 'speaker-group' });
-        } else if (!canGroup(leader, id)) {
+        } else if (!canGroup(origin, id)) {
           rejected.push({ id, reason: 'protocol-mismatch' });
         } else {
           accepted.push(id);
         }
       }
-      // Nobody could come: the leader's group stays as it was, and the answer says why.
+      // Nobody could come: the origin's group stays as it was, and the answer says why.
       if (accepted.length) {
-        deps.groupManager.upsert({ leader, members: [leader, ...accepted], source: 'manual' });
+        deps.groupManager.upsert({ leader: origin, members: [origin, ...accepted], source: 'manual' });
       }
-      return asIs(leader, rejected);
+      return asIs(origin, rejected);
     },
     dissolveGroup: (id) => {
       const group = groupById(id);
@@ -528,16 +537,15 @@ export function createApiHandlerDeps(
       if (group.kind === 'fixed') return { ok: false, error: 'fixed-group' };
       if (group.kind === 'speaker') return { ok: false, error: 'speaker-group' };
       deps.groupManager.removeGroup(group.id);
-      return asIs(group.leader);
+      return asIs(group.origin);
     },
-    setGroupVolume: async (id, level) => {
+    setGroupVolume: (id, level) => {
       const group = groupById(id);
       if (!group) return { ok: false, error: 'group-not-found' };
       if (group.kind === 'speaker') return { ok: false, error: 'speaker-group' };
-      const current = deps.zoneManager.getZoneState(group.leader)?.volume ?? 0;
-      const target = 'volume' in level ? level.volume : current + level.delta;
-      await deps.groupManager.applyMasterVolume(group.leader, Math.max(0, Math.min(100, Math.round(target))));
-      return asIs(group.leader);
+      const target = 'volume' in level ? level.volume : group.volume + level.delta;
+      deps.groupManager.setGroupVolume(group.id, Math.max(0, Math.min(100, Math.round(target))));
+      return asIs(group.origin);
     },
     joinGroup: (zoneId, targetId) => {
       if (!deps.zoneManager.getZoneState(zoneId)) {
@@ -552,7 +560,7 @@ export function createApiHandlerDeps(
         if (target === null) {
           // Already in the only music there is: nothing to join, and nothing wrong.
           const own = membership(zoneId);
-          if (own && deps.zoneManager.getZoneState(own.leader)?.mode === 'play') {
+          if (own && deps.zoneManager.getZoneState(zoneId)?.mode === 'play') {
             return asIs(zoneId);
           }
           return { ok: false, error: 'nothing-playing' };
@@ -564,8 +572,7 @@ export function createApiHandlerDeps(
       if (theirs?.kind === 'speaker') {
         return { ok: false, error: 'speaker-group' };
       }
-      const leader = theirs?.leader ?? target;
-      if (leader !== zoneId && !canGroup(leader, zoneId)) {
+      if (target !== zoneId && !canGroup(target, zoneId)) {
         return { ok: false, error: 'protocol-mismatch' };
       }
       return toGroupChange(zoneId, deps.groupManager.join(zoneId, target));

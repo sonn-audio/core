@@ -18,7 +18,7 @@ import type { AudioSyncEventPlayer } from '@/application/groups/types/audioSyncE
 import type { AudioSyncGroupPayload } from '@/application/groups/types/AudioSyncGroupPayload';
 import type { GroupRecord } from '@/application/groups/types/groupRecord';
 import type { FixedGroupDefinition, GroupRecordInput } from '@/ports/types/groups';
-import { GroupVolumeBalance } from '@/application/groups/groupVolumeBalance';
+import { GroupVolumeBalance, groupVolume } from '@/application/groups/groupVolumeBalance';
 
 type GroupChangeEvent = 'new' | 'update' | 'remove';
 
@@ -220,8 +220,8 @@ export class GroupManager {
       return null;
     }
 
-    const masterVolume = clampVolume(leaderState.volume);
     const zoneIds = Array.from(new Set<number>([leader, ...members]));
+    const masterVolume = groupVolume(zoneIds.map((zoneId) => clampVolume(this.zones.getState(zoneId)?.volume)));
 
     const players: AudioSyncEventPlayer[] = zoneIds
       .map((zoneId) => {
@@ -244,90 +244,47 @@ export class GroupManager {
     return { group, mastervolume: masterVolume, players, type };
   }
 
-  public async applyMasterVolume(zoneId: number, target: number): Promise<void> {
-    const group = getGroupByZone(zoneId);
+  /**
+   * The volume of the group a room is in, named by that room or by the group's id: the average of
+   * its rooms. Null when there is no such group.
+   */
+  public getGroupVolume(identifier: number | string): number | null {
+    const group = typeof identifier === 'number' ? getGroupByZone(identifier) : getGroupById(identifier);
+    if (!group) return null;
+    return groupVolume(group.members.map((memberId) => clampVolume(this.zones.getState(memberId)?.volume)));
+  }
+
+  /**
+   * Set the volume of the group a room is in, named by that room or by the group's id: every room
+   * moves by the same amount and keeps how it stands to the others (`GroupVolumeBalance`). False
+   * when there is no such group.
+   */
+  public setGroupVolume(identifier: number | string, target: number): boolean {
+    const group = typeof identifier === 'number' ? getGroupByZone(identifier) : getGroupById(identifier);
     if (!group) {
-      this.log.debug('no group found for zone', { zoneId });
-      return;
+      this.log.debug('no group found for group volume', { identifier });
+      return false;
     }
-
-    const leaderState = this.zones.getState(group.leader);
-    if (!leaderState) {
-      this.log.warn('leader state missing', { leader: group.leader });
-      return;
-    }
-
     const volumes = new Map<number, number>();
-    for (const memberId of new Set<number>([group.leader, ...group.members])) {
+    for (const memberId of group.members) {
       const state = this.zones.getState(memberId);
       if (!state) {
-        this.log.debug('skip volume sync for unknown zone', { memberId });
+        this.log.debug('skip volume for unknown zone', { memberId });
         continue;
       }
       volumes.set(memberId, clampVolume(state.volume));
     }
-    const planned = this.volumeBalance.plan(group.leader, clampVolume(target), volumes);
+    const planned = this.volumeBalance.plan(group.id, clampVolume(target), volumes);
     planned.forEach((level, memberId) => this.setZoneVolume(memberId, level));
     // Read back rather than trust the plan: a zone may cap the level at its own maximum.
     const reached = new Map<number, number>();
     for (const memberId of planned.keys()) {
       reached.set(memberId, clampVolume(this.zones.getState(memberId)?.volume));
     }
-    this.volumeBalance.applied(group.leader, reached);
+    this.volumeBalance.applied(group.id, reached);
 
     this.broadcastGroupState();
-  }
-
-  /**
-   * Apply the Sendspin group volume algorithm: move all players by the same delta,
-   * clamp to [0,100], redistribute any lost delta across unclamped players until
-   * either the target group volume is achieved as closely as possible or all players
-   * are clamped.
-   */
-  public applySpecGroupVolume(zoneId: number, target: number): void {
-    const group = getGroupByZone(zoneId);
-    const memberIds = group ? new Set<number>([group.leader, ...group.members]) : new Set([zoneId]);
-    const players = [...memberIds].map((id) => {
-      const state = this.zones.getState(id);
-      return { id, volume: clampVolume(state?.volume) };
-    });
-    if (!players.length) return;
-
-    const currentGroupVolume =
-      players.reduce((acc, p) => acc + p.volume, 0) / Math.max(players.length, 1);
-    let remainingDelta = clampVolume(target) - currentGroupVolume;
-
-    // Iteratively redistribute lost delta.
-    for (let i = 0; i < 10; i += 1) {
-      let lostDelta = 0;
-      const unclamped: number[] = [];
-      const nextVolumes: number[] = [];
-      players.forEach((p, idx) => {
-        const proposed = p.volume + remainingDelta;
-        const clamped = clampVolume(proposed);
-        nextVolumes[idx] = clamped;
-        if (clamped !== proposed) {
-          lostDelta += proposed - clamped;
-        } else {
-          unclamped.push(idx);
-        }
-      });
-
-      players.forEach((p, idx) => {
-        p.volume = nextVolumes[idx] ?? 0;
-      });
-
-      if (Math.abs(lostDelta) < 0.0001 || !unclamped.length) {
-        break;
-      }
-
-      remainingDelta = lostDelta / unclamped.length;
-    }
-
-    players.forEach((p) => {
-      this.setZoneVolume(p.id, p.volume);
-    });
-    this.broadcastGroupState();
+    return true;
   }
 
   private setZoneVolume(zoneId: number, volume: number): void {
@@ -761,7 +718,7 @@ export type GroupSyncSnapshotPort = Pick<GroupManager, 'getGroupSyncPayload'>;
  * Grouping as the public API needs it. Kept separate from the read port so a consumer
  * that only lists groups still cannot change them.
  */
-export type GroupManagerWritePort = Pick<GroupManager, 'upsert' | 'removeGroup' | 'join' | 'leave' | 'applyMasterVolume'>;
+export type GroupManagerWritePort = Pick<GroupManager, 'upsert' | 'removeGroup' | 'join' | 'leave' | 'setGroupVolume'>;
 
 type GroupManagerDeps = {
   notifier: NotifierPort;

@@ -1,56 +1,83 @@
 /**
- * Remembers how the rooms of a group stand to each other, so the group volume can run into the
- * ends of the scale without flattening that.
+ * A group's one volume, and how its rooms move with it.
  *
- * Moving a group's volume moved every room by the same amount and clamped each at 0 and 100. A room
- * that hit the end stopped there while the others went on, and the distance it had lost was gone:
- * turn a group down to nothing and back up, and the quiet bedroom came back as loud as the living
- * room. Here each room's distance from the leader is noted when the group volume is first moved,
- * and every later move places the room at the leader's new level plus that distance — clamped for
- * as long as it has to be, and back where it belongs as soon as there is room.
+ * The group volume is the average of its rooms. Setting it moves every room by the same amount,
+ * so the rooms keep how they stand to each other. A room that runs into 0 or 100 stops there, and
+ * what it could not take is shared out over the rooms that still can, so the group lands where
+ * it was set; that is the Sendspin rule for a group volume.
  *
+ * How the rooms stood is remembered from the first move on: turn a group down to nothing and up
+ * again, and the quiet bedroom comes back quieter than the living room instead of as loud as it.
  * The note is dropped the moment it stops describing the group: somebody changed one room on its
- * own, or the group gained or lost a member. The next move then starts from what the rooms are.
+ * own, or the group gained or lost a room. The next move then starts from what the rooms are.
  */
 export class GroupVolumeBalance {
-  private readonly groups = new Map<number, { offsets: Map<number, number>; applied: Map<number, number> }>();
+  private readonly groups = new Map<string, { offsets: Map<number, number>; applied: Map<number, number> }>();
 
   /**
-   * The level each member should get for a group volume of `target`.
+   * The level each room should get for a group volume of `target`.
    *
-   * @param volumes Every member's current level, the leader included.
+   * @param volumes Every room's current level.
    */
-  public plan(leaderId: number, target: number, volumes: ReadonlyMap<number, number>): Map<number, number> {
-    const leaderVolume = volumes.get(leaderId) ?? 0;
-    let remembered = this.groups.get(leaderId);
+  public plan(groupId: string, target: number, volumes: ReadonlyMap<number, number>): Map<number, number> {
+    let remembered = this.groups.get(groupId);
     const stillHolds =
       remembered !== undefined &&
       remembered.applied.size === volumes.size &&
       [...volumes].every(([zoneId, volume]) => remembered!.applied.get(zoneId) === volume);
     if (!remembered || !stillHolds) {
+      const average = [...volumes.values()].reduce((sum, volume) => sum + volume, 0) / Math.max(volumes.size, 1);
       remembered = {
-        offsets: new Map([...volumes].map(([zoneId, volume]) => [zoneId, volume - leaderVolume])),
+        offsets: new Map([...volumes].map(([zoneId, volume]) => [zoneId, volume - average])),
         applied: new Map(),
       };
-      this.groups.set(leaderId, remembered);
+      this.groups.set(groupId, remembered);
     }
-    const next = new Map<number, number>();
+    const goal = clamp(target);
+    const levels = new Map<number, number>();
     for (const zoneId of volumes.keys()) {
-      const level = target + (remembered.offsets.get(zoneId) ?? 0);
-      next.set(zoneId, Math.max(0, Math.min(100, Math.round(level))));
+      levels.set(zoneId, goal + (remembered.offsets.get(zoneId) ?? 0));
     }
-    return next;
+    // Clamped rooms give what they could not take to the others, for this move only: the offsets
+    // stay, so a room back from the end takes its own place again.
+    for (let round = 0; round < volumes.size; round += 1) {
+      let lost = 0;
+      const free: number[] = [];
+      for (const [zoneId, level] of levels) {
+        const kept = clamp(level);
+        lost += level - kept;
+        levels.set(zoneId, kept);
+        if (kept > 0 && kept < 100) free.push(zoneId);
+      }
+      if (Math.abs(lost) < 0.5 || !free.length) break;
+      for (const zoneId of free) {
+        levels.set(zoneId, levels.get(zoneId)! + lost / free.length);
+      }
+    }
+    const rounded = new Map<number, number>();
+    levels.forEach((level, zoneId) => rounded.set(zoneId, Math.round(clamp(level))));
+    return rounded;
   }
 
-  /** Record the levels the members actually ended up at, which is what the next move is checked against. */
-  public applied(leaderId: number, volumes: ReadonlyMap<number, number>): void {
-    const remembered = this.groups.get(leaderId);
+  /** Record the levels the rooms actually ended up at, which is what the next move is checked against. */
+  public applied(groupId: string, volumes: ReadonlyMap<number, number>): void {
+    const remembered = this.groups.get(groupId);
     if (remembered) {
       remembered.applied = new Map(volumes);
     }
   }
 
-  public forget(leaderId: number): void {
-    this.groups.delete(leaderId);
+  public forget(groupId: string): void {
+    this.groups.delete(groupId);
   }
+}
+
+/** The volume of a group: the average of its rooms, rounded. */
+export function groupVolume(volumes: readonly number[]): number {
+  if (!volumes.length) return 0;
+  return Math.round(volumes.reduce((sum, volume) => sum + clamp(volume), 0) / volumes.length);
+}
+
+function clamp(value: number): number {
+  return Math.min(100, Math.max(0, Number.isFinite(value) ? value : 0));
 }

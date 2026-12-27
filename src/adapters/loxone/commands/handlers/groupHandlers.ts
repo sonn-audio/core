@@ -160,7 +160,7 @@ async function audioMasterVolume(
     return buildResponse(command, 'mastervolume', { success: false, error: 'zone-not-found' });
   }
 
-  await groupManager.applyMasterVolume(zoneId, target);
+  groupManager.setGroupVolume(zoneId, target);
   const group = groupTracker.getGroupByZone(zoneId);
 
   return buildResponse(command, 'mastervolume', {

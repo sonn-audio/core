@@ -38,7 +38,7 @@ function zoneState(overrides: Partial<ZoneState> = {}): ZoneState {
 
 const noGroup = {
   group: null,
-  leaderVolume: 0,
+  groupVolume: 0,
   audiopathToLoxone: (p: string) => p,
 };
 
@@ -48,12 +48,12 @@ test('loxone projection reports no sync group as empty syncedzones and zero mast
   assert.equal(out.mastervolume, 0);
 });
 
-test('loxone projection computes mastervolume from the group leader', () => {
+test('loxone projection reports the group volume as mastervolume', () => {
   // ZoneState deliberately no longer carries mastervolume: only this payload needs
-  // it, so the adapter derives it. A member reports the leader's volume, not its own.
+  // it, so the adapter derives it. Every room reports the group's volume, not its own.
   const out = toLoxoneZoneState(zoneState({ id: 7, volume: 15 }), {
     group: { leader: 3, members: [3, 7] },
-    leaderVolume: 42,
+    groupVolume: 42,
     audiopathToLoxone: (p) => p,
   });
   assert.equal(out.mastervolume, 42);
@@ -64,7 +64,7 @@ test('loxone projection computes mastervolume from the group leader', () => {
 test('loxone projection clamps mastervolume into the 0-100 the client accepts', () => {
   const high = toLoxoneZoneState(zoneState(), {
     group: { leader: 3, members: [3] },
-    leaderVolume: 500,
+    groupVolume: 500,
     audiopathToLoxone: (p) => p,
   });
   assert.equal(high.mastervolume, 100);
@@ -73,7 +73,7 @@ test('loxone projection clamps mastervolume into the 0-100 the client accepts', 
 test('loxone projection dedupes a leader that also appears in members', () => {
   const out = toLoxoneZoneState(zoneState(), {
     group: { leader: 3, members: [3, 3, 9] },
-    leaderVolume: 20,
+    groupVolume: 20,
     audiopathToLoxone: (p) => p,
   });
   assert.deepEqual(out.syncedzones, [3, 9]);
@@ -148,7 +148,7 @@ test('the connect snapshot and the steady-state broadcast send the same shape', 
   const projected = notifier.projectForLoxone(state);
 
   assert.deepEqual(projected.syncedzones, [3, 9], 'snapshot carries the sync group');
-  assert.equal(projected.mastervolume, 55, "and the leader's volume");
+  assert.equal(projected.mastervolume, 38, "and the group's volume, the average of its rooms (55 and 20)");
   assert.equal(projected.station, '', 'and blanks a raw id the client would render');
   assert.equal(projected.audiopath, 'spotify@bridge-library://track/9');
   assert.equal(projected.outputProtocol, 'sendspin');

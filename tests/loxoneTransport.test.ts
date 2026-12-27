@@ -84,7 +84,7 @@ function event(transport: LoxoneTransport | null, state: Partial<ZoneState> = {}
       qindex: 0,
       ...state,
     } as ZoneState,
-    { group: null, leaderVolume: 0, audiopathToLoxone: (path) => path, transport },
+    { group: null, groupVolume: 0, audiopathToLoxone: (path) => path, transport },
   );
 }
 

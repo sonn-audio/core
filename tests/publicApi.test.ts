@@ -133,9 +133,9 @@ const queueItems = [
 
 /** The groups the harness has: one made here, a Loxone fixed group and one of the speakers' app. */
 const fakeGroups: ApiGroup[] = [
-  { id: 'grp-a1', kind: 'sonn', leader: 3, members: [3, 7] },
-  { id: 'lox-uuid', kind: 'fixed', leader: 14, members: [14, 15] },
-  { id: 'speaker-20', kind: 'speaker', leader: 20, members: [20, 21] },
+  { id: 'grp-a1', kind: 'sonn', members: [3, 7], origin: 3, volume: 40 },
+  { id: 'lox-uuid', kind: 'fixed', members: [14, 15], origin: 14, volume: 30 },
+  { id: 'speaker-20', kind: 'speaker', members: [20, 21], origin: 20, volume: 25 },
 ];
 
 function harness(): Harness {
@@ -238,20 +238,22 @@ function harness(): Harness {
     },
     getGroups: () => fakeGroups,
     getGroupById: (id) => fakeGroups.find((group) => group.id === id) ?? null,
-    createGroup: (leader, members) => {
-      if (leader === 99) return { ok: false, error: 'zone-not-found' };
+    createGroup: (members, requested) => {
+      const origin = requested ?? members[0]!;
+      if (origin === 99) return { ok: false, error: 'zone-not-found' };
       const rejected: Array<{ id: number; reason: 'protocol-mismatch' | 'zone-not-found' }> = [];
       const ok: number[] = [];
       for (const id of members) {
-        if (id === leader) continue;
+        if (id === origin) continue;
         if (id === 99) rejected.push({ id, reason: 'zone-not-found' });
         else if (id === 9) rejected.push({ id, reason: 'protocol-mismatch' });
         else ok.push(id);
       }
-      libOps.push(`createGroup:${leader}:${ok.join(',')}`);
+      libOps.push(`createGroup:${origin}:${ok.join(',')}`);
+      const rooms = [origin, ...ok].sort((a, b) => a - b);
       return {
         ok: true,
-        result: { group: { id: 'grp-new', kind: 'sonn', leader, members: [leader, ...ok] }, rejected },
+        result: { group: { id: 'grp-new', kind: 'sonn', members: rooms, origin, volume: 30 }, rejected },
       };
     },
     dissolveGroup: (id) => {
@@ -261,7 +263,7 @@ function harness(): Harness {
       libOps.push(`dissolveGroup:${id}`);
       return { ok: true, result: { group: null, rejected: [] } };
     },
-    setGroupVolume: async (id, level) => {
+    setGroupVolume: (id, level) => {
       const group = fakeGroups.find((g) => g.id === id);
       if (!group) return { ok: false, error: 'group-not-found' };
       if (group.kind === 'speaker') return { ok: false, error: 'speaker-group' };
@@ -274,10 +276,13 @@ function harness(): Harness {
       if (targetId === 9) return { ok: false, error: 'protocol-mismatch' };
       if (zoneId === 7) return { ok: false, error: 'leads-group' };
       if (targetId === 20) return { ok: false, error: 'speaker-group' };
-      const leader = targetId ?? 5;
+      const origin = targetId ?? 5;
       return {
         ok: true,
-        result: { group: { id: 'grp-j', kind: 'sonn', leader, members: [leader, zoneId] }, rejected: [] },
+        result: {
+          group: { id: 'grp-j', kind: 'sonn', members: [origin, zoneId].sort((a, b) => a - b), origin, volume: 30 },
+          rejected: [],
+        },
       };
     },
     leaveGroup: (zoneId) =>
@@ -581,23 +586,26 @@ test('the group comes from the group tracker, because zone state never carries i
    * to group two rooms and read one back to find out.
    */
   const grouped = toApiZoneState(zoneState({ id: 3 }), {
-    group: (zoneId) => (zoneId === 3 ? { id: 'grp-a1', kind: 'sonn', leader: 28, members: [28, 27] } : null),
+    group: (zoneId) =>
+      zoneId === 3 ? { id: 'grp-a1', kind: 'sonn', members: [3, 27, 28], origin: 28, volume: 35 } : null,
   });
   assert.deepEqual(
     grouped.group,
-    { id: 'grp-a1', kind: 'sonn', leader: 28, members: [28, 27] },
-    'its own id and kind, leader first, as the tracker has it',
+    { id: 'grp-a1', kind: 'sonn', members: [3, 27, 28], origin: 28, volume: 35 },
+    'its own id and kind, its rooms, where its music came from and its volume',
   );
 
   // A group of the speakers' own app shows as it plays.
   const speakers = toApiZoneState(zoneState({ id: 3 }), {
-    group: () => ({ id: 'speaker-28', kind: 'speaker', leader: 28, members: [28, 3] }),
+    group: () => ({ id: 'speaker-28', kind: 'speaker', members: [3, 28], origin: 28, volume: 20 }),
   });
   assert.equal(speakers.group?.kind, 'speaker');
 
   // A lone zone is not a group of one: `if (zone.group)` has to mean "playing with others".
   assert.equal(
-    toApiZoneState(zoneState({ id: 3 }), { group: () => ({ id: 'g', kind: 'sonn', leader: 3, members: [3] }) }).group,
+    toApiZoneState(zoneState({ id: 3 }), {
+      group: () => ({ id: 'g', kind: 'sonn', members: [3], origin: 3, volume: 0 }),
+    }).group,
     null,
     'a group of one is no group',
   );
@@ -1566,11 +1574,11 @@ test('the groups are a resource: listed, read, made, dissolved and turned up (#5
   assert.deepEqual((await call(h, 'GET', `${API_ROOT}/groups/grp-a1`)).json().members, [3, 7]);
   assert.equal((await call(h, 'GET', `${API_ROOT}/groups/nope`)).statusCode, 404);
 
-  // A scene: these rooms together around the leader. What could not come says why.
-  const made = await call(h, 'POST', `${API_ROOT}/groups`, { leader: 3, members: [3, 7, 9] });
+  // A scene: these rooms together, playing the music of one of them. What could not come says why.
+  const made = await call(h, 'POST', `${API_ROOT}/groups`, { members: [7, 3, 9], origin: 3 });
   assert.equal(made.statusCode, 200, 'the result is worth reading');
   assert.deepEqual(made.json(), {
-    group: { id: 'grp-new', kind: 'sonn', leader: 3, members: [3, 7] },
+    group: { id: 'grp-new', kind: 'sonn', members: [3, 7], origin: 3, volume: 30 },
     rejected: [{ id: 9, reason: 'protocol-mismatch' }],
   });
 
@@ -1596,11 +1604,12 @@ test('a group change says why it was refused (#538)', async () => {
   assert.deepEqual(await answer('DELETE', '/groups/nope'), [404, 'group-not-found']);
   assert.deepEqual(await answer('PUT', '/groups/speaker-20/volume', { volume: 20 }), [409, 'speaker-group']);
   assert.deepEqual(await answer('PUT', '/groups/grp-a1/volume', {}), [400, 'invalid-volume']);
-  assert.deepEqual(await answer('POST', '/groups', { leader: 99, members: [7] }), [404, 'zone-not-found']);
-  assert.deepEqual(await answer('POST', '/groups', { leader: 3, members: [3] }), [400, 'invalid-members']);
-  assert.deepEqual(await answer('POST', '/groups', { leader: 3, members: 'nope' }), [400, 'invalid-members']);
+  assert.deepEqual(await answer('POST', '/groups', { members: [99, 7], origin: 99 }), [404, 'zone-not-found']);
+  assert.deepEqual(await answer('POST', '/groups', { members: [3, 3] }), [400, 'invalid-members']);
+  assert.deepEqual(await answer('POST', '/groups', { members: 'nope' }), [400, 'invalid-members']);
+  assert.deepEqual(await answer('POST', '/groups', { members: [3, 7], origin: 8 }), [400, 'invalid-members']);
   assert.deepEqual(await answer('PATCH', '/groups/grp-a1'), [405, 'method-not-allowed']);
-  // The member list on a zone is gone: a group is not a property of its leader.
+  // The member list on a zone is gone: a group is not a property of one of its rooms.
   assert.notEqual((await call(h, 'PUT', `${API_ROOT}/zones/3/group`, { members: [7] })).statusCode, 200);
   assert.deepEqual(libOps, [], 'nothing was changed');
 });
@@ -1609,7 +1618,10 @@ test('a room joins and leaves a group by naming itself (#538)', async () => {
   const h = harness();
   const joined = await call(h, 'POST', `${API_ROOT}/zones/9/join/2`);
   assert.equal(joined.statusCode, 200, 'the result is worth reading, as for a group made whole');
-  assert.deepEqual(joined.json(), { group: { id: 'grp-j', kind: 'sonn', leader: 2, members: [2, 9] }, rejected: [] });
+  assert.deepEqual(joined.json(), {
+    group: { id: 'grp-j', kind: 'sonn', members: [2, 9], origin: 2, volume: 30 },
+    rejected: [],
+  });
 
   // No room named: the music that last started elsewhere, as a B&O join button does.
   const anywhere = await call(h, 'POST', `${API_ROOT}/zones/9/join`);
@@ -1638,13 +1650,15 @@ test('join and leave say why a room did not move (#538)', async () => {
 });
 
 test('a join without a room goes to the music that last started elsewhere (#538)', () => {
-  // Rooms 2 and 6 lead music of their own, 3 follows 2, 4 is quiet, 8 plays over another protocol,
-  // and 10 leads a group made in the speakers' own app with 11.
+  // Rooms 2 and 6 play music of their own, 3 is in 2's group, 4 is quiet, 8 plays over another
+  // protocol, and 10 is in a group made in the speakers' own app with 11.
   const groups = new Map<number, number[]>([[2, [2, 3]]]);
   const membership = (id: number): ApiGroup | null => {
-    if (id === 10 || id === 11) return { id: 'speaker-10', kind: 'speaker', leader: 10, members: [10, 11] };
-    for (const [leader, members] of groups) {
-      if (members.includes(id)) return { id: `grp-${leader}`, kind: 'sonn', leader, members };
+    if (id === 10 || id === 11) {
+      return { id: 'speaker-10', kind: 'speaker', members: [10, 11], origin: 10, volume: 0 };
+    }
+    for (const [origin, members] of groups) {
+      if (members.includes(id)) return { id: `grp-${origin}`, kind: 'sonn', members, origin, volume: 0 };
     }
     return null;
   };
@@ -1661,10 +1675,10 @@ test('a join without a room goes to the music that last started elsewhere (#538)
       groupManager: {
         join: (zoneId: number, targetId: number) => {
           joins.push(`${zoneId}->${targetId}`);
-          const leader = membership(targetId)?.leader ?? targetId;
-          const members = [...(groups.get(leader) ?? [leader]), zoneId];
-          groups.set(leader, members);
-          return { ok: true, changed: true, leader, members };
+          const origin = membership(targetId)?.origin ?? targetId;
+          const members = [...(groups.get(origin) ?? [origin]), zoneId];
+          groups.set(origin, members);
+          return { ok: true, changed: true, leader: origin, members };
         },
         leave: () => ({ ok: false, reason: 'leads-group' }),
       },
@@ -1674,9 +1688,9 @@ test('a join without a room goes to the music that last started elsewhere (#538)
     } as unknown as ApiSurfaceDeps,
     { collection: {} } as unknown as ApiSurfaceServices,
   );
-  const joined = (leader: number, members: number[]) => ({
+  const joined = (origin: number, members: number[]) => ({
     ok: true,
-    result: { group: { id: `grp-${leader}`, kind: 'sonn', leader, members }, rejected: [] },
+    result: { group: { id: `grp-${origin}`, kind: 'sonn', members, origin, volume: 0 }, rejected: [] },
   });
 
   // 10 started last but is the speakers' own group, and 8 plays over a protocol 4 cannot follow,
@@ -1687,7 +1701,7 @@ test('a join without a room goes to the music that last started elsewhere (#538)
   assert.deepEqual(deps.joinGroup(5, 8), { ok: false, error: 'protocol-mismatch' });
   assert.deepEqual(deps.joinGroup(5, 11), { ok: false, error: 'speaker-group' });
   assert.deepEqual(deps.joinGroup(11, 2), { ok: false, error: 'speaker-group' });
-  // A member names its group's leader by naming any room of it.
+  // A group is named by naming any room of it.
   assert.deepEqual(deps.joinGroup(5, 3), joined(2, [2, 3, 5]));
   assert.deepEqual(joins, ['4->6', '5->3']);
 

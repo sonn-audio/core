@@ -1187,9 +1187,10 @@ export class SendspinOutput implements ZoneOutput {
         if (typeof command.volume === 'number') {
           const vol = Math.min(100, Math.max(0, Math.round(command.volume)));
           this.lastKnownVolume = vol;
-          // Apply group volume per Sendspin spec when in a group; otherwise set zone volume.
-          this.ports.groupManager.applySpecGroupVolume(this.zoneId, vol);
-          this.ports.zoneManager.handleCommand(this.zoneId, 'volume_set', String(vol));
+          // A controller's volume is the group's when the zone is in one, else the zone's own.
+          if (!this.ports.groupManager.setGroupVolume(this.zoneId, vol)) {
+            this.ports.zoneManager.handleCommand(this.zoneId, 'volume_set', String(vol));
+          }
         }
         break;
       case 'mute':
@@ -2297,7 +2298,8 @@ export class SendspinOutput implements ZoneOutput {
     }
     const controllerState: ControllerStatePayload = {
       supported_commands: supportedCommands,
-      volume: vol,
+      // A controller shows and sets the group's volume when the zone is in a group.
+      volume: this.ports.groupManager.getGroupVolume(this.zoneId) ?? vol,
       muted: false,
       repeat: resolveRepeatMode(zoneState?.plrepeat),
       shuffle: zoneState?.plshuffle === 1,

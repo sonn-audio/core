@@ -28,6 +28,7 @@ import { registerPlayer, unregisterPlayer, clearPlayers } from '@/application/pl
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
 import type { MixedGroupCoordinator } from '@/application/groups/mixedGroupController';
 import { getGroupByZone } from '@/application/groups/groupTracker';
+import { groupVolume } from '@/application/groups/groupVolumeBalance';
 import { followsLeaderStream } from '@/application/zones/helpers/groupFollower';
 import type { OutputsPort } from '@/ports/OutputsPort';
 import type { MemberPauseControl, OutputDeviceLink, OutputSyncStatus, ZoneOutput } from '@/ports/OutputsTypes';
@@ -1815,7 +1816,7 @@ export class ZoneManager {
   }
 
   /**
-   * Which zones play as one, leader first, or null when this zone plays on its own.
+   * Which zones play as one, or null when this zone plays on its own.
    *
    * From the group tracker — the same authority the grouping commands and the Loxone projection use —
    * and else from the speakers, for a group made in their own app. It is deliberately not read off
@@ -1826,17 +1827,28 @@ export class ZoneManager {
     const group = getGroupByZone(zoneId);
     if (group && group.members.length > 1) {
       const kind = group.source === 'fixed' ? 'fixed' : 'sonn';
-      return { id: group.id, kind, leader: group.leader, members: [...group.members] };
+      return this.toApiGroup(group.id, kind, group.leader, group.members);
     }
     // Grouped in the speakers' own app: shown as it plays, though the speakers own it.
-    const leader = this.stateControllers.speakerGroupLeaderOf(zoneId) ?? zoneId;
+    const coordinator = this.stateControllers.speakerGroupLeaderOf(zoneId) ?? zoneId;
     const members = this.stateControllers
-      .speakerGroupMembersOf(leader)
-      .filter((memberId) => memberId !== leader && this.zoneRepo.get(memberId));
-    if (!members.length || !this.zoneRepo.get(leader)) {
+      .speakerGroupMembersOf(coordinator)
+      .filter((memberId) => memberId !== coordinator && this.zoneRepo.get(memberId));
+    if (!members.length || !this.zoneRepo.get(coordinator)) {
       return null;
     }
-    return { id: `speaker-${leader}`, kind: 'speaker', leader, members: [leader, ...members.sort((a, b) => a - b)] };
+    return this.toApiGroup(`speaker-${coordinator}`, 'speaker', coordinator, [coordinator, ...members]);
+  }
+
+  private toApiGroup(id: string, kind: ApiGroup['kind'], origin: number, members: readonly number[]): ApiGroup {
+    const rooms = [...new Set(members)].sort((a, b) => a - b);
+    return {
+      id,
+      kind,
+      members: rooms,
+      origin,
+      volume: groupVolume(rooms.map((memberId) => this.zoneRepo.get(memberId)?.state.volume ?? 0)),
+    };
   }
 
   /**

@@ -73,11 +73,13 @@ function flatten(zone: ApiZoneState): Record<string, string> {
     'source/kind': zone.source?.kind ?? '',
     'source/name': zone.source?.name ?? '',
     'source/id': zone.source?.id ?? '',
-    // Grouping as scalars: the group's id and kind, the leader's id, and whether this zone leads.
+    // Grouping as scalars: the group's id and kind, its rooms, the room its music came from and
+    // its volume.
     'group/id': zone.group?.id ?? '',
     'group/kind': zone.group?.kind ?? '',
-    'group/leader': zone.group ? String(zone.group.leader) : '',
-    'group/isLeader': zone.group?.leader === zone.id ? '1' : '0',
+    'group/members': zone.group ? zone.group.members.join(',') : '',
+    'group/origin': zone.group ? String(zone.group.origin) : '',
+    'group/volume': zone.group ? String(zone.group.volume) : '',
     'output/protocol': zone.output?.protocol ?? '',
     'output/device': zone.output?.device?.name ?? '',
   };
