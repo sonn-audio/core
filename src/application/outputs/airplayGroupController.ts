@@ -46,7 +46,8 @@ export type AirplayGroupCoordinator = {
   detachMember: (member: AirplayGroupParticipant) => Promise<void>;
   syncCurrentGroup: (leaderZoneId: number) => Promise<void>;
   onLeaderStopped: (leaderZoneId: number) => void;
-  handOver: (from: number, to: number, members: readonly number[]) => void;
+  /** True when the group plays on in step as it was, with nothing to sync again. */
+  handOver: (from: number, to: number, members: readonly number[]) => boolean;
   carried: (output: AirplayGroupParticipant) => boolean;
 };
 
@@ -210,10 +211,10 @@ class AirplayGroupController {
    * here, and the new room's own sender is the group's lead. The group stays in sync as it was,
    * so the re-sync that follows the change is skipped unless rooms joined.
    */
-  public handOver(from: number, to: number, members: readonly number[]): void {
+  public handOver(from: number, to: number, members: readonly number[]): boolean {
     const target = this.outputs.get(to);
     if (!target) {
-      return;
+      return false;
     }
     for (const output of this.outputs.values()) {
       if (output !== target && output.isAttachedToLeader(from)) {
@@ -228,14 +229,20 @@ class AirplayGroupController {
     const synced = this.syncedSignature.get(from);
     this.syncedSignature.delete(from);
     const ids = [...new Set([to, ...members])];
-    const stillSynced = ids.every((id) => {
-      const output = this.outputs.get(id);
-      return output !== undefined && output.isRunning() && (id === to || output.isAttachedToLeader(to));
-    });
-    if (synced !== undefined && stillSynced) {
+    // A room whose speaker never took the stream (offline, or refusing the session) is no part of
+    // what plays: the senders that run are what has to stay in step.
+    const stillSynced =
+      target.isRunning() &&
+      ids.every((id) => {
+        const output = this.outputs.get(id);
+        return id === to || !output?.isRunning() || output.isAttachedToLeader(to);
+      });
+    const carried = synced !== undefined && stillSynced;
+    if (carried) {
       this.syncedSignature.set(to, [...ids].sort((a, b) => a - b).join(','));
     }
-    this.log.info('airplay group driven from another room', { from, to, synced: synced !== undefined && stillSynced });
+    this.log.info('airplay group driven from another room', { from, to, synced: carried });
+    return carried;
   }
 
   /** Whether this output's sender already plays the group's music, synced, as its room took over. */
@@ -245,8 +252,11 @@ class AirplayGroupController {
     if (!group || group.leader !== zoneId || !output.isRunning()) {
       return false;
     }
-    const ids = [...new Set([zoneId, ...group.members])].sort((a, b) => a - b).join(',');
-    return this.syncedSignature.get(zoneId) === ids;
+    // The room the group came from leaves it in the same breath as it hands it on, so the group
+    // can be smaller by now than when it was synced.
+    const synced = this.syncedSignature.get(zoneId);
+    const ids = [...new Set([zoneId, ...group.members])];
+    return synced !== undefined && (synced === [...ids].sort((a, b) => a - b).join(',') || this.leftOnly(synced, ids, zoneId));
   }
 
   /** Without the leader's stream a member has nothing to play, so its session ends as well. */

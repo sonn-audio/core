@@ -73,10 +73,11 @@ export class GroupManager {
           break;
         case 'update':
           this.log.info('group updated', context);
-          if (previous && previous.leader !== leader) {
-            this.airplayGroup.handOver(previous.leader, leader, record.members);
+          // A group driven from another room that plays on in step needs no new sync: one now
+          // would start every sender again to reach a speaker that does not play.
+          if (!(previous && previous.leader !== leader && this.airplayGroup.handOver(previous.leader, leader, record.members))) {
+            this.syncAirplayGroup(leader);
           }
-          this.syncAirplayGroup(leader);
           this.zones.syncGroupMembersToLeader(leader);
           this.refreshZoneEmit(leader);
           break;
