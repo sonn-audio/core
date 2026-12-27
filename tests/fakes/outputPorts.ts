@@ -214,6 +214,7 @@ export const noopSonosGroupController: SonosGroupCoordinator = {
   syncGroupMembers: async () => {
     /* noop */
   },
+  carried: async () => false,
 };
 
 export const noopSqueezeliteGroupController: SqueezeliteGroupCoordinator = {

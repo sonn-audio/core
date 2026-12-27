@@ -10,6 +10,11 @@ export type SonosGroupParticipant = {
   joinToLeader(leaderUdn: string): Promise<boolean>;
   joinToLeaderS2(groupId: string): Promise<boolean>;
   leaveGroup(): Promise<void>;
+  /**
+   * Hand the coordination of this speaker's group to the speaker `udn`, the group playing on;
+   * with `rejoin` this speaker stays in the group. True when the speaker took it.
+   */
+  delegateCoordinationTo(udn: string, rejoin: boolean): Promise<boolean>;
 };
 
 export type SonosGroupCoordinator = {
@@ -17,21 +22,29 @@ export type SonosGroupCoordinator = {
   unregister: (zoneId: number) => void;
   tryJoinLeader: (output: SonosGroupParticipant) => Promise<boolean>;
   syncGroupMembers: (leader: SonosGroupParticipant) => Promise<void>;
+  /**
+   * Whether this speaker took over as the coordinator of its group's speakers as its room came to
+   * drive the group, the group playing on (`ZoneOutput.carryGroup`).
+   */
+  carried: (output: SonosGroupParticipant) => Promise<boolean>;
 };
 
 export class SonosGroupController {
   private readonly log = createLogger('Output', 'SonosGroups');
   private readonly outputs = new Map<number, SonosGroupParticipant>();
-  private readonly lastMembersByLeader = new Map<number, Set<number>>();
+  /** The rooms besides its leader that each group, by id, has on the speakers. */
+  private readonly membersByGroup = new Map<string, Set<number>>();
+  /** A coordinator hand-over under way, by the room taking over; see `carried`. */
+  private readonly handOvers = new Map<number, Promise<boolean>>();
 
   constructor() {
-    onGroupChanged((event, _leader, record) => {
+    onGroupChanged((event, _leader, record, previous) => {
       if (event === 'remove' && record) {
         void this.handleGroupRemoved(record);
         return;
       }
       if ((event === 'new' || event === 'update') && record) {
-        void this.syncGroup(record);
+        void this.syncGroup(record, previous);
       }
     });
   }
@@ -42,7 +55,46 @@ export class SonosGroupController {
 
   public unregister(zoneId: number): void {
     this.outputs.delete(zoneId);
-    this.lastMembersByLeader.delete(zoneId);
+  }
+
+  public async carried(output: SonosGroupParticipant): Promise<boolean> {
+    const zoneId = output.getZoneId();
+    const handOver = this.handOvers.get(zoneId);
+    if (!handOver) {
+      return false;
+    }
+    try {
+      return await handOver;
+    } finally {
+      if (this.handOvers.get(zoneId) === handOver) {
+        this.handOvers.delete(zoneId);
+      }
+    }
+  }
+
+  /**
+   * Give the speaker of the room that drives `record` now the coordination of the group the speaker
+   * of the room that drove it leads, so the speakers play on as they were (#538). The old speaker
+   * stays in the group when its room does. When it cannot be handed over, a room that left takes
+   * its speaker out all the same: Sonos then gives the rest of the group to another of its speakers.
+   */
+  private async handOver(previous: GroupRecord, record: GroupRecord): Promise<boolean> {
+    const from = this.outputs.get(previous.leader);
+    const to = this.outputs.get(record.leader);
+    const stays = record.members.includes(previous.leader);
+    if (!from || !to) {
+      return false;
+    }
+    const udn = await to.ensureDeviceInfo();
+    if (udn && (await from.delegateCoordinationTo(udn, stays))) {
+      this.log.info('sonos group coordination handed over', { from: previous.leader, to: record.leader, stays });
+      return true;
+    }
+    this.log.info('sonos group coordination not handed over', { from: previous.leader, to: record.leader, stays });
+    if (!stays) {
+      await from.leaveGroup().catch(() => undefined);
+    }
+    return false;
   }
 
   public async tryJoinLeader(output: SonosGroupParticipant): Promise<boolean> {
@@ -96,7 +148,22 @@ export class SonosGroupController {
     }
   }
 
-  private async syncGroup(record: GroupRecord): Promise<void> {
+  private async syncGroup(record: GroupRecord, previous?: GroupRecord): Promise<void> {
+    let known = this.membersByGroup.get(record.id) ?? new Set<number>();
+    if (previous && previous.leader !== record.leader) {
+      // The speakers stay grouped under the room that drives the group now: the ones that were in
+      // it are in it still, apart from the old coordinator's when its room left.
+      const handOver = this.handOver(previous, record);
+      this.handOvers.set(record.leader, handOver);
+      await handOver;
+      known = new Set(previous.members.filter((id) => id !== record.leader && id !== previous.leader));
+      if (record.members.includes(previous.leader)) {
+        known.add(previous.leader);
+      }
+    }
+    const members = new Set<number>(record.members);
+    members.delete(record.leader);
+    this.membersByGroup.set(record.id, members);
     const leader = this.outputs.get(record.leader);
     if (!leader) {
       return;
@@ -106,13 +173,9 @@ export class SonosGroupController {
     if (!leaderUdn && !leaderS2GroupId) {
       return;
     }
-    const members = new Set<number>(record.members);
-    members.delete(record.leader);
-    const previous = this.lastMembersByLeader.get(record.leader) ?? new Set<number>();
-    this.lastMembersByLeader.set(record.leader, members);
 
     for (const memberId of members) {
-      if (previous.has(memberId)) {
+      if (known.has(memberId)) {
         continue;
       }
       const output = this.outputs.get(memberId);
@@ -132,7 +195,7 @@ export class SonosGroupController {
       }
     }
 
-    for (const memberId of previous) {
+    for (const memberId of known) {
       if (members.has(memberId)) {
         continue;
       }
@@ -151,8 +214,8 @@ export class SonosGroupController {
   }
 
   private async handleGroupRemoved(record: GroupRecord): Promise<void> {
-    const previous = this.lastMembersByLeader.get(record.leader);
-    this.lastMembersByLeader.delete(record.leader);
+    const previous = this.membersByGroup.get(record.id);
+    this.membersByGroup.delete(record.id);
     const members = previous ?? new Set<number>(record.members);
     members.delete(record.leader);
     // A group taken down to be put up again around another leader, as a fixed group is when its

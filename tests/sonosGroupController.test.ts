@@ -3,6 +3,8 @@ import { test } from './testHarness';
 import { SonosGroupController, type SonosGroupParticipant } from '../src/application/outputs/sonosGroupController';
 import { removeGroupByLeader, upsertGroup } from '../src/application/groups/groupTracker';
 
+const THIRD = 963;
+
 // High ids so the process-wide group tracker cannot collide with another test file's zones.
 const OLD_LEADER = 961;
 const NEW_LEADER = 962;
@@ -23,8 +25,14 @@ function speaker(zoneId: number, calls: Calls): SonosGroupParticipant {
     leaveGroup: async () => {
       calls.push(`${zoneId} leaves`);
     },
+    delegateCoordinationTo: async (udn, rejoin) => {
+      calls.push(`${zoneId} hands to ${udn}${rejoin ? ' and stays' : ''}`);
+      return delegates;
+    },
   };
 }
+
+let delegates = true;
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
@@ -44,12 +52,13 @@ test('a fixed group led by another of its rooms keeps its speakers together (#52
     await settle();
     calls.length = 0;
 
-    // What leadFixedGroup does: the group comes down and goes up again around the new leader.
-    removeGroupByLeader(OLD_LEADER);
+    // What leadFixedGroup does: the same group, driven from another of its rooms. The speakers
+    // stay together and play on: the old coordinator hands over and stays.
     fixedGroup(NEW_LEADER);
     await settle();
 
-    assert.deepEqual(calls, [`${OLD_LEADER} joins RINCON_${NEW_LEADER}`]);
+    assert.deepEqual(calls, [`${OLD_LEADER} hands to RINCON_${NEW_LEADER} and stays`]);
+    assert.equal(await controller.carried(speaker(NEW_LEADER, calls)), true, 'nothing to load again');
   } finally {
     removeGroupByLeader(NEW_LEADER);
     removeGroupByLeader(OLD_LEADER);
@@ -76,5 +85,39 @@ test('the rooms of a group that is gone leave it', async () => {
     removeGroupByLeader(OLD_LEADER);
     controller.unregister(OLD_LEADER);
     controller.unregister(NEW_LEADER);
+  }
+});
+
+test("the room driving a group's speakers can leave, the speakers playing on (#538)", async () => {
+  const calls: Calls = [];
+  const controller = new SonosGroupController();
+  for (const id of [OLD_LEADER, NEW_LEADER, THIRD]) controller.register(id, speaker(id, calls));
+  try {
+    const { record } = upsertGroup({ leader: OLD_LEADER, members: [OLD_LEADER, NEW_LEADER, THIRD], source: 'manual' });
+    await settle();
+    calls.length = 0;
+
+    upsertGroup({ id: record.id, leader: NEW_LEADER, members: [NEW_LEADER, THIRD], source: 'manual' });
+    await settle();
+    // The old coordinator hands the group over and is out; the third speaker is not touched.
+    assert.deepEqual(calls, [`${OLD_LEADER} hands to RINCON_${NEW_LEADER}`]);
+    assert.equal(await controller.carried(speaker(NEW_LEADER, calls)), true);
+
+    // A speaker that will not hand over leaves all the same, and the new room starts the music.
+    delegates = false;
+    calls.length = 0;
+    upsertGroup({ id: record.id, leader: THIRD, members: [THIRD, OLD_LEADER], source: 'manual' });
+    await settle();
+    assert.deepEqual(calls, [
+      `${NEW_LEADER} hands to RINCON_${THIRD}`,
+      `${NEW_LEADER} leaves`,
+      `${OLD_LEADER} joins RINCON_${THIRD}`,
+    ]);
+    assert.equal(await controller.carried(speaker(THIRD, calls)), false);
+  } finally {
+    delegates = true;
+    removeGroupByLeader(THIRD);
+    removeGroupByLeader(NEW_LEADER);
+    for (const id of [OLD_LEADER, NEW_LEADER, THIRD]) controller.unregister(id);
   }
 });

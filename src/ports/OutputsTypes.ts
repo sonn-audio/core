@@ -229,11 +229,17 @@ export interface ZoneOutput {
    * Whether this protocol can play a group of zones in step by itself, through a
    * coordinator of its own (Sonos groups, slimproto sync, a shared snapcast stream).
    *
-   * An output that says nothing here plays alone: when such a zone joins a group, the
-   * mixed group controller has to feed every member the leader's audio instead, because
-   * there is no protocol underneath to hold them together.
+   * An output that says nothing here plays alone: when such a zone joins a group, every
+   * room of the group plays its music on outputs of its own instead, because there is no
+   * protocol underneath to hold them together.
    */
   supportsNativeGrouping?(): boolean;
+  /**
+   * Take over driving the devices of the group this zone is in from the zone `from`, whose room
+   * drove them until now, with the group's music going on. True when the devices play on as they
+   * were and this output has nothing to start; false sends it the music's session to play.
+   */
+  carryGroup?(from: number): Promise<boolean>;
   /**
    * How one member of this protocol's group is paused on its own while the rest play on,
    * and brought back by playing it again. Null, or absent, when the protocol cannot, and

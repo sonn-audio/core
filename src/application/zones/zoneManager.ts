@@ -1827,14 +1827,53 @@ export class ZoneManager {
     delete ctx.ownMusic;
     const session = this.audioManager.getSession(ctx.music.key);
     this.log.info('room carries its group\'s music now', { zoneId: ctx.id, from, session: session?.state ?? null });
-    if (session && session.state === 'playing') {
-      this.outputRouter.dispatchOutputs(ctx, ctx.outputs, 'play', session);
-      // A room that played the music through the room that carried it may now play it on its own
-      // outputs, on another protocol than this room's. One already playing it there goes on.
-      for (const room of this.roomsPlayingOnOwnOutputs(ctx)) {
-        if (!room.activeOutput) {
-          this.outputRouter.dispatchOutputs(room, room.outputs, 'play', session);
+    if (!session || session.state === 'stopped') {
+      return;
+    }
+    if (ctx.outputs.some((output) => output.carryGroup)) {
+      void this.takeOverDevices(ctx, from, session);
+      return;
+    }
+    this.startCarriedMusic(ctx, session);
+  }
+
+  /**
+   * Have the outputs of a room that now carries its group's music take the group's devices over
+   * from the room that drove them, the music playing on: a Sonos speaker becomes the coordinator
+   * of the speaker group as it plays. Outputs that cannot are given the session to start.
+   */
+  private async takeOverDevices(ctx: ZoneContext, from: number, session: PlaybackSession): Promise<void> {
+    // After the rest of the group change, which the protocols are told of in the same breath.
+    await Promise.resolve();
+    for (const output of ctx.outputs) {
+      try {
+        if (output.carryGroup && (await output.carryGroup(from))) {
+          ctx.activeOutput = output.type;
+          ctx.activeOutputTypes = new Set([output.type]);
+          this.log.info('group\'s devices play on under another room', { zoneId: ctx.id, from, output: output.type });
+          return;
         }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.log.warn('taking a group\'s devices over failed', { zoneId: ctx.id, from, message });
+      }
+    }
+    if (ctx.music.room === ctx.id && session.state === 'playing') {
+      this.startCarriedMusic(ctx, session);
+    }
+  }
+
+  /** Start a running session on the outputs of the room that carries it now. */
+  private startCarriedMusic(ctx: ZoneContext, session: PlaybackSession): void {
+    if (session.state !== 'playing') {
+      return;
+    }
+    this.outputRouter.dispatchOutputs(ctx, ctx.outputs, 'play', session);
+    // A room that played the music through the room that carried it may now play it on its own
+    // outputs, on another protocol than this room's. One already playing it there goes on.
+    for (const room of this.roomsPlayingOnOwnOutputs(ctx)) {
+      if (!room.activeOutput) {
+        this.outputRouter.dispatchOutputs(room, room.outputs, 'play', session);
       }
     }
   }

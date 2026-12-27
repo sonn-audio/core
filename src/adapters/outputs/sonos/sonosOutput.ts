@@ -527,6 +527,24 @@ export class SonosOutput implements ZoneOutput {
     return false;
   }
 
+  public async delegateCoordinationTo(udn: string, rejoin: boolean): Promise<boolean> {
+    const normalized = normalizeUdn(udn);
+    if (!normalized || !(await this.ensureEndpoints())) {
+      return false;
+    }
+    return this.invokeAction('DelegateGroupCoordinationTo', this.buildDelegateBody(normalized, rejoin), {
+      optional: true,
+    });
+  }
+
+  /**
+   * This room drives its group now: the coordination of the speakers was handed to this speaker,
+   * which plays on what the group played, so nothing is loaded again (`SonosGroupController`).
+   */
+  public carryGroup(_from: number): Promise<boolean> {
+    return this.ports.sonosGroup.carried(this);
+  }
+
   public async leaveGroup(): Promise<void> {
     if (await this.tryS2Player('leave group', (player) => player.leaveGroup())) {
       return;
@@ -1268,6 +1286,20 @@ export class SonosOutput implements ZoneOutput {
     <u:Stop xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
       <InstanceID>0</InstanceID>
     </u:Stop>
+  </s:Body>
+</s:Envelope>`;
+  }
+
+  private buildDelegateBody(newCoordinator: string, rejoin: boolean): string {
+    return `<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+  s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+  <s:Body>
+    <u:DelegateGroupCoordinationTo xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+      <InstanceID>0</InstanceID>
+      <NewCoordinator>${escapeXml(newCoordinator)}</NewCoordinator>
+      <RejoinGroup>${rejoin ? 1 : 0}</RejoinGroup>
+    </u:DelegateGroupCoordinationTo>
   </s:Body>
 </s:Envelope>`;
   }
