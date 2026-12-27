@@ -52,6 +52,8 @@ export class AirplayLaneSender implements AirplaySender {
   /** The lane that answered; null until one has. */
   private active: AirplaySender | null = null;
   private starting = false;
+  /** Counts stops and pauses, as one that arrives while a session opens finds nothing to end. */
+  private halts = 0;
   /** Whether a refused AirPlay 2 handshake may fall through to RAOP. */
   private readonly raopFallback: boolean;
   /**
@@ -128,6 +130,7 @@ export class AirplayLaneSender implements AirplaySender {
   }
 
   public pause(): void {
+    this.halts += 1;
     this.active?.pause();
   }
 
@@ -144,6 +147,7 @@ export class AirplayLaneSender implements AirplaySender {
   }
 
   public stop(): void {
+    this.halts += 1;
     this.active?.stop();
     // Which lane runs next is decided again from scratch: a device that was
     // simply asleep must not be written off as the other kind for good.
@@ -168,11 +172,24 @@ export class AirplayLaneSender implements AirplaySender {
     this.active?.setProgress(elapsedMs, durationMs);
   }
 
+  /** Start on a lane, and end the session again when it was stopped or paused while opening. */
+  private async startOnALane(
+    attempt: (sender: AirplaySender) => Promise<boolean>,
+  ): Promise<boolean> {
+    const halts = this.halts;
+    const started = await this.attemptOnALane(attempt);
+    if (started && this.halts !== halts) {
+      this.stop();
+      return false;
+    }
+    return started;
+  }
+
   /**
    * Run `attempt` on the chosen lane, or — while no lane has answered yet — on
    * AirPlay 2 first and RAOP after it refuses.
    */
-  private async startOnALane(
+  private async attemptOnALane(
     attempt: (sender: AirplaySender) => Promise<boolean>,
   ): Promise<boolean> {
     if (this.active) {

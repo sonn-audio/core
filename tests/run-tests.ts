@@ -89,6 +89,7 @@ import './airplayAdvertisement.test';
 import './airplaySessionEnd.test';
 import './bareSpotifyId.test';
 import './airplayLane.test';
+import './airplayStopWhileOpening.test';
 import './airplayPcmRing.test';
 import './airplayRaopSession.test';
 import './mdnsAdvertisedAddresses.test';

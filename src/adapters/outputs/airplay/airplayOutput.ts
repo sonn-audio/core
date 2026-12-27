@@ -272,7 +272,12 @@ export class AirPlayOutput implements ZoneOutput {
     // If we lead a group with members, start every member sample-accurately from a
     // shared NTP anchor instead of a solo start. Falls through to solo when we are
     // not a leader-with-members (or the synced start could not be set up).
-    if (await this.ports.airplayGroup.startSyncedGroup(this.zoneId, true)) {
+    const grouped = await this.ports.airplayGroup.startSyncedGroup(this.zoneId, true);
+    // Paused or stopped while the group was opening: a solo start would play over that.
+    if (this.paused || !this.lastSession) {
+      return;
+    }
+    if (grouped) {
       this.running = true;
       this.clearRetry();
       void this.updateMetadata(session);
@@ -822,7 +827,7 @@ export class AirPlayOutput implements ZoneOutput {
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       this.retryAttempt += 1;
-      if (this.running || this.starting) {
+      if (this.running || this.starting || this.paused) {
         this.clearRetry();
         return;
       }
