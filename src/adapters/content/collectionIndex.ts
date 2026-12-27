@@ -133,7 +133,7 @@ function toEntry(item: ContentFolderItem, kind: CollectionKind): CollectionEntry
  * The earliest, not the latest — an album saved in one service years ago and in another today
  * is not new. Null when no service says.
  */
-function addedOf(row: CollectionRow): number | null {
+export function addedOf(row: CollectionRow): number | null {
   let first: number | null = null;
   for (const { entry } of row.versions) {
     if (typeof entry.addedAt === 'number' && (first === null || entry.addedAt < first)) {

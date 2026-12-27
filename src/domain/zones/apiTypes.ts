@@ -889,6 +889,11 @@ export type ApiCollectionState = 'building' | 'ready';
  */
 export interface ApiCollectionItem extends ApiBrowseItem {
   versions?: Array<{ service: string; id: string }>;
+  /**
+   * When it came into the collection, as ISO time: the first time any of its copies was added.
+   * Only on a row of the collection, and only where a service says when.
+   */
+  addedAt?: string;
 }
 
 /** What the collection holds, and how current that is. */

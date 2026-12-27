@@ -4,7 +4,7 @@
  * The index keeps what the services said; this says it in the API's words — the same item shape
  * `/browse` and `/search` answer with, so a row from here opens and plays like any other.
  */
-import type { CollectionIndex, CollectionRow, CollectionSort } from '@/adapters/content/collectionIndex';
+import { addedOf, type CollectionIndex, type CollectionRow, type CollectionSort } from '@/adapters/content/collectionIndex';
 import type { CollectionEntry } from '@/adapters/content/collectionStore';
 import { toApiBrowseItem } from '@/adapters/http/api/browseProjection';
 import { COLLECTION_KINDS, type CollectionKind } from '@/domain/media/collection';
@@ -40,9 +40,12 @@ function toApiItem(service: string, entry: CollectionEntry): ApiBrowseItem {
 function toApiCollectionItem(row: CollectionRow): ApiCollectionItem {
   const versions = row.versions.map(({ service, entry }) => toApiItem(service, entry));
   const first = versions[0]!;
-  return versions.length > 1
-    ? { ...first, versions: versions.map((version) => ({ service: version.service, id: version.id })) }
-    : first;
+  const added = addedOf(row);
+  return {
+    ...first,
+    ...(versions.length > 1 ? { versions: versions.map((version) => ({ service: version.service, id: version.id })) } : {}),
+    ...(added !== null ? { addedAt: new Date(added).toISOString() } : {}),
+  };
 }
 
 export class CollectionService {

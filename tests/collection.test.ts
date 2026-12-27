@@ -433,6 +433,11 @@ test('collection: newest first is by when a record came into the house, and the 
 
   const page = await new CollectionService(index).list({ kind: 'album', services: [], sort: 'added', start: 0, limit: 2 });
   assert.deepEqual(page.items.map((item) => item.name), ['Out of the Void', 'Mezzanine']);
+  // Each row says when, so a reader can tell the dated rows from the ones that follow by name.
+  assert.equal(page.items[0]!.addedAt, new Date(98 * day).toISOString());
+  const all = await new CollectionService(index).list({ kind: 'album', services: [], sort: 'added', start: 0, limit: 10 });
+  assert.equal(all.items.find((item) => item.name === 'Heligoland')!.addedAt, new Date(70 * day).toISOString());
+  assert.equal(all.items.find((item) => item.name === '21')!.addedAt, undefined);
   assert.equal(page.total, 5);
   assert.deepEqual(page.letters, []);
 });

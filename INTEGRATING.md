@@ -1142,7 +1142,8 @@ The kinds are `album`, `artist`, `playlist`, `track` and `radio` (stations). A p
 - **`sort=added`** is newest first: by when the listener added it, as the service says. A record
   in two services counts from the first time it was added, so saving it again elsewhere does not
   make it new. What no service dates — Spotify's playlists, the local library, Jellyfin — follows
-  in order of name, and `letters` is empty: a list in order of time has no alphabet.
+  in order of name, and `letters` is empty: a list in order of time has no alphabet. A row that
+  is dated says so in `addedAt` (ISO time), in every order, so the dated part can be told apart.
 - **`letters`** is the alphabet of the whole list, not of the page:
   `[{ "letter": "A", "start": 0, "count": 40 }, …]`, in order, only the letters that have rows.
   `start` is a row's place in the list, so `?start=` of a letter is a page that opens on it —
