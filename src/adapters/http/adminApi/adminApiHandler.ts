@@ -101,6 +101,8 @@ export type AdminApiOptions = {
   alertFiles: AlertFilesPort;
   sonnClientApi: SonnClientApiHandler;
   beoremoteApi: BeoremoteApiHandler;
+  /** Shared with the public API, whose player sessions may manage the server too. */
+  sessionStore?: AdminSessionStore;
   /** Gateway port, so handlers can build client-facing URLs. */
   httpPort: number;
 };
@@ -259,10 +261,11 @@ export class AdminApiHandler {
   private readonly httpPort: number;
   private readonly clockOffsetTracker = new ClockOffsetTracker(this.log);
   private readonly routes: Route[];
-  private readonly sessionStore = new AdminSessionStore();
+  private readonly sessionStore: AdminSessionStore;
   private readonly miniserverAuthClient = new MiniserverAuthClient();
 
   constructor(options: AdminApiOptions) {
+    this.sessionStore = options.sessionStore ?? new AdminSessionStore();
     this.onReinitialize = options.onReinitialize;
     this.onSoftRestart = options.onSoftRestart;
     this.onLoxoneToggle = options.onLoxoneToggle;

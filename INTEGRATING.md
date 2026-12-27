@@ -105,6 +105,36 @@ Sonn Clients) and are not part of this contract.
 Discovery is a convenience, never a requirement: everything below works against a
 host and port you already know, which is what a Docker setup on another network needs.
 
+### Signing in
+
+`/api/v1` answers without a session, and that does not change. What signs in is a UI that wants
+to know *who* is listening: our own player does, and so can yours.
+
+```bash
+curl -c jar -H 'content-type: application/json' \
+     -d '{"username":"anna","password":"…"}' http://sonn.local:7090/api/v1/auth/login
+curl -b jar http://sonn.local:7090/api/v1/auth/session
+curl -b jar -X POST http://sonn.local:7090/api/v1/auth/logout
+```
+
+The accounts are the server's own and, when it is connected to a Miniserver, its Loxone users.
+Every one of them may sign in to listen; one that may manage the server says `admin: true`.
+
+```json
+{ "required": true, "signedIn": true, "username": "anna", "admin": true,
+  "adminUntil": "2026-12-28T01:12:00.000Z" }
+```
+
+- `required` is false on a fresh server without accounts: there is nothing to sign in to, so
+  open straight away.
+- The session lasts half a year and is renewed every day it is used. It rides in the
+  `sonn_session` cookie; a client that cannot keep one sends the `token` from the sign-in as
+  `Authorization: Bearer`.
+- `adminUntil` is when an admin's rights to manage the server end, twelve hours after the
+  password was given; null when the password has to be given again first. Listening goes on.
+- Refused sign-ins: `401 invalid-credentials`, `409 miniserver-not-configured`,
+  `502 miniserver-unreachable`.
+
 ## Zone object
 
 ```json

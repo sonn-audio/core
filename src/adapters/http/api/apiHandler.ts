@@ -11,6 +11,7 @@
  * drives (`ZoneManager.handleCommand`), so there is one implementation of
  * "pause zone 3" rather than one per protocol.
  */
+import type { SignInAnswer } from '@/adapters/http/api/signInService';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createHash } from 'node:crypto';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
@@ -266,6 +267,15 @@ export type ApiHandlerDeps = {
    * contract already accounts for: the client reads 404 as "this server cannot tell that story".
    */
   describeAbout?: (id: string) => Promise<ApiItemAbout | null>;
+  /**
+   * Signing in to listen: `GET /auth/session`, `POST /auth/login`, `POST /auth/logout`. Optional:
+   * a server without it has no such routes, and a client reads the 404 as "nothing to sign in to".
+   */
+  signIn?: {
+    session: (req: IncomingMessage) => SignInAnswer;
+    signIn: (req: IncomingMessage, body: Record<string, unknown>) => Promise<SignInAnswer>;
+    signOut: (req: IncomingMessage) => SignInAnswer;
+  };
   /**
    * Discover: what the services put forward, as one page of shelves.
    *
@@ -696,6 +706,12 @@ export class ApiHandler {
     }
     if (playlistsMatch) {
       await this.handlePlaylists(req, res, method, playlistsMatch[1], url);
+      return;
+    }
+
+    const authMatch = /^\/auth\/(session|login|logout)$/.exec(pathname);
+    if (authMatch) {
+      await this.handleSignIn(req, res, method, authMatch[1] as 'session' | 'login' | 'logout');
       return;
     }
 
@@ -1551,6 +1567,40 @@ export class ApiHandler {
       .map((service) => service.trim().toLowerCase())
       .filter(Boolean);
     this.sendJson(res, 200, await discover.describe({ services }));
+  }
+
+  /** The player's door: see `SignInService`. Each answer may carry the cookie it sets. */
+  private async handleSignIn(
+    req: IncomingMessage,
+    res: ServerResponse,
+    method: string,
+    action: 'session' | 'login' | 'logout',
+  ): Promise<void> {
+    const signIn = this.deps.signIn;
+    if (!signIn) {
+      this.sendJson(res, 404, { error: 'not-found' });
+      return;
+    }
+    if (method !== (action === 'session' ? 'GET' : 'POST')) {
+      this.sendJson(res, 405, { error: 'method-not-allowed' });
+      return;
+    }
+    let answer: SignInAnswer;
+    if (action === 'session') {
+      answer = signIn.session(req);
+    } else if (action === 'logout') {
+      answer = signIn.signOut(req);
+    } else {
+      const body = await this.readJsonBodyOrFail(req, res);
+      if (!body) return;
+      answer = await signIn.signIn(req, body);
+    }
+    const headers: Record<string, string> = { 'cache-control': 'no-store', ...(answer.cookie ? { 'set-cookie': answer.cookie } : {}) };
+    if (answer.status === 204) {
+      res.writeHead(204, headers).end();
+      return;
+    }
+    this.sendJson(res, answer.status, answer.body, headers);
   }
 
   /**

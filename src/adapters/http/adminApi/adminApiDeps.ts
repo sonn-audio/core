@@ -12,6 +12,7 @@ import type { OutputDiscoveryPort } from '@/ports/OutputDiscoveryPort';
 import type { AdminApiOptions, ListeningTab } from '@/adapters/http/adminApi/adminApiHandler';
 import { SonnClientApiHandler } from '@/adapters/http/sonnClientApi/sonnClientApiHandler';
 import { BeoremoteApiHandler } from '@/adapters/http/beoremote/beoremoteApiHandler';
+import type { AdminSessionStore } from '@/adapters/http/adminApi/auth/adminSessionStore';
 import type { NotifierPort } from '@/ports/NotifierPort';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { ConfigPort } from '@/ports/ConfigPort';
@@ -100,6 +101,7 @@ export type AdminSurfaceServices = {
   sonnClientApi: SonnClientApiHandler;
   beoremoteApi: BeoremoteApiHandler;
   httpPort: number;
+  sessionStore: AdminSessionStore;
 };
 
 export function createAdminApiDeps(
@@ -159,6 +161,7 @@ export function createAdminApiDeps(
     alertFiles: deps.alertFiles,
     sonnClientApi: services.sonnClientApi,
     beoremoteApi: services.beoremoteApi,
+    sessionStore: services.sessionStore,
     httpPort: services.httpPort,
   };
 }

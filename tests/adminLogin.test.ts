@@ -14,6 +14,8 @@ async function login(options: {
   account: { admin: boolean; source?: 'loxone' };
   /** What the Miniserver answers; a yes when left out. */
   answer?: Error;
+  /** The rights on the token it hands out; an admin's when left out. */
+  rights?: number;
   loxoneEnabled?: boolean;
 }) {
   const cfg = {
@@ -37,10 +39,10 @@ async function login(options: {
       buildCookie: () => 'cookie',
     } as unknown as AdminSessionStore,
     miniserverAuthClient: {
-      verifyAdminCredentials: async () => {
+      verifyCredentials: async () => {
         result.asked += 1;
         if (options.answer) throw options.answer;
-        return { tokenRights: 1 };
+        return { tokenRights: options.rights ?? 1 };
       },
     } as never,
     log: { debug() {}, info() {}, warn() {}, error() {}, spam() {} } as never,
@@ -72,7 +74,6 @@ test('admin login: a recorded Miniserver admin is checked with the Miniserver', 
 test('admin login: a Miniserver admin who was removed or demoted there is refused', async () => {
   const cases = [
     ['invalid-credentials', 401],
-    ['insufficient-permissions', 403],
     ['miniserver-protocol', 502],
   ] as const;
   for (const [code, status] of cases) {
@@ -80,6 +81,12 @@ test('admin login: a Miniserver admin who was removed or demoted there is refuse
     assert.equal(result.status, status, code);
     assert.equal(result.sessions, 0, code);
   }
+  // Still a user there, but no longer an admin: a listener now, and recorded as one.
+  const demoted = await login({ account: RECORDED, rights: 0 });
+  assert.equal(demoted.status, 403);
+  assert.equal(demoted.body.error, 'insufficient-permissions');
+  assert.equal(demoted.sessions, 0);
+  assert.notEqual(demoted.cfg.system.users?.[0]?.admin, true);
 });
 
 test('admin login: a recorded admin gets in while the Miniserver is down', async () => {

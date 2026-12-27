@@ -1,3 +1,6 @@
+import { AdminSessionStore } from '@/adapters/http/adminApi/auth/adminSessionStore';
+import { MiniserverAuthClient } from '@/adapters/http/adminApi/auth/miniserverAuthClient';
+import { SignInService } from '@/adapters/http/api/signInService';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -152,6 +155,8 @@ export class HttpService {
       config.port,
       (zoneId) => options.resolveOutputProtocol(zoneId),
     );
+    // One store for both doors: a player signed in as an admin may manage the server with it.
+    const sessionStore = new AdminSessionStore();
     this.api = new ApiHandler(
       createApiHandlerDeps(options, {
         browse: this.browseService,
@@ -159,6 +164,12 @@ export class HttpService {
         collection: this.collectionService,
         discover: this.discoverService,
         destinations: this.destinationService,
+        signIn: new SignInService({
+          configPort: options.configPort,
+          miniserverAuthClient: new MiniserverAuthClient(),
+          sessionStore,
+          log: this.log,
+        }),
       }),
     );
     this.beoremoteApi = new BeoremoteApiHandler({
@@ -173,6 +184,7 @@ export class HttpService {
         sonnClientApi: this.sonnClientApi,
         beoremoteApi: this.beoremoteApi,
         httpPort: config.port,
+        sessionStore,
       }),
     );
     this.music = new MusicStreamingHandler(config.musicDir);

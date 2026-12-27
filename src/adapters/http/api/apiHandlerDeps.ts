@@ -5,6 +5,7 @@ import { AboutService } from '@/adapters/http/api/aboutService';
 import { BrowseService } from '@/adapters/http/api/browseService';
 import type { CollectionService } from '@/adapters/http/api/collectionService';
 import type { DiscoverService } from '@/adapters/http/api/discoverService';
+import type { SignInService } from '@/adapters/http/api/signInService';
 import { DestinationService } from '@/adapters/http/api/destinationService';
 import { encodeContainerRef, resolveUriFromRef } from '@/domain/media/browseRef';
 import { toApiQueue } from '@/adapters/http/api/queueProjection';
@@ -156,6 +157,7 @@ export type ApiSurfaceServices = {
   collection: CollectionService;
   discover: DiscoverService;
   destinations: DestinationService;
+  signIn: SignInService;
 };
 
 export function createApiHandlerDeps(
@@ -312,6 +314,11 @@ export function createApiHandlerDeps(
     },
     discover: {
       describe: (request) => services.discover.describe(request),
+    },
+    signIn: {
+      session: (req) => services.signIn.session(req),
+      signIn: (req, body) => services.signIn.signIn(req, body),
+      signOut: (req) => services.signIn.signOut(req),
     },
     listPlaylists: async (start, limit) => {
       const page = await deps.contentManager.listLocalPlaylists(start, limit);

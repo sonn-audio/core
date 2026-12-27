@@ -3,10 +3,16 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { dataDir } from '@/shared/paths';
 import {
+  ADMIN_RIGHTS_MS,
   AUTH_COOKIE_NAME,
+  LISTEN_COOKIE_NAME,
+  LISTEN_TTL_MS,
   SESSION_TTL_MS,
   type AdminServerSession,
 } from '@/adapters/http/adminApi/auth/types';
+
+/** A listening session in use is renewed at most this often, so a busy player does not write the file all day. */
+const RENEW_STEP_MS = 1000 * 60 * 60 * 24;
 
 // Sessions live next to the config so they survive a server restart — otherwise
 // every restart would force a re-login. Random 32-byte ids, same trust level as
@@ -41,11 +47,22 @@ export function parseCookies(req: IncomingMessage): Record<string, string> {
  * switching needs the token. Header takes precedence so an explicit token always wins.
  */
 export function extractSessionId(req: IncomingMessage): string | undefined {
+  return extractSessionIds(req)[0];
+}
+
+/**
+ * Every session id the request brings, the explicit ones first.
+ *
+ * A browser can hold both cookies at once, the admin UI's and the player's, and one of them may
+ * have run out while the other has not; so each is tried, not only the first.
+ */
+export function extractSessionIds(req: IncomingMessage): string[] {
+  const ids: string[] = [];
   const auth = req.headers.authorization;
   if (auth) {
     const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
     if (match?.[1]) {
-      return match[1].trim();
+      ids.push(match[1].trim());
     }
   }
   // EventSource/WebSocket can't set headers, so cross-origin streams pass the token as a query
@@ -55,11 +72,18 @@ export function extractSessionId(req: IncomingMessage): string | undefined {
     if (q >= 0) {
       const token = new URLSearchParams(req.url.slice(q + 1)).get('token');
       if (token?.trim()) {
-        return token.trim();
+        ids.push(token.trim());
       }
     }
   }
-  return parseCookies(req)[AUTH_COOKIE_NAME];
+  const cookies = parseCookies(req);
+  for (const name of [AUTH_COOKIE_NAME, LISTEN_COOKIE_NAME]) {
+    const value = cookies[name];
+    if (value) {
+      ids.push(value);
+    }
+  }
+  return ids;
 }
 
 export class AdminSessionStore {
@@ -107,18 +131,55 @@ export class AdminSessionStore {
     if (changed) this.persist();
   }
 
-  public getFromRequest(req: IncomingMessage): AdminServerSession | null {
-    this.cleanupExpired();
-    const sessionId = extractSessionId(req);
-    if (!sessionId) return null;
-    const session = this.sessions.get(sessionId);
+  /** The session behind an id, or null when there is none or it has run out. */
+  private live(id: string, now: number): AdminServerSession | null {
+    const session = this.sessions.get(id);
     if (!session) return null;
-    if (session.expiresAt <= Date.now()) {
-      this.sessions.delete(sessionId);
+    if (session.expiresAt <= now) {
+      this.sessions.delete(id);
       this.persist();
       return null;
     }
     return session;
+  }
+
+  /**
+   * A session that may manage the server: an admin UI session, or a listening session of an admin
+   * whose password was given within `ADMIN_RIGHTS_MS`. The second is answered with `expiresAt` set to
+   * where those rights end, because that is what a caller of the admin API has to go by.
+   */
+  public getFromRequest(req: IncomingMessage): AdminServerSession | null {
+    this.cleanupExpired();
+    const now = Date.now();
+    for (const id of extractSessionIds(req)) {
+      const session = this.live(id, now);
+      if (!session) continue;
+      if (session.kind !== 'listen') return session;
+      const until = (session.confirmedAt ?? 0) + ADMIN_RIGHTS_MS;
+      if (session.admin === true && until > now) {
+        return { ...session, expiresAt: until };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Any session at all, for what only needs to know who is listening. A listening session in use
+   * is renewed here, so a player opened now and then stays signed in.
+   */
+  public getListenerFromRequest(req: IncomingMessage): AdminServerSession | null {
+    this.cleanupExpired();
+    const now = Date.now();
+    for (const id of extractSessionIds(req)) {
+      const session = this.live(id, now);
+      if (!session) continue;
+      if (session.kind === 'listen' && session.expiresAt - now < LISTEN_TTL_MS - RENEW_STEP_MS) {
+        session.expiresAt = now + LISTEN_TTL_MS;
+        this.persist();
+      }
+      return session;
+    }
+    return null;
   }
 
   public create(username: string): AdminServerSession {
@@ -135,6 +196,36 @@ export class AdminSessionStore {
     return session;
   }
 
+  /** A listening session; its password was given just now, so an admin's rights start now too. */
+  public createListening(username: string, admin: boolean): AdminServerSession {
+    this.cleanupExpired();
+    const now = Date.now();
+    const session: AdminServerSession = {
+      id: randomBytes(32).toString('hex'),
+      username,
+      createdAt: now,
+      expiresAt: now + LISTEN_TTL_MS,
+      kind: 'listen',
+      admin,
+      confirmedAt: now,
+    };
+    this.sessions.set(session.id, session);
+    this.persist();
+    return session;
+  }
+
+  /** Ends the listening session the request brings, and leaves an admin UI session alone. */
+  public clearListenerFromRequest(req: IncomingMessage): void {
+    let changed = false;
+    for (const id of extractSessionIds(req)) {
+      if (this.sessions.get(id)?.kind === 'listen') {
+        this.sessions.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this.persist();
+  }
+
   public clearFromRequest(req: IncomingMessage): void {
     const sessionId = extractSessionId(req);
     if (!sessionId) return;
@@ -148,6 +239,32 @@ export class AdminSessionStore {
       'HttpOnly',
       'SameSite=Lax',
     ];
+    if ((req.socket as { encrypted?: boolean }).encrypted) {
+      parts.push('Secure');
+    }
+    return parts.join('; ');
+  }
+
+  /**
+   * The player's cookie. On the whole server rather than `/admin/api`, because the player speaks
+   * `/api/v1`, and with an age, because a listening session has to outlive the browser closing.
+   */
+  public buildListenCookie(req: IncomingMessage, session: AdminServerSession): string {
+    const parts = [
+      `${LISTEN_COOKIE_NAME}=${encodeURIComponent(session.id)}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      `Max-Age=${Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000))}`,
+    ];
+    if ((req.socket as { encrypted?: boolean }).encrypted) {
+      parts.push('Secure');
+    }
+    return parts.join('; ');
+  }
+
+  public buildExpiredListenCookie(req: IncomingMessage): string {
+    const parts = [`${LISTEN_COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
     if ((req.socket as { encrypted?: boolean }).encrypted) {
       parts.push('Secure');
     }

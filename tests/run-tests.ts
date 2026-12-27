@@ -22,6 +22,7 @@ import './hostSettings.test';
 import './speakerMerge.test';
 import './authSetup.test';
 import './adminLogin.test';
+import './playerSignIn.test';
 import './hostMiniserver.test';
 import './somaFmProvider.test';
 import './startWithTimeout.test';

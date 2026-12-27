@@ -1035,3 +1035,19 @@ export interface ApiService {
   /** Which kinds its search returns. Empty means it cannot search. */
   searchableKinds: ApiItemKind[];
 }
+
+/**
+ * Who is signed in to the player: `GET /api/v1/auth/session`, and the answer to a sign-in.
+ *
+ * `required` says whether this server asks for a sign-in at all; a fresh box without accounts does
+ * not, and its player opens straight away. `admin` says the account may manage the server;
+ * `adminUntil` until when it may without giving its password again, null when that has to happen
+ * first.
+ */
+export type ApiSession = {
+  required: boolean;
+  signedIn: boolean;
+  username?: string;
+  admin?: boolean;
+  adminUntil?: string | null;
+};
