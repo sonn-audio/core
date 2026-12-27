@@ -24,7 +24,7 @@ async function waitUntil(condition: () => boolean, timeoutMs = 5000): Promise<bo
 async function makeRoom(
   zoneId: number,
   ports: ReturnType<typeof makeOutputPortsFake>,
-): Promise<{ output: AirPlayOutput; opened: () => number; ended: () => number; stop: () => void }> {
+): Promise<{ output: AirPlayOutput; port: number; opened: () => number; ended: () => number; stop: () => void }> {
   const methods: string[] = [];
   const receiver = new AirPlayReceiver(
     { name: `room ${zoneId}`, port: 0, onRequest: (info) => methods.push(info.method) },
@@ -41,6 +41,7 @@ async function makeRoom(
   const count = (method: string): number => methods.filter((entry) => entry === method).length;
   return {
     output,
+    port,
     opened: () => count('RECORD'),
     ended: () => count('TEARDOWN'),
     stop: () => receiver.stop(),
@@ -210,5 +211,46 @@ test('a room whose speaker never played hands the group on without the others st
       await room.output.dispose();
       room.stop();
     }
+  }
+});
+
+test('a room rebuilt with a changed config still plays with its group', async () => {
+  const ports = makeOutputPortsFake({} as ConfigPort);
+  const timers: NodeJS.Timeout[] = [];
+  Object.assign(ports, {
+    airplayGroup: createAirplayGroupController({} as AudioManager),
+    engine: {
+      ...ports.engine,
+      hasSession: () => true,
+      createStream: () => {
+        const stream = new PassThrough({ highWaterMark: 1 << 22 });
+        stream.write(Buffer.alloc(44_100 * 4, 1));
+        timers.push(setInterval(() => stream.write(Buffer.alloc(4410 * 4, 1)), 50));
+        return stream;
+      },
+    },
+  });
+  const leader = await makeRoom(LEADER, ports);
+  const member = await makeRoom(MEMBER, ports);
+  upsertGroup({ leader: LEADER, members: [LEADER, MEMBER], source: 'manual' });
+  const session = {
+    zoneId: LEADER,
+    stream: { id: 'stream-1' },
+    playbackSource: { kind: 'url', url: 'http://localhost/stream.flac' },
+  } as unknown as Parameters<AirPlayOutput['play']>[0];
+  // As a zone rebuild does it: the new output is there before the old one is gone.
+  const disposed = member.output.dispose();
+  const rebuilt = new AirPlayOutput(MEMBER, 'Room', { host: '127.0.0.1', port: member.port, features: '0x0' }, ports, 25);
+  await disposed;
+  try {
+    await leader.output.play(session);
+    assert.deepEqual([leader.opened(), member.opened()], [1, 1]);
+  } finally {
+    timers.forEach(clearInterval);
+    removeGroupByLeader(LEADER);
+    await leader.output.dispose();
+    await rebuilt.dispose();
+    leader.stop();
+    member.stop();
   }
 });
