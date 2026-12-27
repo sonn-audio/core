@@ -7,9 +7,9 @@ import type { FixedGroupDefinition } from '@/ports/types/groups';
  *
  * The payload is an array with one `{ <MAC>: section }` entry per audioserver, and every
  * section lists the groups. Only our own section counts, and of a group only the players that
- * are ours: those listed in our section's `players`. The leader is the first of them in the
- * group's `players`, which is the player the Loxone app sends the group's commands to. A group
- * with fewer than two of our players is no group here.
+ * are ours: those listed in our section's `players`. The group's music plays through the first
+ * of them in the group's `players` until another of them drives it; a command in any of them is
+ * the group's. A group with fewer than two of our players is no group here.
  *
  * Accepts the raw payload as parsed JSON or as the JSON string it was stored as.
  */

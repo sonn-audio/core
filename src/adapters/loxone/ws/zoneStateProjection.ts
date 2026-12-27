@@ -70,9 +70,9 @@ export interface LoxoneZoneState {
   /** A `FileType`, or an `AudioEventType` while an alert plays. */
   type: FileType | AudioEventType;
   volume: number;
-  /** Player ids of every member of this zone's sync group, leader first. */
+  /** Player ids of every room of this zone's sync group, the room its music plays through first. */
   syncedzones: number[];
-  /** The sync group leader's volume; 0 when the zone is not grouped. */
+  /** The sync group's volume; 0 when the zone is not grouped. */
   mastervolume: number;
   /**
    * Ours, not Loxone's: the zone's output protocol. The native client ignores it;
