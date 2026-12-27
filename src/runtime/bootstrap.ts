@@ -97,7 +97,6 @@ import { createPlayerRegistryPort } from '@/application/playback/playerRegistryP
 import { createFadeControllerPort } from '@/application/zones/fadeControllerPort';
 import { createAlertsPort } from '@/application/alerts/alertsPort';
 import { createAlertFilesPort } from '@/application/alerts/alertFilesPort';
-import { createMixedGroupController } from '@/application/groups/mixedGroupController';
 import { createFavoritesManager } from '@/application/zones/favorites/favoritesManager';
 import { createRecentsManager } from '@/application/zones/recents/recentsManager';
 import { createRuntimePorts, createZoneManagerProxy } from '@/runtime/ports';
@@ -423,7 +422,6 @@ export function createRuntime(): Runtime {
   const contentAdapter = createContentAdapter(contentManager, streamProviders.resolvers);
   const groupManager = createGroupManager({ notifier: ports.notifier, airplayGroup: airplayGroupController, configPort });
   publishGroupEvents(apiEventHub, createGroupTrackerPort(), (zoneId) => requireZoneManager().getGroupMembership(zoneId));
-  const mixedGroupController = createMixedGroupController(configPort, audioManager);
   const favoritesManager = createFavoritesManager({ notifier: ports.notifier, contentPort: contentAdapter });
   const recentsManager = createRecentsManager({ notifier: ports.notifier, contentPort: contentAdapter });
   let zoneManagerRef: ZoneManagerFacade | null = null;
@@ -477,7 +475,6 @@ export function createRuntime(): Runtime {
     recents: recentsManager,
     audioManager,
     zoneAudioPrefs,
-    mixedGroup: mixedGroupController,
     queueFiles: createQueueFiles(),
     bluOsPlaybacks,
   });
@@ -527,7 +524,6 @@ export function createRuntime(): Runtime {
     groupManager.leadFixedGroup(zoneId, { endPreviousLeader: true });
   });
   zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
-  mixedGroupController.initOnce({ zoneManager });
   favoritesManager.initOnce({ zoneManager });
   alertsManager.initOnce({ zoneManager, configPort });
   fadeController.initOnce({ zoneManager });

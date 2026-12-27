@@ -344,7 +344,6 @@ import './squeezeliteMemberPause.test';
 import './squeezelitePlaybackStart.test';
 import './squeezeliteAlertSync.test';
 import './squeezeliteMaxRate.test';
-import './mixedGroupFanout.test';
 import './loxoneZoneProjection.test';
 import './loxoneConnectGroupSnapshot.test';
 import './loxoneFixedGroups.test';
@@ -2555,6 +2554,71 @@ test("the room carrying a group's music can leave, and the music goes on in the 
     audioManager.getSession = realGetSession;
     groupTracker.removeGroupByLeader(SECOND);
     groupTracker.removeGroupByLeader(THIRD);
+  }
+});
+
+test("a room that no protocol of the group reaches plays the group's music on its own outputs (#538)", async () => {
+  const CARRIER = 68;
+  const ROOM = 69;
+  const { zoneManager, groupManager, groupTracker } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(CARRIER, 'Kitchen'), createZoneConfig(ROOM, 'Living')], { spotify: {} });
+  const zm = zoneManager as unknown as ZoneRepoView & {
+    getTechnicalSnapshot: (id: number) => unknown;
+    supportsNativeGrouping: (id: number) => boolean;
+    configPort: { getConfig: () => unknown };
+    playbackCoordinator: {
+      dispatchOutputs: (ctx: unknown, outputs: unknown[], action: string, payload: unknown) => void;
+    };
+  };
+  const real = {
+    snapshot: zm.getTechnicalSnapshot,
+    native: zm.supportsNativeGrouping,
+    config: zm.configPort,
+  };
+  const protocol: Record<number, string> = { [CARRIER]: 'dlna', [ROOM]: 'dlna' };
+  let native = false;
+  let mixed = false;
+  zm.getTechnicalSnapshot = (id: number) => ({ activeOutput: null, transports: [protocol[id]] });
+  zm.supportsNativeGrouping = () => native;
+  zm.configPort = { getConfig: () => ({ groups: { mixedGroupEnabled: mixed } }) };
+  const heard: string[] = [];
+  const probe = (type: string) =>
+    ({
+      type,
+      play: async () => void heard.push('play'),
+      pause: async () => void heard.push('pause'),
+      resume: async () => void heard.push('resume'),
+      stop: async () => void heard.push('stop'),
+    }) as never;
+  const carrier = zm.zoneRepo.get(CARRIER)!;
+  const room = zm.zoneRepo.get(ROOM)!;
+  room.outputs.push(probe('dlna'));
+  const session = { state: 'playing', playbackSource: { kind: 'url', url: 'http://example/g.flac' } };
+  const fed = () => zoneManager.roomsPlayingOnOwnOutputs(carrier).map((ctx) => ctx.id);
+  try {
+    assert.ok(groupManager.join(ROOM, CARRIER).ok);
+    // A protocol that cannot group: the room plays the music itself, and hears what the group does.
+    assert.deepEqual(fed(), [ROOM]);
+    zm.playbackCoordinator.dispatchOutputs(carrier, carrier.outputs, 'play', session);
+    zm.playbackCoordinator.dispatchOutputs(carrier, carrier.outputs, 'pause', session);
+    zm.playbackCoordinator.dispatchOutputs(carrier, carrier.outputs, 'resume', session);
+    assert.deepEqual(heard, ['play', 'pause', 'resume']);
+
+    // One that groups its speakers itself hears it through the carrying room's protocol.
+    native = true;
+    assert.deepEqual(fed(), []);
+
+    // Another protocol is a mixed group, and only when the setup allows it.
+    protocol[ROOM] = 'airplay';
+    assert.deepEqual(fed(), []);
+    mixed = true;
+    assert.deepEqual(fed(), [ROOM]);
+    assert.deepEqual(zoneManager.roomsPlayingOnOwnOutputs(room), [], 'only for the room carrying the music');
+  } finally {
+    zm.getTechnicalSnapshot = real.snapshot;
+    zm.supportsNativeGrouping = real.native;
+    zm.configPort = real.config;
+    groupTracker.removeGroupByLeader(CARRIER);
   }
 });
 

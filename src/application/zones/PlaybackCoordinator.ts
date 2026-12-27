@@ -72,6 +72,11 @@ type PlaybackCoordinatorDeps = {
   recentsManager: RecentsManager;
   audioManager: AudioManager;
   zoneAudioPrefs: ZoneAudioPreferences;
+  /**
+   * The other rooms of the zone's group whose outputs play its music themselves, because no
+   * protocol of the room carrying it feeds them; see `ZoneManager.roomsPlayingOnOwnOutputs`.
+   */
+  roomsPlayingOnOwnOutputs?: (ctx: ZoneContext) => ZoneContext[];
 };
 
 /**
@@ -159,6 +164,7 @@ export class PlaybackCoordinator {
   private readonly recentsManager: RecentsManager;
   private readonly audioManager: AudioManager;
   private readonly zoneAudioPrefs: ZoneAudioPreferences;
+  private readonly roomsPlayingOnOwnOutputs?: (ctx: ZoneContext) => ZoneContext[];
   private readonly radioParadise: RadioParadiseBlockService;
   private readonly queueStepDispatcher: QueueStepDispatcher;
   private readonly zonesMissingOutput = new Set<number>();
@@ -220,6 +226,7 @@ export class PlaybackCoordinator {
     this.recentsManager = deps.recentsManager;
     this.audioManager = deps.audioManager;
     this.zoneAudioPrefs = deps.zoneAudioPrefs;
+    this.roomsPlayingOnOwnOutputs = deps.roomsPlayingOnOwnOutputs;
     this.radioParadise = new RadioParadiseBlockService({
       getZone: (zoneId) => this.zoneRepo.get(zoneId),
       updateRadioMetadata: (zoneId, metadata) => this.applyRadioMetadata(zoneId, metadata),
@@ -1140,6 +1147,12 @@ export class PlaybackCoordinator {
     return `http://${host}:${port}${normalized}`;
   }
 
+  /**
+   * Hand a play, pause, resume or stop to the zone's outputs, and to those of the rooms of its
+   * group that play its music on outputs of their own: rooms on another protocol in a mixed group,
+   * or on one that cannot group (DLNA, Cast). Each of those reads the music's session from the
+   * engine itself, so all of them play the one music, and what the group does reaches them all.
+   */
   private dispatchOutputs(
     ctx: ZoneContext,
     outputs: ZoneOutput[],
@@ -1147,6 +1160,14 @@ export class PlaybackCoordinator {
     payload: PlaybackSession | null | undefined,
   ): void {
     this.outputRouter.dispatchOutputs(ctx, outputs, action, payload);
+    if (outputs !== ctx.outputs) {
+      return;
+    }
+    for (const room of this.roomsPlayingOnOwnOutputs?.(ctx) ?? []) {
+      // A room that never played this music starts it where a resume finds nothing to resume.
+      const roomAction = action === 'resume' && !room.activeOutput ? 'play' : action;
+      this.outputRouter.dispatchOutputs(room, room.outputs, roomAction, payload);
+    }
   }
 
   private dispatchVolume(

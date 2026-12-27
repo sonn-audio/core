@@ -36,7 +36,6 @@ test('an input with nobody to pass a command to can do none of it', () => {
   const none = { skip: false, seek: false, shuffle: false, repeat: false };
   assert.deepEqual(capabilities('bluetooth'), none);
   assert.deepEqual(capabilities('dlna'), none);
-  assert.deepEqual(capabilities('mixedgroup'), none);
 });
 
 // --- what the app is told ---------------------------------------------------------

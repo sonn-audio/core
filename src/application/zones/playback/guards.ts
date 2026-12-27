@@ -11,9 +11,8 @@ const METADATA_INPUTS = new Set([
   'linein',
   'bluetooth',
   'dlna',
-  'mixedgroup',
 ]);
-const COVER_INPUTS = new Set(['spotify', 'airplay', 'musicassistant', 'dlna', 'mixedgroup']);
+const COVER_INPUTS = new Set(['spotify', 'airplay', 'musicassistant', 'dlna']);
 const VOLUME_INPUTS = new Set(['spotify', 'airplay', 'musicassistant', 'dlna']);
 
 export function allowsInputMetadata(activeInput: string | null | undefined): boolean {

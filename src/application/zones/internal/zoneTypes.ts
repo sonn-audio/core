@@ -182,7 +182,6 @@ export interface ZoneContext {
     | 'linein'
     | 'dlna'
     | 'bluetooth'
-    | 'mixedgroup'
     | 'alert'
     | null;
   alert?: ActiveAlertState;

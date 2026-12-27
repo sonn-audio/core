@@ -26,7 +26,6 @@ import { InputAdapter } from '@/application/playback/inputAdapter';
 import { SpotifyInputAdapter } from '@/application/playback/adapters/SpotifyInputAdapter';
 import { registerPlayer, unregisterPlayer, clearPlayers } from '@/application/playback/playerRegistry';
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
-import type { MixedGroupCoordinator } from '@/application/groups/mixedGroupController';
 import { getAllGroups, getGroupByZone } from '@/application/groups/groupTracker';
 import { groupVolume } from '@/application/groups/groupVolumeBalance';
 import { followsLeaderStream } from '@/application/zones/helpers/groupFollower';
@@ -266,7 +265,6 @@ export class ZoneManager {
     recentsManager: RecentsManager,
     audioManager: AudioManager,
     zoneAudioPrefs: ZoneAudioPreferences,
-    mixedGroup: MixedGroupCoordinator | null = null,
     queueFiles: QueueFiles | null = null,
     bluOsPlaybacks: BluOsZonePlaybacks | null = null,
   ) {
@@ -381,7 +379,6 @@ export class ZoneManager {
         this.groupingCoordinator.syncGroupMembersPatch(leaderId, patch, force),
       onStatePatch: (zoneId, patch, nextState) => {
         this.queuePersistence.noteState(zoneId);
-        mixedGroup?.handleStatePatch(zoneId, patch, nextState);
         this.artworkColors.onStatePatch(zoneId, patch);
         const ctx = this.zoneRepo.get(zoneId);
         if (ctx) {
@@ -427,6 +424,7 @@ export class ZoneManager {
       recentsManager,
       audioManager: this.audioManager,
       zoneAudioPrefs: this.zoneAudioPrefs,
+      roomsPlayingOnOwnOutputs: (ctx) => this.roomsPlayingOnOwnOutputs(ctx),
     });
     this.alertsCoordinator = new AlertsCoordinator({
       zones: this.zoneRepo,
@@ -1775,6 +1773,44 @@ export class ZoneManager {
     }
   }
 
+  /**
+   * The rooms of a group, besides `ctx`, whose outputs play the music `ctx` carries themselves.
+   *
+   * Most of a group's rooms hear its music through the protocol of the room carrying it: their
+   * players join its stream on the devices. A room that no protocol of that room reaches plays it
+   * on its own outputs instead, each of them reading the music's session from the engine: a room
+   * on another protocol, in a mixed group, which is the setup's choice; and a room on a protocol
+   * that cannot group at all (DLNA, Cast, Music Assistant), which has no other way to hear it.
+   */
+  public roomsPlayingOnOwnOutputs(ctx: ZoneContext): ZoneContext[] {
+    if (ctx.music?.room !== ctx.id) {
+      return [];
+    }
+    const rooms: ZoneContext[] = [];
+    for (const room of this.zoneRepo.list()) {
+      if (room !== ctx && room.music === ctx.music && this.playsOnOwnOutputs(ctx.id, room.id)) {
+        rooms.push(room);
+      }
+    }
+    return rooms;
+  }
+
+  private playsOnOwnOutputs(carrierId: number, roomId: number): boolean {
+    const protocolOf = (zoneId: number): string => {
+      const snapshot = this.getTechnicalSnapshot(zoneId);
+      return snapshot?.activeOutput ?? snapshot?.transports[0] ?? 'unknown';
+    };
+    const carrierProtocol = protocolOf(carrierId);
+    const roomProtocol = protocolOf(roomId);
+    if (carrierProtocol === 'unknown' || roomProtocol === 'unknown') {
+      return false;
+    }
+    if (carrierProtocol !== roomProtocol) {
+      return this.configPort.getConfig()?.groups?.mixedGroupEnabled === true;
+    }
+    return !this.supportsNativeGrouping(carrierId);
+  }
+
   /** The room that carries the music `zoneId` plays: itself, or the room its group plays through. */
   public musicCarrierOf(zoneId: number): number {
     const room = this.zoneRepo.get(zoneId)?.music?.room;
@@ -1793,6 +1829,13 @@ export class ZoneManager {
     this.log.info('room carries its group\'s music now', { zoneId: ctx.id, from, session: session?.state ?? null });
     if (session && session.state === 'playing') {
       this.outputRouter.dispatchOutputs(ctx, ctx.outputs, 'play', session);
+      // A room that played the music through the room that carried it may now play it on its own
+      // outputs, on another protocol than this room's. One already playing it there goes on.
+      for (const room of this.roomsPlayingOnOwnOutputs(ctx)) {
+        if (!room.activeOutput) {
+          this.outputRouter.dispatchOutputs(room, room.outputs, 'play', session);
+        }
+      }
     }
   }
 
@@ -1808,6 +1851,11 @@ export class ZoneManager {
     ctx.music = music;
     registerPlayer(ctx.id, music.player);
     this.log.debug('room plays its group\'s music', { zoneId: ctx.id, carrier: music.room, key: music.key });
+    const carrier = this.zoneRepo.get(music.room);
+    const session = this.audioManager.getSession(music.key);
+    if (carrier && session?.state === 'playing' && this.playsOnOwnOutputs(carrier.id, ctx.id)) {
+      this.outputRouter.dispatchOutputs(ctx, ctx.outputs, 'play', session);
+    }
   }
 
   /**
