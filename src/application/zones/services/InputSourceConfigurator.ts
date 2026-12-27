@@ -7,6 +7,7 @@ import type { ZoneState } from '@/domain/zones/zoneState';
 import type { QueueItem } from '@/ports/types/queueTypes';
 import { buildVolumePatch } from '@/application/zones/playback/patchBuilder';
 import { mapSpotifyTracksToQueue } from '@/application/zones/state/spotifyQueueMirror';
+import { roomPlayingInputOf } from '@/application/zones/internal/musicContext';
 import {
   clampVolumeForZone,
   getZoneDefaultVolume,
@@ -22,7 +23,7 @@ export type InputSourceConfiguratorDeps = {
     | 'setAirplayPlayerResolver'
     | 'stopAirplaySession'
   >;
-  zoneRepo: Pick<ZoneRepository, 'get'>;
+  zoneRepo: Pick<ZoneRepository, 'get' | 'list'>;
   playback: Pick<
     PlaybackCoordinator,
     | 'playInputSource'
@@ -43,6 +44,9 @@ export type InputSourceConfiguratorDeps = {
   applyPatch: (zoneId: number, patch: Partial<ZoneState>, force?: boolean) => void;
   updateQueue: (zoneId: number, items: QueueItem[], currentIndex: number) => void;
 };
+
+/** The callbacks of an input that are about its room rather than the music it feeds: its volume. */
+const ROOM_CALLBACKS = new Set(['updateVolume', 'zoneVolume', 'currentZoneVolume']);
 
 /**
  * Wires the AirPlay and Spotify Connect input controllers to the playback
@@ -103,7 +107,7 @@ export class InputSourceConfigurator {
 
   private configureAirplay(): void {
     const controller = this.buildInputController();
-    this.deps.inputsPort.configureAirplay({
+    this.deps.inputsPort.configureAirplay(this.toMusicRoom({
       ...controller,
       // A sender ending its session gives the room back only if the room is still AirPlay's. A
       // phone can hold its session open long after the zone moved on (a queue play started after
@@ -116,20 +120,20 @@ export class InputSourceConfigurator {
         }
         controller.stopPlayback(zoneId);
       },
-    });
+    }));
   }
 
   private configureDlna(): void {
-    this.deps.inputsPort.configureDlna(this.buildInputController());
+    this.deps.inputsPort.configureDlna(this.toMusicRoom(this.buildInputController()));
   }
 
   private configureBluetooth(): void {
-    this.deps.inputsPort.configureBluetooth(this.buildInputController());
+    this.deps.inputsPort.configureBluetooth(this.toMusicRoom(this.buildInputController()));
   }
 
   private configureSpotify(): void {
     const { playback, zoneRepo, outputRouter, stateStore, applyPatch, updateQueue } = this.deps;
-    this.deps.inputsPort.configureSpotify({
+    this.deps.inputsPort.configureSpotify(this.toMusicRoom({
       startPlayback: (zoneId, label, source, metadata) => {
         const ctx = zoneRepo.get(zoneId);
         if (!ctx) {
@@ -283,6 +287,25 @@ export class InputSourceConfigurator {
         ctx.queue.repeat = repeat;
         applyPatch(zoneId, { plshuffle: modes.shuffle ? 1 : 0, plrepeat: repeat });
       },
-    });
+    }));
+  }
+
+  /**
+   * An input's callbacks, told to the room that plays what the input feeds. An input is a room's,
+   * and stays where the music came in when another room carries it on (`MusicContext.inputRoom`):
+   * its tracks, its pause and its stop are that music's. Its volume stays the room's own.
+   */
+  private toMusicRoom<T extends object>(controller: T): T {
+    const routed = Object.entries(controller).map(([name, callback]: [string, unknown]) => [
+      name,
+      typeof callback !== 'function' || ROOM_CALLBACKS.has(name)
+        ? callback
+        : (zoneId: number, ...rest: unknown[]) =>
+            (callback as (zoneId: number, ...rest: unknown[]) => unknown)(
+              roomPlayingInputOf(this.deps.zoneRepo.list(), zoneId),
+              ...rest,
+            ),
+    ]);
+    return Object.fromEntries(routed) as T;
   }
 }

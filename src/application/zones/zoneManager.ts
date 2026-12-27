@@ -40,7 +40,7 @@ import type {
   QueueState,
   ZoneContext,
 } from '@/application/zones/internal/zoneTypes';
-import { createZoneContext } from '@/application/zones/internal/musicContext';
+import { createZoneContext, fedByInput } from '@/application/zones/internal/musicContext';
 import { allocateMusicKey, zoneSessionKey, type SessionKey } from '@/ports/types/SessionKey';
 import { ZoneStateStore } from '@/application/zones/ZoneStateStore';
 import { ZoneRepository } from '@/application/zones/ZoneRepository';
@@ -1834,6 +1834,13 @@ export class ZoneManager {
   private carryMusic(ctx: ZoneContext): void {
     const from = ctx.music.room;
     ctx.music.room = ctx.id;
+    // An input is a room's: the one the music came in through goes on feeding it from there.
+    if (ctx.music.inputRoom === undefined && fedByInput(ctx.music)) {
+      ctx.music.inputRoom = from;
+    }
+    if (ctx.music.inputRoom === ctx.id) {
+      delete ctx.music.inputRoom;
+    }
     delete ctx.ownMusic;
     const session = this.audioManager.getSession(ctx.music.key);
     this.log.info('room carries its group\'s music now', { zoneId: ctx.id, from, session: session?.state ?? null });

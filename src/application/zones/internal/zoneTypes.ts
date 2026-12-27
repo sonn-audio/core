@@ -105,6 +105,13 @@ export type MusicContext = Pick<ZoneContext, MusicField> & {
   key: SessionKey;
   /** The room it plays through now. */
   room: number;
+  /**
+   * The room whose input feeds it, when that is not `room`: a Spotify run, an AirPlay or DLNA
+   * receiver is a room's, and stays where the music came in when another room carries it on. So
+   * pausing, skipping or stopping the music reaches that input, and the room it came in through
+   * leaves it alone when it stops on its own. A room's input feeds one music at a time.
+   */
+  inputRoom?: number;
 };
 
 export interface ZoneContext {

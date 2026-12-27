@@ -50,6 +50,10 @@ type CommandCoordinator = {
   seekSpotifyTrack: (zoneId: number, positionMs: number) => boolean;
   /** Whether a run still holds the Spotify track the zone plays; false once it let go. */
   holdsSpotifyTrack: (zoneId: number) => boolean;
+  /** Whether another room plays a music of its own from this line-in, which a stop here leaves on. */
+  lineInPlaysElsewhere: (ctx: ZoneContext, inputId: string) => boolean;
+  /** The music no longer comes in through another room's input: it was stopped, inputs released. */
+  endInputFeed: (ctx: ZoneContext) => void;
   /**
    * Moves within the Radio Paradise song a zone plays; false when the zone plays none that can be
    * moved within.
@@ -315,18 +319,15 @@ function handleStopOff(
   if (mode === 'airplay') {
     coordinator.remoteControl(zoneId, 'Stop');
     coordinator.setInputMode(ctx, null);
-    return;
-  }
-  if (mode === 'musicassistant') {
-    void coordinator.playerCommand(zoneId, 'stop');
+  } else {
+    if (mode === 'musicassistant') {
+      void coordinator.playerCommand(zoneId, 'stop');
+    }
     const session = ctx.player.stop('command_stop');
     coordinator.dispatchOutputs(ctx, ctx.outputs, 'stop', session ?? ctx.player.getSession());
     coordinator.setInputMode(ctx, null);
-    return;
   }
-  const session = ctx.player.stop('command_stop');
-  coordinator.dispatchOutputs(ctx, ctx.outputs, 'stop', session ?? ctx.player.getSession());
-  coordinator.setInputMode(ctx, null);
+  coordinator.endInputFeed(ctx);
 }
 
 function handlePosition(
@@ -671,7 +672,7 @@ function releaseSpotifyOnStop(coordinator: CommandCoordinator, ctx: ZoneContext)
 
 function releaseLineInOnStop(coordinator: CommandCoordinator, ctx: ZoneContext): void {
   const inputId = parseLineInInputId(ctx.state.audiopath);
-  if (!inputId) {
+  if (!inputId || coordinator.lineInPlaysElsewhere(ctx, inputId)) {
     return;
   }
   coordinator.requestLineInStop(inputId);

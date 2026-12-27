@@ -2594,6 +2594,57 @@ test("the room carrying a group's music can leave, and the music goes on in the 
   }
 });
 
+test("a group's Spotify music plays on from the room it came in through after that room leaves (#538)", async () => {
+  // Played from the Spotify app on the first room, joined by the second, and the first taken out:
+  // the second played on for a moment and went silent, as the first room's stop let go of its
+  // Spotify run, the one feeding the group's music. Pause and play started it again.
+  const FIRST = 71;
+  const SECOND = 72;
+  const { zoneManager, groupManager, groupTracker, audioManager } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(FIRST, 'Living'), createZoneConfig(SECOND, 'Kitchen')], { spotify: {} });
+  const repo = (zoneManager as unknown as ZoneRepoView).zoneRepo;
+  const music = repo.get(FIRST)!.music;
+  music.inputMode = 'spotify';
+  music.activeInput = 'spotify';
+  zoneManager.applyPatch(FIRST, { mode: 'play', audiopath: 'spotify:track:abc', title: 'Song' });
+  assert.ok(groupManager.join(SECOND, FIRST).ok);
+  zoneManager.applyPatch(SECOND, { mode: 'play', audiopath: 'spotify:track:abc', title: 'Song' });
+
+  const inputs = (zoneManager as any).inputsPort;
+  const real = { stop: inputs.stopSpotifySession, command: inputs.playerCommand };
+  const spotify: string[] = [];
+  inputs.stopSpotifySession = (zoneId: number, reason: string) => void spotify.push(`${zoneId}:${reason}`);
+  inputs.playerCommand = async (zoneId: number, command: string) => {
+    spotify.push(`${zoneId}:${command}`);
+    return true;
+  };
+  const realGetSession = audioManager.getSession.bind(audioManager);
+  audioManager.getSession = ((key: number) =>
+    key === music.key
+      ? ({ state: 'playing', playbackSource: { kind: 'pipe', path: 'spotify' } } as never)
+      : realGetSession(key as never)) as typeof audioManager.getSession;
+  try {
+    assert.ok(groupManager.leave(FIRST).ok);
+    assert.equal(music.room, SECOND, 'the second room carries the music');
+    assert.equal(music.inputRoom, FIRST, 'which still comes in through the first');
+    assert.deepEqual(spotify, [], "the first room's Spotify run is left alone");
+
+    // The music is steered where it comes in, and lets go of it there once it is stopped.
+    zoneManager.handleCommand(SECOND, 'pause');
+    assert.deepEqual(spotify, [`${FIRST}:pause`]);
+    spotify.length = 0;
+    zoneManager.handleCommand(SECOND, 'stop');
+    assert.deepEqual(spotify, [`${FIRST}:zone_stopped`]);
+    assert.equal(music.inputRoom, undefined);
+  } finally {
+    inputs.stopSpotifySession = real.stop;
+    inputs.playerCommand = real.command;
+    audioManager.getSession = realGetSession;
+    groupTracker.removeGroupByLeader(SECOND);
+    groupTracker.removeGroupByLeader(FIRST);
+  }
+});
+
 test("a room that no protocol of the group reaches plays the group's music on its own outputs (#538)", async () => {
   const CARRIER = 68;
   const ROOM = 69;

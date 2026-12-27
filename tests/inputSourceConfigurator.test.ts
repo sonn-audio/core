@@ -92,7 +92,7 @@ function buildConfigurator(
 
   const configurator = new InputSourceConfigurator({
     inputsPort: inputsPort as InputsPort,
-    zoneRepo: { get: (id) => (id === 1 ? fakes.ctx : undefined) },
+    zoneRepo: { get: (id) => (id === 1 ? fakes.ctx : undefined), list: () => [] },
     playback: {
       playInputSource: (zoneId, label) => fakes.playbackCalls.push(`play:${zoneId}:${label}`),
       stopInputSource: (zoneId) => fakes.playbackCalls.push(`stop:${zoneId}`),

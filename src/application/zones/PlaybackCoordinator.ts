@@ -6,6 +6,8 @@ import type { ZoneState } from '@/domain/zones/zoneState';
 import { toServiceNative } from '@/domain/zones/bridgeIdentity';
 import { encodeAudiopath, hasSlowStreamResolution, parseTuneInStationId } from '@/domain/zones/audiopath';
 import type { QueueAuthority, ZoneContext } from '@/application/zones/internal/zoneTypes';
+import { inputRoomFor, takeInputBack } from '@/application/zones/internal/musicContext';
+import { parseLineInInputId } from '@/application/zones/internal/zoneAudioHelpers';
 import type { ZoneOutput } from '@/ports/OutputsTypes';
 import type { InputsPort, MusicAssistantInputHandlers } from '@/ports/InputsPort';
 import type { ContentPort } from '@/ports/ContentPort';
@@ -419,6 +421,11 @@ export class PlaybackCoordinator {
   public playsStream(zoneId: number, stream: NodeJS.ReadableStream): boolean {
     const source = this.audioManager.getSession(this.audioManager.keyOfRoom(zoneId))?.playbackSource;
     return source?.kind === 'pipe' && source.stream === stream;
+  }
+
+  /** The room whose input feeds the music `zoneId` plays; null when its own feeds another room's. */
+  private inputRoomFor(zoneId: number): number | null {
+    return inputRoomFor(this.zoneRepo.list(), zoneId);
   }
 
   public stopInputSource(zoneId: number): void {
@@ -900,6 +907,12 @@ export class PlaybackCoordinator {
     if (!options?.skipExternalStop) {
       this.stopExternalInputSessions(ctx.id, prevInput, nextInput);
     }
+    // Started from here, the music no longer comes in through another room; and a Spotify run of
+    // this room's that fed a music elsewhere plays this one now.
+    delete ctx.music.inputRoom;
+    if (nextInput === 'spotify') {
+      takeInputBack(this.zoneRepo.list(), ctx.id);
+    }
     if (nextInput !== 'spotify') {
       this.stopSpotifyOutputs(ctx.outputs);
     }
@@ -941,14 +954,39 @@ export class PlaybackCoordinator {
         startQueuePlayback: (...args) => this.startQueuePlayback(...args),
         dropUnplayableQueueItem: (ctx, audiopath) => this.dropUnplayableQueueItem(ctx, audiopath),
         audioHelpers: this.audioHelpers,
-        remoteControl: (id, cmd) => this.inputsPort.remoteControl(id, cmd),
+        // An input is steered in the room it feeds the music from (`MusicContext.inputRoom`).
+        remoteControl: (id, cmd) => {
+          const room = this.inputRoomFor(id);
+          if (room !== null) this.inputsPort.remoteControl(room, cmd);
+        },
         remoteVolume: (id, volume) => this.inputsPort.remoteVolume(id, volume),
-        playerCommand: (id, cmd, args) => this.inputsPort.playerCommand(id, cmd, args),
+        playerCommand: (id, cmd, args) => {
+          const room = this.inputRoomFor(id);
+          return room === null ? Promise.resolve(false) : this.inputsPort.playerCommand(room, cmd, args);
+        },
         requestLineInControl: (inputId, cmd) => this.inputsPort.requestLineInControl(inputId, cmd),
         requestLineInStop: (inputId) => this.inputsPort.requestLineInStop(inputId),
-        stopSpotifySession: (id, reason) => this.inputsPort.stopSpotifySession(id, reason),
-        seekSpotifyTrack: (id, positionMs) => this.inputsPort.seekSpotifyTrack(id, positionMs),
-        holdsSpotifyTrack: (id) => this.inputsPort.holdsSpotifyTrack(id),
+        lineInPlaysElsewhere: (zone, inputId) =>
+          this.zoneRepo.list().some((other) =>
+            other.music !== zone.music &&
+            other.music.room === other.id &&
+            other.player.getSession() !== null &&
+            parseLineInInputId(other.state.audiopath) === inputId),
+        stopSpotifySession: (id, reason) => {
+          const room = this.inputRoomFor(id);
+          if (room !== null) this.inputsPort.stopSpotifySession(room, reason);
+        },
+        seekSpotifyTrack: (id, positionMs) => {
+          const room = this.inputRoomFor(id);
+          return room !== null && this.inputsPort.seekSpotifyTrack(room, positionMs);
+        },
+        holdsSpotifyTrack: (id) => {
+          const room = this.inputRoomFor(id);
+          return room !== null && this.inputsPort.holdsSpotifyTrack(room);
+        },
+        endInputFeed: (zone) => {
+          delete zone.music.inputRoom;
+        },
         seekRadioParadise: (zone, positionSec) => {
           const path = zone.queueController.current()?.audiopath ?? zone.state.audiopath ?? '';
           return this.radioParadise.isRadioParadiseAudiopath(path) && this.queueAdvance.radioParadiseSeek(zone, positionSec);
@@ -1117,15 +1155,19 @@ export class PlaybackCoordinator {
     if (!prevInput || prevInput === nextInput) {
       return;
     }
+    const room = this.inputRoomFor(zoneId);
+    if (room === null) {
+      return;
+    }
     const reason = `switch_to_${nextInput ?? 'queue'}`;
     if (prevInput === 'airplay') {
-      this.inputsPort.stopAirplaySession(zoneId, reason);
+      this.inputsPort.stopAirplaySession(room, reason);
     }
     if (prevInput === 'spotify') {
-      this.inputsPort.stopSpotifySession(zoneId, reason);
+      this.inputsPort.stopSpotifySession(room, reason);
     }
     if (prevInput === 'musicassistant') {
-      void this.inputsPort.switchAway(zoneId);
+      void this.inputsPort.switchAway(room);
     }
   }
 
