@@ -71,3 +71,31 @@ test('the RAOP lane plays, and a pause ends the session so a resume can start a 
     receiver.stop();
   }
 });
+
+test('the receiver is told when a session ends, by a pause and by a stop', async () => {
+  const methods: string[] = [];
+  const receiver = new AirPlayReceiver(
+    { name: 'test', port: 0, onRequest: (info) => methods.push(info.method) },
+    () => undefined,
+  );
+  const advertisement = await receiver.start();
+  const source = fastSource();
+  const sender = new RaopSender(
+    { host: '127.0.0.1', port: advertisement.port },
+    { zoneId: 1, zoneName: 'Test' },
+  );
+  const teardowns = (): number => methods.filter((method) => method === 'TEARDOWN').length;
+  try {
+    assert.equal(await sender.start(source.stream, 40), true);
+    sender.pause();
+    assert.ok(await waitUntil(() => teardowns() === 1, 2000), 'a pause should send TEARDOWN');
+
+    assert.equal(await sender.start(source.stream, 40), true);
+    sender.stop();
+    assert.ok(await waitUntil(() => teardowns() === 2, 2000), 'a stop should send TEARDOWN');
+  } finally {
+    sender.stop();
+    source.stop();
+    receiver.stop();
+  }
+});
