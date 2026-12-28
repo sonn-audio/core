@@ -8,8 +8,8 @@ import { BeolinkPacer } from '@/adapters/outputs/beolink/beolinkPacer';
 import { BEOLINK_OUTPUT_ID, type BeolinkOutputSettings } from '@/domain/outputs/beolinkOutputConfig';
 import { createLogger } from '@/shared/logging/logger';
 
-/** How far ahead the products send each other audio, and so what they are known to take. */
-const LEAD_MS = 2000;
+/** How far ahead audio is sent. The products give each other two seconds; a BeoSound Shape plays clean on this. */
+const LEAD_MS = 500;
 /** Audio to have in hand before the product is given any. */
 const PRIME_MS = 250;
 const WEB_PORT = 8080;
@@ -45,8 +45,8 @@ export const BEOLINK_OUTPUT_DEFINITION: OutputConfigDefinition = {
 /**
  * Plays a zone on a B&O product over BeoLink Multiroom.
  *
- * The room leads a session and the product listens. It holds about two seconds of audio, so
- * a pause lets it go, which makes it silent; to resume it is asked again.
+ * The room leads a session and the product listens. It plays out what it holds, so a pause
+ * lets it go, which makes it silent at once; to resume it is asked again.
  */
 export class BeolinkOutput implements ZoneOutput {
   public readonly type = BEOLINK_OUTPUT_ID;
