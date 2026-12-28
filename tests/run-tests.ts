@@ -255,6 +255,7 @@ import './analysisFeed.test';
 import './powerManager.test';
 import './sharedPowerGroupManager.test';
 import './configClear.test';
+import './configImport.test';
 import './serverName.test';
 import './mdnsService.test';
 import './sonnClientClaim.test';

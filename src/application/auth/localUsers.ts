@@ -195,6 +195,26 @@ export async function saveUser(config: ConfigPort, input: SaveUserInput): Promis
   });
 }
 
+/**
+ * Takes out the accounts whose password this installation cannot open, and says which they were.
+ * Their passwords are encrypted with a key of the installation that stored them (`secretStore`),
+ * which an exported configuration does not carry: imported into another, they would be accounts
+ * nobody can sign in with, and an admin among them would lock the server.
+ */
+export async function dropUnreadableAccounts(config: ConfigPort): Promise<UserAccount[]> {
+  const unreadable = (config.getConfig().system?.users ?? []).filter(
+    (user) => typeof user?.password === 'string' && isEncrypted(user.password) && decryptSecret(user.password) === null,
+  );
+  if (unreadable.length === 0) {
+    return [];
+  }
+  const names = new Set(unreadable.map((user) => user.username.trim()));
+  await config.updateConfig((cfg) => {
+    cfg.system.users = (cfg.system.users ?? []).filter((user) => !names.has(user?.username?.trim()));
+  });
+  return unreadable;
+}
+
 export async function removeUser(config: ConfigPort, username: string): Promise<void> {
   const wanted = username.trim();
   await config.updateConfig((cfg) => {

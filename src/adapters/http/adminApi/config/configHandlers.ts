@@ -15,6 +15,7 @@ import type {
   ZoneTransportConfig,
   ZoneVolumesConfig,
 } from '@/domain/config/types';
+import { dropUnreadableAccounts, hasAdminUser } from '@/application/auth/localUsers';
 import { defaultServerName } from '@/domain/config/serverName';
 import { defaultMacId, normalizeMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
@@ -731,6 +732,14 @@ async function handleContentUpdate(
   deps.sendJson(res, 204, {});
 }
 
+/**
+ * Puts an exported configuration in place of the parts it holds and loads the rooms again.
+ *
+ * The export may come from another installation, whose account passwords this one cannot open:
+ * those accounts are taken out (`dropped`), and when that leaves no admin the setup is open again,
+ * so whoever imported makes one instead of meeting a door nobody can pass. The Loxone side is
+ * started or stopped when the import says otherwise than the server did.
+ */
 async function handleImport(
   req: IncomingMessage,
   res: ServerResponse,
@@ -745,11 +754,23 @@ async function handleImport(
     return;
   }
 
+  const loxoneBefore = deps.configPort.getConfig().system?.audioserver?.loxoneEnabled === true;
   await deps.configPort.updateConfig((cfg) => {
     Object.assign(cfg, body as Partial<AudioServerConfig>);
   });
+  const dropped = await dropUnreadableAccounts(deps.configPort);
+  if (dropped.some((user) => user.admin === true) && !hasAdminUser(deps.configPort)) {
+    await deps.configPort.updateConfig((cfg) => {
+      cfg.system.audioserver.setupComplete = false;
+    });
+  }
   await reloadZones(deps);
-  deps.sendJson(res, 204, {});
+  const loxoneAfter = deps.configPort.getConfig().system?.audioserver?.loxoneEnabled === true;
+  if (loxoneAfter !== loxoneBefore && deps.onLoxoneToggle) {
+    await deps.onLoxoneToggle(loxoneAfter);
+  }
+  deps.log.info('configuration imported', { dropped: dropped.length });
+  deps.sendJson(res, 200, { dropped: dropped.map((user) => user.username.trim()) });
 }
 
 // ---- Helpers ----
