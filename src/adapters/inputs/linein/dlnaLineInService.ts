@@ -14,6 +14,7 @@ import {
   RENDERER_PATHS,
   type RendererHandler,
 } from '@sonn-audio/node-upnp';
+import { upnpIdentity } from '@/adapters/mediaserver/upnpIdentity';
 
 /**
  * What every DLNA line-in is decoded to. Fixed rather than following the cast: the
@@ -249,11 +250,7 @@ export class DlnaLineInService {
       friendlyName: () => entry.name,
       baseUrl: () => this.baseUrl(inputId),
       handler,
-      identity: {
-        manufacturer: 'Sonn Audio',
-        modelName: 'Sonn Audio Line-In',
-        modelDescription: 'Sonn Audio DLNA Line-In',
-      },
+      identity: upnpIdentity('Sonn Audio Line-In', 'Sonn Audio DLNA Line-In'),
       logger: this.log,
     });
     this.inputs.set(inputId, entry);

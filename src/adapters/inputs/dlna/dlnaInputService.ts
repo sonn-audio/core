@@ -12,6 +12,7 @@ import {
   RENDERER_PATHS,
   type TransportState,
 } from '@sonn-audio/node-upnp';
+import { upnpIdentity } from '@/adapters/mediaserver/upnpIdentity';
 import { DlnaRendererHandler } from '@/adapters/inputs/dlna/dlnaRendererHandler';
 
 /** Absolute path prefix for one zone's renderer, under the shared HTTP server. */
@@ -109,11 +110,7 @@ export class DlnaInputService {
         friendlyName: () => entry.name,
         baseUrl: () => `${this.baseUrl()}${rendererBasePath(zone.id)}`,
         handler: new DlnaRendererHandler(zone.id, controller, () => entry.timing),
-        identity: {
-          manufacturer: 'Sonn Audio',
-          modelName: 'Sonn Audio',
-          modelDescription: 'Sonn Audio DLNA Renderer',
-        },
+        identity: upnpIdentity('Sonn Audio', 'Sonn Audio DLNA Renderer'),
         logger: this.log,
       });
       entry.renderer = renderer;

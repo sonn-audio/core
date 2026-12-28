@@ -11,6 +11,7 @@ import {
   MediaContentProvider,
   type ServiceDef,
 } from '@/adapters/mediaserver/mediaContentProvider';
+import { upnpIdentity } from '@/adapters/mediaserver/upnpIdentity';
 import type { MediaServerService } from '@/adapters/mediaserver/objectId';
 import type { OutsideTracks } from '@/application/playback/outsideTracks';
 import { TrackStreamHandler } from '@/adapters/mediaserver/trackStreamHandler';
@@ -65,6 +66,7 @@ export class MediaServer {
     this.server = new UpnpMediaServer({
       udn: this.udn(),
       friendlyName: () => this.friendlyName(),
+      identity: upnpIdentity('Sonn', 'Sonn audio server'),
       baseUrl: () => `${this.baseUrl()}${DLNA_BASE}`,
       provider,
       sourceProtocolInfo: SOURCE_PROTOCOL_INFO,
