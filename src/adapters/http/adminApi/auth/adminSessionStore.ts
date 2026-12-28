@@ -120,6 +120,15 @@ export class AdminSessionStore {
     }
   }
 
+  /**
+   * Ends every session, the admin UI's and the players' alike: for a server whose accounts are gone,
+   * so that nobody is still somebody on it. Their cookies stay in the browsers, and open nothing.
+   */
+  public clearAll(): void {
+    this.sessions.clear();
+    this.persist();
+  }
+
   public cleanupExpired(now = Date.now()): void {
     let changed = false;
     for (const [id, session] of this.sessions.entries()) {

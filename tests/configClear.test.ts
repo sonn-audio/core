@@ -116,3 +116,61 @@ test('clearing the configuration goes through when Loxone cannot be disconnected
   await clear!.handler({} as never, {} as never, [] as never, '/config/clear');
   assert.deepEqual(stored.zones, [], 'the configuration is emptied all the same');
 });
+
+/**
+ * A cleared server has no accounts, so nobody is signed in to it any more.
+ *
+ * The sessions outlived a clear: a player signed in before it went on being that account, admin
+ * rights and all, so after the restart it opened on an empty house under a name that no longer
+ * existed, where it should have shown a new server's first run.
+ */
+test('clearing the configuration ends every sign-in', async () => {
+  const stored: Record<string, unknown> = { system: { audioserver: { macId: 'AA:BB:CC:DD:EE:FF' }, users: [{ username: 'anna' }] } };
+  let ended = 0;
+  const routes = buildConfigRoutes({
+    configPort: {
+      getConfig: () => stored,
+      updateConfig: async (mutate: (cfg: Record<string, unknown>) => void) => {
+        mutate(stored);
+        return stored;
+      },
+    },
+    zoneManager: { replaceAll: async () => {} },
+    endSessions: () => {
+      ended += 1;
+    },
+    sendJson: () => {},
+  } as never);
+  const clear = routes.find((route) => route.method === 'POST' && route.pattern.source.includes('clear'));
+  await clear!.handler({} as never, {} as never, [] as never, '/config/clear');
+  assert.equal(ended, 1);
+});
+
+/**
+ * A cleared server forgets what its rooms kept beside the configuration.
+ *
+ * History, favourites and queues are kept by the room's number in their own files, so a clear that
+ * only emptied the configuration left them behind: the new house's first room got the old room's
+ * number back and its history with it, and the browser's player showed the old "lately" on a
+ * server just set up.
+ */
+test('clearing the configuration forgets the rooms, after they are gone', async () => {
+  const order: string[] = [];
+  const stored: Record<string, unknown> = { system: { audioserver: { macId: 'AA:BB:CC:DD:EE:FF' } }, zones: [{ id: 1 }] };
+  const routes = buildConfigRoutes({
+    log: { warn: () => {} },
+    configPort: {
+      getConfig: () => stored,
+      updateConfig: async (mutate: (cfg: Record<string, unknown>) => void) => {
+        mutate(stored);
+        return stored;
+      },
+    },
+    zoneManager: { replaceAll: async () => void order.push('rooms reloaded') },
+    forgetRooms: async () => void order.push('rooms forgotten'),
+    sendJson: () => void order.push('answered'),
+  } as never);
+  const clear = routes.find((route) => route.method === 'POST' && route.pattern.source.includes('clear'));
+  await clear!.handler({} as never, {} as never, [] as never, '/config/clear');
+  assert.deepEqual(order, ['rooms reloaded', 'rooms forgotten', 'answered']);
+});

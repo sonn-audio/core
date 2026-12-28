@@ -139,6 +139,7 @@ import { buildYtDlpRoutes } from '@/adapters/http/adminApi/ytdlp/ytdlpHandlers';
 import { buildYtMusicRoutes } from '@/adapters/http/adminApi/ytmusic/ytmusicHandlers';
 import { buildMiscRoutes } from '@/adapters/http/adminApi/misc/miscHandlers';
 import { buildConfigRoutes } from '@/adapters/http/adminApi/config/configHandlers';
+import { clearAllQueueFiles } from '@/adapters/storage/queueFiles';
 import { buildSonnClientRoutes } from '@/adapters/http/adminApi/sonnclients/sonnClientAdminHandlers';
 import type { SonnClientApiHandler } from '@/adapters/http/sonnClientApi/sonnClientApiHandler';
 import { buildBeoremoteRoutes } from '@/adapters/http/adminApi/beoremote/beoremoteAdminHandlers';
@@ -463,6 +464,10 @@ export class AdminApiHandler {
         zoneManager: this.zoneManager,
         syncMediaServer: this.syncMediaServer,
         onLoxoneToggle: this.onLoxoneToggle,
+        endSessions: () => this.sessionStore.clearAll(),
+        forgetRooms: async () => {
+          await Promise.all([this.recentsManager.clearAll(), this.favoritesManager.clearAll(), clearAllQueueFiles()]);
+        },
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),

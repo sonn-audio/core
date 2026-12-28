@@ -35,6 +35,13 @@ export type ConfigHandlerDeps = {
   syncMediaServer?: () => Promise<void>;
   /** Connect or disconnect the Loxone side while the server runs. */
   onLoxoneToggle?: (enabled: boolean) => Promise<void>;
+  /** Ends every sign-in, the admin UI's and the players'. See `AdminSessionStore.clearAll`. */
+  endSessions?: () => void;
+  /**
+   * Forgets what the rooms kept beside the configuration: what each played lately, its favourites
+   * and its queue. The radio stations made here and the music library are the house's, and stay.
+   */
+  forgetRooms?: () => Promise<void>;
   readJsonBody: (req: IncomingMessage, res: ServerResponse, maxBytes?: number) => Promise<unknown>;
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
 };
@@ -144,7 +151,22 @@ async function handleClear(res: ServerResponse, deps: ConfigHandlerDeps): Promis
       cfg.system.audioserver.name = defaultServerName(currentMacId);
     }
   });
+  // The accounts went with the rest, and so does everyone signed in with one: kept, a session went
+  // on naming an account that no longer exists, and the server answered it as somebody's instead
+  // of as a new one waiting to be set up.
+  deps.endSessions?.();
   await reloadZones(deps);
+  // After the rooms are gone, so none of them writes its queue back. They are kept by the room's
+  // number, apart from the configuration: kept, a new room that got a number back started with
+  // the old room's history, favourites and queue, and the browser's player with all of its own.
+  if (deps.forgetRooms) {
+    try {
+      await deps.forgetRooms();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      deps.log.warn('could not forget the rooms\' history, favourites and queues', { message });
+    }
+  }
   deps.sendJson(res, 204, {});
 }
 
