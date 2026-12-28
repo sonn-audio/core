@@ -105,6 +105,11 @@ import { fadeController } from '@/application/zones/fadeController';
 import { LoxoneNotifierAdapter } from '@/adapters/loxone/LoxoneNotifierAdapter';
 import { resolveCoverHost } from '@/shared/utils/net';
 import { ApiEventHub } from '@/adapters/http/api/apiEventHub';
+import { CollectionService } from '@/adapters/http/api/collectionService';
+import { DiscoverService } from '@/adapters/http/api/discoverService';
+import { CollectionIndex } from '@/adapters/content/collectionIndex';
+import { FileCollectionStore } from '@/adapters/content/collectionStore';
+import { DiscoverIndex } from '@/adapters/content/discoverIndex';
 import { publishGroupEvents } from '@/adapters/http/api/groupEvents';
 import { withApiEvents, projectZone, type ApiZoneLookups } from '@/adapters/http/api/apiNotifierTap';
 import { resolveUriFromRef } from '@/domain/media/browseRef';
@@ -759,6 +764,15 @@ export function createRuntime(): Runtime {
     // Where both get their audio. A service that has to play a track to get at it goes in this
     // list, and is then heard through each of them.
     const outsideTracks = new OutsideTracks(contentAdapter, [spotifyInputService]);
+    // One catalogue for the app and for DLNA: read once, whoever asks first.
+    const collectionIndex = new CollectionIndex({
+      services: () => contentManager.listBrowsableServices(),
+      store: new FileCollectionStore(),
+      onChange: () =>
+        apiEventHub.publishCollectionChanged({ type: 'collection.changed', ...collectionService.snapshot() }),
+    });
+    const collectionService = new CollectionService(collectionIndex);
+    const discoverIndex = new DiscoverIndex({ services: () => contentManager.listBrowsableServices() });
     mediaServer = new MediaServer(
       configPort,
       contentManager,
@@ -766,6 +780,8 @@ export function createRuntime(): Runtime {
       engine,
       config.http.port,
       ssdpAdvertiser,
+      collectionIndex,
+      discoverIndex,
       outsideListeners,
       outsideTracks,
     );
@@ -843,6 +859,8 @@ export function createRuntime(): Runtime {
     });
 
     httpService = new HttpService(config.http, {
+      collection: collectionService,
+      discover: new DiscoverService(discoverIndex),
       outputDiscovery,
       ytMusicAdmin,
       soloistAdmin,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { MediaContentProvider } from '../src/adapters/mediaserver/mediaContentProvider';
+import type { MediaServerCatalogue } from '../src/adapters/mediaserver/catalogue';
 import type { ContentManager } from '../src/adapters/content/contentManager';
 
 type ServiceDefs = ConstructorParameters<typeof MediaContentProvider>[1];
@@ -25,6 +26,9 @@ test('dlna search: a service that counts its hits does not cost the results', as
     contentManager,
     (() => services) as unknown as ServiceDefs,
     () => 'http://sonn',
+    {} as MediaServerCatalogue,
+    () => undefined,
+    () => 'Sonn',
   );
   const found = await provider.search('0', 'dc:title contains "massive attack"', 0, 20);
   assert.deepEqual(found.objects.map((object) => object.title), ['Angel', 'Teardrop']);

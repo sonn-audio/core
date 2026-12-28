@@ -26,11 +26,6 @@ import { createApiHandlerDeps, type ApiSurfaceDeps } from '@/adapters/http/api/a
 import { AboutStore } from '@/adapters/content/enrichment/aboutStore';
 import { AboutService } from '@/adapters/http/api/aboutService';
 import { BrowseService } from '@/adapters/http/api/browseService';
-import { CollectionService } from '@/adapters/http/api/collectionService';
-import { DiscoverService } from '@/adapters/http/api/discoverService';
-import { CollectionIndex } from '@/adapters/content/collectionIndex';
-import { DiscoverIndex } from '@/adapters/content/discoverIndex';
-import { FileCollectionStore } from '@/adapters/content/collectionStore';
 import { DestinationService } from '@/adapters/http/api/destinationService';
 import { isLocalRequest } from '@/shared/utils/net';
 import type { StreamProxyRoute } from '@/shared/streamProxyRoute';
@@ -103,8 +98,6 @@ export class HttpService {
   private readonly api: ApiHandler;
   private readonly browseService: BrowseService;
   private readonly aboutService: AboutService;
-  private readonly collectionService: CollectionService;
-  private readonly discoverService: DiscoverService;
   private readonly destinationService: DestinationService;
   private readonly sendspin: SendspinGateway;
   private readonly snapcast: SnapcastGateway;
@@ -128,7 +121,7 @@ export class HttpService {
       options.bluetoothInput,
     );
     this.browseService = new BrowseService(options.contentManager, (service, folderId) =>
-      this.collectionService.find(service, folderId),
+      options.collection.find(service, folderId),
     );
     this.aboutService = new AboutService({
       describeItem: (id) => this.browseService.describeItem(id),
@@ -136,20 +129,6 @@ export class HttpService {
       search: (request) => this.browseService.search(request),
       store: new AboutStore(),
     });
-    this.collectionService = new CollectionService(
-      new CollectionIndex({
-        services: () => options.contentManager.listBrowsableServices(),
-        store: new FileCollectionStore(),
-        onChange: () =>
-          options.apiEventHub.publishCollectionChanged({
-            type: 'collection.changed',
-            ...this.collectionService.snapshot(),
-          }),
-      }),
-    );
-    this.discoverService = new DiscoverService(
-      new DiscoverIndex({ services: () => options.contentManager.listBrowsableServices() }),
-    );
     this.destinationService = new DestinationService(
       options.zoneManager,
       options.browserZoneRegistry,
@@ -162,8 +141,6 @@ export class HttpService {
       createApiHandlerDeps(options, {
         browse: this.browseService,
         about: this.aboutService,
-        collection: this.collectionService,
-        discover: this.discoverService,
         destinations: this.destinationService,
         signIn: new SignInService({
           configPort: options.configPort,

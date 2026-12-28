@@ -110,6 +110,9 @@ export type ApiZoneOperations = Pick<
  * Only the wiring moved. Every lambda below is the one that was there.
  */
 export type ApiSurfaceDeps = {
+    /** The services' "yours" as one list, and what they put forward; the media server lists the same. */
+    collection: CollectionService;
+    discover: DiscoverService;
   zoneManager: ApiZoneOperations;
   audioAnalysis: AudioAnalysisService;
   configPort: ConfigPort;
@@ -154,8 +157,6 @@ export type ApiSurfaceDeps = {
 export type ApiSurfaceServices = {
   browse: BrowseService;
   about: AboutService;
-  collection: CollectionService;
-  discover: DiscoverService;
   destinations: DestinationService;
   signIn: SignInService;
 };
@@ -167,7 +168,7 @@ export function createApiHandlerDeps(
   /** Passes on whether a list changed, and has the collection read the lists again when it did. */
   const listChanged = (changed: boolean): boolean => {
     if (changed) {
-      services.collection.listsChanged();
+      deps.collection.listsChanged();
     }
     return changed;
   };
@@ -308,12 +309,12 @@ export function createApiHandlerDeps(
     describeAbout: (id) => services.about.describeAbout(id),
     search: (request) => services.browse.search(request),
     collection: {
-      describe: () => services.collection.describe(),
-      list: (request) => services.collection.list(request),
-      refresh: () => services.collection.refresh(),
+      describe: () => deps.collection.describe(),
+      list: (request) => deps.collection.list(request),
+      refresh: () => deps.collection.refresh(),
     },
     discover: {
-      describe: (request) => services.discover.describe(request),
+      describe: (request) => deps.discover.describe(request),
     },
     signIn: {
       session: (req) => services.signIn.session(req),
@@ -326,13 +327,13 @@ export function createApiHandlerDeps(
     },
     createPlaylist: async (name) => {
       const playlist = toApiPlaylist(deps.contentManager.createLocalPlaylist(name));
-      services.collection.listsChanged();
+      deps.collection.listsChanged();
       return playlist;
     },
     renamePlaylist: async (id, name) => {
       const playlist = deps.contentManager.renameLocalPlaylist(Number(id), name);
       if (playlist) {
-        services.collection.listsChanged();
+        deps.collection.listsChanged();
       }
       return playlist ? toApiPlaylist(playlist) : null;
     },

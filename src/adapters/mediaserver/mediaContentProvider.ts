@@ -6,6 +6,11 @@ import { audioOutputSettings, mp3BitrateToBps } from '@/ports/types/audioFormat'
 import type { ContentProvider, BrowseResult, DidlContainer, DidlItem } from '@sonn-audio/node-upnp';
 import { ROOT_OBJECT_ID, parseSearchCriteria } from '@sonn-audio/node-upnp';
 import {
+  CATALOGUE_KEY,
+  type CatalogueFolder,
+  type MediaServerCatalogue,
+} from '@/adapters/mediaserver/catalogue';
+import {
   decodeObjectId,
   encodeContainerId,
   encodeItemId,
@@ -13,7 +18,7 @@ import {
 } from '@/adapters/mediaserver/objectId';
 
 /**
- * A top-level service the MediaServer surfaces as a child of the root container.
+ * A service the MediaServer surfaces, under Sources.
  *
  * `key` is the stable id used in the object id's service segment: `library`/`radio`
  * for the built-ins, or a streaming account's service-native name (`applemusic`,
@@ -99,6 +104,12 @@ export class MediaContentProvider implements ContentProvider {
     private readonly serviceDefs: () => ServiceDef[],
     // Absolute origin (http://ip:port) the renderer can reach for res/cover URLs.
     private readonly baseUrl: () => string,
+    /** The one list across the services that the root opens on. */
+    private readonly catalogue: MediaServerCatalogue,
+    /** Absolute URL of a tile by its name, or undefined when there is none. */
+    private readonly iconUrl: (name: string) => string | undefined,
+    /** What the server is called, for the root itself. */
+    private readonly serverName: () => string,
   ) {}
 
   /**
@@ -130,13 +141,31 @@ export class MediaContentProvider implements ContentProvider {
       return { objects: [], total: 0 };
     }
     if (ref.kind === 'root') {
-      const objects = this.serviceDefs().map((def) => this.serviceContainer(def));
-      return { objects, total: objects.length };
+      const front = await this.catalogue.front();
+      return page(front.map((folder) => this.catalogueContainer(folder, ROOT_OBJECT_ID)), startingIndex, requestedCount);
     }
     if (ref.kind === 'item') {
       return { objects: [], total: 0 };
     }
+    if (ref.service === CATALOGUE_KEY) {
+      return this.browseCatalogue(ref.folderId, startingIndex, requestedCount);
+    }
     return this.browseContainer(ref.service, ref.folderId, startingIndex, requestedCount);
+  }
+
+  private async browseCatalogue(folderId: string, startingIndex: number, requestedCount: number): Promise<BrowseResult> {
+    if (folderId === 'sources') {
+      return page(this.serviceDefs().map((def) => this.serviceContainer(def)), startingIndex, requestedCount);
+    }
+    const parentId = encodeContainerId(CATALOGUE_KEY, folderId);
+    // Paged before it is described: a house can have thousands of songs, and is asked for thirty.
+    const { objects, total } = page((await this.catalogue.rows(folderId)) ?? [], startingIndex, requestedCount);
+    return {
+      objects: objects.map((row) =>
+        'folder' in row ? this.catalogueContainer(row.folder, parentId) : this.renderItem(row.item, row.service, parentId),
+      ),
+      total,
+    };
   }
 
   public async browseMetadata(objectId: string): Promise<DidlContainer | DidlItem | null> {
@@ -148,10 +177,15 @@ export class MediaContentProvider implements ContentProvider {
       return {
         id: ROOT_OBJECT_ID,
         parentId: '-1',
-        title: 'Sonn Audio',
+        title: this.serverName(),
         upnpClass: 'object.container.storageFolder',
-        childCount: this.serviceDefs().length,
+        childCount: (await this.catalogue.front()).length,
       };
+    }
+    if (ref.kind === 'container' && ref.service === CATALOGUE_KEY) {
+      const folder = await this.catalogue.describe(ref.folderId);
+      const parentId = ref.folderId.includes('/') ? encodeContainerId(CATALOGUE_KEY, 'discover') : ROOT_OBJECT_ID;
+      return folder && this.catalogueContainer(folder, parentId);
     }
     if (ref.kind === 'container') {
       const known = this.containerMeta.get(objectId);
@@ -233,7 +267,7 @@ export class MediaContentProvider implements ContentProvider {
     const searchable = this.serviceDefs().filter((def) => def.searchSource);
     const ref = decodeObjectId(containerId);
     const targets =
-      ref?.kind === 'container'
+      ref?.kind === 'container' && ref.service !== CATALOGUE_KEY
         ? searchable.filter((def) => def.key === ref.service)
         : searchable;
     if (targets.length === 0) {
@@ -388,11 +422,23 @@ export class MediaContentProvider implements ContentProvider {
     return this.folderContainer(item, serviceKey, parentId);
   }
 
-  /** A top-level service tile (child of the root container). */
+  /** A folder of the catalogue itself. */
+  private catalogueContainer(folder: CatalogueFolder, parentId: string): DidlContainer {
+    return {
+      id: encodeContainerId(CATALOGUE_KEY, folder.folderId),
+      parentId,
+      title: folder.title,
+      upnpClass: 'object.container.storageFolder',
+      childCount: folder.childCount,
+      albumArtUri: this.iconUrl(folder.icon),
+    };
+  }
+
+  /** A service's tile, under Sources. */
   private serviceContainer(def: ServiceDef): DidlContainer {
     return this.rememberContainer({
       id: encodeContainerId(def.key, def.rootFolderId),
-      parentId: ROOT_OBJECT_ID,
+      parentId: encodeContainerId(CATALOGUE_KEY, 'sources'),
       title: def.title,
       upnpClass: 'object.container.storageFolder',
       albumArtUri: def.iconUrl,
@@ -455,6 +501,12 @@ export class MediaContentProvider implements ContentProvider {
       ],
     };
   }
+}
+
+/** One page of a list; a count of 0 asks for all of it, which is answered with a sane page. */
+function page<T>(all: readonly T[], startingIndex: number, requestedCount: number): { objects: T[]; total: number } {
+  const start = Math.max(0, startingIndex);
+  return { objects: all.slice(start, start + (requestedCount > 0 ? requestedCount : 200)), total: all.length };
 }
 
 export function isTrackItem(item: ContentFolderItem): boolean {

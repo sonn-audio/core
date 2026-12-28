@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createLogger } from '@/shared/logging/logger';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { ContentManager } from '@/adapters/content/contentManager';
+import type { BrowsableService } from '@/ports/ContentTypes';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { EnginePort } from '@/ports/EnginePort';
 import { buildBaseUrl } from '@/shared/streamUrl';
@@ -11,7 +12,10 @@ import {
   MediaContentProvider,
   type ServiceDef,
 } from '@/adapters/mediaserver/mediaContentProvider';
+import { MediaServerCatalogue } from '@/adapters/mediaserver/catalogue';
 import { upnpIdentity } from '@/adapters/mediaserver/upnpIdentity';
+import type { CollectionIndex } from '@/adapters/content/collectionIndex';
+import type { DiscoverIndex } from '@/adapters/content/discoverIndex';
 import type { MediaServerService } from '@/adapters/mediaserver/objectId';
 import type { OutsideTracks } from '@/application/playback/outsideTracks';
 import { TrackStreamHandler } from '@/adapters/mediaserver/trackStreamHandler';
@@ -35,8 +39,7 @@ const SOURCE_PROTOCOL_INFO = [
  * {@link UpnpMediaServer}, which owns the whole UPnP server protocol (device.xml,
  * SCPD, ContentDirectory/ConnectionManager SOAP, GENA). This adapter owns the app
  * concerns: the enabled gate, the config-derived identity (friendlyName/udn/
- * baseUrl), the service catalogue (library + radio + one tile per streaming
- * bridge), and the zone-less track stream handler that serves the actual MP3
+ * baseUrl), the catalogue it opens on and the services behind it, and the zone-less track stream handler that serves the actual MP3
  * bytes at `/dlna/track/<id>.mp3` (the module never serves audio).
  *
  * It plugs into the main gateway via matches()/handle() on `/dlna/*`.
@@ -55,6 +58,8 @@ export class MediaServer {
     private readonly httpPort: number,
     // Shared SSDP advertiser (one UDP socket on :1900 for all our UPnP devices).
     private readonly ssdp: SsdpAdvertiser,
+    collection: CollectionIndex,
+    discover: DiscoverIndex,
     listeners?: OutsideListeners,
     tracks?: OutsideTracks,
   ) {
@@ -62,6 +67,14 @@ export class MediaServer {
       contentManager,
       () => this.buildServiceDefs(),
       () => this.baseUrl(),
+      new MediaServerCatalogue(collection, discover, () =>
+        this.browsable().map((service) => ({
+          key: service.key,
+          exceedsLibrary: service.capabilities.catalogueExceedsLibrary,
+        })),
+      ),
+      (name) => this.iconUrl(name),
+      () => this.friendlyName(),
     );
     this.server = new UpnpMediaServer({
       udn: this.udn(),
@@ -140,30 +153,33 @@ export class MediaServer {
   // ── Config-derived values ────────────────────────────────────────────────────
 
   /**
-   * Build the top-level service catalogue: the shared browsable-services list
-   * (library + radio + one entry per enabled streaming bridge), decorated with
-   * the per-service tile icons DLNA controllers show.
+   * The services that stand under Sources: the shared browsable-services list (library + radio +
+   * one entry per enabled streaming bridge), each with the tile controllers show.
    */
   private buildServiceDefs(): ServiceDef[] {
-    // Cache-buster: some controllers (B&O) cache tile icons hard by URL, so a
-    // changed icon at the same path can keep showing the stale image. The version
-    // token forces a fresh fetch when the icon set changes.
-    const icon = (path: string): string => `${this.baseUrl()}${path}?v=${ICON_VERSION}`;
+    return this.browsable().map((service) => ({
+      key: service.key,
+      service: service.provider as MediaServerService,
+      title: service.title,
+      rootFolderId: service.rootFolderId,
+      iconUrl: this.iconUrl(service.provider),
+      searchSource: service.searchSource,
+      browse: service.browse,
+    }));
+  }
 
-    return this.content
-      .listBrowsableServices(this.config.getConfig().content.mediaServer?.providers)
-      .map((service) => {
-      const iconPath = PROVIDER_ICON_PATHS[service.provider];
-      return {
-        key: service.key,
-        service: service.provider as MediaServerService,
-        title: service.title,
-        rootFolderId: service.rootFolderId,
-        iconUrl: iconPath ? icon(iconPath) : undefined,
-        searchSource: service.searchSource,
-        browse: service.browse,
-      };
-    });
+  private browsable(): BrowsableService[] {
+    return this.content.listBrowsableServices(this.config.getConfig().content.mediaServer?.providers);
+  }
+
+  /**
+   * The tile of a service or of a folder of the catalogue.
+   *
+   * With a version in the address: some controllers (B&O) keep a tile by its address, and go on
+   * showing the old picture when only the file behind it changed.
+   */
+  private iconUrl(name: string): string | undefined {
+    return TILES.has(name) ? `${this.baseUrl()}/dlna-icons/${name}.png?v=${ICON_VERSION}` : undefined;
   }
 
   private friendlyName(): string {
@@ -194,18 +210,12 @@ export class MediaServer {
   }
 }
 
-// Per-service tile icons, keyed by provider type. Flat RGB PNGs under
-// /dlna-icons/. Bump ICON_VERSION when the icon set changes so caching
-// controllers refetch.
-const ICON_VERSION = '2';
+// The tiles under public/dlna-icons, flat RGB PNGs: the app's own marks, white on
+// black. Raise ICON_VERSION when they change.
+const ICON_VERSION = '3';
 
-const PROVIDER_ICON_PATHS: Record<string, string> = {
-  library: '/dlna-icons/library.png',
-  radio: '/dlna-icons/radio.png',
-  applemusic: '/dlna-icons/apple-music.png',
-  deezer: '/dlna-icons/deezer.png',
-  tidal: '/dlna-icons/tidal.png',
-  soundcloud: '/dlna-icons/soundcloud.png',
-  ytmusic: '/dlna-icons/youtube-music.png',
-  youtube: '/dlna-icons/youtube.png',
-};
+const TILES = new Set([
+  'discover', 'album', 'artist', 'playlist', 'track', 'radio', 'sources',
+  'library', 'spotify', 'applemusic', 'deezer', 'tidal', 'amazonmusic', 'ytmusic', 'youtube',
+  'soundcloud', 'subsonic', 'jellyfin', 'musicassistant',
+]);
