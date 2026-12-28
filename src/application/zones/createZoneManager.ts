@@ -50,6 +50,7 @@ export type ZoneManagerFacade = Pick<
   | 'queue'
   | 'playContent'
   | 'setGroupLeaveHook'
+  | 'setGroupStepOutHooks'
   | 'handoff'
   | 'renameZone'
   | 'setOutputLatency'

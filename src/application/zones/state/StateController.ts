@@ -6,6 +6,11 @@ import type { ZoneState } from '@/domain/zones/zoneState';
 export type ExternalTakeover = {
   mediaUrl: string;
   sourceName: string;
+  /**
+   * The source is an input of the speaker itself, TV audio or a line-in: a source only the
+   * speaker switches to, as a Sonos soundbar does when the TV comes on (#545).
+   */
+  input?: boolean;
 };
 
 export interface ZoneStateController {

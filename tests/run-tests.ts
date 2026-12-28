@@ -601,6 +601,10 @@ async function createZoneHarness(): Promise<ZoneHarness> {
     const groupTracker = require('../src/application/groups/groupTracker') as typeof import('../src/application/groups/groupTracker');
     groupManager.initOnce({ zoneManager });
     zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
+    zoneManager.setGroupStepOutHooks({
+      stepOut: (zoneId) => groupManager.stepOut(zoneId),
+      bringBack: (zoneId) => groupManager.bringBack(zoneId),
+    });
     zoneManagerRef = zoneManager;
     outputHandlers = zoneManager.getOutputHandlers();
     const updateQueueFromOutput = outputHandlers.onQueueUpdate;
@@ -2135,6 +2139,133 @@ test('stop on a player of a Loxone fixed group of sonos speakers still stops the
   }
 });
 
+/**
+ * A Loxone fixed group of Sonos rooms, `leader` playing a song for it; the speakers report the
+ * group they are in on the devices (`getSpeakerGroup`). `goToTv` is a soundbar the TV takes out
+ * of the speakers' group ("Ungroup on Autoplay").
+ */
+async function setUpTvGroup(leader: number, members: number[]) {
+  const harness = await getZoneHarness();
+  const { zoneManager, groupTracker, groupManager } = harness;
+  const zones = [leader, ...members];
+  await zoneManager.replaceAll(zones.map((id) => createZoneConfig(id, `Room ${id}`)), { spotify: {} });
+  const manager = zoneManager as any;
+  for (const id of zones) {
+    const ctx = manager.zoneRepo.get(id);
+    ctx.outputs = [{ type: 'sonos', supportsNativeGrouping: () => true }];
+    ctx.config = { ...ctx.config, state: { controller: 'sonos' } };
+  }
+  const id = `fixed-${leader}`;
+  groupManager.reconcileFixedGroups([{ id, leader, members: zones }]);
+  const speakers = new Map<number, { playerId: string; coordinatorId: string }>();
+  for (const zoneId of zones) speakers.set(zoneId, { playerId: `RINCON_${zoneId}`, coordinatorId: `RINCON_${leader}` });
+  const commands: string[] = [];
+  for (const zoneId of zones) {
+    manager.stateControllers.controllers.set(zoneId, {
+      start: () => {},
+      stop: () => {},
+      handleCommand: (command: string) => {
+        commands.push(`${zoneId}:${command}`);
+        return true;
+      },
+      getSpeakerGroup: () => speakers.get(zoneId) ?? null,
+    });
+  }
+  zoneManager.applyPatch(leader, { mode: 'play', title: 'Song' });
+  zoneManager.syncGroupMembersToLeader(leader);
+  const goToTv = (zoneId: number): void => {
+    // Sonos takes the soundbar out of the speakers' group, and a group it led goes on around
+    // another of its speakers.
+    const next = zones.find((other) => other !== zoneId && speakers.get(other)?.coordinatorId === `RINCON_${zoneId}`);
+    for (const other of zones) {
+      if (next !== undefined && speakers.get(other)?.coordinatorId === `RINCON_${zoneId}`) {
+        speakers.set(other, { playerId: `RINCON_${other}`, coordinatorId: `RINCON_${next}` });
+      }
+    }
+    speakers.set(zoneId, { playerId: `RINCON_${zoneId}`, coordinatorId: `RINCON_${zoneId}` });
+    manager.externalStateRouter.onExternalTakeover(zoneId, {
+      mediaUrl: `x-sonos-htastream:RINCON_${zoneId}:spdif`,
+      sourceName: 'TV',
+      input: true,
+    });
+    manager.externalStateRouter.onStatePatch(zoneId, {
+      mode: 'play',
+      title: 'TV',
+      sourceName: 'TV',
+      audiotype: 3,
+      audiopath: '',
+      duration: 0,
+    });
+  };
+  const cleanUp = () => {
+    groupManager.reconcileFixedGroups([]);
+    for (const group of groupTracker.getAllGroups()) groupManager.removeGroup(group.id);
+  };
+  return { zoneManager, manager, groupManager, groupTracker, commands, goToTv, cleanUp, spy: spyZonePlayback(zoneManager) };
+}
+
+test("a soundbar in a fixed group that goes to TV steps out of it, and the group's music stops (#545)", async () => {
+  // As lars909 has it: a Loxone fixed group of three Sonos rooms plays the radio, the TV comes on,
+  // and Sonos takes the soundbar out of the speakers' group. sonn takes its room out of the group
+  // with it, in sonn and in the Loxone app, rather than go on showing the radio there; and the
+  // radio stops in the other rooms, one space with the TV, which stay together.
+  const LEADER = 77;
+  const SOUNDBAR = 78;
+  const UTILITY = 79;
+  const { zoneManager, groupManager, groupTracker, commands, goToTv, cleanUp, spy } = await setUpTvGroup(LEADER, [
+    SOUNDBAR,
+    UTILITY,
+  ]);
+  try {
+    goToTv(SOUNDBAR);
+    assert.equal(groupTracker.getGroupByZone(SOUNDBAR), undefined, 'out of the group');
+    assert.deepEqual(groupTracker.getGroupByZone(LEADER)?.members, [LEADER, UTILITY], 'the rest stays together');
+    assert.equal(zoneManager.getState(SOUNDBAR)?.title, 'TV', 'the room shows what its speaker plays');
+    assert.equal(zoneManager.getState(SOUNDBAR)?.mode, 'play');
+    assert.deepEqual(commands, [`${LEADER}:stop`], 'the group stops through the room its music plays through');
+    commands.length = 0;
+
+    // The group played again while the TV is on: the soundbar stays with the TV.
+    zoneManager.handleCommand(LEADER, 'play');
+    assert.equal(groupTracker.getGroupByZone(SOUNDBAR), undefined);
+    assert.equal(zoneManager.getState(SOUNDBAR)?.title, 'TV');
+
+    // The TV is off, and the group plays: in every room of it.
+    zoneManager.applyPatch(SOUNDBAR, { mode: 'stop' });
+    await zoneManager.playContent(UTILITY, 'tunein:station:s1', 'favorite');
+    assert.deepEqual(
+      [...(groupTracker.getGroupByZone(SOUNDBAR)?.members ?? [])].sort(),
+      [LEADER, SOUNDBAR, UTILITY],
+      'back in its group',
+    );
+    assert.equal(groupManager.isAway(SOUNDBAR), false);
+  } finally {
+    spy.restore();
+    cleanUp();
+  }
+});
+
+test('the soundbar a fixed group plays through goes to TV: the music stops in the other rooms (#545)', async () => {
+  const SOUNDBAR = 83;
+  const KITCHEN = 84;
+  const UTILITY = 85;
+  const { zoneManager, manager, groupTracker, commands, goToTv, cleanUp, spy } = await setUpTvGroup(SOUNDBAR, [
+    KITCHEN,
+    UTILITY,
+  ]);
+  try {
+    goToTv(SOUNDBAR);
+    assert.equal(groupTracker.getGroupByZone(SOUNDBAR), undefined);
+    assert.deepEqual([...(groupTracker.getGroupByZone(KITCHEN)?.members ?? [])].sort(), [KITCHEN, UTILITY]);
+    assert.equal(manager.musicCarrierOf(UTILITY), KITCHEN, 'the music is handed on');
+    assert.equal(zoneManager.getState(SOUNDBAR)?.title, 'TV');
+    assert.deepEqual(commands, [`${KITCHEN}:stop`], 'the group stops there, and the TV plays on');
+  } finally {
+    spy.restore();
+    cleanUp();
+  }
+});
+
 test('a zone joining a squeezelite group ends its own session but not its player (#409)', async () => {
   // A room that had another Spotify account on, paused on its own Connect device, kept
   // that session after it joined. Minutes later Soloist picked it up again and played it
@@ -2236,7 +2367,9 @@ test('a zone whose speaker went to another source ends its session but leaves th
   const internals = zoneManager as unknown as {
     zoneRepo: { get: (id: number) => import('../src/application/zones/internal/zoneTypes').ZoneContext | undefined };
     inputsPort: { stopSpotifySession: (zoneId: number, reason?: string) => void };
-    externalStateRouter: { deps: { yieldToExternalSource: (zoneId: number) => boolean } };
+    externalStateRouter: {
+      deps: { yieldToExternalSource: (zoneId: number, takeover: { mediaUrl: string; sourceName: string; input?: boolean }) => boolean };
+    };
   };
   const inputs = internals.inputsPort;
   const realStopSpotify = inputs.stopSpotifySession;
@@ -2267,7 +2400,8 @@ test('a zone whose speaker went to another source ends its session but leaves th
     ctx.queue.authority = 'spotify';
     zoneManager.applyPatch(ZONE, { mode: 'play', title: 'Planet Techno' });
 
-    const yieldToExternalSource = internals.externalStateRouter.deps.yieldToExternalSource;
+    const tv = { mediaUrl: 'x-sonos-htastream:RINCON_000E58A0B1C201400:spdif', sourceName: 'TV', input: true };
+    const yieldToExternalSource = (zoneId: number) => internals.externalStateRouter.deps.yieldToExternalSource(zoneId, tv);
     assert.equal(yieldToExternalSource(ZONE), true);
     assert.deepEqual(spotifyStops, [`${ZONE}:switch_to_external`], 'the Spotify session is let go of');
     assert.deepEqual(playerStops, [ZONE], 'its own playback ends');

@@ -27,6 +27,8 @@ export type SonosGroupCoordinator = {
    * drive the group, the group playing on (`ZoneOutput.carryGroup`).
    */
   carried: (output: SonosGroupParticipant) => Promise<boolean>;
+  /** Says which rooms stepped out of their group (`GroupManager.isAway`). */
+  setStepOutCheck: (isAway: (zoneId: number) => boolean) => void;
 };
 
 export class SonosGroupController {
@@ -36,6 +38,12 @@ export class SonosGroupController {
   private readonly membersByGroup = new Map<string, Set<number>>();
   /** A coordinator hand-over under way, by the room taking over; see `carried`. */
   private readonly handOvers = new Map<number, Promise<boolean>>();
+  /**
+   * Whether the room stepped out of its group with its speaker, which left the group by itself for
+   * an input of its own, a soundbar for the TV (#545). That speaker is not ours to move: handing
+   * the group on from it, or taking it out of a group it is no longer in, would reach the TV.
+   */
+  private isAway: (zoneId: number) => boolean = () => false;
 
   constructor() {
     onGroupChanged((event, _leader, record, previous) => {
@@ -47,6 +55,10 @@ export class SonosGroupController {
         void this.syncGroup(record, previous);
       }
     });
+  }
+
+  public setStepOutCheck(isAway: (zoneId: number) => boolean): void {
+    this.isAway = isAway;
   }
 
   public register(zoneId: number, output: SonosGroupParticipant): void {
@@ -81,7 +93,9 @@ export class SonosGroupController {
   private async handOver(previous: GroupRecord, record: GroupRecord): Promise<boolean> {
     const from = this.outputs.get(previous.leader);
     const to = this.outputs.get(record.leader);
-    if (!from || !to) {
+    // Sonos took the speaker out of the group and gave the rest of it a coordinator of its own; the
+    // room that carries the music now loads it as at a new track.
+    if (!from || !to || this.isAway(previous.leader)) {
       return false;
     }
     const udn = await to.ensureDeviceInfo();
@@ -209,7 +223,7 @@ export class SonosGroupController {
     }
 
     for (const memberId of known) {
-      if (members.has(memberId)) {
+      if (members.has(memberId) || this.isAway(memberId)) {
         continue;
       }
       const output = this.outputs.get(memberId);
@@ -238,7 +252,7 @@ export class SonosGroupController {
     // (#524).
     await Promise.resolve();
     for (const memberId of members) {
-      if (getGroupByZone(memberId)) continue;
+      if (getGroupByZone(memberId) || this.isAway(memberId)) continue;
       const output = this.outputs.get(memberId);
       if (!output) continue;
       try {

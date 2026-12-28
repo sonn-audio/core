@@ -521,6 +521,11 @@ export function createRuntime(): Runtime {
   snapcastCore.initOnce({ zoneManager });
   groupManager.initOnce({ zoneManager });
   zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
+  zoneManager.setGroupStepOutHooks({
+    stepOut: (zoneId) => groupManager.stepOut(zoneId),
+    bringBack: (zoneId) => groupManager.bringBack(zoneId),
+  });
+  sonosGroupController.setStepOutCheck((zoneId) => groupManager.isAway(zoneId));
   favoritesManager.initOnce({ zoneManager });
   alertsManager.initOnce({ zoneManager, configPort });
   fadeController.initOnce({ zoneManager });

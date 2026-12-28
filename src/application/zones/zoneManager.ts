@@ -198,10 +198,15 @@ const NO_QUEUE_FILES: QueueFiles = {
   writeState: async () => undefined,
 };
 
+/** See `ZoneManager.setGroupStepOutHooks`. */
+type GroupStepOutHooks = { stepOut: (zoneId: number) => boolean; bringBack: (zoneId: number) => number[] };
+
 export class ZoneManager {
   private readonly log = createLogger('Zones', 'Manager');
   /** Takes a zone out of the group made in sonn it is in; see `setGroupLeaveHook`. */
   private groupLeaveHook: ((zoneId: number) => boolean) | null = null;
+  /** Takes a room out of its group for now, and back as it plays again; see `setGroupStepOutHooks`. */
+  private groupStepOutHooks: GroupStepOutHooks | null = null;
   /** Rooms playing an alert outside their group's music, with the own music they had aside. */
   private readonly alertStepOuts = new Map<number, MusicContext | undefined>();
   private readonly zoneRepo = new ZoneRepository();
@@ -293,9 +298,15 @@ export class ZoneManager {
       audioManager: this.audioManager,
       applyPatch: (zoneId, patch, force) => this.applyPatch(zoneId, patch, force),
       notifyQueueUpdated: (zoneId, count) => this.notifier.notifyQueueUpdated(zoneId, count),
-      yieldToExternalSource: (zoneId) => {
+      yieldToExternalSource: (zoneId, takeover) => {
         const ctx = this.zoneRepo.get(zoneId);
-        if (!ctx || !this.endOwnSession(ctx, 'switch_to_external')) {
+        if (!ctx) {
+          return false;
+        }
+        if (takeover.input && this.stepOutForInput(zoneId)) {
+          return true;
+        }
+        if (!this.endOwnSession(ctx, 'switch_to_external')) {
           return false;
         }
         this.stopFollowersAfterTakeover(zoneId);
@@ -777,6 +788,35 @@ export class ZoneManager {
     this.groupLeaveHook = hook;
   }
 
+  /**
+   * Takes a room out of its group for now as its speaker goes to an input of its own, and brings
+   * the rooms that did back as their group plays again. The group manager does both
+   * (`GroupManager.stepOut`, `GroupManager.bringBack`).
+   */
+  public setGroupStepOutHooks(hooks: GroupStepOutHooks | null): void {
+    this.groupStepOutHooks = hooks;
+  }
+
+  /**
+   * A speaker in a group went to TV audio or a line-in by itself, and left the group on the
+   * speakers: Sonos takes a soundbar out of its group when the TV comes on. The room steps out of
+   * the group with it until the group plays again (#545), and the group's music stops in the rooms
+   * left, which stay together: a group plays one source, and the TV took it over, as when the room
+   * the music plays through goes to TV (#430). True when the room stepped out.
+   */
+  private stepOutForInput(zoneId: number): boolean {
+    const group = getGroupByZone(zoneId);
+    if (!group || group.members.length < 2 || !this.groupStepOutHooks?.stepOut(zoneId)) {
+      return false;
+    }
+    const rest = group.members.filter((memberId) => memberId !== zoneId);
+    this.log.info('group stopped; one of its speakers went to an input of its own', { zoneId, rooms: rest });
+    for (const memberId of rest) {
+      this.handleCommand(memberId, 'stop', undefined, { groupedTargets: rest });
+    }
+    return true;
+  }
+
   public async playContent(
     zoneId: number,
     uri: string,
@@ -792,6 +832,8 @@ export class ZoneManager {
     }
     const started = this.zoneRepo.get(zoneId);
     if (started) started.queueHeld = false;
+    // Rooms that stepped out of this room's group for an input of their own are back as it plays.
+    this.groupStepOutHooks?.bringBack(zoneId);
     // Music started in a room of a group is the group's music, played through the room that
     // carries it. Started on the room itself it became a session of the room's own, which its
     // speaker never played: the room showed a track the group was not playing (#409). A Loxone
@@ -948,6 +990,7 @@ export class ZoneManager {
         ctx.pauseStands = true;
       } else if (transport === 'play' || transport === 'resume') {
         ctx.pauseStands = false;
+        this.groupStepOutHooks?.bringBack(zoneId);
       }
       if (!GROUP_TRANSPORT_COMMANDS.has(command) && this.routeToMusicCarrier(ctx, command, payload, context?.groupedTargets)) {
         return;

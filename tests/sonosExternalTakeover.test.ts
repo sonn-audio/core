@@ -30,20 +30,21 @@ function speaker(state: string, mediaUrl: string, container: Record<string, unkn
   };
 }
 
-function createController() {
+function createController(hasOwnSession?: () => boolean) {
   const events: string[] = [];
   const takeovers: ExternalTakeover[] = [];
   const controller = new SonosStateController({
     zone: { id: 5, name: 'Wohnzimmer', output: { host: '192.168.20.34' } as any } as any,
     configPort,
+    hasOwnSession,
     onStatePatch: (_zoneId: number, patch: Partial<ZoneState>) => events.push(`patch:${patch.mode}`),
     onExternalTakeover: (_zoneId: number, takeover: ExternalTakeover) => {
       takeovers.push(takeover);
       events.push('takeover');
     },
   }) as any;
-  const report = (group: unknown): void => {
-    controller.client = { player: { group } };
+  const report = (group: unknown, isCoordinator?: boolean): void => {
+    controller.client = { player: { group, isCoordinator } };
     controller.emitSnapshotPatch();
   };
   return { controller, events, takeovers, report };
@@ -285,6 +286,63 @@ test('a speaker left playing our stream by the soundbar it followed is stopped (
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(stops.length, 1);
   assert.equal(transportStops.length, 1);
+});
+
+test('a speaker in a group that Sonos takes out of it for TV audio is a takeover by an input (#545)', () => {
+  // A soundbar in a group follows the speaker the group plays through. With "Ungroup on Autoplay"
+  // the TV takes it out of the group, and it leads itself on its TV input.
+  const { takeovers, report } = createController();
+  report(speaker('PLAYBACK_STATE_PLAYING', 'x-rincon:RINCON_000E58A0B1C201400'), false);
+  report(speaker('PLAYBACK_STATE_IDLE', TV, { type: 'linein', name: 'TV' }), true);
+  assert.equal(takeovers.length, 1);
+  assert.equal(takeovers[0]?.sourceName, 'TV');
+  assert.equal(takeovers[0]?.input, true);
+
+  // Also when it showed the group's stream while it followed.
+  const other = createController();
+  other.report(speaker('PLAYBACK_STATE_PLAYING', OWN_TRACK_1), false);
+  other.report(speaker('PLAYBACK_STATE_PLAYING', TV, { type: 'linein', name: 'TV' }), true);
+  assert.equal(other.takeovers.length, 1);
+  assert.equal(other.takeovers[0]?.input, true);
+});
+
+test('a speaker in a group that leads itself with anything but an input is not a takeover (#545)', () => {
+  // Taken out of the group, it shows what it played before, stopped; or the group was changed in
+  // the Sonos app and it plays something else. Neither is a speaker that went to its own input.
+  const { takeovers, report } = createController();
+  report(speaker('PLAYBACK_STATE_PLAYING', 'x-rincon:RINCON_000E58A0B1C201400'), false);
+  report(speaker('PLAYBACK_STATE_IDLE', 'x-sonos-spotify:spotify%3atrack%3a1'), true);
+  report(speaker('PLAYBACK_STATE_PLAYING', 'x-rincon:RINCON_000E58A0B1C201400'), false);
+  report(speaker('PLAYBACK_STATE_PLAYING', 'x-sonos-spotify:spotify%3atrack%3a2'), true);
+  assert.deepEqual(takeovers, []);
+
+  // A speaker playing our stream that goes to TV is still told apart: an input, as before.
+  const own = createController();
+  own.report(speaker('PLAYBACK_STATE_PLAYING', OWN_TRACK_1), true);
+  own.report(speaker('PLAYBACK_STATE_PLAYING', 'http://radio.example/stream.mp3'), true);
+  assert.equal(own.takeovers.length, 1);
+  assert.equal(own.takeovers[0]?.input, false);
+});
+
+test("a speaker Sonos leaves with the group's stream as the soundbar steps out plays on (#545)", async () => {
+  // The soundbar the group played through went to TV and stepped out of the group; the rest of
+  // the group plays on, and Sonos made this speaker its coordinator. Not one left behind.
+  const { controller } = createController(() => true);
+  const stops: number[] = [];
+  controller.stopSpeakerTransport = async () => void stops.push(1);
+  const show = (isCoordinator: boolean) => {
+    controller.client = {
+      player: {
+        isCoordinator,
+        group: { ...speaker('PLAYBACK_STATE_PLAYING', OWN_TRACK_1), stop: async () => void stops.push(1) },
+      },
+    };
+    controller.emitSnapshotPatch();
+  };
+  show(false);
+  show(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(stops, []);
 });
 
 test('our stream is known by the service id or object id Sonos hands back (#430)', () => {

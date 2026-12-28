@@ -19,6 +19,8 @@ import type { AudioSyncGroupPayload } from '@/application/groups/types/AudioSync
 import type { GroupRecord } from '@/application/groups/types/groupRecord';
 import type { FixedGroupDefinition, GroupRecordInput } from '@/ports/types/groups';
 import { GroupVolumeBalance, groupVolume } from '@/application/groups/groupVolumeBalance';
+import { GroupStepOuts } from '@/application/groups/groupStepOuts';
+import { AudioType } from '@/domain/zones/enums';
 
 type GroupChangeEvent = 'new' | 'update' | 'remove';
 
@@ -50,6 +52,8 @@ export class GroupManager {
   private readonly configPort: ConfigPort;
   /** The Miniserver's fixed groups as last applied, each with the leader it has now. */
   private fixedDefinitions: FixedGroupDefinition[] = [];
+  /** The rooms out of their group for now; see `stepOut`. */
+  private readonly stepOuts = new GroupStepOuts();
   /** Set while a group is taken down only to be put up again in another shape. */
   private regrouping = false;
   /** A write of the groups made in sonn is due; several changes in one tick make one write. */
@@ -157,9 +161,12 @@ export class GroupManager {
    * one.
    */
   public getGroupSyncPayload(): AudioSyncGroupPayload[] {
-    const fixed = this.fixedDefinitions.map((definition) =>
-      this.buildGroupPayload(definition.id, definition.leader, definition.members, 'static'),
-    );
+    // A room that stepped out of its fixed group is listed outside it, and the app shows it as a
+    // room of its own that can join the group again (#545).
+    const fixed = this.fixedDefinitions.map((definition) => {
+      const { id, leader, members } = this.stepOuts.playing(definition);
+      return members.length ? this.buildGroupPayload(id, leader, members, 'static') : null;
+    });
     const dynamic = getAllGroups()
       .filter((record) => record.source !== 'fixed')
       .map((record) => this.buildGroupPayload(record.id, record.leader, record.members, 'dynamic'));
@@ -323,7 +330,7 @@ export class GroupManager {
     // leader, so they play on. Stopped with the others, a Sonos speaker that still followed the
     // leader left its group, and only the leader played on (#537).
     const kept = new Set(
-      this.fixedDefinitions
+      this.playingFixed
         .filter((definition) => definition.members.includes(record.leader))
         .flatMap((definition) => definition.members),
     );
@@ -352,10 +359,11 @@ export class GroupManager {
    * leader is in afterwards.
    */
   public upsert(input: GroupRecordInput): GroupRecord | undefined {
+    this.bringBackNamed([input.leader, ...input.members]);
     let record: GroupRecordInput & { id: string } = { ...input, id: input.id ?? this.idFor(input) };
     if (record.source !== 'fixed') {
       const zones = [record.leader, ...record.members];
-      const touched = this.fixedDefinitions.filter((definition) =>
+      const touched = this.playingFixed.filter((definition) =>
         definition.members.some((zoneId) => zones.includes(zoneId)),
       );
       if (touched.length) {
@@ -382,7 +390,7 @@ export class GroupManager {
         });
         for (const definition of touched) {
           if (definition.members.includes(record.leader)) {
-            definition.leader = record.leader;
+            this.setFixedLeader(definition.id, record.leader);
           }
           const fixed = getGroupById(definition.id);
           if (fixed?.source === 'fixed') {
@@ -402,7 +410,7 @@ export class GroupManager {
         const nextMembers = new Set<number>(record.members);
         prevMembers.forEach((memberId) => {
           if (memberId === record.leader) return;
-          if (!nextMembers.has(memberId) && !getGroupByZone(memberId)) {
+          if (!nextMembers.has(memberId) && !getGroupByZone(memberId) && !this.stepOuts.has(memberId)) {
             void this.airplayGroup.stopGroupMembers(record.leader, [memberId]);
             try {
               this.zones.handleCommand(memberId, 'stop');
@@ -487,6 +495,7 @@ export class GroupManager {
    * which only the Miniserver's config or that group can let go.
    */
   public join(zoneId: number, targetId: number): GroupMembershipResult {
+    this.bringBackNamed([zoneId]);
     const target = getGroupByZone(targetId);
     const leader = target?.leader ?? targetId;
     const members = target?.members ?? [targetId];
@@ -517,6 +526,7 @@ export class GroupManager {
    * the Miniserver's config changes that one (`removeMember`).
    */
   public leave(zoneId: number): GroupMembershipResult {
+    this.stepOuts.delete(zoneId);
     const record = getGroupByZone(zoneId);
     if (!record || record.members.length < 2) {
       return { ok: true, changed: false, leader: zoneId, members: [] };
@@ -534,6 +544,107 @@ export class GroupManager {
       return { ok: false, reason: 'not-left' };
     }
     return { ok: true, changed: true, leader: zoneId, members: [] };
+  }
+
+  /**
+   * Take a room out of its group: its speaker went to an input of its own by itself, as a Sonos
+   * soundbar does when the TV comes on and Sonos takes it out of its group ("Ungroup on
+   * Autoplay"). The rest stays a group, the music handed to another room first when the room
+   * carried it. A room leaves a dynamic group for good, as it would by hand. A fixed group, the one
+   * kind of group a room never leaves, it leaves for now: so sonn and the Loxone app say what the
+   * speakers do, and the app shows the room as one of its own that can join the group again
+   * (#545); it is back as the group plays again (`bringBack`). Nothing is stopped here, its speaker
+   * least of all. True when the room is out.
+   */
+  public stepOut(zoneId: number): boolean {
+    let record = getGroupByZone(zoneId);
+    if (!record || record.members.length < 2) {
+      return false;
+    }
+    if (record.leader === zoneId) {
+      const next = record.members.find((memberId) => memberId !== zoneId)!;
+      this.setFixedLeader(record.id, next);
+      record = this.handOver(record, next);
+      if (!record || record.leader === zoneId) {
+        return false;
+      }
+    }
+    // A player of a fixed group belongs to that group, whatever group holds it now. Out of a
+    // dynamic group it is kept only until the next play, so its speaker is left alone meanwhile.
+    const fixed = this.fixedDefinitions.find((definition) => definition.members.includes(zoneId));
+    this.stepOuts.add(zoneId, fixed?.id ?? record.id);
+    this.log.info('room steps out of its group; its speaker went to an input of its own', { zoneId, id: record.id });
+    if (record.source === 'fixed') {
+      this.applyFixedGroups();
+    } else {
+      const members = record.members.filter((memberId) => memberId !== zoneId);
+      if (members.length < 2) {
+        this.removeGroup(record.id);
+      } else {
+        this.upsert({ id: record.id, leader: record.leader, members, source: record.source });
+      }
+    }
+    this.broadcastGroupState();
+    return !getGroupByZone(zoneId);
+  }
+
+  /** Whether the room stepped out of its group (`stepOut`). */
+  public isAway(zoneId: number): boolean {
+    return this.stepOuts.has(zoneId);
+  }
+
+  /**
+   * Bring the rooms that stepped out of the fixed group of `zoneId` back into it as it plays: the
+   * next play is the group's, in all its rooms. One whose speaker still plays its own input stays
+   * out (a soundbar still on TV). Played in the room that stepped out, the play is that room's
+   * own. A room out of a dynamic group is not brought back. The rooms that came back.
+   */
+  public bringBack(zoneId: number): number[] {
+    this.stepOuts.prune((_zoneId, groupId) => this.isFixedId(groupId));
+    if (!this.stepOuts.size || this.stepOuts.has(zoneId)) {
+      return [];
+    }
+    const back = this.fixedDefinitions
+      .filter((definition) => definition.members.includes(zoneId))
+      .flatMap((definition) => this.stepOuts.outOf(definition.id))
+      .filter((awayId) => !this.playsOwnInput(awayId));
+    if (!back.length) {
+      return [];
+    }
+    back.forEach((awayId) => this.stepOuts.delete(awayId));
+    this.log.info('rooms back in their fixed group as it plays again', { zoneId, rooms: back });
+    this.applyFixedGroups();
+    this.broadcastGroupState();
+    return back;
+  }
+
+  /** The fixed groups as they play, without the rooms that stepped out of them. */
+  private get playingFixed(): FixedGroupDefinition[] {
+    return this.stepOuts.playingGroups(this.fixedDefinitions);
+  }
+
+  /** The room's speaker plays an input of its own: TV audio or a line-in. */
+  private playsOwnInput(zoneId: number): boolean {
+    const state = this.zoneManager?.getState(zoneId);
+    return state?.audiotype === AudioType.LineIn && state.mode === 'play';
+  }
+
+  /** A room that stepped out of its group and is put in one by hand is back. */
+  private bringBackNamed(zoneIds: readonly number[]): void {
+    if (zoneIds.filter((zoneId) => this.stepOuts.delete(zoneId)).length) {
+      this.applyFixedGroups();
+    }
+  }
+
+  private isFixedId(id: string): boolean {
+    return this.fixedDefinitions.some((definition) => definition.id === id);
+  }
+
+  private setFixedLeader(id: string, leader: number): void {
+    const definition = this.fixedDefinitions.find((d) => d.id === id);
+    if (definition?.members.includes(leader)) {
+      definition.leader = leader;
+    }
   }
 
   /** The ids of the Loxone fixed groups, which are their uuids in the Miniserver's config. */
@@ -589,6 +700,11 @@ export class GroupManager {
       (definition) => !wanted.some((w) => w.id === definition.id),
     );
     this.fixedDefinitions = wanted;
+    // A room stays out of a fixed group that still has it.
+    this.stepOuts.prune((zoneId, groupId) => {
+      const definition = wanted.find((d) => d.id === groupId);
+      return definition ? definition.members.includes(zoneId) : !dropped.some((d) => d.id === groupId);
+    });
     this.applyFixedGroups();
     if (!changed) {
       return;
@@ -620,10 +736,7 @@ export class GroupManager {
     if (!record || record.source !== 'fixed' || record.leader === zoneId) {
       return false;
     }
-    const definition = this.fixedDefinitions.find((d) => d.id === record.id);
-    if (definition) {
-      definition.leader = zoneId;
-    }
+    this.setFixedLeader(record.id, zoneId);
     this.log.info('fixed group driven from another player', {
       id: record.id,
       from: record.leader,
@@ -635,7 +748,8 @@ export class GroupManager {
 
   /** Put the tracked fixed groups up as `fixedDefinitions` says, around the dynamic groups. */
   private applyFixedGroups(): void {
-    const wanted = new Map(this.fixedDefinitions.map((definition) => [definition.id, definition]));
+    const playing = this.playingFixed;
+    const wanted = new Map(playing.map((definition) => [definition.id, definition]));
 
     for (const record of getAllGroups()) {
       if (record.source !== 'fixed') continue;
@@ -650,7 +764,7 @@ export class GroupManager {
     // A dynamic group that holds a player of a fixed group holds all of them.
     for (const record of getAllGroups()) {
       if (record.source === 'fixed') continue;
-      const touched = this.fixedDefinitions.filter((definition) =>
+      const touched = playing.filter((definition) =>
         definition.members.some((zoneId) => record.members.includes(zoneId)),
       );
       const missing = touched.flatMap((d) => d.members).filter((zoneId) => !record.members.includes(zoneId));
@@ -658,7 +772,7 @@ export class GroupManager {
       this.upsert({ id: record.id, leader: record.leader, members: record.members, source: record.source });
     }
 
-    for (const definition of this.fixedDefinitions) {
+    for (const definition of playing) {
       const holder = getGroupByZone(definition.leader);
       if (holder && holder.source !== 'fixed') continue;
       this.upsert({ id: definition.id, leader: definition.leader, members: definition.members, source: 'fixed' });
@@ -670,7 +784,9 @@ export class GroupManager {
    * and so does a room that went over to another group.
    */
   private stopFormerMembers(leader: number, members: readonly number[]): void {
-    const left = members.filter((memberId) => memberId !== leader && !getGroupByZone(memberId));
+    const left = members.filter(
+      (memberId) => memberId !== leader && !getGroupByZone(memberId) && !this.stepOuts.has(memberId),
+    );
     if (!left.length) return;
     void this.airplayGroup.stopGroupMembers(leader, left);
     for (const memberId of left) {

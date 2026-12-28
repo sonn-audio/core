@@ -40,6 +40,8 @@ type SonosControllerOptions = {
   onStatePatch: (zoneId: number, patch: Partial<ZoneState>) => void;
   /** The speaker left our stream for a source of its own; see `noteSpeakerSource`. */
   onExternalTakeover?: (zoneId: number, takeover: ExternalTakeover) => void;
+  /** Whether sonn still plays music through this zone; see `noteInheritedStream`. */
+  hasOwnSession?: () => boolean;
 };
 
 const TIME_TICK_MS = 1000;
@@ -69,6 +71,7 @@ export class SonosStateController implements ZoneStateController {
   private readonly zone: ZoneConfig;
   private readonly onStatePatch: (zoneId: number, patch: Partial<ZoneState>) => void;
   private readonly onExternalTakeover: ((zoneId: number, takeover: ExternalTakeover) => void) | null;
+  private readonly hasOwnSession: (() => boolean) | null;
   private readonly host: string | null;
   private readonly port: number;
   private readonly configPort: ConfigPort;
@@ -95,6 +98,9 @@ export class SonosStateController implements ZoneStateController {
   /** Whether the last snapshot was our own stream, and the URL the speaker gave; for the log. */
   private lastSnapshotSource = '';
   private pendingTakeover: ExternalTakeover | null = null;
+  // True once the speaker has been seen following another, until it is seen leading itself again;
+  // see `noteSpeakerSource`.
+  private followSeen = false;
   // True while the speaker follows another one; see `noteInheritedStream`.
   private following = false;
   // The item the published position belongs to, and its length (#462). At a change of item the
@@ -114,6 +120,7 @@ export class SonosStateController implements ZoneStateController {
     this.zone = options.zone;
     this.onStatePatch = options.onStatePatch;
     this.onExternalTakeover = options.onExternalTakeover ?? null;
+    this.hasOwnSession = options.hasOwnSession ?? null;
     this.configPort = options.configPort;
     this.host = resolveSonosHost(this.zone);
     this.port = readSonosPort(primaryZoneOutput(this.zone)?.port);
@@ -641,7 +648,7 @@ export class SonosStateController implements ZoneStateController {
     const mode = mapPlaybackState(group.playbackState);
     const audiotype = resolveAudiotype(group, track?.mediaUrl ?? '', container?.type ?? '');
     const sourceName = resolveSourceName(audiotype, container?.name ?? '', group.name, this.zone.name);
-    this.noteSpeakerSource(ownStream, trackMediaUrl, mode, sourceName, audiotype);
+    this.noteSpeakerSource(ownStream, trackMediaUrl, mode, sourceName, audiotype, player.isCoordinator);
     this.noteInheritedStream(player.isCoordinator, ownStream, mode);
     const title = cleanString(track?.name) || cleanString(container?.name) || sourceName;
     const artist = cleanString(track?.artist?.name) || cleanString(metadata?.streamInfo) || '';
@@ -763,6 +770,11 @@ export class SonosStateController implements ZoneStateController {
    * TV audio and a line-in are the exception to the first two: a soundbar reports its TV input as
    * stopped, and sometimes without a URL, while the TV plays through it. Only the speaker itself
    * switches to those, so seeing one after our stream is a takeover whatever state it reports.
+   *
+   * So is one seen after the speaker followed another: a speaker in a group plays the group's
+   * music by following, never on our stream itself. A soundbar in a group that goes to TV audio
+   * is taken out of the group by Sonos ("Ungroup on Autoplay") and leads itself on its TV input
+   * (#545). Anything else it leads itself with after following is the group being changed.
    */
   private noteSpeakerSource(
     ownStream: boolean,
@@ -770,20 +782,28 @@ export class SonosStateController implements ZoneStateController {
     mode: ZoneState['mode'],
     sourceName: string,
     audiotype: number,
+    isCoordinator: boolean | undefined,
   ): void {
     if (ownStream) {
       this.ownStreamSeen = true;
+      this.followSeen = false;
       return;
     }
-    if (!this.ownStreamSeen || /^x-rincon:/i.test(mediaUrl)) {
+    if (isCoordinator === false || /^x-rincon:/i.test(mediaUrl)) {
+      this.followSeen = true;
       return;
     }
     const ownInput = audiotype === AudioType.LineIn;
+    const followed = this.followSeen;
+    this.followSeen = false;
+    if (followed ? !ownInput : !this.ownStreamSeen) {
+      return;
+    }
     if (!ownInput && (mode !== 'play' || !mediaUrl)) {
       return;
     }
     this.ownStreamSeen = false;
-    this.pendingTakeover = { mediaUrl, sourceName };
+    this.pendingTakeover = { mediaUrl, sourceName, input: ownInput };
     this.log.debug('sonos speaker switched away from our stream', {
       zoneId: this.zone.id,
       mediaUrl,
@@ -804,6 +824,10 @@ export class SonosStateController implements ZoneStateController {
     const inherited = this.following && isCoordinator === true && ownStream && mode === 'play';
     this.following = isCoordinator === false;
     if (!inherited) return;
+    // The music it was left with is still sonn's to play: Sonos made this speaker the coordinator
+    // of the rest of a group whose soundbar stepped out for the TV, and the room it plays for goes
+    // on with that music until sonn says otherwise (#545).
+    if (this.hasOwnSession?.()) return;
     this.log.info('sonos speaker left playing our stream by the speaker it followed; stopping it', {
       zoneId: this.zone.id,
     });

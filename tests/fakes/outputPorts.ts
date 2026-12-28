@@ -220,6 +220,9 @@ export const noopSonosGroupController: SonosGroupCoordinator = {
   syncGroupMembers: async () => {
     /* noop */
   },
+  setStepOutCheck: () => {
+    /* noop */
+  },
   carried: async () => false,
 };
 

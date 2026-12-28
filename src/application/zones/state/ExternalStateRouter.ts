@@ -21,7 +21,7 @@ export type ExternalStateRouterDeps = {
    * End the zone's own session and whatever feeds it, as a stop would, but leave the speaker
    * alone: it is playing something else now. False when the zone had nothing of its own going.
    */
-  yieldToExternalSource: (zoneId: number) => boolean;
+  yieldToExternalSource: (zoneId: number, takeover: ExternalTakeover) => boolean;
   /**
    * Drop the radio name sonn kept from a session of its own; true when the zone's station line was
    * cleared. See `ZoneStateStore.forgetRadioStation`.
@@ -238,7 +238,7 @@ export class ExternalStateRouter {
     if (!ctx) return;
     const controllerId = resolveZoneStateControllerId(ctx.config);
     if (controllerId === 'internal') return;
-    if (!this.deps.yieldToExternalSource(zoneId)) return;
+    if (!this.deps.yieldToExternalSource(zoneId, takeover)) return;
     this.deps.log.info('zone yielded its speaker to an external source', {
       zoneId,
       controller: controllerId,

@@ -13,6 +13,7 @@ import type { ContentManager } from '../src/adapters/content/contentManager';
 import type { AudioServerConfig } from '../src/domain/config/types';
 import type { ZoneState } from '../src/domain/zones/zoneState';
 import type { AudioSyncGroupPayload } from '../src/ports/types/groups';
+import { AudioType } from '../src/domain/zones/enums';
 
 // A Loxone fixed group ("Audio Player Gruppe fixed") is configured in Loxone Config only. The
 // Miniserver hands it to us in its audioserver config (audio/cfg/setconfig), and the app sends
@@ -116,7 +117,7 @@ function setUp() {
     groupManager.reconcileFixedGroups([]);
     for (const group of getAllGroups()) groupManager.removeGroup(group.leader);
   };
-  return { cfg, groupManager, configService, setconfig, handlers, syncEvents, commands, cleanUp };
+  return { cfg, groupManager, configService, setconfig, handlers, syncEvents, commands, cleanUp, zones };
 }
 
 test('only our own section and our own players make up a fixed group (#434)', () => {
@@ -565,6 +566,106 @@ test('a dynamic group that holds a player of a new fixed group takes in the rest
     groupManager.removeGroup('grp-16');
     assert.deepEqual(getGroupByZone(15)?.members, [14, 15]);
     assert.equal(getGroupByZone(15)?.source, 'fixed');
+  } finally {
+    cleanUp();
+  }
+});
+
+// A Sonos soundbar in a group goes to TV audio when the TV comes on, and Sonos takes it out of
+// the group ("Ungroup on Autoplay"). Its room steps out of the group with it, a fixed group too,
+// so sonn and the Loxone app say what the speakers do; it is back as a fixed group plays again,
+// a dynamic group it leaves for good (#545).
+
+function listedPlayers(groupManager: ReturnType<typeof setUp>['groupManager'], id: string): number[] | undefined {
+  return groupManager
+    .getGroupSyncPayload()
+    .find((group) => group.group === id)
+    ?.players.map((player) => player.playerid);
+}
+
+test('a room whose speaker goes to TV steps out of its fixed group, and is back as the group plays (#545)', async () => {
+  const { groupManager, setconfig, commands, zones, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15, 16] }]));
+    commands.length = 0;
+
+    assert.equal(groupManager.stepOut(15), true);
+    assert.deepEqual(getGroupByZone(14)?.members, [14, 16], 'the group plays on without it');
+    assert.equal(getGroupByZone(15), undefined);
+    assert.deepEqual(listedPlayers(groupManager, GROUP), [14, 16], 'the app shows it outside the group');
+    assert.deepEqual(commands, [], 'nobody is stopped, the TV least of all');
+
+    // Played again while the TV is on: the soundbar stays with the TV.
+    Object.assign(zones.get(15)!, { audiotype: AudioType.LineIn, mode: 'play' });
+    assert.deepEqual(groupManager.bringBack(16), []);
+    assert.equal(getGroupByZone(15), undefined);
+
+    // The TV is off: the next play of the group is in every room of it.
+    Object.assign(zones.get(15)!, { mode: 'stop' });
+    assert.deepEqual(groupManager.bringBack(16), [15]);
+    assert.deepEqual([...(getGroupByZone(15)?.members ?? [])].sort(), [14, 15, 16]);
+    assert.deepEqual(listedPlayers(groupManager, GROUP)?.sort(), [14, 15, 16]);
+  } finally {
+    cleanUp();
+  }
+});
+
+test('the room a fixed group of two plays through steps out, and the other plays on alone (#545)', async () => {
+  const { groupManager, setconfig, commands, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
+    commands.length = 0;
+
+    assert.equal(groupManager.stepOut(14), true);
+    assert.equal(getGroupByZone(15), undefined, 'one room is no group');
+    assert.deepEqual(listedPlayers(groupManager, GROUP), [15], 'the fixed group is still listed, with what is left');
+    assert.deepEqual(commands, [], 'the music plays on in the other room');
+
+    // Played in the room that played on: the fixed group is whole again.
+    assert.deepEqual(groupManager.bringBack(15), [14]);
+    assert.deepEqual([...(getGroupByZone(14)?.members ?? [])].sort(), [14, 15]);
+    // A play in the room that stepped out is its own, not the group's.
+    assert.equal(groupManager.stepOut(15), true);
+    assert.deepEqual(groupManager.bringBack(15), []);
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a room whose speaker goes to TV leaves a dynamic group for good (#545)', async () => {
+  const { groupManager, commands, cleanUp } = setUp();
+  try {
+    groupManager.join(20, 19);
+    groupManager.join(16, 19);
+    commands.length = 0;
+    assert.equal(groupManager.stepOut(20), true);
+    assert.deepEqual(getGroupByZone(19)?.members, [19, 16]);
+    assert.deepEqual(commands, []);
+    assert.deepEqual(groupManager.bringBack(16), [], 'the group plays again without it');
+    assert.equal(getGroupByZone(20), undefined);
+    assert.equal(groupManager.isAway(20), false);
+
+    // A group of two is gone once one room is out, as a group of one is.
+    groupManager.leave(16);
+    groupManager.join(16, 19);
+    assert.equal(groupManager.stepOut(19), true);
+    assert.equal(getGroupByZone(16), undefined);
+    assert.deepEqual(groupManager.bringBack(16), []);
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a room that stepped out of its fixed group goes back to it from the app (#545)', async () => {
+  const { groupManager, setconfig, handlers, cleanUp } = setUp();
+  try {
+    await setconfig(payload([{ uuid: GROUP, players: [14, 15, 16] }]));
+    groupManager.stepOut(15);
+    // The app offers it the fixed group: joining sends that group's players with it.
+    await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${GROUP}/15,14,16`);
+    assert.equal(groupManager.isAway(15), false);
+    assert.equal(getGroupByZone(15)?.id, GROUP, 'the fixed group, not a group of its own');
+    assert.deepEqual([...(getGroupByZone(15)?.members ?? [])].sort(), [14, 15, 16]);
   } finally {
     cleanUp();
   }

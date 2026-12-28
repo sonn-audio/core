@@ -186,11 +186,14 @@ export class StateControllerManager {
       });
     }
     if (controllerId === 'sonos') {
+      const zoneId = zone.id;
+      const hasOwnSession = this.hasOwnSession;
       return new SonosStateController({
         zone,
         configPort: this.configPort,
         onStatePatch: this.onStatePatch,
         onExternalTakeover: this.onExternalTakeover,
+        hasOwnSession: hasOwnSession ? () => hasOwnSession(zoneId) : undefined,
       });
     }
     if (controllerId === 'musicassistant') {

@@ -166,3 +166,45 @@ test("the room that drove a larger group leaves it, the rest playing on together
     for (const id of [OLD_LEADER, NEW_LEADER, THIRD]) controller.unregister(id);
   }
 });
+
+test('a speaker that left its group for the TV is not touched as its room steps out (#545)', async () => {
+  const calls: Calls = [];
+  const controller = new SonosGroupController();
+  const away = new Set<number>();
+  controller.setStepOutCheck((zoneId) => away.has(zoneId));
+  for (const id of [OLD_LEADER, NEW_LEADER, THIRD]) controller.register(id, speaker(id, calls));
+  try {
+    const { record } = upsertGroup({ leader: OLD_LEADER, members: [OLD_LEADER, NEW_LEADER, THIRD], source: 'manual' });
+    await settle();
+    calls.length = 0;
+
+    // The soundbar the group played through went to TV: Sonos took it out and gave the rest a
+    // coordinator of its own. Nothing is handed on from it, and it is not taken out again.
+    away.add(OLD_LEADER);
+    upsertGroup({ id: record.id, leader: NEW_LEADER, members: [OLD_LEADER, NEW_LEADER, THIRD], source: 'manual' });
+    upsertGroup({ id: record.id, leader: NEW_LEADER, members: [NEW_LEADER, THIRD], source: 'manual' });
+    await settle();
+    assert.deepEqual(calls, []);
+    assert.equal(await controller.carried(speaker(NEW_LEADER, calls)), false, 'the room carrying it loads it');
+
+    // A member that went to TV, in a group that is gone with it.
+    away.add(THIRD);
+    removeGroupByLeader(NEW_LEADER);
+    upsertGroup({ id: record.id, leader: NEW_LEADER, members: [NEW_LEADER, THIRD], source: 'manual' });
+    await settle();
+    calls.length = 0;
+    removeGroupByLeader(NEW_LEADER);
+    await settle();
+    assert.deepEqual(calls, []);
+
+    // Back in its group, it follows it again.
+    away.clear();
+    upsertGroup({ id: record.id, leader: NEW_LEADER, members: [NEW_LEADER, OLD_LEADER], source: 'manual' });
+    await settle();
+    assert.deepEqual(calls, [`${OLD_LEADER} joins RINCON_${NEW_LEADER}`]);
+  } finally {
+    removeGroupByLeader(NEW_LEADER);
+    removeGroupByLeader(OLD_LEADER);
+    for (const id of [OLD_LEADER, NEW_LEADER, THIRD]) controller.unregister(id);
+  }
+});
