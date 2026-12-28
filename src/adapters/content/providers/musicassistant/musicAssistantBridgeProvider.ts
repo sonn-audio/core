@@ -29,10 +29,12 @@ type FolderKind =
   | 'albums'
   | 'artists'
   | 'radios'
+  | 'podcasts'
   | 'recommendationRoot'
   | { type: 'playlistItem'; id: string }
   | { type: 'albumItem'; id: string }
   | { type: 'artistItem'; id: string }
+  | { type: 'podcastItem'; id: string }
   | { type: 'recommendation'; id: string }
   | { type: 'unknown' };
 
@@ -142,6 +144,14 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
           offset,
           (item) => this.mapMaRadio(item),
         );
+      case 'podcasts':
+        return this.buildMaFolder(
+          'podcasts',
+          'Podcasts',
+          await this.api.getLibraryPodcasts(limit || 50, offset),
+          offset,
+          (item) => this.mapMaPodcast(item),
+        );
       case 'recommendationRoot': {
         const recs = await this.api.getRecommendations();
         const items = (recs || [])
@@ -183,6 +193,15 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
         const tracks = await this.api.getArtistTracks(id, provider, offset, limit || 50);
         return this.buildMaFolder(normalized.id, 'Artist', { items: tracks, total: tracks.length }, offset, (t) =>
           this.mapMaTrack(t),
+        );
+      }
+      if (normalized.type === 'podcastItem') {
+        // MA hands back every episode of a show at once; the page is cut here.
+        const { provider, id } = this.parseMaUri(normalized.id, 'library');
+        const episodes = await this.api.getPodcastEpisodes(id, provider);
+        const page = episodes.slice(offset, offset + (limit || 50));
+        return this.buildMaFolder(normalized.id, 'Podcast', { items: page, total: episodes.length }, offset, (e) =>
+          this.mapMaPodcastEpisode(e),
         );
       }
     }
@@ -276,12 +295,13 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
       name: this.displayLabel,
       service: this.providerType,
       start: offset,
-      totalitems: 4 + picked.length,
+      totalitems: 5 + picked.length,
       items: [
         this.folderLinkMa('playlists', 'Playlists'),
         this.folderLinkMa('albums', 'Albums'),
         this.folderLinkMa('artists', 'Artists'),
         this.folderLinkMa('radios', 'Radio'),
+        this.folderLinkMa('podcasts', 'Podcasts'),
         ...picked,
       ],
     };
@@ -423,6 +443,54 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
     };
   }
 
+  private mapMaPodcast(podcast: any): ContentFolderItem {
+    const item = this.unwrapMediaItem(podcast);
+    const rawId = this.extractMaId(item) || 'unknown';
+    const uri = this.makeMaUri('podcast', rawId, item);
+    const cover = this.extractMaCover(item);
+    const name = item.name ?? item.title ?? rawId;
+    const publisher = typeof item.publisher === 'string' ? item.publisher : '';
+    return {
+      id: uri,
+      audiopath: uri,
+      name,
+      title: name,
+      artist: publisher,
+      owner: publisher,
+      coverurl: cover,
+      thumbnail: cover,
+      kind: 'show',
+      tag: 'show',
+      hasCover: !!cover,
+      provider: this.providerType,
+    };
+  }
+
+  private mapMaPodcastEpisode(episode: any): ContentFolderItem {
+    const item = this.unwrapMediaItem(episode);
+    const rawId = this.extractMaId(item) || 'unknown';
+    const uri = this.makeMaUri('podcast_episode', rawId, item);
+    // An episode without art of its own shows its podcast's.
+    const cover = this.extractMaCover(item) || (item.podcast ? this.extractMaCover(item.podcast) : '');
+    const show = typeof item.podcast === 'string' ? item.podcast : (item.podcast?.name ?? '');
+    const name = item.name ?? item.title ?? rawId;
+    return {
+      id: uri,
+      audiopath: uri,
+      name,
+      title: name,
+      artist: show,
+      album: show,
+      coverurl: cover,
+      thumbnail: cover,
+      kind: 'episode',
+      tag: 'episode',
+      duration: typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : undefined,
+      hasCover: !!cover,
+      provider: this.providerType,
+    };
+  }
+
   private mapMaRecommendationGroup(rec: any, alias?: string): ContentFolderItem | null {
     const id = typeof rec?.item_id === 'string' ? rec.item_id : '';
     if (!id) return null;
@@ -447,6 +515,8 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
     if (mediaType === 'artist') return this.mapMaArtist(entry);
     if (mediaType === 'playlist') return this.mapMaPlaylist(entry);
     if (mediaType === 'radio') return this.mapMaRadio(entry);
+    if (mediaType === 'podcast') return this.mapMaPodcast(entry);
+    if (mediaType === 'podcast_episode') return this.mapMaPodcastEpisode(entry);
     return null;
   }
 
@@ -458,7 +528,10 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
       .replace(/^musicassistant[:/]/i, '')
       .replace(/^spotify\/[^/]+\//i, '')
       .replace(/^musicassistant\/[^/]+\//i, '');
-    const key = (strippedRaw.split('/').pop() ?? strippedRaw).trim();
+    // An item id is base64, which has `/` in its alphabet: take it whole before the path split
+    // below can cut it in half and leave a container that opens empty.
+    const encodedItem = strippedRaw.match(/(?:^|[/:])((?:playlist|album|artist|podcast):b64_[A-Za-z0-9+/=]+)$/i);
+    const key = (encodedItem?.[1] ?? strippedRaw.split('/').pop() ?? strippedRaw).trim();
     const lower = key.toLowerCase();
 
     if (lower === 'root' || lower === 'start') return 'root';
@@ -466,6 +539,7 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
     if (lower === 'albums' || lower === 'album') return 'albums';
     if (lower === 'artists' || lower === 'artist') return 'artists';
     if (lower === 'radios' || lower === 'radio') return 'radios';
+    if (lower === 'podcasts' || lower === 'podcast') return 'podcasts';
     if (lower === 'recommendations' || lower === 'rec') return 'recommendationRoot';
     const recMatch = key.match(/^recommendation:(.+)$/i);
     if (recMatch) return { type: 'recommendation', id: recMatch[1] ?? '' };
@@ -477,6 +551,8 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
     if (albumMatch) return { type: 'albumItem', id: this.decodeMaId(albumMatch[1] ?? '') };
     const artistMatch = key.match(/^artist:(.+)$/i);
     if (artistMatch) return { type: 'artistItem', id: this.decodeMaId(artistMatch[1] ?? '') };
+    const podcastMatch = key.match(/^podcast:(.+)$/i);
+    if (podcastMatch) return { type: 'podcastItem', id: this.decodeMaId(podcastMatch[1] ?? '') };
     return { type: 'unknown' };
   }
 
@@ -502,7 +578,7 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
   private encodeMaId(type: string, rawId: string, item?: any): string {
     if (!rawId) return '';
     if (rawId.startsWith('b64_')) return rawId;
-    const uri = this.toMaUri(type, rawId, item);
+    const uri = this.canonicalMaUri(item) || this.toMaUri(type, rawId, item);
     return `b64_${Buffer.from(uri, 'utf-8').toString('base64')}`;
   }
 
@@ -548,6 +624,19 @@ export class MusicAssistantBridgeProvider extends SpotifyAccountProvider {
     if (typeof source?.thumbnail === 'string')
       {return resizeCoverUrl(source.thumbnail, COVER_ART_BROWSE_SIZE);}
     return '';
+  }
+
+  /**
+   * The item's own `uri`, which MA builds from provider, type and id and resolves as is.
+   *
+   * Preferred over building one from `item_id`: some providers use a URL as the id (a podcast
+   * episode's RSS link, a built-in stream), which {@link toMaUri} cannot tell apart from a
+   * finished uri, so the provider fell off and MA could not resolve the item (#546).
+   */
+  private canonicalMaUri(item?: any): string {
+    const source = this.unwrapMediaItem(item);
+    const uri = typeof source?.uri === 'string' ? source.uri : '';
+    return /^[a-z0-9_-]+:\/\/[a-z_]+\//i.test(uri) ? uri : '';
   }
 
   private toMaUri(type: string, raw: string, item?: any): string {

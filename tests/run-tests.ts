@@ -301,6 +301,7 @@ import './outputDelay.test';
 import './outputStreamFormat.test';
 import './musicAssistantAnnouncement.test';
 import './musicAssistantStreamClear.test';
+import './musicAssistantPodcasts.test';
 import './dlnaPlaybackReadiness.test';
 import './dlnaVolumeEcho.test';
 import './waveform.test';

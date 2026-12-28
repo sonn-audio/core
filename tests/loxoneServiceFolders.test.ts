@@ -191,6 +191,12 @@ test('Music Assistant keeps the slots it fills with recommendations', () => {
   assert.equal(slot('bridge-musicassistant-ma1', '6'), 'artists');
 });
 
+// The app's Podcasts tile asks for slot 7. Untranslated, the bare number reached the provider
+// as a recommendation group and opened an empty Recommendations folder (#546).
+test("Music Assistant's Podcasts slot opens its podcasts", () => {
+  assert.equal(slot('bridge-musicassistant-ma1', '7'), 'podcasts');
+});
+
 // The eight sections the app has slots for, pinned in both directions: a section only
 // reaches the app if the provider still publishes it under the name this table expects, so
 // renaming one on either side has to be a deliberate edit here.

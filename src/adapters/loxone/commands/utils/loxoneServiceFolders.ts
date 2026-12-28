@@ -153,16 +153,17 @@ const SLOT_NODES: Record<string, ServiceSlots> = {
     },
     projectRoot: false,
   },
-  // Music Assistant is half migrated on purpose: its three library sections are
-  // named, but it still hands its recommendation groups to the app under the
-  // remaining slot numbers itself. Adding one of those numbers here would take a
-  // recommendation away from it, so the table stops at the library sections —
-  // which is the shadowing order the provider already had.
+  // Music Assistant is half migrated on purpose: its library sections are named,
+  // but it still hands its recommendation groups to the app under slots 0, 1, 2
+  // and 4 itself. Adding one of those numbers here would take a recommendation from
+  // it, so the table holds only the library sections. Podcasts (7) was never a
+  // recommendation; without it here the app's Podcasts tile opened an empty one (#546).
   musicassistant: {
     nodes: {
       '3': 'playlists',
       '5': 'albums',
       '6': 'artists',
+      '7': 'podcasts',
     },
     projectRoot: false,
   },

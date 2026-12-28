@@ -158,6 +158,20 @@ export class MusicAssistantApi {
     return { items, total: typeof total === 'number' ? total : items.length };
   }
 
+  public async getLibraryPodcasts(limit = 50, offset = 0): Promise<LibraryResult> {
+    const items = await this.safeRpc<any[]>('music/podcasts/library_items', { limit, offset }, []);
+    const total = await this.safeRpc<number | null>('music/podcasts/count', undefined, null);
+    return { items, total: typeof total === 'number' ? total : items.length };
+  }
+
+  public async getPodcastEpisodes(itemId: string, provider = 'library'): Promise<any[]> {
+    const raw = await this.safeRpc<any[]>('music/podcasts/podcast_episodes', {
+      item_id: itemId,
+      provider_instance_id_or_domain: provider,
+    }, []);
+    return Array.isArray(raw) ? raw : [];
+  }
+
   public async getRecommendations(): Promise<any[]> {
     const res = await this.safeRpc<any[]>('music/recommendations', undefined, []);
     return Array.isArray(res) ? res : [];
