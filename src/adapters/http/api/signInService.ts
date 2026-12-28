@@ -12,13 +12,17 @@
  *
  * The music itself is not behind this. `/api/v1` answers without a session, as it always has;
  * this is the player's door, not the house's lock.
+ *
+ * A new server has no door yet: while nobody has set it up, the session says so (`setup`), and the
+ * player opens on its first run. Setting up is managing the server, so it goes through the admin
+ * API like the rest of that, which is open while there is nobody to sign in.
  */
 import type { IncomingMessage } from 'node:http';
 import type { AdminSessionStore } from '@/adapters/http/adminApi/auth/adminSessionStore';
 import { checkCredentials, type SignInDeps } from '@/adapters/http/adminApi/auth/signIn';
 import { ADMIN_RIGHTS_MS, type AdminServerSession } from '@/adapters/http/adminApi/auth/types';
-import { isAdminLoginRequired } from '@/application/auth/localUsers';
-import type { ApiSession } from '@/domain/zones/apiTypes';
+import { hasAdminUser, isAdminLoginRequired } from '@/application/auth/localUsers';
+import type { ApiPaired, ApiSession, ApiSetup } from '@/domain/zones/apiTypes';
 
 /** What a route sends: a status, a body, and the cookie to set with it, if any. */
 export type SignInAnswer = {
@@ -35,7 +39,19 @@ export class SignInService {
     const required = isAdminLoginRequired(this.deps.configPort);
     const session = this.deps.sessionStore.getListenerFromRequest(req);
     if (!session) {
-      return { status: 200, body: { required, signedIn: false } satisfies ApiSession };
+      const setup = this.firstRun();
+      const paired = setup ? null : this.justPaired();
+      const loxone = this.deps.configPort.getConfig().system?.audioserver?.loxoneEnabled === true;
+      return {
+        status: 200,
+        body: {
+          required,
+          signedIn: false,
+          ...(setup ? { setup } : {}),
+          ...(paired ? { paired } : {}),
+          ...(loxone ? { loxone: true } : {}),
+        } satisfies ApiSession,
+      };
     }
     return {
       status: 200,
@@ -74,6 +90,66 @@ export class SignInService {
   public signOut(req: IncomingMessage): SignInAnswer {
     this.deps.sessionStore.clearListenerFromRequest(req);
     return { status: 204, body: null, cookie: this.deps.sessionStore.buildExpiredListenCookie(req) };
+  }
+
+  /**
+   * What a new server still has to be told, or null once it is set up. Set up is an admin account,
+   * the setup marked done, or a Miniserver paired whose users sign in: the admin UI's first run
+   * ends at the same three.
+   */
+  private firstRun(): ApiSetup | null {
+    const config = this.deps.configPort;
+    const audioserver = config.getConfig().system?.audioserver;
+    if (audioserver?.setupComplete === true || hasAdminUser(config)) {
+      return null;
+    }
+    if (audioserver?.paired === true && isAdminLoginRequired(config)) {
+      return null;
+    }
+    return {
+      loxone: audioserver?.loxoneEnabled === true,
+      serial: (audioserver?.macId ?? '').replace(/[^a-fA-F0-9]/g, '').toUpperCase(),
+    };
+  }
+
+  /**
+   * A Miniserver paired and none of its admins signed in yet: its rooms by device, for the first
+   * run to show them as they came in. The first run ends with one of them signing in, who is
+   * recorded, and from then on the server is simply set up. A user who may only listen does not
+   * end it: the server would be left without anyone to manage it.
+   */
+  private justPaired(): ApiPaired | null {
+    const cfg = this.deps.configPort.getConfig();
+    const audioserver = cfg.system?.audioserver;
+    if (audioserver?.loxoneEnabled !== true || audioserver.paired !== true || hasAdminUser(this.deps.configPort)) {
+      return null;
+    }
+    const hex = (serial: string | undefined): string => (serial ?? '').replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+    const base = hex(audioserver.macId);
+    if (!base) return null;
+    const zones = cfg.zones ?? [];
+    const on = (serial: string): number[] =>
+      zones
+        .filter((zone) => hex(zone.sourceSerial) === serial)
+        .map((zone) => zone.id)
+        .sort((a, b) => a - b);
+    // An extension's place is its serial counted up from the server's, which is also its order.
+    const place = (serial: string): number => parseInt(serial, 16) - parseInt(base, 16);
+    const extensions = (audioserver.extensions ?? [])
+      .map((extension) => ({ serial: hex(extension.mac), name: extension.name?.trim() ?? '' }))
+      .filter((extension) => extension.serial && extension.serial !== base)
+      .sort((a, b) => place(a.serial) - place(b.serial));
+    return {
+      devices: [
+        { serial: base, name: 'AudioServer', extension: false, rooms: on(base) },
+        ...extensions.map((extension) => ({
+          serial: extension.serial,
+          name: extension.name || `Extension ${place(extension.serial)}`,
+          extension: true,
+          rooms: on(extension.serial),
+        })),
+      ],
+    };
   }
 
   private describe(session: AdminServerSession, required: boolean): ApiSession {

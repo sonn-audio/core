@@ -20,9 +20,16 @@ function request(cookie?: string, body?: unknown, method = 'GET', url = '/'): In
   return stream;
 }
 
-function house(users: Array<{ username: string; password: string; admin: boolean }>, loxoneEnabled = false) {
+function house(
+  users: Array<{ username: string; password: string; admin: boolean }>,
+  loxoneEnabled = false,
+  audioserver: Record<string, unknown> = {},
+) {
   const cfg = {
-    system: { audioserver: { loxoneEnabled, paired: false }, users: users.map((user) => ({ ...user, source: 'local' })) },
+    system: {
+      audioserver: { loxoneEnabled, paired: false, macId: '50:4f:94:a1:c3:e7', ...audioserver },
+      users: users.map((user) => ({ ...user, source: 'local' })),
+    },
   } as unknown as AudioServerConfig;
   const configPort = {
     getConfig: () => cfg,
@@ -125,9 +132,60 @@ test('player sign-in: one cookie run out does not hide the other', async () => {
   assert.equal(sessionStore.getListenerFromRequest(stale)?.username, 'anna');
 });
 
-test('player sign-in: a fresh box without accounts does not ask', () => {
+test('player sign-in: a fresh box without accounts does not ask, and says it is new', () => {
   const { service } = house([]);
-  assert.deepEqual(service.session(request()).body, { required: false, signedIn: false });
+  assert.deepEqual(service.session(request()).body, {
+    required: false,
+    signedIn: false,
+    setup: { loxone: false, serial: '504F94A1C3E7' },
+  });
+  assert.equal((house([], true).service.session(request()).body as { setup?: { loxone: boolean } }).setup?.loxone, true);
+});
+
+test('player sign-in: a server set up, with or without accounts, is not new', () => {
+  const done = house([], false, { setupComplete: true }).service.session(request()).body;
+  assert.deepEqual(done, { required: false, signedIn: false });
+  // Paired, its Miniserver's users sign in: set up, and asking.
+  const paired = house([], true, { paired: true }).service.session(request()).body as { required: boolean; setup?: unknown };
+  assert.equal(paired.required, true);
+  assert.equal(paired.setup, undefined);
+});
+
+test('player sign-in: before a sign-in, the session says whether the door asks for a Loxone user account', () => {
+  const integrated = house([{ username: 'anna', password: 'x', admin: true }], true, { paired: true }).service.session(request()).body;
+  assert.equal((integrated as { loxone?: boolean }).loxone, true);
+  const own = house([{ username: 'anna', password: 'x', admin: true }]).service.session(request()).body;
+  assert.equal((own as { loxone?: boolean }).loxone, undefined);
+});
+
+test('player sign-in: just paired, the session says where the rooms came in, until an admin signs in', () => {
+  const extensions = [
+    { mac: '50:4F:94:A1:C3:E9', name: '' },
+    { mac: '50:4F:94:A1:C3:E8', name: 'Stereo Extension' },
+  ];
+  const fresh = house([], true, { paired: true, extensions });
+  const cfg = fresh.service['deps'].configPort.getConfig() as unknown as { zones: unknown[] };
+  cfg.zones = [
+    { id: 6, sourceSerial: '504F94A1C3E8' },
+    { id: 2, sourceSerial: '504f94a1c3e7' },
+    { id: 1, sourceSerial: '504F94A1C3E7' },
+    { id: 9 },
+  ];
+  assert.deepEqual((fresh.service.session(request()).body as { paired?: unknown }).paired, {
+    devices: [
+      { serial: '504F94A1C3E7', name: 'AudioServer', extension: false, rooms: [1, 2] },
+      { serial: '504F94A1C3E8', name: 'Stereo Extension', extension: true, rooms: [6] },
+      { serial: '504F94A1C3E9', name: 'Extension 2', extension: true, rooms: [] },
+    ],
+  });
+  // A user who may only listen signed in: nobody manages the server yet, so it is still showing.
+  const listener = house([{ username: 'kids', password: 'x', admin: false }], true, { paired: true, extensions });
+  assert.ok((listener.service.session(request()).body as { paired?: unknown }).paired);
+  // An admin of the Miniserver signed in once, and is recorded: the server is simply set up.
+  const known = house([{ username: 'rudy', password: 'x', admin: true }], true, { paired: true, extensions });
+  assert.equal((known.service.session(request()).body as { paired?: unknown }).paired, undefined);
+  // Not paired yet: the first run is still asking, not showing.
+  assert.equal((house([], true).service.session(request()).body as { paired?: unknown }).paired, undefined);
 });
 
 test('player sign-in: the routes answer under /api/v1/auth, with the cookie and without a cache', async () => {

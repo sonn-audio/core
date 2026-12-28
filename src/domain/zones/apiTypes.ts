@@ -1050,4 +1050,52 @@ export type ApiSession = {
   username?: string;
   admin?: boolean;
   adminUntil?: string | null;
+  /** Present while the server is new: nobody has set it up yet. See `ApiSetup`. */
+  setup?: ApiSetup;
+  /** Present once a Miniserver has paired and until the first of its admins signs in. See `ApiPaired`. */
+  paired?: ApiPaired;
+  /**
+   * True before a sign-in on a server integrated with Loxone, whose users sign in with their Loxone
+   * user account; absent otherwise. For the door to say which account it asks for.
+   */
+  loxone?: boolean;
+};
+
+/**
+ * A new server, still to be set up: `setup` in `GET /api/v1/auth/session`.
+ *
+ * Setting up is answering what the server is for and making the first account, or, with Loxone,
+ * having a Miniserver pair with it, whose users then sign in; or putting back a configuration
+ * exported earlier. That is managing the server, and done through the admin API, which stands open
+ * while there is nobody to sign in: `POST /admin/api/auth/setup` for the first account,
+ * `POST /admin/api/setup/loxone` for the Loxone side, `POST /admin/api/config/import` for an export.
+ */
+export type ApiSetup = {
+  /** Whether the Loxone side has been started, so a Miniserver can find the server and pair. */
+  loxone: boolean;
+  /** The serial Loxone Config lists this server under in its search, as hex without separators. */
+  serial: string;
+};
+
+/**
+ * A Miniserver has just paired: `paired` in `GET /api/v1/auth/session`, from the pairing until the
+ * first of its admins signs in, which is the end of the first run.
+ *
+ * Where its rooms are, by device, so the first run shows them as they came in: the AudioServer's
+ * and each extension's. Nothing here is more than the network already has: the rooms are in
+ * `/api/v1`, and the serials are what the server answers any search from Loxone Config with.
+ */
+export type ApiPaired = {
+  /** The AudioServer first, then its extensions in their order. */
+  devices: ApiPairedDevice[];
+};
+
+export type ApiPairedDevice = {
+  /** As hex without separators, as in `ApiSetup.serial`. */
+  serial: string;
+  /** What the Loxone project calls it; `AudioServer` for the server itself. */
+  name: string;
+  extension: boolean;
+  /** The ids of the rooms on its outputs, in order. */
+  rooms: number[];
 };
