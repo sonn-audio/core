@@ -96,6 +96,14 @@ export function buildContentRoutes(deps: ContentHandlerDeps): Route[] {
       },
     },
     {
+      method: 'PUT',
+      pattern: /^\/content\/library\/storages\/([^/]+)$/,
+      handler: async (req, res, match) => {
+        const storageId = decodeURIComponent(match[1] ?? '');
+        await handleLibraryStorageUpdate(storageId, req, res, deps);
+      },
+    },
+    {
       method: 'DELETE',
       pattern: /^\/content\/library\/storages\/([^/]+)$/,
       handler: async (_req, res, match) => {
@@ -542,6 +550,57 @@ async function handleLibraryStorageAdd(
     // and only the message says which change fixes it (see mountDiagnostics).
     const message = err instanceof Error ? err.message : String(err);
     deps.sendJson(res, 500, { error: 'library-storage-add-failed', message });
+  }
+}
+
+/**
+ * Changes a share in place: same id, new details. What is left out stays as it was, so a password
+ * need not be sent again. The old mount comes back when the new details do not mount (see
+ * updateStorage), so a typo costs nothing.
+ */
+async function handleLibraryStorageUpdate(
+  id: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: ContentHandlerDeps,
+): Promise<void> {
+  const body = (await deps.readJsonBody(req, res)) as Partial<StorageConfig> | null;
+  if (res.writableEnded) {
+    return;
+  }
+  if (!id || !body || typeof body !== 'object') {
+    deps.sendJson(res, 400, { error: 'invalid-storage-payload' });
+    return;
+  }
+  const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+  try {
+    const storage = await deps.contentManager.updateStorage(id, {
+      name: text(body.name)?.trim() || undefined,
+      server: text(body.server)?.trim() || undefined,
+      folder: text(body.folder)?.trim() || undefined,
+      type: text(body.type)?.trim() || undefined,
+      guest: typeof body.guest === 'boolean' ? body.guest : undefined,
+      username: text(body.username),
+      // Empty means "leave it", as the screen does not get the old one back to send again.
+      password: text(body.password) || undefined,
+      options: text(body.options),
+    });
+    if (!storage) {
+      deps.sendJson(res, 404, { error: 'storage-not-found' });
+      return;
+    }
+    deps.loxoneNotifier.notifyStorageListUpdated(await deps.contentManager.listStorages());
+    void bestEffort(() => deps.contentManager.rescanLibrary(), {
+      fallback: undefined,
+      onError: 'debug',
+      log: deps.log,
+      label: 'library rescan failed after storage update',
+    });
+    deps.sendJson(res, 200, { storage });
+  } catch (err) {
+    deps.log.warn('library storage update failed', { err, id });
+    const message = err instanceof Error ? err.message : String(err);
+    deps.sendJson(res, 500, { error: 'library-storage-update-failed', message });
   }
 }
 
