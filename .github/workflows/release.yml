@@ -88,7 +88,7 @@ jobs:
       # Server-core self-update bundle consumed by POST /admin/api/server/update.
       # dist/ is pure JS (arch-agnostic); node_modules is rebuilt on the target via
       # npm ci, so a single tarball + the manifests is enough. public/ is excluded —
-      # the admin UI and player ship as their own bundles.
+      # the admin UI and Sonn UI ship as their own bundles.
       - name: Package server-dist bundle
         shell: bash
         run: |

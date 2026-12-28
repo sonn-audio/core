@@ -19,7 +19,7 @@ RUN npm config delete proxy \
     && npm ci
 COPY . .
 
-# The build fetches the Admin UI and Player bundles and checks them against this source
+# The build fetches the Admin UI and Sonn UI bundles and checks them against this source
 # tree's version. On dev that version is behind the code by design, so the check is waived
 # there and the image carries the newest bundles — which is the point of a dev image.
 # It has to be declared in this stage: ARGs do not cross stages, `.git` is not copied in, so

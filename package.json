@@ -20,7 +20,7 @@
   },
   "sonn": {
     "minAdminUi": null,
-    "minPlayer": null
+    "minSonnUi": null
   },
   "_moduleAliases": {
     "@": "dist"
@@ -31,8 +31,8 @@
     "depcheck": "depcruise --config .dependency-cruiser.cjs src && depcruise --config .dependency-cruiser.cycles.cjs src",
     "watch": "nodemon",
     "fetch:admin": "node scripts/fetch-admin-dist.mjs",
-    "fetch:player": "node scripts/fetch-player-dist.mjs",
-    "build": "rimraf ./dist && tsc && tsc-alias -p tsconfig.json && npm run fetch:admin && npm run fetch:player",
+    "fetch:sonnui": "node scripts/fetch-sonnui-dist.mjs",
+    "build": "rimraf ./dist && tsc && tsc-alias -p tsconfig.json && npm run fetch:admin && npm run fetch:sonnui",
     "start": "node dist/launch.js",
     "prepack": "node scripts/pack-lockfile.mjs write",
     "postpack": "node scripts/pack-lockfile.mjs remove",

@@ -17,7 +17,7 @@ const RELEASES = {
     { tag_name: 'v4.1.0-beta.1', prerelease: true },
   ],
   'https://api.github.com/repos/o/ui/releases/latest': { tag_name: 'v5.1.0' },
-  'https://api.github.com/repos/o/player/releases/latest': { tag_name: 'v0.1.0' },
+  'https://api.github.com/repos/o/sonnui/releases/latest': { tag_name: 'v0.1.0' },
   'https://api.github.com/repos/o/sonn-client/releases/latest': { tag_name: 'v1.4.0' },
   'https://registry.npmjs.org/@sonn-audio/node-sendspin': {
     'dist-tags': { latest: '0.3.8' },
@@ -47,7 +47,7 @@ function harness(overrides: { declared?: Record<string, string> } = {}): Harness
     now: () => clock,
     coreRepo: 'o/core',
     uiRepo: 'o/ui',
-    playerRepo: 'o/player',
+    sonnUiRepo: 'o/sonnui',
     sonnClientRepo: 'o/sonn-client',
   });
   return {
@@ -71,13 +71,13 @@ test('the update check reports the newest tags it found', async () => {
       core: '4.0.0',
       corePrerelease: '4.1.0-beta.1',
       ui: '5.1.0',
-      player: '0.1.0',
+      sonnUi: '0.1.0',
       uiPrerelease: null,
-      playerPrerelease: null,
+      sonnUiPrerelease: null,
       uiMinCore: null,
       uiPrereleaseMinCore: null,
-      playerMinCore: null,
-      playerPrereleaseMinCore: null,
+      sonnUiMinCore: null,
+      sonnUiPrereleaseMinCore: null,
       sonnClient: '1.4.0',
       components: { '@sonn-audio/node-sendspin': '0.3.8' },
       componentDescriptions: undefined,
@@ -187,7 +187,7 @@ test('a missing release still falls through to the endpoint that knows', async (
     declaredPackages: () => ({}),
     coreRepo: 'o/core',
     uiRepo: 'o/ui',
-    playerRepo: 'o/player',
+    sonnUiRepo: 'o/sonnui',
   });
 
   const result = await checker.check(false);
@@ -238,7 +238,7 @@ test('a bundle release is not reported until its files hang on it', async () => 
       declaredPackages: () => ({}),
       coreRepo: 'o/core',
       uiRepo: 'o/ui',
-      playerRepo: 'o/player',
+      sonnUiRepo: 'o/sonnui',
       sonnClientRepo: 'o/sonn-client',
     });
     return (await checker.check(false)).latest;

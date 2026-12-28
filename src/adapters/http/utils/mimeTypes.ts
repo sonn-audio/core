@@ -13,9 +13,8 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json',
-  /* The brand faces, served from `public/assets/fonts` for the root page. Without these two a browser
-     gets `application/octet-stream` and has only the CSS `format()` hint to go on — which works, and is
-     the wrong thing to rely on the day one of them is preloaded. */
+  /* Fonts. Without these two a browser gets `application/octet-stream` and has only the CSS `format()`
+     hint to go on — which works, and is the wrong thing to rely on the day one of them is preloaded. */
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
   '.mp3': 'audio/mpeg',

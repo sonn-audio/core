@@ -117,7 +117,7 @@ test('info still reports everything to an authenticated caller', () => {
     'miniserverSerial',
     'zones',
     'packages',
-    'player',
+    'sonnUi',
     'loxoneEnabled',
     'containerized',
     'restartSupervised',

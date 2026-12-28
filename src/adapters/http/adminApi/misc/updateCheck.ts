@@ -10,16 +10,16 @@ export type UpdateCheckLatest = {
   core: string | null;
   corePrerelease: string | null;
   ui: string | null;
-  player: string | null;
+  sonnUi: string | null;
   /**
    * Newest *prerelease* of each web bundle, for an install on the beta channel.
    *
-   * Alongside `ui`/`player` rather than replacing them, for the same reason `core` and
+   * Alongside `ui`/`sonnUi` rather than replacing them, for the same reason `core` and
    * `corePrerelease` sit side by side: the Admin UI reading this payload may be older
    * than the server writing it, so the stable fields have to keep meaning what they did.
    */
   uiPrerelease: string | null;
-  playerPrerelease: string | null;
+  sonnUiPrerelease: string | null;
   /**
    * The `minCore` each of those releases states, so the console can tell the user a bundle
    * is out of reach *before* they press the button and collect a 409.
@@ -30,8 +30,8 @@ export type UpdateCheckLatest = {
    */
   uiMinCore: string | null;
   uiPrereleaseMinCore: string | null;
-  playerMinCore: string | null;
-  playerPrereleaseMinCore: string | null;
+  sonnUiMinCore: string | null;
+  sonnUiPrereleaseMinCore: string | null;
   /** Newest published build of the client the speakers run. */
   sonnClient: string | null;
   components: Record<string, string>;
@@ -52,13 +52,13 @@ export type GithubPart = {
   core: string | null;
   corePrerelease: string | null;
   ui: string | null;
-  player: string | null;
+  sonnUi: string | null;
   uiPrerelease: string | null;
-  playerPrerelease: string | null;
+  sonnUiPrerelease: string | null;
   uiMinCore: string | null;
   uiPrereleaseMinCore: string | null;
-  playerMinCore: string | null;
-  playerPrereleaseMinCore: string | null;
+  sonnUiMinCore: string | null;
+  sonnUiPrereleaseMinCore: string | null;
   sonnClient: string | null;
 };
 export type NpmPart = {
@@ -72,13 +72,13 @@ const EMPTY_GITHUB: GithubPart = {
   core: null,
   corePrerelease: null,
   ui: null,
-  player: null,
+  sonnUi: null,
   uiPrerelease: null,
-  playerPrerelease: null,
+  sonnUiPrerelease: null,
   uiMinCore: null,
   uiPrereleaseMinCore: null,
-  playerMinCore: null,
-  playerPrereleaseMinCore: null,
+  sonnUiMinCore: null,
+  sonnUiPrereleaseMinCore: null,
   sonnClient: null,
 };
 const EMPTY_NPM: NpmPart = { components: {}, componentDescriptions: {}, coreOffered: null, coreChannel: null };
@@ -99,7 +99,7 @@ export type UpdateCheckerDeps = {
   npmTtlMs?: number;
   coreRepo?: string;
   uiRepo?: string;
-  playerRepo?: string;
+  sonnUiRepo?: string;
   sonnClientRepo?: string;
 };
 
@@ -186,7 +186,7 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
   const now = deps.now ?? (() => Date.now());
   const coreRepo = deps.coreRepo ?? 'sonn-audio/core';
   const uiRepo = deps.uiRepo ?? 'sonn-audio/adminui';
-  const playerRepo = deps.playerRepo ?? 'sonn-audio/player';
+  const sonnUiRepo = deps.sonnUiRepo ?? 'sonn-audio/sonnui';
   const sonnClientRepo = deps.sonnClientRepo ?? 'sonn-audio/sonn-client';
 
   /**
@@ -296,33 +296,33 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
     }
   }
 
-  /** Release tags for core/UI/player. Rejects when the API refused, so the caller
+  /** Release tags for core and the two web bundles. Rejects when the API refused, so the caller
    *  keeps what it knew instead of storing four nulls as an answer. */
   async function fetchGithubPart(): Promise<GithubPart> {
-    const [core, ui, player, sonnClientTag] = await Promise.all([
+    const [core, ui, sonnUi, sonnClientTag] = await Promise.all([
       fetchRepoLatest(coreRepo),
       fetchRepoLatest(uiRepo, 'admin-dist.tgz'),
-      fetchRepoLatest(playerRepo, 'player-dist.tgz'),
+      fetchRepoLatest(sonnUiRepo, 'sonnui-dist.tgz'),
       // The speaker client has no prerelease channel of its own, so one lookup is enough.
       fetchRepoLatestTag(sonnClientRepo),
     ]);
-    const [uiMin, uiPreMin, playerMin, playerPreMin] = await Promise.all([
+    const [uiMin, uiPreMin, sonnUiMin, sonnUiPreMin] = await Promise.all([
       fetchReleaseMinCore(uiRepo, ui.tag),
       fetchReleaseMinCore(uiRepo, ui.prerelease),
-      fetchReleaseMinCore(playerRepo, player.tag),
-      fetchReleaseMinCore(playerRepo, player.prerelease),
+      fetchReleaseMinCore(sonnUiRepo, sonnUi.tag),
+      fetchReleaseMinCore(sonnUiRepo, sonnUi.prerelease),
     ]);
     return {
       core: stripV(core.tag),
       corePrerelease: stripV(core.prerelease),
       ui: stripV(ui.tag),
-      player: stripV(player.tag),
+      sonnUi: stripV(sonnUi.tag),
       uiPrerelease: stripV(ui.prerelease),
-      playerPrerelease: stripV(player.prerelease),
+      sonnUiPrerelease: stripV(sonnUi.prerelease),
       uiMinCore: uiMin,
       uiPrereleaseMinCore: uiPreMin,
-      playerMinCore: playerMin,
-      playerPrereleaseMinCore: playerPreMin,
+      sonnUiMinCore: sonnUiMin,
+      sonnUiPrereleaseMinCore: sonnUiPreMin,
       sonnClient: stripV(sonnClientTag),
     };
   }

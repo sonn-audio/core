@@ -1,7 +1,7 @@
 /**
  * The build-time half of the bundle compatibility check.
  *
- * `fetch:admin` and `fetch:player` pull whatever release the bundle repos call latest, into
+ * `fetch:admin` and `fetch:sonnui` pull whatever release the bundle repos call latest, into
  * a core checked out at whatever version it happens to be. Nothing compared the two, so a
  * console built against endpoints this core does not have could be baked straight into a
  * release image — the one place a mismatch is fully preventable, and the one where it is
@@ -144,7 +144,7 @@ export async function assertBundleFitsCore(dir, coreVersion, label) {
   const version = typeof manifest?.version === 'string' ? manifest.version : 'unknown';
   throw new Error(
     `${label} ${version} requires server core ${minCore}, but this checkout is ${coreVersion}.\n` +
-      `       Pin an older bundle (e.g. ADMINUI_RELEASE / PLAYER_RELEASE=vX.Y.Z), bump the core,\n` +
+      `       Pin an older bundle (e.g. ADMINUI_RELEASE / SONNUI_RELEASE=vX.Y.Z), bump the core,\n` +
       `       or set SONN_SKIP_BUNDLE_COMPAT=1 if you know this pairing is fine.`,
   );
 }

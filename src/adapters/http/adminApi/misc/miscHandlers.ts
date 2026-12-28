@@ -78,7 +78,7 @@ function ttlFromEnv(name: string, fallbackMs: number): number {
  * GitHub budget on every page load.
  *
  * GitHub release lookups are rate-limited (60 req/h per IP unauthenticated, 5000 with
- * a `GITHUB_TOKEN`) so core/UI/player tags refresh on a slow cadence. npm has no such
+ * a `GITHUB_TOKEN`) so core and web bundle tags refresh on a slow cadence. npm has no such
  * limit, so component packages refresh fast — that is where "new version → button
  * within ~a minute, no page refresh" comes from. Both TTLs are overridable (seconds).
  */
@@ -173,7 +173,7 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
   // In-flight gates — captured by handler closures so /adminui/update and
   // /components/update reject overlapping requests with 409.
   let adminUiUpdateInFlight: Promise<AdminUiUpdateResult> | null = null;
-  let playerUpdateInFlight: Promise<AdminUiUpdateResult> | null = null;
+  let sonnUiUpdateInFlight: Promise<AdminUiUpdateResult> | null = null;
   let serverUpdateInFlight: Promise<CoreUpdateResult> | null = null;
   let componentPackageUpdateInFlight: Promise<ComponentPackageUpdateResult> | null = null;
   const containerized = detectContainerized();
@@ -243,10 +243,10 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
     },
     {
       method: 'POST',
-      pattern: /^\/player\/update$/,
+      pattern: /^\/sonnui\/update$/,
       handler: async (req, res) => {
-        if (playerUpdateInFlight) {
-          deps.sendJson(res, 409, { error: 'player-update-in-progress' });
+        if (sonnUiUpdateInFlight) {
+          deps.sendJson(res, 409, { error: 'sonnui-update-in-progress' });
           return;
         }
         const body = (await deps.readJsonBody(req, res)) as AdminUiUpdateRequest | null;
@@ -254,8 +254,8 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
           return;
         }
         const release = typeof body?.release === 'string' ? body.release.trim() : '';
-        const task = performWebBundleUpdate(PLAYER_BUNDLE, release || undefined, deps);
-        playerUpdateInFlight = task;
+        const task = performWebBundleUpdate(SONNUI_BUNDLE, release || undefined, deps);
+        sonnUiUpdateInFlight = task;
         try {
           const result = await task;
           if (!result.ok) {
@@ -264,8 +264,8 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
           }
           deps.sendJson(res, 200, result);
         } finally {
-          if (playerUpdateInFlight === task) {
-            playerUpdateInFlight = null;
+          if (sonnUiUpdateInFlight === task) {
+            sonnUiUpdateInFlight = null;
           }
         }
       },
@@ -486,7 +486,7 @@ function handleInfo(
     const dev = isDevBuild();
     const fitsAnything = (bundle: ReturnType<typeof describeBundle>) =>
       dev ? { ...bundle, satisfied: true } : bundle;
-    const player = fitsAnything(describeBundle(publicDir, 'player', pkgVersion, dev));
+    const sonnUi = fitsAnything(describeBundle(publicDir, 'ui', pkgVersion, dev));
     const adminUi = fitsAnything(describeBundle(publicDir, 'admin', pkgVersion, dev));
     // The oldest, because that is what "the speakers run X" has to mean when they disagree.
     const runningClients = (deps.sonnClientVersions?.() ?? []).filter(Boolean).sort(compareVersions);
@@ -515,10 +515,7 @@ function handleInfo(
       activeAdapters: cfg.system.audioserver.extensions?.length ?? 0,
       loxoneEnabled: cfg.system.audioserver.loxoneEnabled === true,
       packages,
-      player,
-      // Added alongside `player`, never replacing it: an Admin UI older than this server
-      // reads `player.installed` and must keep working, which is the whole point of the
-      // compatibility work this field belongs to.
+      sonnUi,
       adminUi,
       /**
        * The other direction: bundle versions this core wants to be talking to.
@@ -839,7 +836,7 @@ function detectContainerized(): boolean {
 /** Static descriptor for a downloadable web bundle that the AudioServer serves
  *  from its public dir and can update in-place (atomic swap + rollback). */
 type WebBundleSpec = {
-  /** Human label used in log lines, e.g. "admin ui" / "player". */
+  /** Human label used in log lines, e.g. "admin ui" / "sonn ui". */
   label: string;
   repo: string;
   assetName: string;
@@ -862,14 +859,14 @@ const ADMINUI_BUNDLE: WebBundleSpec = {
   distUrlEnv: 'ADMINUI_DIST_URL',
 };
 
-const PLAYER_BUNDLE: WebBundleSpec = {
-  label: 'player',
-  repo: 'sonn-audio/player',
-  assetName: 'player-dist.tgz',
-  publicSubdir: 'player',
-  workPrefix: 'player',
-  releaseEnv: 'PLAYER_RELEASE',
-  distUrlEnv: 'PLAYER_DIST_URL',
+const SONNUI_BUNDLE: WebBundleSpec = {
+  label: 'sonn ui',
+  repo: 'sonn-audio/sonnui',
+  assetName: 'sonnui-dist.tgz',
+  publicSubdir: 'ui',
+  workPrefix: 'ui',
+  releaseEnv: 'SONNUI_RELEASE',
+  distUrlEnv: 'SONNUI_DIST_URL',
 };
 
 /**

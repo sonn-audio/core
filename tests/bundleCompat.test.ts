@@ -100,13 +100,13 @@ test('the preflight refuses exactly the bundles this core cannot serve', () => {
 test('an installed bundle is reported with whether it fits the core serving it', () => {
   const publicDir = mkdtempSync(join(tmpdir(), 'sonn-public-'));
   mkdirSync(join(publicDir, 'admin'));
-  mkdirSync(join(publicDir, 'player'));
+  mkdirSync(join(publicDir, 'ui'));
   writeFileSync(
     join(publicDir, 'admin', 'version.json'),
     JSON.stringify({ version: '6.1.0', minCore: '4.0.0-beta.21' }),
   );
   writeFileSync(
-    join(publicDir, 'player', 'version.json'),
+    join(publicDir, 'ui', 'version.json'),
     JSON.stringify({ version: '9.9.9', minCore: '5.0.0' }),
   );
 
@@ -118,20 +118,20 @@ test('an installed bundle is reported with whether it fits the core serving it',
   });
   // A core downgrade is the way an already-installed bundle stops fitting: the update gate
   // cannot help once the files are in place, so the status has to say so instead.
-  assert.equal(describeBundle(publicDir, 'player', '4.0.0-beta.21').satisfied, false);
+  assert.equal(describeBundle(publicDir, 'ui', '4.0.0-beta.21').satisfied, false);
 });
 
 test('a core that asks nothing of its bundles says so, rather than guessing', () => {
   const dir = bundleAt({
-    'package.json': JSON.stringify({ sonn: { minAdminUi: null, minPlayer: '0.3.0' } }),
+    'package.json': JSON.stringify({ sonn: { minAdminUi: null, minSonnUi: '0.3.0' } }),
   });
   assert.deepEqual(readCoreBundleRequirements(join(dir, 'package.json')), {
     adminUi: null,
-    player: '0.3.0',
+    sonnUi: '0.3.0',
   });
   assert.deepEqual(readCoreBundleRequirements(join(dir, 'absent.json')), {
     adminUi: null,
-    player: null,
+    sonnUi: null,
   });
 });
 
@@ -169,7 +169,7 @@ test('info reports both bundles, so the console is no longer the one part unname
   } as any;
 
   // An in-app update puts a bundle under the data directory, and one wins over public/. The
-  // checkout's own data/ held a player updated from a local console, which this then reported.
+  // checkout's own data/ held a bundle updated from a local console, which this then reported.
   const previousDataDir = process.env[DATA_DIR_ENV];
   process.env[DATA_DIR_ENV] = mkdtempSync(join(tmpdir(), 'sonn-data-'));
   try {
@@ -185,8 +185,8 @@ test('info reports both bundles, so the console is no longer the one part unname
   assert.equal(sent.body.adminUi.minCore, '4.0.0-beta.21');
   // Never fetched: absent, not an error, and reported the same shape so the UI has one
   // branch rather than two.
-  assert.equal(sent.body.player.installed, null);
-  assert.equal(sent.body.player.satisfied, true);
+  assert.equal(sent.body.sonnUi.installed, null);
+  assert.equal(sent.body.sonnUi.satisfied, true);
   assert.ok('requires' in sent.body, 'the other direction is reported even when unset');
 });
 

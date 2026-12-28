@@ -130,6 +130,8 @@ public/.DS_Store
 public/alerts/cache
 .DS_Store
 public/admin
+public/ui
+# Built here before Sonn UI replaced the player; `fetch:sonnui` removes it.
 public/player
 public/alerts/Event_Sounds/*
 

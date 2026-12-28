@@ -20,7 +20,8 @@ import { resolvePlaybackSource } from '../src/application/playback/sourceResolve
 import { listAlertFiles, revertAlertFile, updateAlertFile } from '../src/application/alerts/alertFileManager';
 import { moveLegacyAlertFiles } from '../src/application/alerts/legacyAlertFiles';
 import { StaticFileHandler } from '../src/adapters/http/static/staticFileHandler';
-import { describeBundle, noteBundleFetched, servedBundleDir, updatedBundleDir } from '../src/shared/bundleManifest';
+import { frontDoor } from '../src/adapters/http/frontDoor';
+import { describeBundle, noteBundleFetched, removeRetiredPlayer, servedBundleDir, updatedBundleDir } from '../src/shared/bundleManifest';
 import type { ComponentLogger } from '../src/shared/logging/logger';
 
 // The server used to find everything from the working directory: the files it ships with and
@@ -252,16 +253,41 @@ test('a fetched web bundle does not outlive a core that ships a newer one', asyn
   });
 });
 
+test('what the retired player left under the data directory is removed, and nothing beside it', async () => {
+  await elsewhere(async ({ data }) => {
+    const web = path.join(data, 'web');
+    writeBundle(path.join(web, 'player'), '0.11.6');
+    fs.writeFileSync(path.join(web, 'player.fetched-for-core'), '4.0.0-beta.26\n');
+    fs.mkdirSync(path.join(web, 'player-staging-1'));
+    fs.mkdirSync(path.join(web, 'player-backup-2'));
+    writeBundle(updatedBundleDir('admin'), '6.16.0');
+    writeBundle(updatedBundleDir('ui'), '0.1.0');
+    fs.writeFileSync(path.join(web, 'admin.fetched-for-core'), '4.0.0-beta.26\n');
+
+    const removed = await removeRetiredPlayer();
+
+    assert.deepEqual(removed.sort(), ['player', 'player-backup-2', 'player-staging-1', 'player.fetched-for-core']);
+    assert.deepEqual(fs.readdirSync(web).sort(), ['admin', 'admin.fetched-for-core', 'ui']);
+    assert.deepEqual(await removeRetiredPlayer(), [], 'a second start finds nothing');
+  });
+});
+
+test('an installation that never fetched a bundle has nothing to remove', async () => {
+  await elsewhere(async () => {
+    assert.deepEqual(await removeRetiredPlayer(), []);
+  });
+});
+
 test('a core put back to an older version does not serve a fetched bundle that needs the newer one', async () => {
   await elsewhere(({ install }) => {
     const publicDir = path.join(install, 'public');
-    const shipped = path.join(publicDir, 'player');
+    const shipped = path.join(publicDir, 'ui');
     writeBundle(shipped, '2.0.0');
-    writeBundle(updatedBundleDir('player'), '2.5.0', '4.1.0');
-    noteBundleFetched('player', '4.1.0');
-    assert.equal(servedBundleDir(publicDir, 'player', '4.1.0'), updatedBundleDir('player'));
-    assert.equal(servedBundleDir(publicDir, 'player', '4.0.0'), shipped);
-    assert.equal(servedBundleDir(publicDir, 'player', '4.0.0', true), updatedBundleDir('player'), 'except on dev');
+    writeBundle(updatedBundleDir('ui'), '2.5.0', '4.1.0');
+    noteBundleFetched('ui', '4.1.0');
+    assert.equal(servedBundleDir(publicDir, 'ui', '4.1.0'), updatedBundleDir('ui'));
+    assert.equal(servedBundleDir(publicDir, 'ui', '4.0.0'), shipped);
+    assert.equal(servedBundleDir(publicDir, 'ui', '4.0.0', true), updatedBundleDir('ui'), 'except on dev');
   });
 });
 
@@ -279,4 +305,17 @@ test('client files come from beside the code when they are there, otherwise from
     fs.mkdirSync(beside);
     assert.equal(clientFilesDir('tidal_client'), beside, 'what the deployment put there wins');
   });
+});
+
+test('the front door opens Sonn UI, and the retired player sends its visitors on', () => {
+  assert.deepEqual(frontDoor('/'), { status: 302, location: '/ui/' });
+  assert.deepEqual(frontDoor('/index.html'), { status: 302, location: '/ui/' });
+  assert.deepEqual(frontDoor('/player'), { status: 302, location: '/ui/' });
+  assert.deepEqual(frontDoor('/player/'), { status: 302, location: '/ui/' });
+  assert.deepEqual(frontDoor('/player/assets/index-old.js'), { status: 302, location: '/ui/' });
+  // A 404, not a redirect: on a 404 the browser unregisters the player's service worker.
+  assert.deepEqual(frontDoor('/player/sw.js'), { status: 404 });
+  assert.equal(frontDoor('/ui/'), null);
+  assert.equal(frontDoor('/admin/'), null);
+  assert.equal(frontDoor('/players'), null);
 });

@@ -1,7 +1,7 @@
 /**
  * What a web bundle says about itself.
  *
- * The Admin UI and the Player are separate repositories on their own release cadence, and
+ * The Admin UI and Sonn UI are separate repositories on their own release cadence, and
  * an install mixes and matches: the server core updates on one button, each bundle on
  * another, in whatever order somebody presses them. Nothing stopped a bundle that needs an
  * endpoint this core does not have from being installed onto it, and the result is not an
@@ -20,12 +20,13 @@
  * neither, and those must keep installing: see `satisfiesMin`, which is open on unknowns.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { dataDir } from '@/shared/paths';
 import { compareVersions, satisfiesMin } from '@/shared/semver';
 
-/** The sub-directory of `publicDir` a bundle is served from. */
-export type WebBundleName = 'admin' | 'player';
+/** The sub-directory of `publicDir` a bundle is served from, and the path it is served at. */
+export type WebBundleName = 'admin' | 'ui';
 
 export type BundleManifest = {
   version: string | null;
@@ -194,18 +195,48 @@ export function describeBundle(
  * able to show that message is the one that ships support for reading this — for an install
  * upgrading from before, the warning starts working one UI update later.
  */
-export type CoreBundleRequirements = { adminUi: string | null; player: string | null };
+export type CoreBundleRequirements = { adminUi: string | null; sonnUi: string | null };
 
 export function readCoreBundleRequirements(packageJsonPath: string): CoreBundleRequirements {
   try {
     const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as {
-      sonn?: { minAdminUi?: unknown; minPlayer?: unknown };
+      sonn?: { minAdminUi?: unknown; minSonnUi?: unknown };
     };
     return {
       adminUi: text(parsed.sonn?.minAdminUi),
-      player: text(parsed.sonn?.minPlayer),
+      sonnUi: text(parsed.sonn?.minSonnUi),
     };
   } catch {
-    return { adminUi: null, player: null };
+    return { adminUi: null, sonnUi: null };
   }
+}
+
+/**
+ * Removes what the player left under the data directory: the copy an in-app update fetched, the note
+ * of the core it was fetched for, and the staging and backup directories an interrupted update leaves.
+ *
+ * The player was the other web bundle, served at `/player/`. Sonn UI took its place and nothing serves
+ * it any more, so on an installation that once updated it these are only files nobody reads. Called
+ * once the running core is confirmed, not before: a core that does not start puts the previous one
+ * back, and that one still serves the player it fetched.
+ */
+export async function removeRetiredPlayer(): Promise<string[]> {
+  const web = dirname(updatedBundleDir('ui'));
+  let names: string[];
+  try {
+    names = await readdir(web);
+  } catch {
+    return [];
+  }
+  const retired = names.filter(
+    (name) =>
+      name === 'player' ||
+      name === 'player.fetched-for-core' ||
+      name.startsWith('player-staging-') ||
+      name.startsWith('player-backup-'),
+  );
+  for (const name of retired) {
+    await rm(join(web, name), { recursive: true, force: true });
+  }
+  return retired;
 }

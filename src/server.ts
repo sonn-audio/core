@@ -4,6 +4,7 @@ import { createRuntime } from '@/runtime/bootstrap';
 import { registerShutdownHandlers } from '@/runtime/shutdown';
 import { confirmRunningCore } from '@/shared/coreVersions';
 import { startedByLauncher } from '@/shared/coreLauncher';
+import { removeRetiredPlayer } from '@/shared/bundleManifest';
 
 assertSupportedNodeVersion();
 
@@ -38,6 +39,17 @@ runtime
       const message = error instanceof Error ? error.message : String(error);
       createLogger('Server').warn('could not confirm the running version', { message });
     }
+    // After the confirmation, so a core that falls back to the previous one leaves it its player.
+    removeRetiredPlayer()
+      .then((removed) => {
+        if (removed.length) {
+          createLogger('Server').info('removed the retired player bundle', { removed });
+        }
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        createLogger('Server').warn('could not remove the retired player bundle', { message });
+      });
   })
   .catch((error) => {
     const log = createLogger('Server');

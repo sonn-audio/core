@@ -7,6 +7,7 @@ import type { Duplex } from 'node:stream';
 import { createLogger } from '@/shared/logging/logger';
 import { alertsDataDir } from '@/shared/paths';
 import { currentBundleGeneration, servedBundleDir, type WebBundleName } from '@/shared/bundleManifest';
+import { frontDoor } from '@/adapters/http/frontDoor';
 import { isDevBuild, readPackageVersion } from '@/shared/serverVersion';
 import type { HttpServerConfig } from '@/config/http';
 import { AdminApiHandler } from '@/adapters/http/adminApi/adminApiHandler';
@@ -191,7 +192,7 @@ export class HttpService {
     this.staticFiles = new StaticFileHandler(config.publicDir, [
       { prefix: 'alerts', dir: alertsDataDir(), mode: 'files' },
       { prefix: 'admin', dir: servedBundle(config.publicDir, 'admin'), mode: 'whole' },
-      { prefix: 'player', dir: servedBundle(config.publicDir, 'player'), mode: 'whole' },
+      { prefix: 'ui', dir: servedBundle(config.publicDir, 'ui'), mode: 'whole' },
     ]);
     this.audioStream = new AudioStreamHandler(
       options.engine,
@@ -374,15 +375,12 @@ export class HttpService {
       return;
     }
 
-    /*
-     * `/` is a page, not a redirect.
-     *
-     * It used to 302 into `/admin/?chooser=1`, which handed the question "player or admin?" to one of the
-     * two answers: the console had to boot and sign you in before it could ask you where you wanted to be,
-     * and the chooser it drew was a whole screen inside a bundle that exists for something else. The
-     * question has two links in it, so it is `public/index.html` — one file, no script, served by the
-     * server that owns both destinations. Falls through to the static handler below.
-     */
+    const door = frontDoor(pathname);
+    if (door) {
+      res.writeHead(door.status, door.location ? { Location: door.location } : { 'Content-Type': 'text/plain' });
+      res.end();
+      return;
+    }
 
     if (pathname === '/sendspin') {
       res.writeHead(426, { 'Content-Type': 'text/plain' });
