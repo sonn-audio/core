@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { ZoneConfig } from '@/domain/config/types';
+import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
 export const BEOLINK_OUTPUT_ID = 'beolink';
 
@@ -17,6 +19,12 @@ export function readBeolinkOutputSettings(entry: Record<string, unknown>): Beoli
   if (!JID.test(jid)) return null;
   const host = typeof entry.host === 'string' ? entry.host.trim() : '';
   return { jid, ...(host ? { host } : {}) };
+}
+
+/** The zone's BeoLink settings; null when its output is another one, or names no product. */
+export function beolinkOutputOf(zone: ZoneConfig): BeolinkOutputSettings | null {
+  const entry = primaryZoneOutput(zone);
+  return entry && String(entry.id).trim().toLowerCase() === BEOLINK_OUTPUT_ID ? readBeolinkOutputSettings(entry) : null;
 }
 
 /** What every serial number of ours starts with. Real products have none like it. */

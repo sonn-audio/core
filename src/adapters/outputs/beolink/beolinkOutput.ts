@@ -1,10 +1,10 @@
+import { WebProduct } from '@sonn-audio/node-beolink';
 import type { OutputConfigDefinition, PreferredOutput, ZoneOutput } from '@/ports/OutputsTypes';
 import type { PlaybackSession } from '@/ports/types/playback';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import { AirplayStreamSession } from '@/adapters/outputs/airplay/airplayStreamSession';
 import { PcmRing } from '@/adapters/outputs/airplay/pcmRing';
 import { message, type BeolinkLease, type BeolinkPlayback } from '@/adapters/outputs/beolink/beolinkNetwork';
-import { followBeolinkLevel, setBeolinkLevel } from '@/adapters/outputs/beolink/beolinkLevel';
 import { BeolinkPacer } from '@/adapters/outputs/beolink/beolinkPacer';
 import { BEOLINK_OUTPUT_ID, type BeolinkOutputSettings } from '@/domain/outputs/beolinkOutputConfig';
 import { createLogger } from '@/shared/logging/logger';
@@ -14,14 +14,8 @@ import { buildBaseUrl, resolveAbsoluteUrl } from '@/shared/streamUrl';
 const LEAD_MS = 500;
 /** Audio to have in hand before the product is given any. */
 const PRIME_MS = 250;
-/** The top of the scale the products of this generation have. */
-const MAX_LEVEL = 90;
-/** The product repeats every level it is given. Within this time of ours, what it says is such an echo. */
-const ECHO_MS = 500;
-/** Lets a knob that turns come to rest. */
-const TURN_MS = 150;
-/** A product that is let go returns to its own level some seconds later, also when it plays here again by then. */
-const FALLBACK_MS = 5000;
+/** A product that is let go returns to its own level about two seconds later, also when it plays here again by then. */
+const FALLBACK_MS = 2500;
 
 export const BEOLINK_OUTPUT_DEFINITION: OutputConfigDefinition = {
   id: BEOLINK_OUTPUT_ID,
@@ -67,11 +61,8 @@ export class BeolinkOutput implements ZoneOutput {
   private streamId: string | null = null;
   /** Tells the position every second, as the products do; an output only hears of other changes. */
   private ticker: NodeJS.Timeout | null = null;
-  private volume: number | null = null;
-  private volumeSending: Promise<void> | null = null;
-  private volumeSentAt = 0;
-  private unfollow: (() => void) | null = null;
-  private heard: { level: number; timer: NodeJS.Timeout } | null = null;
+  private readonly product: WebProduct;
+  private fallback: NodeJS.Timeout | null = null;
   private letGoAt = 0;
   /** One thing at a time: a product that is still leaving cannot be asked back. */
   private turn: Promise<void> = Promise.resolve();
@@ -84,6 +75,7 @@ export class BeolinkOutput implements ZoneOutput {
     private readonly leadMs = LEAD_MS,
   ) {
     this.lease = ports.beolink.open(zoneId, zoneName);
+    this.product = new WebProduct(() => ports.beolink.addressOf(settings.jid) ?? settings.host ?? '');
     this.pacer = new BeolinkPacer(this.ring, leadMs);
     this.stream = new AirplayStreamSession(zoneId, ports.engine, () => ports.audioManager.keyOfRoom(zoneId));
     this.stream.setOnResubscribe((next) => {
@@ -127,12 +119,8 @@ export class BeolinkOutput implements ZoneOutput {
   }
 
   public async setVolume(level: number): Promise<void> {
-    if (!Number.isFinite(level)) return;
-    const next = Math.min(MAX_LEVEL, Math.max(0, Math.round(level)));
-    if (next === this.volume) return;
-    this.volume = next;
-    // At rest the product keeps its own level; it gets ours when it starts to play.
-    if (this.playback) await this.sendVolume();
+    // At rest the product keeps its own level; it gets the room's when it starts to play.
+    if (this.playback && Number.isFinite(level)) await this.sendVolume(level);
   }
 
   public async updateMetadata(session: PlaybackSession | null): Promise<void> {
@@ -179,10 +167,8 @@ export class BeolinkOutput implements ZoneOutput {
     this.pacer.stop();
     if (this.ticker) clearInterval(this.ticker);
     this.ticker = null;
-    this.unfollow?.();
-    this.unfollow = null;
-    if (this.heard) clearTimeout(this.heard.timer);
-    this.heard = null;
+    if (this.fallback) clearTimeout(this.fallback);
+    this.fallback = null;
     return this.inTurn(async () => {
       if (this.wanted) return;
       const { playback } = this;
@@ -216,9 +202,12 @@ export class BeolinkOutput implements ZoneOutput {
     }
     this.playback = playback;
     // Before the audio, so it never starts at a level that was left behind.
-    await this.sendVolume();
+    const level = this.ports.zoneManager.getZoneState(this.zoneId)?.volume;
+    if (level !== undefined) await this.sendVolume(level);
     if (this.playback !== playback || !this.wanted) return;
     this.run(playback);
+    const left = this.letGoAt + FALLBACK_MS - Date.now();
+    if (level !== undefined && left > 0) this.fallback = setTimeout(() => void this.sendVolume(level), left);
     this.log.info('BeoLink product plays', { zoneId: this.zoneId });
   }
 
@@ -254,13 +243,18 @@ export class BeolinkOutput implements ZoneOutput {
 
   private run(playback: BeolinkPlayback): void {
     if (!this.pacer.running) this.pacer.start((pcm, playAt) => playback.write(pcm, playAt));
-    this.unfollow ??= followBeolinkLevel(() => this.host, (level) => this.hear(level));
     this.ticker ??= setInterval(() => this.tellNow(playback), 1000);
   }
 
   /** The product went by itself: somebody chose another source on it, or it was switched off. */
   private left(playback: BeolinkPlayback): void {
     if (this.playback !== playback || !this.wanted) return;
+    const { audioManager } = this.ports;
+    if (!audioManager.getSession(audioManager.keyOfRoom(this.zoneId))) {
+      // The zone has given the product up already, and a stop would reach what it plays now.
+      void this.stop(null);
+      return;
+    }
     this.log.info('BeoLink product left; stopping zone', { zoneId: this.zoneId });
     void this.end();
     this.ports.zoneManager.handleCommand(this.zoneId, 'stop');
@@ -282,56 +276,11 @@ export class BeolinkOutput implements ZoneOutput {
     this.ports.outputHandlers.onOutputError(this.zoneId, reason);
   }
 
-  /** Sends the level we are at. While one is on its way, only the last of those after it is sent. */
-  private sendVolume(): Promise<void> {
-    return (this.volumeSending ??= (async () => {
-      try {
-        let sent: number | null = null;
-        while (this.volume !== null && this.volume !== sent) {
-          sent = this.volume;
-          await this.putVolume(sent);
-        }
-      } finally {
-        this.volumeSending = null;
-      }
-    })());
-  }
-
-  private async putVolume(level: number): Promise<void> {
-    const { host } = this;
-    if (!host) return;
+  private async sendVolume(level: number): Promise<void> {
     try {
-      await setBeolinkLevel(host, level);
+      await this.product.setLevel(level);
     } catch (err) {
       this.log.warn('BeoLink volume not set', { zoneId: this.zoneId, level, message: message(err) });
     }
-    this.volumeSentAt = Date.now();
-  }
-
-  private get host(): string | undefined {
-    return this.ports.beolink.addressOf(this.settings.jid) ?? this.settings.host;
-  }
-
-  /** The product says its level: ours, or one that was set on the product. */
-  private hear(level: number): void {
-    if (this.heard) clearTimeout(this.heard.timer);
-    const echo = this.volumeSentAt + ECHO_MS - Date.now();
-    this.heard = { level, timer: setTimeout(() => this.follow(level), Math.max(TURN_MS, echo)) };
-  }
-
-  private follow(level: number): void {
-    this.heard = null;
-    if (!this.playback || level === this.volume) return;
-    if (this.volumeSending || Date.now() < this.volumeSentAt + ECHO_MS) {
-      this.hear(level);
-      return;
-    }
-    if (Date.now() < this.letGoAt + FALLBACK_MS) {
-      this.log.info('BeoLink product went back to its own level; ours is set again', { zoneId: this.zoneId, level });
-      void this.sendVolume();
-      return;
-    }
-    this.volume = level;
-    this.ports.zoneManager.handleCommand(this.zoneId, 'volume_set', String(level));
   }
 }

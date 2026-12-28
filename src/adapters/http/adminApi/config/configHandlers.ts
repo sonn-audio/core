@@ -21,7 +21,7 @@ import { defaultMacId, normalizeMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
 import type { Route } from '@/adapters/http/adminApi/routeTypes';
 import { primaryZoneOutput } from '@/domain/config/zoneOutput';
-import { OUTPUT_STATE_CONTROLLERS, knownStateControllerId } from '@/application/zones/state/authorityPolicies';
+import { CONTROLLERS_OF_ONE_OUTPUT, OUTPUT_STATE_CONTROLLERS, knownStateControllerId } from '@/application/zones/state/authorityPolicies';
 
 export type ConfigHandlerDeps = {
   log: ComponentLogger;
@@ -894,7 +894,7 @@ function normalizeEqualizerPayload(
  * output is a Music Assistant player — that pairing is the only configuration
  * where state mirroring + command proxying via MA RPC actually works, so we
  * lock it in to avoid silent misconfiguration. A `bluos` output is paired with
- * the `bluos` controller the same way.
+ * the `bluos` controller the same way, and a `beolink` output with `beolink`.
  */
 function enforceStateControllerForOutput(
   state: ZoneStateConfig | undefined,
@@ -912,7 +912,7 @@ function enforceStateControllerForOutput(
   }
   // A zone moved away from such an output drops its controller, so it doesn't fail silently
   // against another target.
-  if (state?.controller && Object.values(OUTPUT_STATE_CONTROLLERS).includes(state.controller)) {
+  if (state?.controller && CONTROLLERS_OF_ONE_OUTPUT.has(state.controller)) {
     return { ...state, controller: 'internal' };
   }
   return state;

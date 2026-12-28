@@ -1,18 +1,20 @@
 import type { ZoneConfig } from '@/domain/config/types';
+import { beolinkOutputOf } from '@/domain/outputs/beolinkOutputConfig';
 import { bluOsOutputEntry } from '@/domain/outputs/bluosOutputConfig';
 
 export type ZoneStateControllerId = 'internal' | string;
 
 const STATE_CONTROLLER_IDS = new Set(['internal', 'beolink', 'sonos', 'musicassistant', 'bluos']);
 
-/**
- * Outputs that only work with a controller of their own: the output holds the target's address, the
- * controller follows it, and neither works without the other.
- */
+/** Outputs that bring a controller: the output holds the target's address, the controller follows it. */
 export const OUTPUT_STATE_CONTROLLERS: Readonly<Record<string, string>> = {
   musicassistant: 'musicassistant',
   bluos: 'bluos',
+  beolink: 'beolink',
 };
+
+/** Controllers that only work with the output that brings them. */
+export const CONTROLLERS_OF_ONE_OUTPUT: ReadonlySet<string> = new Set(['musicassistant', 'bluos']);
 
 /** The controller a configured name stands for, in any case or spacing (`ma` too); null for none. */
 export function knownStateControllerId(raw: unknown): string | null {
@@ -25,6 +27,8 @@ export function resolveZoneStateControllerId(zone: ZoneConfig): ZoneStateControl
   // A BluOS output is only ever driven through its own controller, whatever the zone's state
   // setting says: without it the zone would neither follow the player nor keep sonn off it.
   if (bluOsOutputEntry(zone)) return 'bluos';
+  // The level of a product on BeoLink is only told on the product's own interface.
+  if (beolinkOutputOf(zone)) return 'beolink';
   const raw = typeof zone.state?.controller === 'string' ? zone.state.controller.trim().toLowerCase() : '';
   if (!raw) return 'internal';
   return knownStateControllerId(raw) ?? raw;

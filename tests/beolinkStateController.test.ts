@@ -1,136 +1,158 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test } from './testHarness';
 import { BeoLinkStateController } from '../src/application/zones/state/BeoLinkStateController';
+import { resolveZoneStateControllerId } from '../src/application/zones/state/authorityPolicies';
 import { AudioType } from '../src/domain/zones/enums';
+import type { ZoneState } from '../src/domain/zones/zoneState';
 
-function createController() {
-  return new BeoLinkStateController({
-    zone: {
-      id: 1,
-      name: 'Living',
-      host: '127.0.0.1',
-      output: { host: '127.0.0.1' } as any,
-    } as any,
-    onStatePatch: () => undefined,
-  }) as any;
+const PRODUCT = '2797.1293039.12345678@products.bang-olufsen.com';
+const ROOM = '1790.1179011.90001234@products.bang-olufsen.com';
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A room and its product, which can be made to say something. */
+async function room(output: Record<string, unknown>, volumes?: { maxVolume: number }) {
+  const asked: string[] = [];
+  let ears: ServerResponse | null = null;
+  const web = createServer((request, response) => {
+    if (request.url === '/BeoNotify/Notifications') {
+      ears = response;
+      response.flushHeaders();
+      return;
+    }
+    let body = '';
+    request.on('data', (data) => (body += data));
+    request.on('end', () => {
+      if (request.method !== 'GET') asked.push(`${request.method} ${request.url!.replace('/BeoZone/Zone/', '')} ${body}`.trim());
+      response.end(JSON.stringify({ speaker: { level: 53, range: { maximum: 90 } } }));
+    });
+  }).listen(0, '127.0.0.1');
+  await once(web, 'listening');
+  const origin = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
+  const patches: Array<Partial<ZoneState>> = [];
+  const takeovers: unknown[] = [];
+  const own = { session: false };
+  const zone = { id: 1, name: 'Living', output: { host: origin, ...output }, volumes } as any;
+  const controller = new BeoLinkStateController({
+    zone,
+    onStatePatch: (_zone, patch) => void patches.push(patch),
+    onExternalTakeover: (_zone, takeover) => {
+      own.session = false;
+      takeovers.push(takeover);
+    },
+    hasOwnSession: () => own.session,
+  });
+  controller.start();
+  for (let i = 0; !ears && i < 100; i++) await wait(5);
+  const say = async (type: string, data: object): Promise<Array<Partial<ZoneState>>> => {
+    patches.length = 0;
+    ears!.write(`${JSON.stringify({ notification: { type, data } })}\n`);
+    await wait(20);
+    return [...patches];
+  };
+  const does = async (command: string, payload?: string): Promise<boolean> => {
+    const handled = controller.handleCommand(command, payload);
+    await wait(30);
+    return handled;
+  };
+  const close = (): void => {
+    controller.stop();
+    web.closeAllConnections();
+    web.close();
+  };
+  return { zone, asked, own, takeovers, origin, say, does, close };
 }
 
-test('beolink controller ignores ended event for line-in and bluetooth sources', () => {
-  const controller = createController();
+const source = (jid: string, friendlyName: string, type: string, category: string) => ({
+  primary: `x:${jid}`,
+  primaryJid: jid,
+  primaryExperience: { source: { id: `x:${jid}`, friendlyName, sourceType: { type }, category, product: { jid } }, state: 'play' },
+});
+const volume = (level: number) => ({ speaker: { level, muted: false, range: { minimum: 0, maximum: 90 } } });
 
-  controller.lastKnownAudiotype = AudioType.LineIn;
-  assert.equal(controller.shouldIgnoreEndedEvent(), true);
-
-  controller.lastKnownAudiotype = AudioType.Bluetooth;
-  assert.equal(controller.shouldIgnoreEndedEvent(), true);
+test('beolink controller: what is wired to the product plays on after its track ended', async () => {
+  const { say, close } = await room({});
+  for (const [type, audiotype] of [['LINE IN', AudioType.LineIn], ['BLUETOOTH', AudioType.Bluetooth]] as const) {
+    const [patch] = await say('SOURCE', source(PRODUCT, 'Turntable', type, 'MUSIC'));
+    assert.equal(patch!.audiotype, audiotype);
+    assert.equal(patch!.title, 'Turntable');
+    assert.deepEqual(await say('NOW_PLAYING_ENDED', {}), []);
+  }
+  assert.equal((await say('SOURCE', source(PRODUCT, 'AirPlay', 'AIRPLAY', 'MUSIC')))[0]!.audiopath, 'airplay://external');
+  assert.equal((await say('NOW_PLAYING_ENDED', {}))[0]!.mode, 'stop');
+  close();
 });
 
-test('beolink controller does not ignore ended event for non-external sources', () => {
-  const controller = createController();
-
-  controller.lastKnownAudiotype = AudioType.AirPlay;
-  assert.equal(controller.shouldIgnoreEndedEvent(), false);
-
-  controller.lastKnownAudiotype = null;
-  assert.equal(controller.shouldIgnoreEndedEvent(), false);
+test('beolink controller: a cover on a fixed address is fetched again for another track, a station has its name', async () => {
+  const { say, origin, close } = await room({});
+  const track = (name: string) => say('NOW_PLAYING_STORED_MUSIC', { name, artist: 'Miles Davis', album: 'Kind of Blue', trackImage: [{ url: '/cover.jpg' }] });
+  assert.equal((await track('So What'))[0]!.coverurl, `${origin}/cover.jpg?cb=1&album=Kind+of+Blue`);
+  assert.equal((await track('So What'))[0]!.coverurl, `${origin}/cover.jpg?cb=1&album=Kind+of+Blue`);
+  assert.equal((await track('Blue in Green'))[0]!.coverurl, `${origin}/cover.jpg?cb=2&album=Kind+of+Blue`);
+  const [patch] = await say('NOW_PLAYING_NET_RADIO', { name: 'RTV Noord', liveDescription: 'Het nieuws' });
+  assert.deepEqual([patch!.station, patch!.title, patch!.artist], ['RTV Noord', 'Het nieuws', '']);
+  close();
 });
 
-test('beolink controller maps groupJoin command to BeoLink action endpoint', async () => {
-  const controller = createController();
-  controller.coverBaseOrigin = 'http://127.0.0.1:8080';
-
-  let captured: { command: string; request: { method: string; path: string }; extra: any } | null = null;
-  controller.sendSingleRequest = async (
-    command: string,
-    request: { method: string; path: string },
-    extra: any,
-  ) => {
-    captured = { command, request, extra };
-    return true;
-  };
-
-  const handled = controller.handleCommand('groupJoin', 'my-group');
-  await Promise.resolve();
-
-  assert.equal(handled, true);
-  assert.deepEqual(captured, {
-    command: 'groupJoin',
-    request: {
-      method: 'POST',
-      path: '/BeoZone/Zone/Device/OneWayJoin/my-group',
-    },
-    extra: {
-      actionPath: 'Device/OneWayJoin',
-      hasParam: true,
-    },
-  });
+test('beolink controller: the controls of the room reach the product', async () => {
+  const { say, does, asked, close } = await room({});
+  await say('VOLUME', volume(53));
+  for (const [command, payload] of [['queueplus'], ['groupJoin', 'my-group'], ['volume', '95'], ['volume', '-5']] as const) {
+    assert.equal(await does(command, payload), true);
+  }
+  assert.equal(await does('volume_set', '20'), false);
+  assert.deepEqual(asked, [
+    'POST Stream/Forward',
+    'POST Device/OneWayJoin/my-group',
+    'PUT Sound/Volume/Speaker/Level {"level":90}',
+    'PUT Sound/Volume/Speaker/Level {"level":85}',
+  ]);
+  close();
 });
 
-test('beolink controller maps absolute volume command to speaker level endpoint', async () => {
-  const controller = createController();
-  controller.coverBaseOrigin = 'http://127.0.0.1:8080';
-  controller.lastKnownVolumeMax = 90;
-
-  let captured: { command: string; request: { method: string; path: string; body?: string }; extra: any } | null = null;
-  controller.sendSingleRequest = async (
-    command: string,
-    request: { method: string; path: string; body?: string },
-    extra: any,
-  ) => {
-    captured = { command, request, extra };
-    return true;
-  };
-
-  const handled = controller.handleCommand('volume', '95');
-  await Promise.resolve();
-
-  assert.equal(handled, true);
-  assert.deepEqual(captured, {
-    command: 'volume',
-    request: {
-      method: 'PUT',
-      path: '/BeoZone/Zone/Sound/Volume/Speaker/Level',
-      body: '{"level":90}',
-      contentType: 'application/json',
-    },
-    extra: {
-      resolvedLevel: 90,
-      isRelative: false,
-    },
-  });
+test('beolink controller: in a room that plays over BeoLink only the level comes back, up to the most of the room', async () => {
+  const { zone, say, does, asked, own, takeovers, close } = await room({ id: 'beolink', jid: PRODUCT }, { maxVolume: 60 });
+  assert.equal(resolveZoneStateControllerId(zone), 'beolink');
+  assert.equal(await does('play'), false, 'play is for the queue of the room');
+  own.session = true;
+  assert.equal(await does('volume', '30'), false, 'the room keeps the level until the product plays');
+  assert.deepEqual(await say('SOURCE', source(ROOM, 'Living', 'MUSIC', 'MUSIC')), []);
+  assert.deepEqual(await say('NOW_PLAYING_STORED_MUSIC', { name: 'So What' }), []);
+  assert.deepEqual(await say('PROGRESS_INFORMATION', { state: 'play', position: 3 }), []);
+  assert.deepEqual(await say('VOLUME', volume(40)), [{ volume: 40 }]);
+  assert.deepEqual(await say('VOLUME', volume(80)), []);
+  assert.deepEqual(asked, ['PUT Sound/Volume/Speaker/Level {"level":60}']);
+  assert.equal(await does('volume', '+20'), true);
+  assert.equal(asked.at(-1), 'PUT Sound/Volume/Speaker/Level {"level":60}');
+  // Paused, and later stopped: the product goes back to its own level.
+  assert.deepEqual(await say('SOURCE', {}), []);
+  assert.deepEqual(await say('VOLUME', volume(25)), []);
+  own.session = false;
+  assert.deepEqual(await say('VOLUME', volume(25)), []);
+  assert.deepEqual(takeovers, []);
+  close();
 });
 
-test('beolink controller maps relative volume command using last known volume', async () => {
-  const controller = createController();
-  controller.coverBaseOrigin = 'http://127.0.0.1:8080';
-  controller.lastKnownVolume = 53;
-  controller.lastKnownVolumeMax = 90;
-
-  let captured: { command: string; request: { method: string; path: string; body?: string }; extra: any } | null = null;
-  controller.sendSingleRequest = async (
-    command: string,
-    request: { method: string; path: string; body?: string },
-    extra: any,
-  ) => {
-    captured = { command, request, extra };
-    return true;
-  };
-
-  const handled = controller.handleCommand('volume', '+5');
-  await Promise.resolve();
-
-  assert.equal(handled, true);
-  assert.deepEqual(captured, {
-    command: 'volume',
-    request: {
-      method: 'PUT',
-      path: '/BeoZone/Zone/Sound/Volume/Speaker/Level',
-      body: '{"level":58}',
-      contentType: 'application/json',
-    },
-    extra: {
-      resolvedLevel: 58,
-      isRelative: true,
-    },
-  });
+test('beolink controller: a source of the product itself takes the room over, and is followed and controlled', async () => {
+  const { say, does, asked, own, takeovers, close } = await room({ id: 'beolink', jid: PRODUCT });
+  own.session = true;
+  await say('SOURCE', source(ROOM, 'Living', 'MUSIC', 'MUSIC'));
+  await say('SOURCE', {});
+  assert.deepEqual(await say('VOLUME', volume(25)), []);
+  const [patch] = await say('SOURCE', source(PRODUCT, 'B&O Radio', 'BEO RADIO', 'RADIO'));
+  assert.deepEqual(takeovers, [{ mediaUrl: '', sourceName: 'B&O Radio', input: false }]);
+  assert.deepEqual([patch!.sourceName, patch!.mode, patch!.volume], ['B&O Radio', 'play', 25]);
+  assert.deepEqual(await say('VOLUME', volume(33)), [{ volume: 33 }]);
+  assert.equal((await say('NOW_PLAYING_NET_RADIO', { name: 'RTV Noord' }))[0]!.title, 'RTV Noord');
+  await does('stop');
+  assert.deepEqual(asked, ['POST Stream/Stop']);
+  assert.equal((await say('SOURCE', {}))[0]!.volume, undefined, 'at rest the room keeps its level');
+  await say('SOURCE', source(PRODUCT, 'B&O Radio', 'BEO RADIO', 'RADIO'));
+  // Our own play, while the radio is still on: nothing of the radio comes through any more.
+  own.session = true;
+  assert.deepEqual(await say('SOURCE', source(PRODUCT, 'B&O Radio', 'BEO RADIO', 'RADIO')), []);
+  assert.equal(takeovers.length, 1);
+  close();
 });

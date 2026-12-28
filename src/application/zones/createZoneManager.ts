@@ -81,6 +81,7 @@ export type ZoneManagerDeps = {
   queueFiles?: QueueFiles;
   /** The BluOS controllers that follow a player, shared with the `bluos` output and the presets. */
   bluOsPlaybacks?: BluOsZonePlaybacks;
+  beolinkAddressOf?: (jid: string) => string | undefined;
 };
 
 export function createZoneManager(deps: ZoneManagerDeps): ZoneManagerFacade {
@@ -95,5 +96,6 @@ export function createZoneManager(deps: ZoneManagerDeps): ZoneManagerFacade {
     deps.zoneAudioPrefs,
     deps.queueFiles ?? null,
     deps.bluOsPlaybacks ?? null,
+    deps.beolinkAddressOf,
   );
 }

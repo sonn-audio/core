@@ -24,6 +24,8 @@ type StateControllerManagerOptions = {
   musicKeyOf?: (zoneId: number) => number;
   /** Where a BluOS controller makes itself known to the output and the presets. */
   bluOsPlaybacks?: BluOsZonePlaybacks;
+  /** Where a product on the BeoLink network is now. */
+  beolinkAddressOf?: (jid: string) => string | undefined;
 };
 
 export class StateControllerManager {
@@ -36,11 +38,13 @@ export class StateControllerManager {
   private readonly hasOwnSession?: (zoneId: number) => boolean;
   private readonly musicKeyOf: (zoneId: number) => number;
   private readonly bluOsPlaybacks?: BluOsZonePlaybacks;
+  private readonly beolinkAddressOf?: (jid: string) => string | undefined;
 
   constructor(options: StateControllerManagerOptions) {
     this.hasOwnSession = options.hasOwnSession;
     this.musicKeyOf = options.musicKeyOf ?? ((zoneId) => zoneId);
     this.bluOsPlaybacks = options.bluOsPlaybacks;
+    this.beolinkAddressOf = options.beolinkAddressOf;
     this.onStatePatch = options.onStatePatch;
     this.onQueueMirror = options.onQueueMirror;
     this.onExternalTakeover = options.onExternalTakeover;
@@ -180,9 +184,14 @@ export class StateControllerManager {
       return new InternalStateController();
     }
     if (controllerId === 'beolink') {
+      const zoneId = zone.id;
+      const hasOwnSession = this.hasOwnSession;
       return new BeoLinkStateController({
         zone,
         onStatePatch: this.onStatePatch,
+        onExternalTakeover: this.onExternalTakeover,
+        hasOwnSession: hasOwnSession ? () => hasOwnSession(zoneId) : undefined,
+        addressOf: this.beolinkAddressOf,
       });
     }
     if (controllerId === 'sonos') {
