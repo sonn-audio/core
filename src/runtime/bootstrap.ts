@@ -633,10 +633,11 @@ export function createRuntime(): Runtime {
     // the way a real Audioserver does. See FavoritesManager.primeZones.
     await favoritesManager.primeZones();
 
-    // Restore manual audio groups that were persisted before the last shutdown.
+    // Restore manual audio groups that were persisted before the last shutdown. One room is no
+    // group, as on the Audioserver: one stored that way came back as "+0" after every restart.
     const persistedGroups = storedConfig.groups?.audioGroups ?? [];
     for (const g of persistedGroups) {
-      if (g.id && g.origin > 0 && g.members.length > 0) {
+      if (g.id && g.origin > 0 && new Set([g.origin, ...g.members]).size > 1) {
         groupManager.upsert({ id: g.id, leader: g.origin, members: g.members, source: 'manual' });
       }
     }
