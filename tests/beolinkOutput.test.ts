@@ -124,7 +124,7 @@ function output(network: BeolinkNetwork) {
         return stream;
       },
     },
-    zoneManager: { ...ports.zoneManager, handleCommand: (_zone: number, command: string) => void commands.push(command) },
+    zoneManager: { ...ports.zoneManager, handleCommand: (_zone: number, command: string, value?: string) => void commands.push(value ? `${command} ${value}` : command) },
     outputHandlers: { ...ports.outputHandlers, onOutputError: (_zone: number, reason: string) => void errors.push(reason) },
   });
   const zone = new BeolinkOutput(5, 'Keuken', { jid: JID }, ports, 200);
@@ -223,29 +223,56 @@ test('beolink: a new output for the same room keeps it registered, a restart lea
   await network.stop();
 });
 
-test('beolink: the product gets the level of the room before any audio, and no more than it can take', async () => {
+test('beolink: the product gets the level of the room before any audio, and the room follows the knob of the product', async () => {
   const levels: number[] = [];
+  let ears: ServerResponse | null = null;
+  const say = (level: number): void => void ears?.write(`${JSON.stringify({ notification: { type: 'VOLUME', data: { speaker: { level } } } })}\n`);
   const web = createServer((request, response) => {
+    if (request.url === '/BeoNotify/Notifications') {
+      ears = response;
+      say(levels.at(-1)!);
+      return;
+    }
     let body = '';
     request.on('data', (data) => (body += data));
     request.on('end', () => {
-      levels.push((JSON.parse(body) as { level: number }).level);
+      const { level } = JSON.parse(body) as { level: number };
+      levels.push(level);
       response.end('{}');
+      say(level);
     });
   });
   const free = await new Promise<boolean>((resolve) => web.once('error', () => resolve(false)).listen(8080, '127.0.0.1', () => resolve(true)));
   if (!free) return; // the port of the products is taken on this machine
   const { playbacks, network } = house();
-  const { zone, close } = output(network);
+  const { zone, commands, close } = output(network);
   await zone.setVolume(30);
   assert.deepEqual(levels, []);
-  const playing = zone.play(session('a'));
-  await playing;
+  await zone.play(session('a'));
   assert.deepEqual(levels, [30]);
   assert.equal(playbacks[0]!.written, 0);
   await zone.setVolume(100);
   assert.deepEqual(levels, [30, 90]);
+  await wait(700);
+  assert.deepEqual(commands, [], 'what we set ourselves is not a knob');
+  say(40);
+  say(41);
+  await wait(250);
+  assert.deepEqual(commands, ['volume_set 41']);
+  await zone.setVolume(41);
+  assert.deepEqual(levels, [30, 90], 'the level the product has is not sent back');
+  // Let go and asked again at once, it still goes back to its own level.
+  void zone.pause(null);
+  await wait(20);
+  await zone.resume(session('a'));
+  await wait(100);
+  say(25);
+  await wait(700);
+  assert.deepEqual(levels, [30, 90, 41, 41]);
+  assert.deepEqual(commands, ['volume_set 41']);
   await zone.dispose();
+  await wait(20);
+  assert.equal(ears!.destroyed, true, 'at rest nobody listens');
   await network.stop();
   web.closeAllConnections();
   web.close();
