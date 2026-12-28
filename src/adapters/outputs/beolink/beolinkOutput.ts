@@ -60,6 +60,8 @@ export class BeolinkOutput implements ZoneOutput {
   /** Whether the zone plays here. The product follows, some time later. */
   private wanted = false;
   private streamId: string | null = null;
+  /** Tells the position every second, as the products do; an output only hears of other changes. */
+  private ticker: NodeJS.Timeout | null = null;
   private volume: number | null = null;
   private volumeSending: Promise<void> | null = null;
   /** One thing at a time: a product that is still leaving cannot be asked back. */
@@ -124,7 +126,6 @@ export class BeolinkOutput implements ZoneOutput {
     if (this.playback) await this.sendVolume();
   }
 
-  /** Called for every change and every second, which is how often the products want the position. */
   public async updateMetadata(session: PlaybackSession | null): Promise<void> {
     if (session && this.playback) this.tell(this.playback, session);
   }
@@ -167,6 +168,8 @@ export class BeolinkOutput implements ZoneOutput {
   private end(): Promise<void> {
     this.wanted = false;
     this.pacer.stop();
+    if (this.ticker) clearInterval(this.ticker);
+    this.ticker = null;
     return this.inTurn(async () => {
       if (this.wanted) return;
       const { playback } = this;
@@ -184,8 +187,7 @@ export class BeolinkOutput implements ZoneOutput {
     const playback = await room.play({ source: this.zoneName });
     try {
       playback.on('leave', () => this.left(playback));
-      const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
-      if (session) this.tell(playback, session);
+      this.tellNow(playback);
       await playback.invite(jid);
       if (!(await this.ring.waitForPrime(PRIME_MS))) throw new Error('no audio');
     } catch (err) {
@@ -203,6 +205,12 @@ export class BeolinkOutput implements ZoneOutput {
     if (this.playback !== playback || !this.wanted) return;
     this.run(playback);
     this.log.info('BeoLink product plays', { zoneId: this.zoneId });
+  }
+
+  private tellNow(playback: BeolinkPlayback): void {
+    const { audioManager } = this.ports;
+    const session = audioManager.getSession(audioManager.keyOfRoom(this.zoneId));
+    if (session) this.tell(playback, session);
   }
 
   /** Has the product, and with it the B&O app, show what plays. */
@@ -231,6 +239,7 @@ export class BeolinkOutput implements ZoneOutput {
 
   private run(playback: BeolinkPlayback): void {
     if (!this.pacer.running) this.pacer.start((pcm, playAt) => playback.write(pcm, playAt));
+    this.ticker ??= setInterval(() => this.tellNow(playback), 1000);
   }
 
   /** The product went by itself: somebody chose another source on it, or it was switched off. */
