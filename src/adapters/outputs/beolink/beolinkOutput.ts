@@ -17,6 +17,10 @@ const PRIME_MS = 250;
 /** A product that is let go returns to its own level about two seconds later, also when it plays here again by then. */
 const FALLBACK_MS = 2500;
 
+/** A television is off when it is asked, and has no level to set until it is on. */
+const WAKE_MS = 8000;
+const WAKE_RETRY_MS = 200;
+
 export const BEOLINK_OUTPUT_DEFINITION: OutputConfigDefinition = {
   id: BEOLINK_OUTPUT_ID,
   label: 'BeoLink',
@@ -203,7 +207,7 @@ export class BeolinkOutput implements ZoneOutput {
     this.playback = playback;
     // Before the audio, so it never starts at a level that was left behind.
     const level = this.ports.zoneManager.getZoneState(this.zoneId)?.volume;
-    if (level !== undefined) await this.sendVolume(level);
+    if (level !== undefined) await this.sendVolume(level, Date.now() + WAKE_MS);
     if (this.playback !== playback || !this.wanted) return;
     this.run(playback);
     const left = this.letGoAt + FALLBACK_MS - Date.now();
@@ -276,10 +280,14 @@ export class BeolinkOutput implements ZoneOutput {
     this.ports.outputHandlers.onOutputError(this.zoneId, reason);
   }
 
-  private async sendVolume(level: number): Promise<void> {
+  private async sendVolume(level: number, wakesBy = 0): Promise<void> {
     try {
       await this.product.setLevel(level);
     } catch (err) {
+      if (message(err) === 'http 404' && Date.now() < wakesBy && this.wanted) {
+        await new Promise((resolve) => setTimeout(resolve, WAKE_RETRY_MS));
+        return this.sendVolume(level, wakesBy);
+      }
       this.log.warn('BeoLink volume not set', { zoneId: this.zoneId, level, message: message(err) });
     }
   }

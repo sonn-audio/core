@@ -235,7 +235,13 @@ test('beolink: a new output for the same room keeps it registered, a restart lea
 
 test('beolink: the product gets the level of the room before any audio, and again after it fell back to its own', async () => {
   const levels: number[] = [];
+  let asleep = 2;
   const web = createServer((request, response) => {
+    if (asleep-- > 0) {
+      response.statusCode = 404;
+      response.end('{}');
+      return;
+    }
     let body = '';
     request.on('data', (data) => (body += data));
     request.on('end', () => {
