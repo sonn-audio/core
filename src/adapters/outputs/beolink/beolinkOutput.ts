@@ -179,7 +179,7 @@ export class BeolinkOutput implements ZoneOutput {
     try {
       playback.on('leave', () => this.left(playback));
       await playback.invite(jid);
-      await this.ring.waitForPrime(PRIME_MS);
+      if (!(await this.ring.waitForPrime(PRIME_MS))) throw new Error('no audio');
     } catch (err) {
       await playback.stop();
       throw err;
