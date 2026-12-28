@@ -129,6 +129,12 @@ async function audioCfgDynamicGroup(
   // as a group too and lets it be edited, which sends its uuid here; a group that takes in more
   // players is a dynamic one with an id of its own, and a fixed group is never taken down here:
   // the group manager regroups around it (#430).
+  // One room is no group: the Audioserver takes a group the app leaves one room in down, and does
+  // not make one of a single room. sonn kept it, listed as "+0" (#538).
+  if (!kept && !filteredMembers.length) {
+    return buildResponse(command, 'dgroup_update', { id: groupIdRaw });
+  }
+
   let id: string;
   if (kept) {
     id = kept.id;
@@ -144,6 +150,13 @@ async function audioCfgDynamicGroup(
     members: filteredMembers,
     source: 'manual',
   });
+
+  // The room left plays the group's music on: it carries it now, and is on its own once the group
+  // is down, as when a room leaves a group of two.
+  if (formed && formed.source !== 'fixed' && formed.members.length < 2) {
+    groupManager.removeGroup(formed.id);
+    return buildResponse(command, 'dgroup_update', { id: formed.id });
+  }
 
   // Asked for exactly the players of a fixed group: that group is what they are in now.
   return buildResponse(command, 'dgroup_update', { id: formed?.id ?? groupIdRaw });

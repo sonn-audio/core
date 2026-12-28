@@ -131,6 +131,27 @@ test('the app editing a group keeps its id and its music, and stops nobody who s
   }
 });
 
+test('the app leaving one room in a group takes the group down, that room playing on (#538)', async () => {
+  const { handlers, commands, cleanUp } = setUp();
+  try {
+    const made = JSON.stringify(await handlers.audioCfgDynamicGroup('audio/cfg/dgroup/update/new/1,2'));
+    const id = (made.match(/grp-[^"\\]+/) ?? [])[0]!;
+    commands.length = 0;
+
+    // The room it played through is the one taken out: the other plays the music on, alone.
+    await handlers.audioCfgDynamicGroup(`audio/cfg/dgroup/update/${id}/2`);
+    assert.equal(getGroupById(id), undefined, 'one room is no group, as on the Audioserver');
+    assert.equal(getGroupByZone(2), undefined);
+    assert.deepEqual(commands, ['1:stop'], 'only the room that is out stops');
+
+    // Nor is one room asked for as a new group.
+    await handlers.audioCfgDynamicGroup('audio/cfg/dgroup/update/new/3');
+    assert.equal(getGroupByZone(3), undefined);
+  } finally {
+    cleanUp();
+  }
+});
+
 test('a room going over to another group is not stopped on the way (#538)', () => {
   const { groupManager, commands, cleanUp } = setUp();
   try {
