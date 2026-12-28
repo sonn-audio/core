@@ -21,6 +21,7 @@ import type { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPrefe
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { GroupManager } from '@/application/groups/groupManager';
 import type { AudioAnalysisService } from '@/application/audio/audioAnalysisService';
+import type { BeolinkNetwork } from '@/adapters/outputs/beolink/beolinkNetwork';
 import type { BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 
 type OutputState = {
@@ -79,4 +80,6 @@ export type OutputPorts = {
   spotifyDeviceRegistry: SpotifyDeviceRegistry;
   /** The BluOS controllers that follow a player, which the `bluos` output plays through. */
   bluOsPlaybacks: BluOsZonePlaybacks;
+  /** This server on the BeoLink network, for the rooms that play on a B&O product. */
+  beolink: Pick<BeolinkNetwork, 'open' | 'reach' | 'addressOf'>;
 };

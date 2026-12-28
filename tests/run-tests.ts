@@ -195,6 +195,7 @@ import './bluosReadClient.test';
 import './bluosStatusMonitor.test';
 import './bluosCommands.test';
 import './bluosCommandClient.test';
+import './beolinkOutput.test';
 import './bluosDiscovery.test';
 import './bluosOwnership.test';
 import './bluosStateController.test';

@@ -33,6 +33,7 @@ import { LoxoneHttpService } from '@/adapters/loxone/http';
 import { LoxoneCommandProcessor } from '@/adapters/loxone/http/commandProcessor';
 import { BrowserZoneRegistry } from '@/application/zones/browserZoneRegistry';
 import { createInputsAdapter } from '@/adapters/inputs/InputsAdapter';
+import { BeolinkNetwork } from '@/adapters/outputs/beolink/beolinkNetwork';
 import { createOutputsAdapter } from '@/adapters/outputs/OutputsAdapter';
 import { outputDiscovery } from '@/adapters/outputs/outputDiscovery';
 import { ytMusicAdmin } from '@/adapters/content/providers/ytmusic/ytmusicAdmin';
@@ -437,6 +438,7 @@ export function createRuntime(): Runtime {
     return zoneManagerRef;
   };
   const zoneManagerProxy = createZoneManagerProxy(requireZoneManager);
+  const beolinkNetwork = new BeolinkNetwork(configPort);
   const outputPorts: OutputPorts = {
     engine,
     audioAnalysis,
@@ -469,6 +471,7 @@ export function createRuntime(): Runtime {
     spotifyManagerProvider,
     spotifyDeviceRegistry,
     bluOsPlaybacks,
+    beolink: beolinkNetwork,
   };
   const outputsAdapter = createOutputsAdapter(outputPorts);
   const zoneManager = createZoneManager({
@@ -1044,6 +1047,7 @@ export function createRuntime(): Runtime {
     ];
     services.push({ name: 'linein-metadata', stop: async () => lineInMetadataService.stop() });
     services.push({ name: 'sendspin-linein', stop: async () => sendspinLineInService.stop() });
+    services.push({ name: 'beolink', stop: () => beolinkNetwork.stop() });
     services.push({ name: 'squeezelite', stop: async () => squeezeliteCore.stop() });
     services.push({ name: 'squeezelite-cli', stop: async () => squeezeliteCli.stop() });
 

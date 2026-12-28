@@ -4,6 +4,7 @@ import { discoverGoogleCastDevices } from '@/adapters/outputs/googleCast/googleC
 import { discoverSonosDevices } from '@/adapters/outputs/sonos/sonosDiscovery';
 import { OUTPUT_DEFINITIONS } from '@/adapters/outputs/factory';
 import { findBluOsDevices } from '@/adapters/outputs/bluos/bluosDiscovery';
+import { findBeolinkDevices } from '@/adapters/outputs/beolink/beolinkDiscovery';
 import type { OutputDiscoveryPort } from '@/ports/OutputDiscoveryPort';
 
 /**
@@ -20,4 +21,5 @@ export const outputDiscovery: OutputDiscoveryPort = {
   dlna: (options) => discoverDlnaDevices(options),
   sonos: (options) => discoverSonosDevices(options),
   bluos: (options) => findBluOsDevices(options),
+  beolink: (options) => findBeolinkDevices(options),
 };

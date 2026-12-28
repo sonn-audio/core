@@ -306,6 +306,11 @@ export function makeOutputPortsFake(
   const squeezeliteCore = new SqueezeliteCore(configPort);
   return {
     bluOsPlaybacks: deps.bluOsPlaybacks ?? new BluOsZonePlaybacks(),
+    beolink: {
+      open: () => ({ room: () => Promise.reject(new Error('no BeoLink in tests')), release: () => undefined }),
+      reach: async () => undefined,
+      addressOf: () => undefined,
+    },
     engine: noopEnginePort,
     audioAnalysis: noopAudioAnalysis,
     groupTracker: noopGroupTracker,

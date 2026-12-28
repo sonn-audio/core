@@ -123,6 +123,7 @@ import type { ApiZoneState } from '@/domain/zones/apiTypes';
 import type { InputSenders } from '@/application/playback/inputSenders';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import { buildJellyfinAccessRoutes } from '@/adapters/http/adminApi/jellyfin/jellyfinAccessHandlers';
+import { buildBeolinkRoutes } from '@/adapters/http/adminApi/beolink/beolinkHandlers';
 import { buildSubsonicRoutes } from '@/adapters/http/adminApi/subsonic/subsonicHandlers';
 import { buildMqttRoutes } from '@/adapters/http/adminApi/mqtt/mqttHandlers';
 import { isAdminLoginRequired } from '@/application/auth/localUsers';
@@ -482,6 +483,12 @@ export class AdminApiHandler {
         configPort: this.configPort,
         httpPort: this.httpPort,
         listBrowsableServices: (providers) => this.contentManager.listBrowsableServices(providers),
+        readJsonBody: (req, res, max) => readJsonBody(req, res, max),
+        sendJson: (res, status, payload) => sendJson(res, status, payload),
+      }),
+      ...buildBeolinkRoutes({
+        log: this.log,
+        configPort: this.configPort,
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),

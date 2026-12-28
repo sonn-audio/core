@@ -94,6 +94,15 @@ export interface BluOsDiscoveredDevice {
   groupSecondary?: boolean;
 }
 
+/** A B&O product that can be played to over BeoLink Multiroom. */
+export interface BeolinkDiscoveredDevice {
+  id: string;
+  /** Its name on the BeoLink network, which stays when its address changes. */
+  jid: string;
+  name: string;
+  host: string;
+}
+
 /**
  * Finding playback devices on the network, and saying which kinds exist.
  *
@@ -114,4 +123,5 @@ export interface OutputDiscoveryPort {
   dlna(options?: DeviceDiscoveryOptions): Promise<DlnaDiscoveredDevice[]>;
   sonos(options?: SonosDiscoveryOptions): Promise<SonosDiscoveredDevice[]>;
   bluos(options?: BluOsDiscoveryOptions): Promise<BluOsDiscoveredDevice[]>;
+  beolink(options?: DeviceDiscoveryOptions): Promise<BeolinkDiscoveredDevice[]>;
 }

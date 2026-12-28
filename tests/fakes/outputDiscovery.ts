@@ -16,6 +16,7 @@ export function makeOutputDiscoveryFake(
     dlna: async () => [],
     sonos: async () => [],
     bluos: async () => [],
+    beolink: async () => [],
     ...overrides,
   };
 }

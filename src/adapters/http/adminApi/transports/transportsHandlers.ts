@@ -84,6 +84,18 @@ export function buildTransportsRoutes(deps: TransportsHandlerDeps): Route[] {
     },
     {
       method: 'GET',
+      pattern: /^\/transports\/beolink\/devices$/,
+      handler: async (_req, res) => {
+        try {
+          deps.sendJson(res, 200, { devices: await deps.discovery.beolink({}) });
+        } catch (err) {
+          deps.log.warn('beolink discovery failed', { err });
+          deps.sendJson(res, 500, { error: 'beolink-discovery-failed' });
+        }
+      },
+    },
+    {
+      method: 'GET',
       pattern: /^\/transports\/musicassistant\/bridges$/,
       handler: async (_req, res) => handleMusicAssistantBridges(res, deps),
     },
@@ -130,10 +142,13 @@ export function buildTransportsRoutes(deps: TransportsHandlerDeps): Route[] {
   ];
 }
 
+/** Whether B&O products are offered over BeoLink; off unless switched on. */
+const beolinkOffered = (deps: TransportsHandlerDeps): boolean => deps.configPort.getConfig?.()?.beolink?.enabled === true;
+
 function handleTransportDefinitions(res: ServerResponse, deps: TransportsHandlerDeps): void {
-  // Every output the build ships is offered; there is no per-type availability gate.
+  // Every output the build ships is offered, but for BeoLink, which is new and has to be switched on.
   const payload = deps.discovery.definitions.filter(
-    (definition) => !HIDDEN_TRANSPORT_IDS.has(definition.id),
+    (definition) => !HIDDEN_TRANSPORT_IDS.has(definition.id) && (definition.id !== 'beolink' || beolinkOffered(deps)),
   ).map((definition) => ({
     id: definition.id,
     label: definition.label,
@@ -205,12 +220,13 @@ async function handleSpeakerDiscovery(res: ServerResponse, deps: TransportsHandl
       return [];
     }
   };
-  const [airplay, googleCast, dlna, sonos, bluos, sendspin, squeezelite, snapcast] = await Promise.all([
+  const [airplay, googleCast, dlna, sonos, bluos, beolink, sendspin, squeezelite, snapcast] = await Promise.all([
     search('airplay', () => deps.discovery.airplay({})),
     search('googleCast', () => deps.discovery.googleCast(SPEAKER_CAST_SEARCH_MS, [])),
     search('dlna', () => deps.discovery.dlna({})),
     search('sonos', () => deps.discovery.sonos({})),
     search('bluos', () => deps.discovery.bluos({})),
+    search('beolink', async () => (beolinkOffered(deps) ? deps.discovery.beolink({}) : [])),
     // The players that come to the server themselves: no search, a look at who is there.
     search('sendspin', () => sendspinPlayers(deps)),
     search('squeezelite', async () =>
@@ -243,6 +259,7 @@ async function handleSpeakerDiscovery(res: ServerResponse, deps: TransportsHandl
         // As the Sonos search itself answers: with the id and the port a zone's output is set up from.
         sonos: sonos.map((device) => ({ ...device, id: device.udn || device.host, port: device.port ?? SONOS_UPNP_PORT, name: device.name ?? device.roomName })),
         bluos,
+        beolink,
         sendspin,
         squeezelite,
         snapcast,

@@ -53,6 +53,8 @@ import {
 } from '@/adapters/outputs/musicassistant/musicAssistantOutput';
 import { BluOsOutput, BLUOS_OUTPUT_DEFINITION } from '@/adapters/outputs/bluos/bluosOutput';
 import { readBluOsOutputSettings } from '@/domain/outputs/bluosOutputConfig';
+import { BeolinkOutput, BEOLINK_OUTPUT_DEFINITION } from '@/adapters/outputs/beolink/beolinkOutput';
+import { readBeolinkOutputSettings } from '@/domain/outputs/beolinkOutputConfig';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 
@@ -67,7 +69,8 @@ type OutputDefinitions =
   | typeof SONOS_OUTPUT_DEFINITION
   | typeof SQUEEZELITE_OUTPUT_DEFINITION
   | typeof MUSIC_ASSISTANT_OUTPUT_DEFINITION
-  | typeof BLUOS_OUTPUT_DEFINITION;
+  | typeof BLUOS_OUTPUT_DEFINITION
+  | typeof BEOLINK_OUTPUT_DEFINITION;
 
 export const OUTPUT_DEFINITIONS: OutputDefinitions[] = [
   DLNA_OUTPUT_DEFINITION,
@@ -81,6 +84,7 @@ export const OUTPUT_DEFINITIONS: OutputDefinitions[] = [
   SQUEEZELITE_OUTPUT_DEFINITION,
   MUSIC_ASSISTANT_OUTPUT_DEFINITION,
   BLUOS_OUTPUT_DEFINITION,
+  BEOLINK_OUTPUT_DEFINITION,
 ];
 const log = createLogger('Output', 'Factory');
 
@@ -156,6 +160,12 @@ export function buildZoneOutputs(
     }
     if (id === 'bluos') {
       const output = createBluOsOutput(zone, ports);
+      if (output) {
+        outputs.push(output);
+      }
+    }
+    if (id === 'beolink') {
+      const output = createBeolinkOutput(entry, zone, ports);
       if (output) {
         outputs.push(output);
       }
@@ -277,6 +287,16 @@ function createBluOsOutput(zone: ZoneConfig, ports: OutputPorts): ZoneOutput | n
   // The address stays out of the log at this level; the state controller follows the player.
   log.info('BluOS output registered', { zoneId: zone.id, commands: settings.commandMode });
   return new BluOsOutput(zone.id, ports.config, ports.bluOsPlaybacks);
+}
+
+function createBeolinkOutput(config: ZoneTransportConfig, zone: ZoneConfig, ports: OutputPorts): ZoneOutput | null {
+  const settings = readBeolinkOutputSettings(config as Record<string, unknown>);
+  if (!settings) {
+    log.warn('BeoLink output skipped; no product chosen', { zoneId: zone.id });
+    return null;
+  }
+  log.info('BeoLink output registered', { zoneId: zone.id });
+  return new BeolinkOutput(zone.id, zone.name, settings, ports);
 }
 
 function createAirplayOutput(

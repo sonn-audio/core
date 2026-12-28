@@ -16,6 +16,7 @@
  */
 import type {
   AirplayDeviceDescriptor,
+  BeolinkDiscoveredDevice,
   BluOsDiscoveredDevice,
   DlnaDiscoveredDevice,
   GoogleCastDeviceDescriptor,
@@ -23,7 +24,7 @@ import type {
 } from '@/ports/OutputDiscoveryPort';
 
 /** The transports a speaker can be found by, by the id a zone's output carries. */
-export type SpeakerProtocol = 'sendspin' | 'sonos' | 'bluos' | 'squeezelite' | 'snapcast' | 'airplay' | 'googleCast' | 'dlna';
+export type SpeakerProtocol = 'sendspin' | 'sonos' | 'bluos' | 'squeezelite' | 'snapcast' | 'airplay' | 'googleCast' | 'dlna' | 'beolink';
 
 /**
  * Which way is taken when a speaker offers several, best first.
@@ -33,7 +34,8 @@ export type SpeakerProtocol = 'sendspin' | 'sonos' | 'bluos' | 'squeezelite' | '
  * somebody pointed at this server, Squeezelite or Snapcast, is there to be played to that way,
  * so it comes before what the speaker also happens to answer to. AirPlay comes before Cast and
  * DLNA because it carries a clock, so rooms can play together; DLNA is last, as the one every
- * renderer has and none does well.
+ * renderer has and none does well. BeoLink comes after all of them while it is new: it is there to
+ * be chosen, not suggested.
  */
 export const SPEAKER_PROTOCOL_ORDER: readonly SpeakerProtocol[] = [
   'sendspin',
@@ -44,6 +46,7 @@ export const SPEAKER_PROTOCOL_ORDER: readonly SpeakerProtocol[] = [
   'airplay',
   'googleCast',
   'dlna',
+  'beolink',
 ];
 
 export interface SpeakerWay {
@@ -68,6 +71,7 @@ export interface FoundDevices {
   dlna?: DlnaDiscoveredDevice[];
   sonos?: Array<SonosDiscoveredDevice & { id?: string }>;
   bluos?: BluOsDiscoveredDevice[];
+  beolink?: BeolinkDiscoveredDevice[];
   /** The players that come to the server themselves, as each one's own list answers. */
   sendspin?: Array<{ clientId: string; name?: string | null; address?: string | null }>;
   squeezelite?: Array<{ playerId: string; name?: string | null; address?: string | null }>;
@@ -162,6 +166,9 @@ export function mergeSpeakers(found: FoundDevices, own?: OwnReceivers): FoundSpe
   for (const device of found.dlna ?? []) {
     if (own?.dlna.has(text(device.id).toLowerCase())) continue;
     add('dlna', text(device.address) || device.host, text(device.name), '', device);
+  }
+  for (const device of found.beolink ?? []) {
+    add('beolink', device.host, text(device.name), '', device);
   }
 
   const speakers: FoundSpeaker[] = [];
