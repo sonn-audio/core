@@ -52,6 +52,17 @@ test('sign-in falls back to the scraped token when none is configured', async ()
   assert.match(h.sent[0]!.body, /eyJ0\.scraped\.token/);
 });
 
+// Sonn UI keeps this page in a hidden frame and calls the sign-in from its own button.
+test('the sign-in page offers its sign-in to the page that frames it', async () => {
+  const h = appleHarness({
+    configuredDeveloperToken: () => 'eyJ0.configured.token',
+    scrapedDeveloperToken: async () => null,
+    verifyWidevineArtifacts: async () => ({ ok: true, source: 'uploaded' as const }),
+  });
+  await call(h.routes, 'GET', '/applemusic/auth');
+  assert.match(h.sent[0]!.body, /window\.sonnAppleMusic = \{ ready, signIn \}/);
+});
+
 test('sign-in prefers the configured token and does not scrape', async () => {
   let scraped = false;
   const h = appleHarness({

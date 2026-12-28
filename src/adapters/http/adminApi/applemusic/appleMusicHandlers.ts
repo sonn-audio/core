@@ -217,6 +217,23 @@ function renderAppleMusicAuthPage(payload: { developerToken: string; appName: st
       // The user token as the sign-in popup handed it over; see the musickitloaded handler.
       let popupToken = null;
 
+      // For a same-origin page that hosts this one in a frame and has a sign-in button of its own:
+      // wait for ready, then call signIn() from the press itself, so Apple's window opens at once.
+      let settleReady;
+      const ready = new Promise((resolve, reject) => { settleReady = { resolve, reject }; });
+      ready.catch(() => {});
+      async function signIn() {
+        popupToken = null;
+        try {
+          return (await musicInstance.authorize()) || popupToken;
+        } catch (err) {
+          // The popup succeeded and only the storefront lookup after it failed: the token is good.
+          if (popupToken) return popupToken;
+          throw new Error(describeError(err));
+        }
+      }
+      window.sonnAppleMusic = { ready, signIn };
+
       function setStatus(text) {
         statusEl.textContent = text;
       }
@@ -268,10 +285,9 @@ function renderAppleMusicAuthPage(payload: { developerToken: string; appName: st
       signInBtn.addEventListener('click', async () => {
         if (!musicInstance) return;
         signInBtn.disabled = true;
-        popupToken = null;
         setStatus('Waiting for the Apple window — finish signing in there.');
         try {
-          const token = await musicInstance.authorize();
+          const token = await signIn();
           if (!token) {
             setStatus('Sign-in returned no token. Please try again.');
             signInBtn.disabled = false;
@@ -281,13 +297,6 @@ function renderAppleMusicAuthPage(payload: { developerToken: string; appName: st
           sendToken(token);
           setTimeout(() => window.close(), 500);
         } catch (err) {
-          // The popup succeeded and only the storefront lookup after it failed: the token is good.
-          if (popupToken) {
-            setStatus('Signed in. The token has been filled in.');
-            sendToken(popupToken);
-            setTimeout(() => window.close(), 500);
-            return;
-          }
           // Surface the real MusicKit error. With the scraped web-player developer token Apple
           // typically rejects authorize() here ("Unauthorized"); a proper developer token is needed.
           console.error('Apple Music sign-in failed', err);
@@ -301,6 +310,7 @@ function renderAppleMusicAuthPage(payload: { developerToken: string; appName: st
         if (!tokenCheck.ok) {
           console.error('Apple Music developer token problem', tokenCheck.reason);
           setStatus('Developer token problem: ' + tokenCheck.reason + '. Try again later.');
+          settleReady.reject(new Error(tokenCheck.reason));
           return;
         }
         try {
@@ -318,10 +328,12 @@ function renderAppleMusicAuthPage(payload: { developerToken: string; appName: st
             if (event && event.userToken) popupToken = event.userToken;
           });
           signInBtn.disabled = false;
+          settleReady.resolve();
           setStatus(musicInstance.isAuthorized ? 'This browser is already signed in with Apple; opening the sign-in again only fetches the token.' : '');
         } catch (err) {
           console.error('MusicKit init failed', err);
           setStatus('Unable to initialize MusicKit: ' + describeError(err));
+          settleReady.reject(new Error(describeError(err)));
         }
       });
 
