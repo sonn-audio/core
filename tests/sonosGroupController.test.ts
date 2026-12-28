@@ -121,3 +121,48 @@ test("the room driving a group's speakers can leave, the speakers playing on (#5
     for (const id of [OLD_LEADER, NEW_LEADER, THIRD]) controller.unregister(id);
   }
 });
+
+test("the room that drove a group of two leaves it, and the speakers are apart (#538)", async () => {
+  const calls: Calls = [];
+  const controller = new SonosGroupController();
+  for (const id of [OLD_LEADER, NEW_LEADER]) controller.register(id, speaker(id, calls));
+  try {
+    const { record } = upsertGroup({ leader: OLD_LEADER, members: [OLD_LEADER, NEW_LEADER], source: 'manual' });
+    await settle();
+    calls.length = 0;
+
+    // What GroupManager.removeMember does: the music goes to the other room, then the room that
+    // left is dropped, and a group of one is no group.
+    upsertGroup({ id: record.id, leader: NEW_LEADER, members: [OLD_LEADER, NEW_LEADER], source: 'manual' });
+    removeGroupByLeader(NEW_LEADER);
+    await settle();
+
+    assert.deepEqual(calls, [`${OLD_LEADER} hands to RINCON_${NEW_LEADER}`]);
+  } finally {
+    removeGroupByLeader(NEW_LEADER);
+    removeGroupByLeader(OLD_LEADER);
+    for (const id of [OLD_LEADER, NEW_LEADER]) controller.unregister(id);
+  }
+});
+
+test("the room that drove a larger group leaves it, the rest playing on together (#538)", async () => {
+  const calls: Calls = [];
+  const controller = new SonosGroupController();
+  for (const id of [OLD_LEADER, NEW_LEADER, THIRD]) controller.register(id, speaker(id, calls));
+  try {
+    const { record } = upsertGroup({ leader: OLD_LEADER, members: [OLD_LEADER, NEW_LEADER, THIRD], source: 'manual' });
+    await settle();
+    calls.length = 0;
+
+    upsertGroup({ id: record.id, leader: NEW_LEADER, members: [OLD_LEADER, NEW_LEADER, THIRD], source: 'manual' });
+    upsertGroup({ id: record.id, leader: NEW_LEADER, members: [NEW_LEADER, THIRD], source: 'manual' });
+    await settle();
+
+    // The old coordinator is out; the new one does not leave its own group, the third is untouched.
+    assert.deepEqual(calls, [`${OLD_LEADER} hands to RINCON_${NEW_LEADER}`]);
+  } finally {
+    removeGroupByLeader(NEW_LEADER);
+    removeGroupByLeader(OLD_LEADER);
+    for (const id of [OLD_LEADER, NEW_LEADER, THIRD]) controller.unregister(id);
+  }
+});

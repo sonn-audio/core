@@ -1,5 +1,5 @@
 import { createLogger } from '@/shared/logging/logger';
-import { getGroupByZone, onGroupChanged } from '@/application/groups/groupTracker';
+import { getGroupById, getGroupByZone, onGroupChanged } from '@/application/groups/groupTracker';
 import type { GroupRecord } from '@/application/groups/types/groupRecord';
 
 export type SonosGroupParticipant = {
@@ -81,11 +81,15 @@ export class SonosGroupController {
   private async handOver(previous: GroupRecord, record: GroupRecord): Promise<boolean> {
     const from = this.outputs.get(previous.leader);
     const to = this.outputs.get(record.leader);
-    const stays = record.members.includes(previous.leader);
     if (!from || !to) {
       return false;
     }
     const udn = await to.ensureDeviceInfo();
+    // Whether the old coordinator's room stays is what the group is by now. A room that leaves
+    // the group it drives hands the music over first and is out right after, and the group of
+    // two it leaves is gone: decided from the hand-over alone, its speaker stayed in the group
+    // and the two speakers played on together (#538).
+    const stays = getGroupById(record.id)?.members.includes(previous.leader) ?? false;
     if (udn && (await from.delegateCoordinationTo(udn, stays))) {
       this.log.info('sonos group coordination handed over', { from: previous.leader, to: record.leader, stays });
       return true;
@@ -156,11 +160,20 @@ export class SonosGroupController {
       const handOver = this.handOver(previous, record);
       this.handOvers.set(record.leader, handOver);
       await handOver;
+      // The group as it is now: a room leaving the group it drove was dropped after the hand-over,
+      // and a group of two is gone with it. A later change of leader is that one's to handle.
+      const current = getGroupById(record.id);
+      if (!current || current.leader !== record.leader) {
+        return;
+      }
+      record = current;
       known = new Set(previous.members.filter((id) => id !== record.leader && id !== previous.leader));
       if (record.members.includes(previous.leader)) {
         known.add(previous.leader);
       }
     }
+    // The room driving the group leads its speakers and never leaves them.
+    known.delete(record.leader);
     const members = new Set<number>(record.members);
     members.delete(record.leader);
     this.membersByGroup.set(record.id, members);

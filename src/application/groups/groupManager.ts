@@ -502,6 +502,7 @@ export class GroupManager {
       this.removeMember(zoneId);
     }
     const dynamic = target && target.source !== 'fixed' ? target : null;
+    this.log.info('room joins a group', { zoneId, target: targetId, id: dynamic?.id });
     this.upsert({ id: dynamic?.id, leader, members: [...members, zoneId], source: 'manual' });
     const now = getGroupByZone(zoneId);
     if (now?.leader !== leader) {
@@ -526,6 +527,9 @@ export class GroupManager {
     if (this.fixedDefinitions.some((definition) => definition.members.includes(zoneId))) {
       return { ok: false, reason: 'fixed-group' };
     }
+    // Logged here: a leave over the API leaves no other trace, and one sent a moment after a join
+    // was what took a new group of two down again (#538).
+    this.log.info('room leaves its group', { zoneId, id: record.id });
     if (!this.removeMember(zoneId)) {
       return { ok: false, reason: 'not-left' };
     }
