@@ -417,8 +417,9 @@ export class AirPlayOutput implements ZoneOutput {
   }
 
   public async dispose(): Promise<void> {
-    await this.stop(null);
+    // First: a changed zone registers its new output while this one still stops.
     this.ports.airplayGroup.unregister(this.zoneId);
+    await this.stop(null);
     this.remote.release();
   }
 
