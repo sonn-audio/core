@@ -7,6 +7,7 @@ import { message, type BeolinkLease, type BeolinkPlayback } from '@/adapters/out
 import { BeolinkPacer } from '@/adapters/outputs/beolink/beolinkPacer';
 import { BEOLINK_OUTPUT_ID, type BeolinkOutputSettings } from '@/domain/outputs/beolinkOutputConfig';
 import { createLogger } from '@/shared/logging/logger';
+import { buildBaseUrl, resolveAbsoluteUrl } from '@/shared/streamUrl';
 
 /** How far ahead audio is sent. The products give each other two seconds; a BeoSound Shape plays clean on this. */
 const LEAD_MS = 500;
@@ -123,6 +124,11 @@ export class BeolinkOutput implements ZoneOutput {
     if (this.playback) await this.sendVolume();
   }
 
+  /** Called for every change and every second, which is how often the products want the position. */
+  public async updateMetadata(session: PlaybackSession | null): Promise<void> {
+    if (session && this.playback) this.tell(this.playback, session);
+  }
+
   public getPreferredOutput(): PreferredOutput {
     return { profile: 'pcm', sampleRate: 44100, channels: 2, bitDepth: 16, prebufferBytes: 256 * 1024 };
   }
@@ -178,6 +184,8 @@ export class BeolinkOutput implements ZoneOutput {
     const playback = await room.play({ source: this.zoneName });
     try {
       playback.on('leave', () => this.left(playback));
+      const session = this.ports.audioManager.getSession(this.ports.audioManager.keyOfRoom(this.zoneId));
+      if (session) this.tell(playback, session);
       await playback.invite(jid);
       if (!(await this.ring.waitForPrime(PRIME_MS))) throw new Error('no audio');
     } catch (err) {
@@ -195,6 +203,24 @@ export class BeolinkOutput implements ZoneOutput {
     if (this.playback !== playback || !this.wanted) return;
     this.run(playback);
     this.log.info('BeoLink product plays', { zoneId: this.zoneId });
+  }
+
+  /** Has the product, and with it the B&O app, show what plays. */
+  private tell(playback: BeolinkPlayback, { metadata, cover, stream, elapsed, duration }: PlaybackSession): void {
+    if (!metadata) return;
+    const station = metadata.station?.trim();
+    const baseUrl = buildBaseUrl({ host: this.ports.config.getSystemConfig().audioserver.ip });
+    const image = resolveAbsoluteUrl(baseUrl, metadata.coverurl?.trim()) ?? (cover ? resolveAbsoluteUrl(baseUrl, stream.coverUrl) : null);
+    playback.nowPlaying(
+      {
+        title: metadata.title || station || this.zoneName,
+        artist: metadata.artist,
+        album: metadata.album || station,
+        ...(image ? { image } : {}),
+        ...(!metadata.isRadio && duration > 0 ? { duration } : {}),
+      },
+      Number.isFinite(elapsed) ? elapsed : 0,
+    );
   }
 
   private feed(): void {

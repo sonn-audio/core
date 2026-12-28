@@ -71,7 +71,7 @@ test('beolink: audio goes out a fixed time ahead, silence fills a gap, a pause g
 /** A BeoLink network with one product on it, and what happened to it. */
 function house() {
   const events: string[] = [];
-  const playbacks: Array<{ written: number; leave(): void }> = [];
+  const playbacks: Array<{ written: number; told: unknown[]; leave(): void }> = [];
   const control = { invite: async (): Promise<void> => undefined };
   const link: BeolinkLink = {
     start: async () => void events.push('start'),
@@ -81,7 +81,7 @@ function house() {
       register: async () => void events.push(`register ${name}`),
       unregister: async () => void events.push(`unregister ${name}`),
       play: async () => {
-        const state = { written: 0, leave: (): void => undefined };
+        const state = { written: 0, told: [] as unknown[], leave: (): void => undefined };
         playbacks.push(state);
         return {
           on: (event: string, listener: () => void) => {
@@ -92,6 +92,7 @@ function house() {
             events.push('invite');
           },
           write: () => void state.written++,
+          nowPlaying: (track: unknown, position: number) => void state.told.push([track, position]),
           stop: async () => void events.push('dismiss'),
         } as never;
       },
@@ -112,6 +113,7 @@ function output(network: BeolinkNetwork) {
   const ports = makeOutputPortsFake({} as ConfigPort);
   Object.assign(ports, {
     beolink: network,
+    config: { getSystemConfig: () => ({ audioserver: { ip: '127.0.0.1' } }) },
     engine: {
       ...ports.engine,
       createStream: () => {
@@ -164,6 +166,27 @@ test('beolink: a room plays, is let go on a pause, and comes back', async () => 
   await wait(60);
   assert.deepEqual(events.slice(-4), ['dismiss', 'unregister Keuken', 'remove Keuken', 'stop']);
   assert.deepEqual(errors, []);
+  close();
+});
+
+test('beolink: the product is told what plays, with a cover it can fetch, and radio has no end', async () => {
+  const { playbacks, network } = house();
+  const { zone, close } = output(network);
+  await zone.play(session('a'));
+  const { told } = playbacks[0]!;
+  told.length = 0;
+  const stream = { id: 'a', coverUrl: '/streams/a/cover' };
+  await zone.updateMetadata({ metadata: { title: 'So What', artist: 'Miles Davis', album: 'Kind of Blue', coverurl: '/covers/1.jpg' }, stream, elapsed: 12, duration: 562 } as never);
+  await zone.updateMetadata({ metadata: { title: '', artist: '', album: '', station: 'Radio 1', isRadio: true }, stream, elapsed: 3, duration: 9 } as never);
+  assert.deepEqual(told, [
+    [{ title: 'So What', artist: 'Miles Davis', album: 'Kind of Blue', image: 'http://127.0.0.1:7090/covers/1.jpg', duration: 562 }, 12],
+    [{ title: 'Radio 1', artist: '', album: 'Radio 1' }, 3],
+  ]);
+  await zone.stop(null);
+  await zone.updateMetadata({ metadata: { title: 'x' }, stream } as never);
+  assert.equal(told.length, 2);
+  await zone.dispose();
+  await network.stop();
   close();
 });
 

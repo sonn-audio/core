@@ -15,7 +15,7 @@ export type BeolinkRoom = {
   unregister(): Promise<void>;
   play(options?: PlaybackOptions): Promise<BeolinkPlayback>;
 };
-export type BeolinkPlayback = Pick<Playback, 'invite' | 'write' | 'stop' | 'on'>;
+export type BeolinkPlayback = Pick<Playback, 'invite' | 'write' | 'nowPlaying' | 'stop' | 'on'>;
 
 /** The part of the library used here; injectable for tests. */
 export type BeolinkLink = {
