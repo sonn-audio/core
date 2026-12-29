@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { ConnectCore, WebProduct, type AppLeader, type AudioChunk, type ProductCommand, type ProductNews, type Session } from '@sonn-audio/node-beolink';
 import type { BeolinkNetwork, BeolinkReceiver, BeolinkRoom } from '@/adapters/outputs/beolink/beolinkNetwork';
-import type { ZoneConfig } from '@/domain/config/types';
+import type { BeolinkUsbSpeakers, ZoneConfig } from '@/domain/config/types';
 import { beolinkOutputOf, roomSerial } from '@/domain/outputs/beolinkOutputConfig';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { InputPlaybackController } from '@/ports/InputsPort';
@@ -54,6 +54,7 @@ type Receiver = {
   name: string;
   /** Set up to be the source manager. It is one unless `managerRefused`. */
   manager: boolean;
+  speakers: BeolinkUsbSpeakers | null;
   serial: string;
   lease: BeolinkReceiver;
   room: BeolinkRoom | null;
@@ -112,7 +113,9 @@ export class BeolinkInputService {
       if (!wanted.some((zone) => zone.id === zoneId && zone.name === receiver.name && (zone === manager) === receiver.manager)) this.close(receiver, true);
     }
     for (const zone of wanted) {
-      if (this.receivers.has(zone.id)) continue;
+      const known = this.receivers.get(zone.id);
+      if (known) known.speakers = speakersOf(zone);
+      if (known) continue;
       if (zone !== manager) this.open(zone, false);
       else if (!this.asking) void this.openManager(zone);
     }
@@ -127,6 +130,11 @@ export class BeolinkInputService {
 
   public isSourceManager(zoneId: number): boolean {
     return this.receivers.get(zoneId)?.manager === true && !this.managerRefused;
+  }
+
+  /** The speakers on USB, as far as the app can be told of them. */
+  public speakersOf(zoneId: number): BeolinkUsbSpeakers | null {
+    return this.isSourceManager(zoneId) ? (this.receivers.get(zoneId)?.speakers ?? null) : null;
   }
 
   private async openManager(zone: ZoneConfig): Promise<void> {
@@ -237,7 +245,7 @@ export class BeolinkInputService {
     // Its own range of numbers: the app does not add a product with a number it knows from another one.
     const sourceManager = manager && !this.managerRefused;
     const serial = roomSerial(`${macId || uuid}:${sourceManager ? 'manager' : 'app'}`, zone.id, taken);
-    const receiver: Receiver = { zoneId: zone.id, name: zone.name, manager, serial, lease: { release: async () => undefined, leader: () => null }, room: null, playing: null, heard: null, joining: null, borrowing: null };
+    const receiver: Receiver = { zoneId: zone.id, name: zone.name, manager, speakers: speakersOf(zone), serial, lease: { release: async () => undefined, leader: () => null }, room: null, playing: null, heard: null, joining: null, borrowing: null };
     this.receivers.set(zone.id, receiver);
     receiver.lease = this.network.receive(
       { zoneId: zone.id, name: zone.name, serial, ...(sourceManager ? { sourceManager } : {}) },
@@ -405,6 +413,11 @@ export class BeolinkInputService {
     this.changed();
   }
 }
+
+const speakersOf = ({ inputs }: ZoneConfig): BeolinkUsbSpeakers | null => {
+  const { type, serial } = inputs?.beolink?.speakers ?? {};
+  return type && serial ? { type, serial } : null;
+};
 
 const keyOf = (id: string): string => id.slice(0, id.lastIndexOf(':'));
 

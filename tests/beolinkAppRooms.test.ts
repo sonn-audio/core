@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from './testHarness';
-import type { AppLeader, AppProductOptions, AppSource } from '@sonn-audio/node-beolink';
+import type { AppLeader, ConnectCoreOptions, AppSource } from '@sonn-audio/node-beolink';
 import { BeolinkAppRooms, type BeolinkAppProduct } from '../src/adapters/inputs/beolink/beolinkAppRooms';
 import type { BeoremoteCandidate } from '../src/application/beoremote/beoremoteMenu';
 import type { ApiEvent, ApiZoneState } from '../src/domain/zones/apiTypes';
@@ -16,7 +16,7 @@ class FakeProduct extends EventEmitter {
   volume: [number, boolean | undefined] | null = null;
   offered: { available: string[]; playing: string[] } | null = null;
   readonly jid: string;
-  constructor(readonly options: AppProductOptions, readonly sourceManager = false) {
+  constructor(readonly options: ConnectCoreOptions, readonly sourceManager = false) {
     super();
     this.jid = `room ${options.serial}`;
   }
@@ -62,6 +62,8 @@ function house(on = true) {
     manager: null as number | null,
     serialOf: (id: number): string | null => (receivers.on && id < 1000 ? String(90000000 + id + (receivers.manager === id ? 500 : 0)) : null),
     isSourceManager: (id: number) => receivers.manager === id,
+    speakers: null as { type: string; serial: string } | null,
+    speakersOf: (id: number) => (receivers.manager === id ? receivers.speakers : null),
     leaderOf: (): AppLeader | null => receivers.leader,
     leave: (id: number) => void asked.push([id, 'leave']),
     borrowable: async (): Promise<AppLeader[]> => [lineIn],
@@ -297,5 +299,21 @@ test('B&O app: multiroom offers the rooms it can know, and a choice there groups
   state.zones = state.zones.map((one) => ([9, 20].includes(one.id) ? { ...one, group } : one));
   tell({ type: 'group.changed', group });
   assert.deepEqual(products.map(({ offered }) => offered!.playing), [['shape'], []]);
+  await rooms.stop();
+});
+
+test('B&O app rooms: speakers on USB are told, and the room is shown anew when they change', async () => {
+  const { rooms, receivers, products } = house();
+  receivers.manager = 9;
+  receivers.speakers = { type: 'Beolab 50', serial: '90000060' };
+  await rooms.sync();
+  assert.deepEqual(products.map(({ options }) => options.speakers), [receivers.speakers, undefined]);
+  receivers.speakers = { ...receivers.speakers };
+  await rooms.sync();
+  assert.equal(products.length, 2);
+  receivers.speakers = null;
+  await rooms.sync();
+  assert.equal(products.length, 3);
+  assert.deepEqual([products[2]!.options.name, products[2]!.options.speakers], ['Woonkamer', undefined]);
   await rooms.stop();
 });

@@ -740,6 +740,15 @@ export interface ZoneBeolinkConfig {
    * The app reaches such a product on port 80 alone, so one room of a server can be one: the first that has this on.
    */
   sourceManager?: boolean;
+  /** Speakers of B&O the room plays on over USB, which the app then knows of. Only for the source manager. */
+  speakers?: BeolinkUsbSpeakers;
+}
+
+export interface BeolinkUsbSpeakers {
+  /** As the app calls them: `Beolab 50` or `Beolab 90`. */
+  type: string;
+  /** The number of the speaker itself, by which the app finds its settings. */
+  serial: string;
 }
 
 /**

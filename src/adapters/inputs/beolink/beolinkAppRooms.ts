@@ -5,14 +5,15 @@ import {
   type AppCommand,
   type AppKind,
   type AppLeader,
-  type AppProductOptions,
   type AppQueue,
   type AppQueueChange,
   type AppSource,
+  type ConnectCoreOptions,
   type Publisher,
 } from '@sonn-audio/node-beolink';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import type { BeoremoteCandidate } from '@/application/beoremote/beoremoteMenu';
+import type { BeolinkUsbSpeakers } from '@/domain/config/types';
 import type { ApiEvent, ApiQueue, ApiSourceKind, ApiZoneState } from '@/domain/zones/apiTypes';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { createLogger } from '@/shared/logging/logger';
@@ -31,7 +32,7 @@ export const QUEUED: ReadonlySet<ApiSourceKind> = new Set<ApiSourceKind>(['track
 export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'jid' | 'setSources' | 'setBorrowed' | 'setPlaying' | 'setListeners' | 'setVolume' | 'queueChanged' | 'on'>;
 export type BeolinkAppLibrary = {
   publisher(address: string): Publisher & { stop(): Promise<void> };
-  product(options: AppProductOptions, sourceManager: boolean): BeolinkAppProduct;
+  product(options: ConnectCoreOptions, sourceManager: boolean): BeolinkAppProduct;
 };
 
 export type BeolinkAppDeps = {
@@ -41,6 +42,8 @@ export type BeolinkAppDeps = {
     serialOf(zoneId: number): string | null;
     /** Whether the app shows the discs of a changer in this room. */
     isSourceManager(zoneId: number): boolean;
+    /** The speakers on USB of such a room. */
+    speakersOf(zoneId: number): BeolinkUsbSpeakers | null;
     leaderOf(zoneId: number): AppLeader | null;
     leave(zoneId: number): void;
     setVolume(zoneId: number, level: number, muted: boolean): void;
@@ -79,6 +82,7 @@ export type BeolinkAppDeps = {
 type Room = {
   name: string;
   serial: string;
+  speakers: BeolinkUsbSpeakers | null;
   product: BeolinkAppProduct;
   choices: Map<string, BeoremoteCandidate>;
   zone: ApiZoneState | null;
@@ -145,7 +149,7 @@ export class BeolinkAppRooms {
     this.timer.unref();
 
     for (const [id, room] of this.rooms) {
-      if (zones.some((zone) => zone.id === id && zone.name === room.name && this.deps.receivers.serialOf(id) === room.serial)) continue;
+      if (zones.some((zone) => zone.id === id && zone.name === room.name && this.deps.receivers.serialOf(id) === room.serial) && same(this.deps.receivers.speakersOf(id), room.speakers)) continue;
       this.rooms.delete(id);
       await room.product.stop();
     }
@@ -190,8 +194,9 @@ export class BeolinkAppRooms {
     if (!serial) return;
     const port = FIRST_PORT + (zone.id % PORTS);
     const queue = (start: number, count: number): AppQueue | null => this.queueOf(room, start, count);
-    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher!, queue }, this.deps.receivers.isSourceManager(zone.id));
-    const room: Room = { name: zone.name, serial, product, choices: new Map(), zone: null, chosen: null };
+    const speakers = this.deps.receivers.speakersOf(zone.id);
+    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher!, queue, ...(speakers ? { speakers } : {}) }, this.deps.receivers.isSourceManager(zone.id));
+    const room: Room = { name: zone.name, serial, speakers, product, choices: new Map(), zone: null, chosen: null };
     product.on('source', (id) => void this.start(zone.id, room, id));
     product.on('disc', (id, disc) => void this.playDisc(zone.id, room, id, disc));
     product.on('borrow', (leader) => void this.borrow(zone.id, leader));
@@ -383,5 +388,7 @@ export class BeolinkAppRooms {
 }
 
 const sourceId = ({ id }: BeoremoteCandidate, index: number): string => (id ?? `choice-${index}`).replace(/[^\w-]/g, '_');
+
+const same = (one: BeolinkUsbSpeakers | null, other: BeolinkUsbSpeakers | null): boolean => one?.type === other?.type && one?.serial === other?.serial;
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));

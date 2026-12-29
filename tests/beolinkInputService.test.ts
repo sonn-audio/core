@@ -303,3 +303,15 @@ test('BeoLink input: the room shows what the product plays, its buttons go there
   assert.equal(products[1]!.running, false);
   assert.deepEqual(calls.at(-1), ['stop', 1]);
 });
+
+test('BeoLink input: only the source manager has speakers on USB, and only complete ones', async () => {
+  const { input } = house();
+  const speakers = { type: 'Beolab 50', serial: '90000060' };
+  const manager = (rest: object) => room(1, 'Woonkamer', { inputs: { beolink: { enabled: true, sourceManager: true, ...rest } } });
+  const other = room(2, 'Keuken', { inputs: { beolink: { enabled: true, speakers } } });
+  input.syncZones([manager({ speakers }), other]);
+  await settle();
+  assert.deepEqual([input.speakersOf(1), input.speakersOf(2)], [speakers, null]);
+  input.syncZones([manager({ speakers: { type: 'Beolab 50' } }), other]);
+  assert.equal(input.speakersOf(1), null);
+});
