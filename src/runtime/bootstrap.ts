@@ -537,6 +537,7 @@ export function createRuntime(): Runtime {
   snapcastCore.initOnce({ zoneManager });
   groupManager.initOnce({ zoneManager });
   zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
+  zoneManager.setGroupJoinHook((zoneId, targetId) => void groupManager.join(zoneId, targetId));
   zoneManager.setGroupStepOutHooks({
     stepOut: (zoneId) => groupManager.stepOut(zoneId),
     bringBack: (zoneId) => groupManager.bringBack(zoneId),

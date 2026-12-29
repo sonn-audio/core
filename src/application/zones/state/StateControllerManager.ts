@@ -26,6 +26,8 @@ type StateControllerManagerOptions = {
   /** Where a BluOS controller makes itself known to the output and the presets. */
   bluOsPlaybacks?: BluOsZonePlaybacks;
   beolinkProducts?: BeolinkProducts;
+  /** The speaker of a zone began or ended to play along with another. */
+  onSpeakerGroup?: (zoneId: number) => void;
 };
 
 export class StateControllerManager {
@@ -39,12 +41,14 @@ export class StateControllerManager {
   private readonly musicKeyOf: (zoneId: number) => number;
   private readonly bluOsPlaybacks?: BluOsZonePlaybacks;
   private readonly beolinkProducts?: BeolinkProducts;
+  private readonly onSpeakerGroup?: (zoneId: number) => void;
 
   constructor(options: StateControllerManagerOptions) {
     this.hasOwnSession = options.hasOwnSession;
     this.musicKeyOf = options.musicKeyOf ?? ((zoneId) => zoneId);
     this.bluOsPlaybacks = options.bluOsPlaybacks;
     this.beolinkProducts = options.beolinkProducts;
+    this.onSpeakerGroup = options.onSpeakerGroup;
     this.onStatePatch = options.onStatePatch;
     this.onQueueMirror = options.onQueueMirror;
     this.onExternalTakeover = options.onExternalTakeover;
@@ -72,9 +76,23 @@ export class StateControllerManager {
       // Only a speaker that says it leads: while Sonos regroups, each connection learns of it in
       // its own time, and two speakers can each name the other as leader for a moment. A command
       // handed to the leader would then go round between the two.
-      if (leader?.playerId === own.coordinatorId && leader.coordinatorId === leader.playerId) return candidate;
+      if (leader?.playerId !== own.coordinatorId || leader.coordinatorId !== leader.playerId) continue;
+      // A speaker taken out of the group can take a while to notice; its leader knows at once.
+      return leader.memberIds?.includes(own.playerId) === false ? null : candidate;
     }
     return null;
+  }
+
+  /** Whether the zone's speaker says it plays along with another, whatever that one says. */
+  public saysItFollows(zoneId: number): boolean {
+    const own = this.speakerGroupOf(zoneId);
+    return own !== null && own.coordinatorId !== own.playerId;
+  }
+
+  private speakerGroupChanged(zoneId: number): void {
+    const speaker = this.speakerGroupOf(zoneId)?.playerId;
+    const members = [...this.controllers.keys()].filter((id) => id !== zoneId && speaker !== undefined && this.speakerGroupOf(id)?.coordinatorId === speaker);
+    for (const id of [zoneId, ...members]) this.onSpeakerGroup?.(id);
   }
 
   /** The zones whose speakers are members of the group the leader's speaker leads; see `speakerGroupLeaderOf`. */
@@ -89,6 +107,28 @@ export class StateControllerManager {
   /** The source of its own a room's speaker is on, when other rooms may hear it. */
   public ownSourceOf(zoneId: number): string | null {
     return this.controllers.get(zoneId)?.getOwnSource?.() ?? null;
+  }
+
+  /** The source of its own a room's speaker is on, when others of its make can play along with it. */
+  public linkableSourceOf(zoneId: number): string | null {
+    return this.controllers.get(zoneId)?.getLinkableSource?.() ?? null;
+  }
+
+  /** Whether a room's speaker can play along with another of its make. */
+  public canFollow(zoneId: number): boolean {
+    return (this.controllers.get(zoneId)?.getSpeakerId?.() ?? null) !== null;
+  }
+
+  public playsNothing(zoneId: number): boolean {
+    return this.controllers.get(zoneId)?.playsNothing?.() === true;
+  }
+
+  /** Has the speaker of a room play along with that of another, straight from it. */
+  public async follow(zoneId: number, leaderId: number): Promise<void> {
+    const speakerId = this.controllers.get(zoneId)?.getSpeakerId?.();
+    const leader = this.controllers.get(leaderId);
+    if (!speakerId || !leader?.takeAlong) throw new Error('the speakers cannot play along with each other');
+    await leader.takeAlong(speakerId);
   }
 
   public async hearOwnSource(zoneId: number, rooms: number[], onEnd: HeardEnd): Promise<HeardSource> {
@@ -203,6 +243,7 @@ export class StateControllerManager {
         onExternalTakeover: this.onExternalTakeover,
         hasOwnSession: hasOwnSession ? () => hasOwnSession(zoneId) : undefined,
         products: this.beolinkProducts,
+        onSpeakerGroup: (changed) => this.speakerGroupChanged(changed),
       });
     }
     if (controllerId === 'sonos') {

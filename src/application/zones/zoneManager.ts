@@ -34,6 +34,7 @@ import type { OutputsPort } from '@/ports/OutputsPort';
 import type { MemberPauseControl, OutputDeviceLink, OutputSyncStatus, ZoneOutput } from '@/ports/OutputsTypes';
 import type { InputsPort } from '@/ports/InputsPort';
 import { isHeardAlong, type PlaybackErrorOrigin, type PlaybackMetadata, type PlaybackSession } from '@/ports/types/playback';
+import { SpeakerFollowing } from '@/application/zones/SpeakerFollowing';
 import { SpeakerSourceSharing } from '@/application/zones/SpeakerSourceSharing';
 import type {
   MusicContext,
@@ -207,6 +208,7 @@ export class ZoneManager {
   private readonly log = createLogger('Zones', 'Manager');
   /** Takes a zone out of the group made in sonn it is in; see `setGroupLeaveHook`. */
   private groupLeaveHook: ((zoneId: number) => boolean) | null = null;
+  private groupJoinHook: ((zoneId: number, targetId: number) => void) | null = null;
   /** Takes a room out of its group for now, and back as it plays again; see `setGroupStepOutHooks`. */
   private groupStepOutHooks: GroupStepOutHooks | null = null;
   /** Rooms playing an alert outside their group's music, with the own music they had aside. */
@@ -224,6 +226,7 @@ export class ZoneManager {
   private readonly audioHelpers: ZoneAudioHelpers;
   private readonly stateControllers: StateControllerManager;
   private readonly sourceSharing: SpeakerSourceSharing;
+  private readonly speakerFollowing: SpeakerFollowing;
   private readonly externalStateRouter: ExternalStateRouter;
   private readonly outputsPort: OutputsPort;
   private readonly contentPort: ContentPort;
@@ -332,7 +335,9 @@ export class ZoneManager {
       onStatePatch: (zoneId, patch) => {
         this.externalStateRouter.onStatePatch(zoneId, patch);
         this.sourceSharing.update(zoneId, patch);
+        this.speakerFollowing.update(zoneId);
       },
+      onSpeakerGroup: (zoneId) => this.speakerFollowing.changed(zoneId),
       onQueueMirror: (zoneId, items, currentIndex) =>
         this.externalStateRouter.onQueueMirror(zoneId, items, currentIndex),
       onExternalTakeover: (zoneId, takeover) => this.externalStateRouter.onExternalTakeover(zoneId, takeover),
@@ -426,11 +431,40 @@ export class ZoneManager {
     this.outputRouter = new OutputRouter(this.log, (zoneId, reason) => {
       this.playbackCoordinator.handlePlaybackError(zoneId, reason, 'output');
     }, this.audioManager);
+    this.speakerFollowing = new SpeakerFollowing({
+      getRoom: (zoneId) => this.zoneRepo.get(zoneId),
+      roomsPlayingOnOwnOutputs: (ctx) => this.roomsPlayingOnOwnOutputs(ctx),
+      hasOwnSession: (ctx) => this.audioManager.hasOwnSession(ctx.music.key),
+      sourceOf: (zoneId) => this.stateControllers.linkableSourceOf(zoneId),
+      canFollow: (zoneId) => this.stateControllers.canFollow(zoneId),
+      leaderOf: (zoneId) => this.stateControllers.speakerGroupLeaderOf(zoneId),
+      playsNothing: (zoneId) => this.stateControllers.playsNothing(zoneId),
+      follow: (zoneId, leaderId) => this.stateControllers.follow(zoneId, leaderId),
+      isGrouped: (zoneId, withId) => getGroupByZone(zoneId)?.members.includes(withId) === true,
+      join: (zoneId, leaderId) => {
+        // Taken out by the group manager as another group is made, its speaker would be stopped.
+        this.groupStepOutHooks?.stepOut(zoneId);
+        this.groupJoinHook?.(zoneId, leaderId);
+      },
+      leave: (zoneId) => {
+        // One that has not noticed yet is stopped, as the group manager does; it would hold on for twenty seconds.
+        if (this.stateControllers.saysItFollows(zoneId)) this.groupLeaveHook?.(zoneId);
+        else this.groupStepOutHooks?.stepOut(zoneId);
+      },
+      showStopped: (zoneId) => {
+        this.applyPatch(zoneId, { mode: 'stop' });
+        this.showOwnQueueAfterGroup(zoneId);
+      },
+      log: this.log,
+    });
     this.sourceSharing = new SpeakerSourceSharing({
       audioManager: this.audioManager,
       outputRouter: this.outputRouter,
       getRoom: (zoneId) => this.zoneRepo.get(zoneId),
-      roomsPlayingOnOwnOutputs: (ctx) => this.roomsPlayingOnOwnOutputs(ctx),
+      roomsPlayingOnOwnOutputs: (ctx) => {
+        const following = this.speakerFollowing.roomsFor(ctx);
+        return this.roomsPlayingOnOwnOutputs(ctx).filter((room) => !following.includes(room));
+      },
       ownSourceOf: (zoneId) => this.stateControllers.ownSourceOf(zoneId),
       hearOwnSource: (zoneId, rooms, onEnd) => this.stateControllers.hearOwnSource(zoneId, rooms, onEnd),
       leaveGroup: (zoneId) => void this.groupLeaveHook?.(zoneId),
@@ -544,6 +578,7 @@ export class ZoneManager {
     this.lastGroups = groups ?? null;
     const carried = this.playbackToCarry(zoneConfigs);
     this.sourceSharing.stopAll();
+    this.speakerFollowing.stopAll();
     this.powerManager.clearAll();
     this.sharedPowerGroupManager.clearAll();
     this.disposeAllOutputs();
@@ -740,6 +775,7 @@ export class ZoneManager {
     await this.queuePersistence.close(this.zoneRepo.list().map((ctx) => ctx.id));
     this.heartbeat.stop();
     this.sourceSharing.stopAll();
+    this.speakerFollowing.stopAll();
     await this.stateControllers.stopAll();
     this.powerManager.clearAll();
     this.sharedPowerGroupManager.clearAll();
@@ -809,6 +845,11 @@ export class ZoneManager {
    */
   public setGroupLeaveHook(hook: ((zoneId: number) => boolean) | null): void {
     this.groupLeaveHook = hook;
+  }
+
+  /** Puts a room in the group of another, as their speakers were grouped in their own app. */
+  public setGroupJoinHook(hook: ((zoneId: number, targetId: number) => void) | null): void {
+    this.groupJoinHook = hook;
   }
 
   /**
@@ -1803,7 +1844,9 @@ export class ZoneManager {
         this.playOwnMusic(ctx);
       }
     }
-    this.sourceSharing.updateAll(getAllGroups().map(({ leader }) => leader));
+    const leaders = getAllGroups().map(({ leader }) => leader);
+    this.sourceSharing.updateAll(leaders);
+    for (const leader of leaders) this.speakerFollowing.update(leader);
   }
 
   /**

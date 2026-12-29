@@ -33,7 +33,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
   const origin = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
   const patches: Array<Partial<ZoneState>> = [];
   const takeovers: unknown[] = [];
-  const own = { session: false, level: true, said: [] as number[] };
+  const own = { session: false, level: true, said: [] as number[], groups: 0 };
   const zone = { id: 1, name: 'Living', output: { host: origin, ...output }, volumes } as any;
   const controller = new BeoLinkStateController({
     zone,
@@ -43,6 +43,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
       takeovers.push(takeover);
     },
     hasOwnSession: () => own.session,
+    onSpeakerGroup: () => void own.groups++,
     products: { addressOf: () => undefined, hasRoomLevel: () => own.level, saysLevel: (_jid, level) => void own.said.push(level), listenAlong: async (...asked) => ({ asked, stop: async () => undefined }) as never },
   });
   controller.start();
@@ -182,5 +183,30 @@ test('beolink controller: other rooms may hear a source of the product itself, u
     assert.equal(controller.getOwnSource(), null);
     await assert.rejects(controller.hearOwnSource([2], () => undefined));
   }
+  close();
+});
+
+test('beolink controller: a product that plays along with another is in its group, and is stopped by itself', async () => {
+  const { controller, say, does, asked, own, close } = await room({ id: 'beolink', jid: PRODUCT });
+  const core = '3051.1293042.12345678@products.bang-olufsen.com';
+  const lineIn = (jid: string) => {
+    const data = source(jid, 'Line-In', 'LINE IN', 'MUSIC');
+    return { ...data, primaryExperience: { ...data.primaryExperience, source: { ...data.primaryExperience.source, linkable: true } } };
+  };
+  await say('SOURCE', lineIn(PRODUCT));
+  assert.deepEqual([controller.getSpeakerGroup(), controller.getLinkableSource(), own.groups], [{ playerId: PRODUCT, coordinatorId: PRODUCT, memberIds: undefined }, `x:${PRODUCT}`, 0]);
+  assert.deepEqual(await say('SOURCE_EXPERIENCE_CHANGED', { primaryExperience: { listener: [core, PRODUCT] } }), []);
+  assert.deepEqual([controller.getSpeakerGroup()?.memberIds, own.groups], [[core, PRODUCT], 1]);
+  own.groups = 0;
+  await controller.takeAlong(core);
+  await say('SOURCE', lineIn(core));
+  assert.deepEqual([controller.getSpeakerGroup(), controller.getLinkableSource(), own.groups], [{ playerId: PRODUCT, coordinatorId: core, memberIds: undefined }, null, 1]);
+  assert.equal(await does('stop'), true);
+  assert.deepEqual(asked, [`POST ActiveSources/primaryExperience {"listener":{"jid":"${core}"}}`, 'DELETE ActiveSources/primaryExperience']);
+  assert.equal((await say('SOURCE', {}))[0]!.mode, 'stop');
+  await say('SOURCE', lineIn(core));
+  // Our own music is not that of another product.
+  await say('SOURCE', lineIn(ROOM));
+  assert.deepEqual([controller.getSpeakerGroup(), own.groups], [null, 4]);
   close();
 });

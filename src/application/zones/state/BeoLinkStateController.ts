@@ -1,6 +1,6 @@
 import { WebProduct, type AppLeader, type ProductCommand, type ProductNews, type ProductSource } from '@sonn-audio/node-beolink';
 import { clampVolumeForZone } from '@/application/zones/helpers/stateHelpers';
-import type { ExternalTakeover, ZoneStateController } from '@/application/zones/state/StateController';
+import type { ExternalTakeover, SpeakerGroup, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneConfig } from '@/domain/config/types';
 import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 import { beolinkOutputOf, isSonnRoomJid } from '@/domain/outputs/beolinkOutputConfig';
@@ -26,6 +26,8 @@ type BeoLinkControllerOptions = {
   onStatePatch: (zoneId: number, patch: Partial<ZoneState>) => void;
   onExternalTakeover?: (zoneId: number, takeover: ExternalTakeover) => void;
   hasOwnSession?: () => boolean;
+  /** The product began or ended to play along with another, or another with it. */
+  onSpeakerGroup?: (zoneId: number) => void;
   products?: BeolinkProducts;
 };
 
@@ -65,6 +67,8 @@ export class BeoLinkStateController implements ZoneStateController {
   /** Whose source the product plays, in a room that plays over BeoLink. */
   private plays: 'ours' | 'other' | 'nothing' = 'nothing';
   private source: ProductSource | null = null;
+  /** Who play along, as the product says. */
+  private listeners: string[] | undefined;
   private readonly cover = new CoverRevision();
   private sourceName = '';
   private audiotype: number | null = null;
@@ -97,9 +101,13 @@ export class BeoLinkStateController implements ZoneStateController {
     const name = command.trim().toLowerCase();
     const parameter = payload?.trim() || undefined;
     const action = COMMANDS[name];
+    const leaves = this.follows !== null && (action === 'stop' || action === 'leave' || name === 'off');
     if (this.jid && !this.isForProduct(action === undefined)) return false;
     let work: Promise<void> | undefined;
-    if (action) {
+    if (leaves) {
+      // A stop on a product that plays along would go to the one that plays, and to all others with it.
+      work = this.product?.letGo();
+    } else if (action) {
       work = this.product?.command(action, WITH_PARAMETER.has(action) ? parameter : undefined);
     } else if ((name === 'volume' || (name === 'volume_set' && this.plays === 'other' && this.jid)) && parameter && Number.isFinite(Number(payload))) {
       // The level of a group comes as `volume_set`, which the output passes on only while it plays.
@@ -138,6 +146,7 @@ export class BeoLinkStateController implements ZoneStateController {
   }
 
   private hear(news: ProductNews): void {
+    const followed = this.follows !== null;
     if (this.jid && !this.isNewsToUs(news)) return;
     if (news.type === 'ended') {
       // An input such as a turntable says its track has ended while it plays on.
@@ -145,6 +154,8 @@ export class BeoLinkStateController implements ZoneStateController {
       this.cover.forget();
     }
     const patch = this.toPatch(news);
+    // While it played along the room showed what the other plays, and that goes on.
+    if (followed && this.plays === 'nothing') patch.mode = 'stop';
     if (news.type === 'source') this.audiotype = patch.audiotype ?? null;
     else this.audiotype = patch.audiotype ?? this.audiotype;
     if (patch.sourceName?.trim()) this.sourceName = patch.sourceName.trim();
@@ -158,6 +169,32 @@ export class BeoLinkStateController implements ZoneStateController {
     if (this.jid && this.plays === 'other' && news.type === 'source' && this.product?.level != null) patch.volume = this.product.level;
     this.cover.apply(patch, news.type === 'track');
     if (Object.keys(patch).length > 0) this.options.onStatePatch(this.zone.id, patch);
+  }
+
+  /** The product whose source this one plays along with. */
+  private get follows(): string | null {
+    const jid = this.source?.jid;
+    return this.jid && this.plays === 'other' && jid && jid !== this.jid ? jid : null;
+  }
+
+  public getSpeakerGroup(): SpeakerGroup | null {
+    return this.jid && this.plays !== 'ours' ? { playerId: this.jid, coordinatorId: this.follows ?? this.jid, memberIds: this.listeners } : null;
+  }
+
+  public getSpeakerId(): string | null {
+    return this.jid;
+  }
+
+  public getLinkableSource(): string | null {
+    return this.jid && this.plays === 'other' && !this.follows && this.source?.linkable ? this.source.id : null;
+  }
+
+  public playsNothing(): boolean {
+    return this.plays === 'nothing';
+  }
+
+  public async takeAlong(speakerId: string): Promise<void> {
+    await this.product?.takeAlong(speakerId);
   }
 
   public getOwnSource(): string | null {
@@ -179,14 +216,22 @@ export class BeoLinkStateController implements ZoneStateController {
     if (news.type === 'source') {
       const { source } = news;
       const before = this.plays;
+      const group = `${this.follows} ${this.listeners}`;
       this.source = source;
+      this.listeners = news.listeners;
       this.plays = !source.id ? 'nothing' : isSonnRoomJid(source.jid ?? source.id) ? 'ours' : 'other';
+      if (`${this.follows} ${this.listeners}` !== group) this.options.onSpeakerGroup?.(this.zone.id);
       // Also while we are paused. A source that already played is the one we are about to replace.
       if (before !== 'other' && this.plays === 'other' && session) {
         const input = INPUTS.has(source.type?.toUpperCase() ?? '');
         this.options.onExternalTakeover?.(this.zone.id, { mediaUrl: '', sourceName: source.name ?? '', input });
         return true;
       }
+    }
+    if (news.type === 'listeners') {
+      this.listeners = news.listeners;
+      this.options.onSpeakerGroup?.(this.zone.id);
+      return false;
     }
     if (news.type === 'volume') {
       // Let go, the product returns to a level of its own, which is not the one the room goes on at.
@@ -232,6 +277,8 @@ export class BeoLinkStateController implements ZoneStateController {
           ...(news.duration !== undefined ? { duration: news.duration } : {}),
           ...(news.position !== undefined ? { time: news.position } : {}),
         };
+      case 'listeners':
+        return {};
       case 'ended':
         return modePatch('stop');
       case 'volume':

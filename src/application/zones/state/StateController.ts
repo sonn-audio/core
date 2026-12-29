@@ -29,6 +29,14 @@ export interface ZoneStateController {
    * speakers group by themselves, outside sonn's own groups (Sonos).
    */
   getSpeakerGroup?(): SpeakerGroup | null;
+  /** The speaker, for one of the same make that takes it along; null when it cannot be. */
+  getSpeakerId?(): string | null;
+  /** The source of its own the speaker is on, when others of its make can play along with it; null otherwise. */
+  getLinkableSource?(): string | null;
+  /** Whether the speaker plays nothing at all. */
+  playsNothing?(): boolean;
+  /** Has another speaker play along, straight from this one. */
+  takeAlong?(speakerId: string): Promise<void>;
   /** The source of its own the player is on, when other rooms may hear it; null otherwise. */
   getOwnSource?(): string | null;
   /** Its sound, for `rooms`. */
@@ -39,6 +47,8 @@ export interface ZoneStateController {
 export type SpeakerGroup = {
   playerId: string;
   coordinatorId: string;
+  /** The speakers of the group as its leader knows them, when it says so. */
+  memberIds?: readonly string[];
 };
 
 export type ZoneStateControllerFactoryArgs = {
