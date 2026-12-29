@@ -5,12 +5,14 @@ import {
   type AppKind,
   type AppLeader,
   type AppProductOptions,
+  type AppQueue,
+  type AppQueueChange,
   type AppSource,
   type Publisher,
 } from '@sonn-audio/node-beolink';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import type { BeoremoteCandidate } from '@/application/beoremote/beoremoteMenu';
-import type { ApiEvent, ApiZoneState } from '@/domain/zones/apiTypes';
+import type { ApiEvent, ApiQueue, ApiSourceKind, ApiZoneState } from '@/domain/zones/apiTypes';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { createLogger } from '@/shared/logging/logger';
 
@@ -21,9 +23,11 @@ const PORTS = 500;
 const LOOK_EVERY_MS = 60_000;
 /** The products are found a moment after the start. */
 const LOOK_AGAIN_MS = 5_000;
+/** What plays from the queue of the room. Any other kind is played by someone else, and leaves the queue as it was. */
+const QUEUED: ReadonlySet<ApiSourceKind> = new Set<ApiSourceKind>(['track', 'playlist']);
 
 /** The part of the library used here; injectable for tests. */
-export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'jid' | 'setSources' | 'setBorrowed' | 'setPlaying' | 'setListeners' | 'setVolume' | 'on'>;
+export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'jid' | 'setSources' | 'setBorrowed' | 'setPlaying' | 'setListeners' | 'setVolume' | 'queueChanged' | 'on'>;
 export type BeolinkAppLibrary = {
   publisher(address: string): Publisher & { stop(): Promise<void> };
   product(options: AppProductOptions): BeolinkAppProduct;
@@ -56,6 +60,10 @@ export type BeolinkAppDeps = {
   choose: (zoneId: number, action: BeoremoteCandidate['action']) => Promise<void>;
   handleCommand: (zoneId: number, command: string, payload?: string) => void;
   powerOff: (zoneId: number) => void;
+  queue: {
+    read(zoneId: number, start: number, limit: number): ApiQueue | null;
+    change(zoneId: number, change: AppQueueChange): void;
+  };
 };
 
 type Room = {
@@ -72,7 +80,7 @@ const library: BeolinkAppLibrary = {
   product: (options) => new AppProduct(options),
 };
 
-const COMMANDS: Record<AppCommand, string> = { play: 'play', pause: 'pause', stop: 'stop', next: 'next', previous: 'previous' };
+const COMMANDS: Record<Exclude<AppCommand, 'shuffle' | 'repeat'>, string> = { play: 'play', pause: 'pause', stop: 'stop', next: 'next', previous: 'previous' };
 
 /**
  * The rooms that take BeoLink in, as products in the B&O app: added there like a BeoSound Core, under the number the
@@ -168,11 +176,13 @@ export class BeolinkAppRooms {
     const serial = this.deps.receivers.serialOf(zone.id);
     if (!serial) return;
     const port = FIRST_PORT + (zone.id % PORTS);
-    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher! });
+    const queue = (start: number, count: number): AppQueue | null => this.queueOf(room, start, count);
+    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher!, queue });
     const room: Room = { name: zone.name, product, choices: new Map(), zone: null, chosen: null };
     product.on('source', (id) => void this.start(zone.id, room, id));
     product.on('borrow', (leader) => void this.borrow(zone.id, leader));
-    product.on('command', (command) => this.deps.handleCommand(zone.id, COMMANDS[command]));
+    product.on('command', (command) => this.command(zone.id, room, command));
+    product.on('queue', (change) => this.deps.queue.change(zone.id, change));
     product.on('off', () => {
       if (this.deps.receivers.leaderOf(zone.id)) this.deps.receivers.leave(zone.id);
       else this.deps.powerOff(zone.id);
@@ -191,6 +201,25 @@ export class BeolinkAppRooms {
     }
     this.rooms.set(zone.id, room);
     this.log.info('room shown in the B&O app', { zoneId: zone.id, name: zone.name, serial, port });
+  }
+
+  private command(zoneId: number, { zone }: Room, command: AppCommand): void {
+    if (command === 'shuffle') this.deps.handleCommand(zoneId, 'shuffle', zone?.shuffle ? 'off' : 'on');
+    else if (command === 'repeat') this.deps.handleCommand(zoneId, 'repeat', zone?.repeat === 'off' ? 'all' : 'off');
+    else this.deps.handleCommand(zoneId, COMMANDS[command]);
+  }
+
+  private queueOf({ zone }: Room, start: number, count: number): AppQueue | null {
+    if (!zone?.source || !QUEUED.has(zone.source.kind)) return null;
+    const queue = this.deps.queue.read(zone.id, start, count);
+    if (!queue?.total || queue.currentIndex === null) return null;
+    return {
+      items: queue.items.map(({ id, title, artist, album, coverUrl, duration }) => ({ id, title, artist, album, image: coverUrl, duration })),
+      total: queue.total,
+      current: queue.currentIndex,
+      shuffle: zone.shuffle,
+      repeat: zone.repeat,
+    };
   }
 
   private async offer(zoneId: number): Promise<void> {
@@ -257,6 +286,9 @@ export class BeolinkAppRooms {
         if (room?.zone) this.show(room, { ...room.zone, position: event.position });
       } else if (event.type === 'group.changed' || event.type === 'group.removed') {
         this.showGroups();
+      } else if (event.type === 'queue.changed') {
+        // The rooms of a group play from one queue.
+        for (const [id, { product, zone }] of this.rooms) if (id === event.id || zone?.group?.members.includes(event.id)) product.queueChanged();
       } else if (event.type === 'favorites.changed') {
         if (this.rooms.has(event.id)) void this.next(() => this.offer(event.id));
       }
@@ -266,6 +298,7 @@ export class BeolinkAppRooms {
   }
 
   private show(room: Room, zone: ApiZoneState): void {
+    const before = room.zone;
     room.zone = zone;
     const { track, duration, position, source } = zone;
     const kind: AppKind = source?.kind === 'linein' ? 'linein' : source?.kind === 'radio' ? 'radio' : 'music';
@@ -284,6 +317,7 @@ export class BeolinkAppRooms {
       position,
       leader: this.deps.receivers.leaderOf(zone.id),
     });
+    if (before && (before.shuffle !== zone.shuffle || before.repeat !== zone.repeat)) room.product.queueChanged();
     room.product.setVolume(zone.volume, zone.muted);
     this.deps.receivers.setVolume(zone.id, zone.volume, zone.muted);
   }

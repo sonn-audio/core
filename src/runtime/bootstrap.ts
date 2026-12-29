@@ -114,6 +114,7 @@ import { alertsManager } from '@/application/alerts/alertsManager';
 import { fadeController } from '@/application/zones/fadeController';
 import { LoxoneNotifierAdapter } from '@/adapters/loxone/LoxoneNotifierAdapter';
 import { resolveCoverHost } from '@/shared/utils/net';
+import { toApiQueue } from '@/adapters/http/api/queueProjection';
 import { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import { CollectionService } from '@/adapters/http/api/collectionService';
 import { DiscoverService } from '@/adapters/http/api/discoverService';
@@ -913,6 +914,16 @@ export function createRuntime(): Runtime {
       choose: (zoneId, action) => startBeoremoteAction({ zoneManager, lineIn: lineInActivationService }, zoneId, action),
       handleCommand: (zoneId, command, payload) => zoneManager.handleCommand(zoneId, command, payload),
       powerOff: (zoneId) => void zoneManager.powerOffImmediately(zoneId),
+      queue: {
+        read: (zoneId, start, limit) => toApiQueue(zoneId, zoneManager.getRawQueue(zoneId, start, limit)),
+        change: (zoneId, change) => {
+          const { queue } = zoneManager;
+          if (change.action === 'clear') queue.clear(zoneId);
+          else if (change.action === 'remove') queue.removeByUniqueId(zoneId, change.id);
+          else if (change.action === 'move') queue.moveBeforeUniqueId(zoneId, change.id, change.before ?? 'end');
+          else if (queue.seekInQueue(zoneId, change.id)) zoneManager.handleCommand(zoneId, 'queueplaycurrent');
+        },
+      },
     });
 
     // Subsonic API: exposes the same browsable content (library, radio, bridges)

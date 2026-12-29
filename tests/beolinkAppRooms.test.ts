@@ -38,6 +38,10 @@ class FakeProduct extends EventEmitter {
   setPlaying(playing: Playing) {
     this.playing = playing;
   }
+  queueChanges = 0;
+  queueChanged() {
+    this.queueChanges += 1;
+  }
   setVolume(level: number, muted?: boolean) {
     this.volume = [level, muted];
   }
@@ -83,6 +87,13 @@ function house(on = true) {
       choose: async (id, action) => void asked.push([id, action]),
       handleCommand: (id, command, payload) => void asked.push([id, command, payload]),
       powerOff: (id) => void asked.push([id, 'off']),
+      queue: {
+        read: (zoneId, start, limit) => {
+          const items = ['a', 'b', 'c'].map((id) => ({ id, title: `Nummer ${id}`, artist: 'Miles Davis', album: '', duration: 60, coverUrl: '', source: `library:${id}` }));
+          return { zoneId, items: items.slice(start, start + limit), start, total: items.length, currentIndex: 1 };
+        },
+        change: (id, change) => void asked.push([id, change]),
+      },
     },
     {
       publisher: () => ({ start: async () => undefined, stop: async () => void state.stopped++, publish: () => undefined, unpublish: () => undefined }),
@@ -177,6 +188,40 @@ test('B&O app: it shows what the room plays, from which choice, also under anoth
   assert.deepEqual([living!.playing!.source, living!.playing!.kind], ['linein-tt', 'linein']);
   tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', track: track as never, source: { id: 'tunein:s1', kind: 'radio', name: 'Radio 1' } as never }) });
   assert.deepEqual([living!.playing!.source, living!.playing!.kind, (living!.playing!.track as { station?: string }).station], ['favorite-3', 'radio', 'Radio 1']);
+  await rooms.stop();
+});
+
+test('B&O app: it shows the queue of the room, only while the room plays from it', async () => {
+  const { rooms, products, asked, tell } = house();
+  await rooms.sync();
+  const [living, kitchen] = products;
+  const queue = living!.options.queue!;
+  const plays = (kind: string, rest: Partial<ApiZoneState> = {}) =>
+    tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', shuffle: false, repeat: 'off', source: { id: 'x', kind } as never, group: { members: [9, 30] } as never, ...rest }) });
+  assert.equal(queue(0, 1), null, 'nothing plays');
+  plays('track');
+  assert.deepEqual(queue(1, 1), {
+    items: [{ id: 'b', title: 'Nummer b', artist: 'Miles Davis', album: '', image: '', duration: 60 }],
+    total: 3,
+    current: 1,
+    shuffle: false,
+    repeat: 'off',
+  });
+  const before = living!.queueChanges;
+  tell({ type: 'queue.changed', id: 9, size: 3 });
+  tell({ type: 'queue.changed', id: 30, size: 3 });
+  assert.deepEqual([living!.queueChanges - before, kitchen!.queueChanges], [2, 0], 'its own, and that of a room it is grouped with');
+
+  living!.emit('command', 'shuffle');
+  living!.emit('command', 'repeat');
+  plays('track', { shuffle: true, repeat: 'all' });
+  assert.equal(living!.queueChanges - before, 3);
+  living!.emit('command', 'shuffle');
+  living!.emit('command', 'repeat');
+  living!.emit('queue', { action: 'play', id: 'c' });
+  assert.deepEqual(asked, [[9, 'shuffle', 'on'], [9, 'repeat', 'all'], [9, 'shuffle', 'off'], [9, 'repeat', 'off'], [9, { action: 'play', id: 'c' }]]);
+  plays('airplay');
+  assert.equal(queue(0, 1), null);
   await rooms.stop();
 });
 
