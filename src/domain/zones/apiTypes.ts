@@ -94,6 +94,19 @@ export interface ApiSource {
    * calls the source.
    */
   system?: string;
+  /** Only on a line-in that is a CD changer: where the machine is. */
+  changer?: ApiChanger;
+}
+
+/**
+ * What a CD changer on a line-in says it does. A `disc` without a `track` is the machine on its way
+ * to that disc; both null, it has not told yet.
+ */
+export interface ApiChanger {
+  /** How many discs it holds. */
+  discs: number;
+  disc: number | null;
+  track: number | null;
 }
 
 /**

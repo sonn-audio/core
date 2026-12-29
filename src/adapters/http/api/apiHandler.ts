@@ -46,6 +46,7 @@ import type {
   ApiSearchResult,
   ApiService,
   ApiFavorite,
+  ApiChanger,
   ApiGroup,
   ApiGroupChange,
   ApiFavorites,
@@ -190,6 +191,7 @@ export type ApiHandlerDeps = {
   getServiceLabel: (audiopath: string) => string | null;
   /** The configured name of a line-in, so `source.name` is not the server's MAC. */
   getInputLabel: (inputId: string) => string | null;
+  getChanger?: (inputId: string) => ApiChanger | null;
   /** What a zone is streaming right now, for `format`. */
   getStreamFormat: (zoneId: number) => ApiAudioFormat | null;
   /** This run of playback's counters; null when the room is not playing. */
@@ -2424,6 +2426,7 @@ export class ApiHandler {
       group: (zoneId) => this.deps.getGroup(zoneId),
       serviceLabel: (audiopath) => this.deps.getServiceLabel(audiopath),
       inputLabel: (inputId) => this.deps.getInputLabel(inputId),
+      changer: (inputId) => this.deps.getChanger?.(inputId) ?? null,
       speakerSource: (zoneId) => this.deps.getSpeakerSource?.(zoneId) ?? null,
       transport: (zoneId) => this.deps.getTransport?.(zoneId) ?? null,
       autoplay: (zoneId) => this.deps.getAutoplay?.(zoneId) ?? null,

@@ -2153,8 +2153,17 @@ test('a line-in reports the id you can hand straight back, and its configured na
   );
   assert.equal(api.source?.kind, 'linein');
   assert.equal(api.source?.id, 'linein-a', 'no prefix; this is what PUT /input takes');
+  assert.equal('changer' in (api.source ?? {}), false);
   assert.equal(api.source?.name, 'BeoSound 9000', 'not the MAC');
   assert.equal(api.source?.seekable, false, 'nothing to seek in a live input');
+});
+
+test('a line-in that is a cd changer says where the machine is', () => {
+  const state = { id: 1, name: 'Kitchen', mode: 'play', audiopath: 'linein://cd' } as unknown as ZoneState;
+  const changer = { discs: 6, disc: 3, track: null };
+  const api = toApiZoneState(state, { changer: (id) => (id === 'cd' ? changer : null) });
+  assert.deepEqual(api.source?.changer, changer, 'a disc without a track: on its way there');
+  assert.equal(toApiZoneState({ ...state, audiopath: 'linein:tape' }, { changer: () => null }).source?.changer, undefined);
 });
 
 // A queue mutation used to emit nothing at all, so a client could not tell a queue had

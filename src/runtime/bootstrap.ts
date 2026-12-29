@@ -60,7 +60,7 @@ import { EngineAnalysisFeed } from '@/application/audio/analysisFeed';
 import { zoneSessionKey } from '@/ports/types/SessionKey';
 import { WaveformService } from '@/application/audio/waveformService';
 import { AudioMeter } from '@/application/audio/audioMeter';
-import type { ApiOutputCapabilities } from '@/domain/zones/apiTypes';
+import type { ApiChanger, ApiOutputCapabilities } from '@/domain/zones/apiTypes';
 import { createZoneManager, type ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import { resolveZoneOutputProtocol } from '@/application/zones/outputProtocol';
 import type { AudioServerConfig } from '@/domain/config/types';
@@ -198,6 +198,12 @@ export function createRuntime(): Runtime {
     squeezeliteCore: () => squeezeliteCore,
   });
 
+  /* Where a CD changer on a line-in is, for the public zone object. Built further down, as the rest here. */
+  const resolveChanger = (inputId: string): ApiChanger | null =>
+    lineInActivationService.hasDiscs(inputId)
+      ? { discs: 6, disc: lineInDecks.discOf(inputId), track: lineInDecks.trackOf(inputId) }
+      : null;
+
   const apiEventHub = new ApiEventHub();
   /*
    * The per-room session counters, built here because two paths need the same instance: the notifier
@@ -225,6 +231,7 @@ export function createRuntime(): Runtime {
     autoplay: (zoneId) => zoneManager.getAutoplay(zoneId),
     serviceLabel: resolveServiceLabel,
     inputLabel: resolveInputLabel,
+    changer: resolveChanger,
     streamFormat: resolveStreamFormat,
     volumeLimits: resolveVolumeLimits,
     powerState: resolvePowerState,
@@ -1051,6 +1058,7 @@ export function createRuntime(): Runtime {
       resolveVolumeLimits,
       resolvePowerState,
       resolveInputLabel,
+      resolveChanger,
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),
       serverVersion: readBuildVersion(),
