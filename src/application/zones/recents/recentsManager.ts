@@ -22,6 +22,12 @@ const CLIENT_RECENT_SERVICES = new Set([
   'tunein',
   'custom_stream',
 ]);
+/**
+ * A line-in is no recent. What stands under its name is the song that was recognized on it, and
+ * playing that again only opens the input, with whatever is on it by then.
+ */
+const isLineIn = (item: { audiopath: string }): boolean => /^linein:/i.test(item.audiopath);
+
 function recentsEqual(next: RecentItem[], previous: RecentItem[]): boolean {
   if (next.length !== previous.length) {
     return false;
@@ -152,7 +158,7 @@ export class RecentsManager {
 
   public async get(zoneId: number) {
     const stored = await loadRecents(zoneId);
-    const items = await Promise.all(stored.items.map((item) => this.withCatalogueLogo(item)));
+    const items = await Promise.all(stored.items.filter((item) => !isLineIn(item)).map((item) => this.withCatalogueLogo(item)));
     return {
       ...stored,
       items: items.map((item) => this.normalizeForClient(item)),
@@ -188,11 +194,14 @@ export class RecentsManager {
   }
 
   public async performRecord(zoneId: number, item: QueueItem): Promise<void> {
+    if (isLineIn(item)) {
+      return;
+    }
     const storedRaw = await loadRecents(zoneId);
-    const dedupedItems = this.dedupeByCanonical(storedRaw.items ?? []);
+    const dedupedItems = this.dedupeByCanonical((storedRaw.items ?? []).filter((stored) => !isLineIn(stored)));
     const stored = { ...storedRaw, items: dedupedItems };
     if (dedupedItems.length !== (storedRaw.items ?? []).length) {
-      // Clean up old duplicates eagerly.
+      // Clean up old duplicates and line-ins eagerly.
       const ts = Math.floor(Date.now() / 1000);
       await saveRecents(zoneId, { ts, items: dedupedItems });
     }

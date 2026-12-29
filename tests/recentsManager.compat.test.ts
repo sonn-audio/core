@@ -282,3 +282,20 @@ test('a Radio Paradise recent shows the catalogue logo, as its favourite does (#
     assert.deepEqual(asked, ['radioparadise:0'], 'only the catalogue station is looked up');
   });
 });
+
+test('a line-in is not a recent, and one kept before is no longer listed', async () => {
+  await withTempCwd(async () => {
+    const file = path.join(process.cwd(), 'data', 'recents', '9.json');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const kept = (audiopath: string, title: string) => ({ audiopath, title, coverurl: '', owner: 'nouser', owner_id: 'nouser', service: 'x', serviceType: 3, type: 2 });
+    await fs.writeFile(file, JSON.stringify({ ts: 1, items: [kept('linein://deck', 'So What'), kept('https://example.com/radio.mp3', 'Web Radio')] }));
+    const told: number[] = [];
+    const recentsManager = createRecentsManager({
+      notifier: { notifyRecentlyPlayedChanged: (zoneId: number) => told.push(zoneId) } as any,
+      contentPort: { getDefaultSpotifyAccountId: () => null, getBridgeRegistry: () => EMPTY_REGISTRY, resolveMetadata: async () => null } as any,
+    });
+    await recentsManager.record(9, { audiopath: 'linein://deck', title: 'Blue in Green' } as any);
+    assert.deepEqual(told, []);
+    assert.deepEqual((await recentsManager.get(9)).items.map((item) => item.title), ['Web Radio']);
+  });
+});
