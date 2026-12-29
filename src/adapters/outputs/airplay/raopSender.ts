@@ -462,6 +462,11 @@ function ntpToFrames(ntp: bigint): bigint {
   return seconds * BigInt(SAMPLE_RATE) + ((fraction * BigInt(SAMPLE_RATE)) >> 32n);
 }
 
+/** Absolute NTP time, which counts from 1900, to milliseconds since 1970. */
+export function ntpToUnixMs(ntp: bigint): number {
+  return Number((ntp >> 32n) - NTP_EPOCH_DELTA) * 1000 + Number(((ntp & 0xffff_ffffn) * 1000n) >> 32n);
+}
+
 function clampVolume(value: number, fallback: number): number {
   if (!Number.isFinite(value)) {
     return fallback;

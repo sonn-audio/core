@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { AirPlayConnection, PtpEngine } from '@sonn-audio/node-airplay';
 import { test } from './testHarness';
-import { Ap2Sender } from '../src/adapters/outputs/airplay/ap2Sender';
+import { computeGroupAnchorNtp, Ap2Sender } from '../src/adapters/outputs/airplay/ap2Sender';
+import { ntpToUnixMs } from '../src/adapters/outputs/airplay/raopSender';
 
 test('a receiver is given the clock after its session setup and before the stream', async () => {
   const calls: string[] = [];
@@ -37,4 +38,9 @@ test('a receiver is given the clock after its session setup and before the strea
     AirPlayConnection.open = open;
     Object.assign(PtpEngine.prototype, { start, syncPeer });
   }
+});
+
+test('the shared start of a group is the same moment on both lanes', () => {
+  const at = ntpToUnixMs(computeGroupAnchorNtp(3000));
+  assert.ok(Math.abs(at - Date.now() - 3000) < 50, `${new Date(at).toISOString()}`);
 });

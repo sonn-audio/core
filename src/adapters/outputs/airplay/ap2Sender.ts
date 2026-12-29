@@ -19,6 +19,7 @@ import { ntpNow } from '@sonn-audio/node-airplay';
 import { createLogger } from '@/shared/logging/logger';
 import { collapseRepeats } from '@/shared/logging/collapseRepeats';
 import type { AirplaySender } from '@/adapters/outputs/airplay/airplaySender';
+import { ntpToUnixMs } from '@/adapters/outputs/airplay/raopSender';
 import { PcmRing } from '@/adapters/outputs/airplay/pcmRing';
 import { PacketClock } from '@/adapters/outputs/airplay/packetClock';
 
@@ -117,7 +118,7 @@ class SharedPtp {
 const sharedPtp = new SharedPtp();
 
 /**
- * A shared playback instant `prebufferMs` from now, as unix-epoch NTP.
+ * A shared playback instant `prebufferMs` from now, as NTP time.
  *
  * Every member of a sync group is handed the same value, so they map the same
  * frame to the same moment however far ahead each one runs.
@@ -215,7 +216,7 @@ export class Ap2Sender implements AirplaySender {
    * Start as a member of a sync group.
    *
    * `basePlayNtp` is the shared instant every member is handed, in the
-   * unix-epoch NTP fixed point the RAOP path uses (seconds << 32 | fraction).
+   * NTP fixed point the RAOP path uses (seconds since 1900 << 32 | fraction).
    * Our PTP timeline is the host's realtime clock, the same base, so the two
    * protocols can express one instant — which is what lets a mixed group of
    * AirPlay 1 and AirPlay 2 zones line up.
@@ -628,16 +629,6 @@ export class Ap2Sender implements AirplaySender {
     }
     this.clock.pump(this.ring, (pcm) => sender.sendPacket(pcm), LEAD_MS, this.timing === 'ntp');
   }
-}
-
-/**
- * Unix-epoch NTP fixed point (seconds << 32 | fraction) to milliseconds — the
- * form the group controller hands out, shared with the RAOP path.
- */
-function ntpToUnixMs(ntp: bigint): number {
-  const seconds = ntp >> 32n;
-  const fraction = ntp & 0xffff_ffffn;
-  return Number(seconds) * 1000 + Number((fraction * 1000n) >> 32n);
 }
 
 function clampVolume(value: number, fallback: number): number {
