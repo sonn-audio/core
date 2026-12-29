@@ -1,5 +1,5 @@
 import { PassThrough } from 'node:stream';
-import { FFMPEG_LOW_LATENCY_ARGS } from '@/engine/ffmpegArgs';
+import { pipeOpenArgs } from '@/engine/ffmpegArgs';
 import { PcmDspStage } from '@/engine/pcmDsp';
 import type { AudioSession } from '@/engine/audioSession';
 
@@ -111,7 +111,7 @@ export class SessionStarter {
     // format, ffmpeg still runs an analyze phase that buffers ~1.1 s of PCM before
     // producing any output. Setting analyzeduration=0 reduces that to ~50 ms.
     const inputArgs = [
-      ...FFMPEG_LOW_LATENCY_ARGS,
+      ...pipeOpenArgs(s.source),
       ...(paceInput ? ['-re'] : []),
       '-f', fmt,
       '-ar', String(sr),

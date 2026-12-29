@@ -29,6 +29,10 @@ export const FFMPEG_LOW_LATENCY_ARGS: readonly string[] = [
  * the full 32 KB probe. The probe limits alone give the same fast start and decode every sample.
  */
 export const FFMPEG_FAST_OPEN_ARGS: readonly string[] = ['-probesize', '32k', '-analyzeduration', '0'];
+/** Audio with moments on it is timed from its first sample, so none of it may be lost. */
+export const pipeOpenArgs = (source: PlaybackSource): readonly string[] =>
+  source.kind === 'pipe' && source.heardAlong ? FFMPEG_FAST_OPEN_ARGS : FFMPEG_LOW_LATENCY_ARGS;
+
 /**
  * Whether a source has to be dithered on its way to the output even at its own sample rate.
  *
@@ -326,7 +330,7 @@ export class FfmpegArgBuilder {
       const format = this.source.format ?? 's16le';
       const paceInput = this.source.realTime !== false;
       return [
-        ...FFMPEG_LOW_LATENCY_ARGS,
+        ...pipeOpenArgs(this.source),
         ...(paceInput ? ['-re'] : []),
         '-f', format, '-ar', String(sampleRate), '-ac', String(channels),
         '-i', this.source.path,

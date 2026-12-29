@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from '../testHarness';
 import { FfmpegArgBuilder } from '../../src/engine/ffmpegArgs';
+import { pipeOpenArgs } from '../../src/engine/ffmpegArgs';
 import type { PlaybackSource } from '../../src/engine/audioSession';
 import type { AudioOutputSettings } from '../../src/engine/audioFormat';
 
@@ -433,4 +434,11 @@ test('the two-stage decoder paces a source the way the single process does', () 
   // A codec with a bitrate is paced from the output side, as before.
   const mp3 = makeBuilder({ kind: 'url', url: 'https://cdn.example/a.flac', realTime: false }, 'mp3');
   assert.ok(!mp3.buildPcmDecoderArgs().includes('-re'));
+});
+
+test('sound with moments on it is opened without losing its beginning', () => {
+  // `nobuffer` throws away what ffmpeg probes: 32 KB, 171 ms of 48 kHz, which had a room ahead by that much.
+  const pipe = { kind: 'pipe', path: 'x' } as const;
+  assert.ok(pipeOpenArgs(pipe).includes('nobuffer'));
+  assert.ok(!pipeOpenArgs({ ...pipe, heardAlong: { nextAt: () => 0 } }).includes('nobuffer'));
 });
