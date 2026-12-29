@@ -12,7 +12,7 @@ const LABEL = 'beolink';
 /** Audio comes about two seconds early. Up to this long ahead it is waited for; then silence takes its place. */
 const LATEST_MS = 1000;
 const FILL_EVERY_MS = 100;
-/** Nothing came for this long: the product was paused. What it sent before has sounded by then. */
+/** Nothing came for this long: the product stands still, though it did not say so. What it sent before has sounded by then. */
 const PAUSED_MS = 2500;
 /** How long a group gets to take over a session that began in the app. */
 const JOIN_MS = 5000;
@@ -197,6 +197,10 @@ export class BeolinkInputService {
     receiver.room = room;
     room.on('session', (session) => this.begin(receiver, session));
     room.on('audio', (chunk) => this.hear(receiver, chunk));
+    room.on('paused', (paused) => {
+      this.log.info(paused ? 'the product was paused' : 'the product goes on', { zoneId });
+      if (paused && receiver.heard) this.pause(receiver);
+    });
     room.on('end', () => this.end(receiver));
     room.on('refused', (err) => this.log.warn('the product did not take the room along', { zoneId, message: err.message }));
     room.on('unhandled', ({ element }) => this.log.debug('a product asked something else', { zoneId, element }));
@@ -262,9 +266,7 @@ export class BeolinkInputService {
           heard.pcm.fill(performance.now() + LATEST_MS);
           return;
         }
-        this.silence(receiver);
-        if (receiver.playing) receiver.playing.paused = true;
-        this.controller?.pausePlayback(receiver.zoneId);
+        this.pause(receiver);
       }, FILL_EVERY_MS),
     };
     receiver.heard = heard;
@@ -319,6 +321,12 @@ export class BeolinkInputService {
     } else if (news.type === 'progress' && news.position !== undefined && !playing.paused) {
       this.controller?.updateTiming(zoneId, news.position, news.duration ?? 0);
     }
+  }
+
+  private pause(receiver: Receiver): void {
+    this.silence(receiver);
+    if (receiver.playing) receiver.playing.paused = true;
+    this.controller?.pausePlayback(receiver.zoneId);
   }
 
   /** Lets go of the audio, not of the session: what comes next begins anew. */

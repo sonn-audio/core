@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { performance } from 'node:perf_hooks';
+import type { Writable } from 'node:stream';
 import { test } from './testHarness';
 import type { AppLeader } from '@sonn-audio/node-beolink';
 import { BeolinkInputService, type BeolinkLeaderProduct } from '../src/adapters/inputs/beolink/beolinkInputService';
@@ -201,6 +202,21 @@ test('BeoLink input: the product pauses, and the room with it; it goes on when a
   assert.equal(sources.length, 2);
   assert.deepEqual(calls.at(-1), ['start', 1, 'beolink']);
   input.shutdown();
+});
+
+test('BeoLink input: a product that says it pauses has the room pause at once', () => {
+  const { input, rooms, calls, sources, chunk } = house();
+  input.syncZones([room(1, 'Woonkamer')]);
+  const { room: receiver } = rooms[0]!;
+  receiver.emit('session', session);
+  receiver.emit('audio', chunk(2000));
+  receiver.emit('paused', true);
+  receiver.emit('paused', false);
+  assert.deepEqual(calls, [['start', 1, 'beolink'], ['pause', 1]]);
+  assert.equal((sources[0]!.stream as unknown as Writable).writableEnded, true);
+  receiver.emit('audio', chunk(2000));
+  assert.deepEqual(calls.at(-1), ['start', 1, 'beolink']);
+  receiver.emit('end', undefined);
 });
 
 test('BeoLink input: the room shows what the product plays, its buttons go there, and leaving is its own', async () => {
