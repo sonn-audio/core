@@ -81,6 +81,8 @@ export type BeolinkQueueRoom = {
   choose(id: string): Promise<boolean>;
   /** While something was chosen on the product, which may be of our queue: whether it was. */
   isChoosing(): Promise<boolean> | null;
+  /** The level the room last gave the product, and when. */
+  askedLevel(): { level: number; at: number } | null;
 };
 
 type Receiving = BeolinkReceiverEvents & {
@@ -365,6 +367,12 @@ export class BeolinkNetwork {
 
   public isChoosing(jid: string): Promise<boolean> | null {
     for (const room of this.queueRooms.values()) if (room.jid === jid) return room.isChoosing();
+    return null;
+  }
+
+  /** The level a room last gave its product, and when. */
+  public askedLevel(jid: string): { level: number; at: number } | null {
+    for (const room of this.queueRooms.values()) if (room.jid === jid) return room.askedLevel();
     return null;
   }
 

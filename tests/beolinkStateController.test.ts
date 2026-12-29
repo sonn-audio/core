@@ -17,7 +17,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
   const asked: string[] = [];
   let ears: ServerResponse | null = null;
   const web = createServer((request, response) => {
-    if (request.url === '/BeoNotify/Notifications') {
+    if (request.url!.startsWith('/BeoNotify/Notifications')) {
       ears = response;
       response.flushHeaders();
       return;
@@ -33,7 +33,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
   const origin = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
   const patches: Array<Partial<ZoneState>> = [];
   const takeovers: unknown[] = [];
-  const own = { session: false, level: true, choosing: null as Promise<boolean> | null, said: [] as number[], groups: 0 };
+  const own = { session: false, level: true, choosing: null as Promise<boolean> | null, asked: null as { level: number; at: number } | null, said: [] as number[], groups: 0 };
   const zone = { id: 1, name: 'Living', output: { host: origin, ...output }, volumes } as any;
   const controller = new BeoLinkStateController({
     zone,
@@ -44,7 +44,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
     },
     hasOwnSession: () => own.session,
     onSpeakerGroup: () => void own.groups++,
-    products: { addressOf: () => undefined, hasRoomLevel: () => own.level, saysLevel: (_jid, level) => void own.said.push(level), isChoosing: () => own.choosing, listenAlong: async (...asked) => ({ asked, stop: async () => undefined }) as never },
+    products: { addressOf: () => undefined, hasRoomLevel: () => own.level, saysLevel: (_jid, level) => void own.said.push(level), isChoosing: () => own.choosing, askedLevel: () => own.asked, listenAlong: async (...asked) => ({ asked, stop: async () => undefined }) as never },
   });
   controller.start();
   for (let i = 0; !ears && i < 100; i++) await wait(5);
@@ -64,7 +64,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
     web.closeAllConnections();
     web.close();
   };
-  return { controller, zone, asked, own, takeovers, origin, say, does, close };
+  return { controller, patches, zone, asked, own, takeovers, origin, say, does, close };
 }
 
 const source = (jid: string, friendlyName: string, type: string, category: string) => ({
@@ -140,6 +140,37 @@ test('beolink controller: in a room that plays over BeoLink only the level comes
   own.session = false;
   assert.deepEqual(await say('VOLUME', volume(25)), []);
   assert.deepEqual(takeovers, []);
+  close();
+});
+
+test('beolink controller: a level from before the one just asked for does not come back, unless it stays', async () => {
+  const { patches, say, does, own, close } = await room({ id: 'beolink', jid: PRODUCT }, { maxVolume: 60 });
+  own.session = true;
+  await say('SOURCE', source(ROOM, 'Living', 'MUSIC', 'MUSIC'));
+  // The output has just set the level of the room.
+  own.asked = { level: 40, at: Date.now() };
+  assert.deepEqual(await say('VOLUME', volume(30)), []);
+  assert.deepEqual(await say('VOLUME', volume(40)), [{ volume: 40 }]);
+  await wait(1050);
+  assert.deepEqual(await say('VOLUME', volume(41)), [{ volume: 41 }], 'the older level is forgotten, and a button is followed at once');
+  // Somebody turned the product itself in that same second.
+  own.asked = { level: 40, at: Date.now() - 900 };
+  assert.deepEqual(await say('VOLUME', volume(35)), []);
+  await wait(120);
+  assert.deepEqual(patches, [{ volume: 35 }]);
+  // Before the product has the level of its room, it is put right without waiting.
+  own.level = false;
+  own.asked = { level: 40, at: Date.now() };
+  await say('VOLUME', volume(25));
+  assert.equal(own.said.at(-1), 25);
+  // A source of the product itself, of which the level goes past the output.
+  own.level = true;
+  own.asked = null;
+  own.session = false;
+  await say('SOURCE', source(PRODUCT, 'B&O Radio', 'BEO RADIO', 'RADIO'));
+  await does('volume', '50');
+  assert.deepEqual(await say('VOLUME', volume(45)), []);
+  assert.deepEqual(await say('VOLUME', volume(50)), [{ volume: 50 }]);
   close();
 });
 

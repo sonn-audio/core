@@ -22,6 +22,8 @@ export type BeolinkProducts = {
   listenAlong(zoneId: number, leader: AppLeader, rooms: number[], onEnd: HeardEnd): Promise<HeardSource>;
   /** While something was chosen on a product, which may be of the queue we put in it: whether it was. */
   isChoosing?(jid: string): Promise<boolean> | null;
+  /** The level the output of a room last gave the product, and when. */
+  askedLevel?(jid: string): { level: number; at: number } | null;
 };
 
 type BeoLinkControllerOptions = {
@@ -52,6 +54,8 @@ const COMMANDS: Record<string, ProductCommand> = {
   repeat: 'repeat',
   shuffle: 'shuffle',
 };
+/** While somebody moves a fader the product still tells of the levels before; what it says last counts after this. */
+const LEVEL_SETTLES_MS = 1000;
 const WITH_PARAMETER: ReadonlySet<ProductCommand> = new Set(['join', 'leave', 'repeat', 'shuffle']);
 
 /**
@@ -77,6 +81,9 @@ export class BeoLinkStateController implements ZoneStateController {
   private audiotype: number | null = null;
   /** What the product said since something was chosen on it. */
   private kept: ProductNews[] | null = null;
+  private levelTimer: NodeJS.Timeout | null = null;
+  /** The connection is lost, and that was told. */
+  private isLost = false;
 
   constructor(private readonly options: BeoLinkControllerOptions) {
     this.zone = options.zone;
@@ -86,8 +93,15 @@ export class BeoLinkStateController implements ZoneStateController {
     const now = (): string | undefined => (jid ? options.products?.addressOf(jid) : undefined);
     this.product = address || jid ? new WebProduct(() => now() ?? address ?? '') : null;
     this.product?.on('news', (news) => this.hear(news));
-    this.product?.on('online', () => this.log.info('beolink state stream active', { zoneId: this.zone.id, product: this.product?.origin }));
-    this.product?.on('offline', ({ reason, retryMs }) => this.log.warn('beolink state stream lost; reconnecting', { zoneId: this.zone.id, reason, retryMs }));
+    this.product?.on('online', () => {
+      this.isLost = false;
+      this.log.info('beolink state stream active', { zoneId: this.zone.id, product: this.product?.origin });
+    });
+    this.product?.on('offline', ({ reason, retryMs }) => {
+      // It is tried again every few seconds, for as long as the product is off.
+      if (!this.isLost) this.log.warn('beolink state stream lost; reconnecting', { zoneId: this.zone.id, reason, retryMs });
+      this.isLost = true;
+    });
   }
 
   public start(): void {
@@ -100,6 +114,7 @@ export class BeoLinkStateController implements ZoneStateController {
 
   public stop(): void {
     this.product?.stop();
+    this.forgetLevel();
   }
 
   public handleCommand(command: string, payload?: string): boolean {
@@ -154,6 +169,7 @@ export class BeoLinkStateController implements ZoneStateController {
     if (news.type !== 'volume' && this.keep(news)) return;
     const followed = this.follows !== null;
     if (this.jid && !this.isNewsToUs(news)) return;
+    if (news.type === 'volume' && this.isSettling(news)) return;
     if (news.type === 'ended') {
       // An input such as a turntable says its track has ended while it plays on.
       if (this.audiotype === AudioType.LineIn || this.audiotype === AudioType.Bluetooth) return;
@@ -195,6 +211,23 @@ export class BeoLinkStateController implements ZoneStateController {
       if (!isOurs) for (const one of kept) this.hear(one);
     });
     return true;
+  }
+
+  /** Whether this is a level from before the one that was just asked for. Without better news it is heard later. */
+  private isSettling(news: Extract<ProductNews, { type: 'volume' }>): boolean {
+    this.forgetLevel();
+    const [asked] = [this.product?.asked, this.jid ? this.options.products?.askedLevel?.(this.jid) : null]
+      .filter((one) => one != null)
+      .sort((a, b) => b.at - a.at);
+    const left = asked && asked.level !== news.level ? asked.at + LEVEL_SETTLES_MS - Date.now() : 0;
+    if (left <= 0) return false;
+    this.levelTimer = setTimeout(() => this.hear(news), left);
+    return true;
+  }
+
+  private forgetLevel(): void {
+    if (this.levelTimer) clearTimeout(this.levelTimer);
+    this.levelTimer = null;
   }
 
   /** The product whose source this one plays along with. */

@@ -136,6 +136,7 @@ export class BeolinkOutput implements ZoneOutput {
       choosing: () => void this.choosing(ASK_MS),
       choose: (id) => this.choose(id),
       isChoosing: () => this.choice?.isOurs ?? null,
+      askedLevel: () => this.product.asked,
     });
   }
 
