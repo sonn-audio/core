@@ -234,6 +234,11 @@ test('SendspinLineInService starts a wanted rc1 source again when it reports its
     clientHooks.onSourceSignalChanged?.({} as any, 'present');
     assert.deepEqual(sent, [{ source: { command: 'start' } }]);
 
+    // One that measures nothing until it streams is started on its connection alone.
+    sent.length = 0;
+    clientHooks.onIdentified?.({} as any, null);
+    assert.deepEqual(sent, [{ source: { command: 'start' } }]);
+
     // Absent ends nothing; the source closes its own stream.
     sent.length = 0;
     clientHooks.onSourceSignalChanged?.({} as any, 'absent');

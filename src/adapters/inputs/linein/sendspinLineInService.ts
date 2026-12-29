@@ -274,15 +274,15 @@ export class SendspinLineInService {
        * stream when it stops sending, and the input stays selected until someone deselects it.
        */
       onSourceSignalChanged: (_session, signal) => {
-        const mapping = this.mappings.get(clientId);
-        this.log.info('sendspin line-in signal changed', { clientId, inputId: mapping?.inputId, signal });
-        if (signal !== 'present' || !mapping || !this.wanted.has(clientId) || this.activeSources.has(clientId)) {
-          return;
-        }
-        if (!this.sendSourceSettings(clientId, mapping.inputId, SourceCommand.START)) {
-          this.sendSourceCommand(clientId, SourceCommand.START);
-        }
+        const inputId = this.mappings.get(clientId)?.inputId;
+        this.log.info('sendspin line-in signal changed', { clientId, inputId, signal });
+        if (signal === 'present') this.startAgain(clientId);
       },
+      /*
+       * A source that only measures its input while it streams reports `absent` on every new
+       * connection, until somebody starts it: waiting for its signal is waiting forever.
+       */
+      onIdentified: () => this.startAgain(clientId),
       /*
        * A conformant source states its format here, not in its hello, so this is the
        * first and only place we learn it. Restart the ingest rather than patch it:
@@ -333,6 +333,15 @@ export class SendspinLineInService {
       },
     });
     this.hookStops.set(clientId, stop);
+  }
+
+  /** Start a wanted input that is not streaming: its new session never heard the `start`. */
+  private startAgain(clientId: string): void {
+    const mapping = this.mappings.get(clientId);
+    if (!mapping || !this.wanted.has(clientId) || this.activeSources.has(clientId)) return;
+    if (!this.sendSourceSettings(clientId, mapping.inputId, SourceCommand.START)) {
+      this.sendSourceCommand(clientId, SourceCommand.START);
+    }
   }
 
   private unregisterHooks(clientId: string): void {
