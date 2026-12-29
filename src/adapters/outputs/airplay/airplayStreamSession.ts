@@ -32,12 +32,15 @@ export class AirplayStreamSession {
    * @param musicKey The key of the music the room plays now, asked at every subscribe: a room in
    *   a group plays the group's music.
    * @param followsOthers Whether outputs of another kind play the same music.
+   * @param isHeard Whether anyone reads it. A stream nobody reads fills up and holds back the music for all others,
+   *   so once what it had has ended it does not go on to the next.
    */
   constructor(
     private readonly zoneId: number,
     private readonly engine: EnginePort,
     private readonly musicKey: () => SessionKey = () => zoneSessionKey(zoneId),
     private readonly followsOthers: () => boolean = () => false,
+    private readonly isHeard: () => boolean = () => true,
   ) {}
 
   /**
@@ -257,6 +260,10 @@ export class AirplayStreamSession {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.stream || this.stream.destroyed) return;
+      if (!this.isHeard()) {
+        this.stream.destroy();
+        return;
+      }
       const next = this.createSourceStream();
       if (next) {
         // In step with others only what is heard next counts, not what is left of the stream before.

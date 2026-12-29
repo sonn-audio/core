@@ -151,6 +151,7 @@ function output(network: BeolinkNetwork, zoneId = 5, jid = JID, holdMs = 0, host
   const commands: string[] = [];
   const errors: string[] = [];
   const timers: NodeJS.Timeout[] = [];
+  const streams: PassThrough[] = [];
   const state: { volume: number; qid?: string } = { volume: 20 };
   const own: { session: unknown; key: number } = { session: { state: 'playing' }, key: zoneId };
   const ports = makeOutputPortsFake({} as ConfigPort);
@@ -163,6 +164,7 @@ function output(network: BeolinkNetwork, zoneId = 5, jid = JID, holdMs = 0, host
         const stream = new PassThrough({ highWaterMark: 1 << 22 });
         const timer = setInterval(() => stream.write(Buffer.alloc(8820, 1)), 20);
         timers.push(timer);
+        streams.push(stream);
         stream.once('close', () => clearInterval(timer));
         return stream;
       },
@@ -172,7 +174,7 @@ function output(network: BeolinkNetwork, zoneId = 5, jid = JID, holdMs = 0, host
     outputHandlers: { ...ports.outputHandlers, onOutputError: (_zone: number, reason: string) => void errors.push(reason) },
   });
   const zone = new BeolinkOutput(zoneId, { jid, ...(host ? { host } : {}) }, ports, 200, holdMs);
-  return { zone, state, own, commands, errors, close: () => timers.forEach(clearInterval) };
+  return { zone, state, own, streams, commands, errors, close: () => timers.forEach(clearInterval) };
 }
 
 const session = (id: string) => ({ zoneId: 5, stream: { id }, playbackSource: { kind: 'url', url: `http://localhost/${id}` } }) as never;
@@ -711,4 +713,34 @@ test('beolink: the address of an item is held open until the product is back', a
   assert.deepEqual(asked, ['soon 5', '5 a b', '5 a']);
   web.closeAllConnections();
   web.close();
+});
+
+test('beolink: a room whose product went does not hold back the music of the others', async () => {
+  const { playbacks, network } = house();
+  const { zone, own, streams, close } = output(network, 5, JID, 10_000);
+  // Paused it waits, but only for the music it had.
+  await zone.play(session('a'));
+  own.session = { state: 'paused' };
+  await zone.pause(null);
+  playbacks[0]!.leave();
+  await wait(50);
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0]!.destroyed, false);
+  own.session = { state: 'playing' };
+  streams[0]!.destroy();
+  await wait(300);
+  assert.equal(streams.length, 1, 'it does not read what comes next');
+  // It plays again as before.
+  await zone.play(session('b'));
+  await wait(60);
+  assert.equal(streams.length, 2);
+  assert.ok(playbacks[1]!.heard > 0);
+  // Not paused, it lets go at once.
+  await zone.pause(null);
+  playbacks[1]!.leave();
+  await wait(50);
+  assert.equal(streams[1]!.destroyed, true);
+  await zone.dispose();
+  await network.stop();
+  close();
 });

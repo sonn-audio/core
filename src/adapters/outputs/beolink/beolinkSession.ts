@@ -69,7 +69,7 @@ export class BeolinkSession {
     leadMs: number,
   ) {
     this.pacer = new BeolinkPacer(this.ring, leadMs);
-    this.stream = new AirplayStreamSession(zoneId, ports.engine, () => key, () => (ports.groupTracker.getGroupByZone(zoneId)?.members.length ?? 1) > this.members.size);
+    this.stream = new AirplayStreamSession(zoneId, ports.engine, () => key, () => (ports.groupTracker.getGroupByZone(zoneId)?.members.length ?? 1) > this.members.size, () => this.members.size > 0);
     this.stream.setOnResubscribe((next) => {
       this.forget();
       this.ring.attach(next);
@@ -195,6 +195,12 @@ export class BeolinkSession {
       return;
     }
     this.pacer.stop();
+    // Paused music waits, to go on where it was heard. What plays on for others is not held back.
+    if (this.ports.audioManager.getSession(this.key)?.state !== 'paused') {
+      this.ring.detach();
+      this.stream.dispose();
+      this.forget();
+    }
     const { player } = this;
     this.player = null;
     this.playback = null;
