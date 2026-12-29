@@ -13,6 +13,8 @@ export type LineInSession = {
   id: string;
   stream: PassThrough;
   format?: LineInSessionFormat;
+  /** For audio with moments on it: when the first frame nobody has read yet sounds, on `performance.now()`. */
+  nextAt?: () => number;
 };
 
 /**

@@ -525,7 +525,8 @@ export class LineInMetadataService {
     return Buffer.concat([header, pcm]);
   }
 
-  private applyMetadata(inputId: string, metadata: LineInMetadata): void {
+  /** Shows what plays in the rooms that are on the line-in. */
+  public applyMetadata(inputId: string, metadata: LineInMetadata): void {
     if (!metadata.title && !metadata.artist && !metadata.album && !metadata.coverurl) {
       return;
     }

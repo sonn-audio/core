@@ -8,6 +8,7 @@ type LineInIngestSession = {
   startedAt: number;
   bytesIn: number;
   format?: LineInIngestFormat;
+  nextAt?: () => number;
   stop: (reason?: string) => void;
 };
 
@@ -31,7 +32,15 @@ export class LineInIngestRegistry {
   public start(
     id: string,
     source: NodeJS.ReadableStream,
-    options: { format?: LineInIngestFormat } = {},
+    options: {
+      format?: LineInIngestFormat;
+      /**
+       * For audio with moments on it: when the first frame nobody has read yet sounds, on
+       * `performance.now()`. The stream is then handed on as it is; another one behind it would hold
+       * frames this does not know of.
+       */
+      nextAt?: () => number;
+    } = {},
   ): LineInIngestSession {
     const trimmed = id.trim();
     const inputId = trimmed || 'unknown';
@@ -43,13 +52,15 @@ export class LineInIngestRegistry {
     const channels = options.format?.channels ?? 2;
     const bytesPerSample = options.format ? Math.max(1, Math.floor(options.format.bitDepth / 8)) : 2;
     const logIntervalMs = 5000;
-    const stream = new PassThrough({ highWaterMark: LINEIN_INGEST_HIGH_WATER_MARK });
+    const direct = options.nextAt && source instanceof PassThrough ? source : null;
+    const stream = direct ?? new PassThrough({ highWaterMark: LINEIN_INGEST_HIGH_WATER_MARK });
     const session: LineInIngestSession = {
       id: inputId,
       stream,
       startedAt: Date.now(),
       bytesIn: 0,
       format: options.format,
+      ...(direct ? { nextAt: options.nextAt } : {}),
       stop: (reason?: string) => {
         if (!this.sessions.has(inputId)) {
           return;
@@ -101,11 +112,11 @@ export class LineInIngestRegistry {
       this.log.warn('line-in ingest stream error', { inputId, message });
     };
 
-    source.on('data', onData);
+    if (!direct) source.on('data', onData);
     source.on('end', onEnd);
     source.on('close', onClose);
     source.on('error', onError);
-    source.pipe(stream);
+    if (!direct) source.pipe(stream);
 
     this.sessions.set(inputId, session);
     this.notifyStarted(session);

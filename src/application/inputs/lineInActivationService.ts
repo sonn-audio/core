@@ -232,8 +232,9 @@ export class LineInActivationService {
         format: pcmFormat,
         sampleRate,
         channels,
-        realTime: true,
+        realTime: session?.nextAt === undefined,
         stream,
+        ...(session?.nextAt ? { heardAlong: { nextAt: session.nextAt } } : {}),
       },
       {
         title,

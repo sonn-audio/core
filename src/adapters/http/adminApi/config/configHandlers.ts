@@ -3,6 +3,7 @@ import type { ComponentLogger } from '@/shared/logging/logger';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { ContentManager } from '@/adapters/content/contentManager';
 import type { LoxoneWsNotifier } from '@/adapters/loxone/ws/notifier';
+import type { BeolinkLineInService } from '@/adapters/inputs/linein/beolinkLineInService';
 import type { SendspinLineInService } from '@/adapters/inputs/linein/sendspinLineInService';
 import type { DlnaLineInService } from '@/adapters/inputs/linein/dlnaLineInService';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
@@ -29,6 +30,7 @@ export type ConfigHandlerDeps = {
   contentManager: ContentManager;
   loxoneNotifier: LoxoneWsNotifier;
   sendspinLineInService: SendspinLineInService;
+  beolinkLineInService: Pick<BeolinkLineInService, 'refresh'>;
   dlnaLineInService?: DlnaLineInService;
   zoneManager: ZoneManagerFacade;
   /** Start/stop the DLNA MediaServer advertisement to match its current enabled
@@ -412,6 +414,7 @@ async function handleInputsUpdate(
   if (lineInUpdated) {
     deps.loxoneNotifier.notifyLineInChanged();
     deps.sendspinLineInService.refresh();
+    deps.beolinkLineInService.refresh();
     deps.dlnaLineInService?.refresh();
   }
   await reloadZones(deps);

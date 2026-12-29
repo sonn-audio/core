@@ -64,6 +64,7 @@ import type { AudioServerConfig } from '@/domain/config/types';
 import { PlaybackService } from '@/application/playback/PlaybackService';
 import { AirplayInputService } from '@/adapters/inputs/airplay/airplayInputService';
 import { LineInMetadataService } from '@/adapters/inputs/linein/lineInMetadataService';
+import { BeolinkLineInService } from '@/adapters/inputs/linein/beolinkLineInService';
 import { SendspinLineInService } from '@/adapters/inputs/linein/sendspinLineInService';
 import { DlnaLineInService } from '@/adapters/inputs/linein/dlnaLineInService';
 import { MusicAssistantStreamService } from '@/adapters/inputs/musicassistant/musicAssistantStreamService';
@@ -341,6 +342,17 @@ export function createRuntime(): Runtime {
   const sendspinLineInService = new SendspinLineInService(lineInRegistry, sendspinHookRegistry, configPort);
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);
   const lineInActivation = new LineInActivationRegistry();
+  const lineInMetadataService = new LineInMetadataService(lineInRegistry);
+  const beolinkNetwork = new BeolinkNetwork(configPort);
+  const beolinkLineInService = new BeolinkLineInService({
+    configPort,
+    network: beolinkNetwork,
+    registry: lineInRegistry,
+    isPlaying: (inputId) =>
+      requireZoneManager().getAllZoneStates().some(({ mode, audiopath }) => mode === 'play' && (audiopath === `linein:${inputId}` || audiopath === `linein://${inputId}`)),
+    show: (inputId, track) => lineInMetadataService.applyMetadata(inputId, track),
+    findProducts: () => outputDiscovery.beolink({}),
+  });
   // One long-lived owner of zone→line-in state, shared by every adapter that can
   // select a source. It must outlive the Loxone processor, which is rebuilt on each
   // connect and would otherwise orphan its ingest listeners.
@@ -349,10 +361,10 @@ export function createRuntime(): Runtime {
     source: createLineInSourceAdapter({
       ingest: lineInRegistry,
       sendspin: sendspinLineInService,
+      beolink: beolinkLineInService,
       activation: lineInActivation,
     }),
   });
-  const lineInMetadataService = new LineInMetadataService(lineInRegistry);
   const musicAssistantStreamService = new MusicAssistantStreamService(outputHandlersProxy, configPort);
   const musicAssistantInputService = new MusicAssistantInputService(musicAssistantStreamService);
   let airplayInputService: AirplayInputService | null = null;
@@ -374,7 +386,6 @@ export function createRuntime(): Runtime {
     throw new Error('airplay input service not initialized');
   }
   const bluetoothInputService = new BluetoothInputService(sendspinHookRegistry);
-  const beolinkNetwork = new BeolinkNetwork(configPort);
   const beolinkInputService = new BeolinkInputService(configPort, beolinkNetwork);
   const inputsAdapter = createInputsAdapter({
     airplay: airplayInputService,
@@ -676,6 +687,7 @@ export function createRuntime(): Runtime {
 
     lineInMetadataService.start();
     sendspinLineInService.start();
+    beolinkLineInService.start();
     dlnaLineInService.start();
     await squeezeliteCore.start();
     await squeezeliteCli.start();
@@ -939,6 +951,7 @@ export function createRuntime(): Runtime {
       lineInActivationService,
       bluetoothInput: bluetoothInputService,
       sendspinLineInService,
+      beolinkLineInService,
       dlnaLineInService,
       musicAssistantStreamService,
       spotifyInputService,
@@ -1087,6 +1100,7 @@ export function createRuntime(): Runtime {
       { name: 'zones', stop: () => zoneManager.shutdown() },
     ];
     services.push({ name: 'linein-metadata', stop: async () => lineInMetadataService.stop() });
+    services.push({ name: 'beolink-linein', stop: async () => beolinkLineInService.stop() });
     services.push({ name: 'sendspin-linein', stop: async () => sendspinLineInService.stop() });
     services.push({ name: 'beolink', stop: () => beolinkNetwork.stop() });
     services.push({ name: 'squeezelite', stop: async () => squeezeliteCore.stop() });

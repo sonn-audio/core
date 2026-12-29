@@ -14,6 +14,7 @@ import type { ConfigPort } from '@/ports/ConfigPort';
 import type { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInputService';
 import type { ZoneTransportConfig } from '@/domain/config/types';
 import type { LoxoneWsNotifier } from '@/adapters/loxone/ws/notifier';
+import type { BeolinkLineInService } from '@/adapters/inputs/linein/beolinkLineInService';
 import type { SendspinLineInService } from '@/adapters/inputs/linein/sendspinLineInService';
 import type { DlnaLineInService } from '@/adapters/inputs/linein/dlnaLineInService';
 import type { ContentManager } from '@/adapters/content/contentManager';
@@ -73,6 +74,7 @@ export type AdminApiOptions = {
   configPort: ConfigPort;
   spotifyInputService: SpotifyInputService;
   sendspinLineInService: SendspinLineInService;
+  beolinkLineInService: BeolinkLineInService;
   dlnaLineInService?: DlnaLineInService;
   syncMediaServer?: () => Promise<void>;
   /** Who plays outside the zones, for /listeners. */
@@ -238,6 +240,7 @@ export class AdminApiHandler {
   private readonly validateTuneInUsername: AdminApiOptions['validateTuneInUsername'];
   private readonly spotifyInputService: SpotifyInputService;
   private readonly sendspinLineInService: SendspinLineInService;
+  private readonly beolinkLineInService: BeolinkLineInService;
   private readonly dlnaLineInService?: DlnaLineInService;
   private readonly syncMediaServer?: () => Promise<void>;
   private readonly outsideListeners?: OutsideListeners;
@@ -287,6 +290,7 @@ export class AdminApiHandler {
     this.radioAdmin = options.radioAdmin;
     this.spotifyInputService = options.spotifyInputService;
     this.sendspinLineInService = options.sendspinLineInService;
+    this.beolinkLineInService = options.beolinkLineInService;
     this.dlnaLineInService = options.dlnaLineInService;
     this.syncMediaServer = options.syncMediaServer;
     this.outsideListeners = options.outsideListeners;
@@ -461,6 +465,7 @@ export class AdminApiHandler {
         contentManager: this.contentManager,
         loxoneNotifier: this.loxoneNotifier,
         sendspinLineInService: this.sendspinLineInService,
+        beolinkLineInService: this.beolinkLineInService,
         dlnaLineInService: this.dlnaLineInService,
         zoneManager: this.zoneManager,
         syncMediaServer: this.syncMediaServer,
@@ -489,6 +494,7 @@ export class AdminApiHandler {
       ...buildBeolinkRoutes({
         log: this.log,
         configPort: this.configPort,
+        beolinkLineInService: this.beolinkLineInService,
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),
