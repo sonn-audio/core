@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { test } from './testHarness';
 import { BeolinkPacer } from '../src/adapters/outputs/beolink/beolinkPacer';
-import { listenAlong, type ListeningRoom } from '../src/adapters/outputs/beolink/beolinkListener';
+import { listenAlong, listenForSignal, type ListeningRoom } from '../src/adapters/outputs/beolink/beolinkListener';
 import { TimedPcm } from '../src/shared/audio/timedPcm';
 import { SpeakerSourceSharing, type SpeakerSourceSharingDeps } from '../src/application/zones/SpeakerSourceSharing';
 
@@ -182,4 +182,24 @@ test('sharing a speaker\'s own source: one that refuses is not asked again and a
   assert.deepEqual(await after(() => sharing.update(10)), ['listen', 'start Back To Black', 'play 11']);
   assert.deepEqual(await after(() => world.end(false)), ['stop 11', 'end session', 'leave']);
   sharing.stopAll();
+});
+
+test('listening for a signal: the sound begins with the audio, ends when the room says so, and begins anew', async () => {
+  const emitter = new EventEmitter();
+  const room = Object.assign(emitter, { listen: async () => undefined, leave: async () => undefined }) as unknown as ListeningRoom;
+  const heard: string[] = [];
+  const say = (): unknown => emitter.emit('audio', { pcm: piece(1), playAt: process.hrtime.bigint(), sampleRate: 48_000 });
+  setTimeout(() => emitter.emit('signal', false), 5);
+  const signal = { thresholdDb: -45, holdMs: 200 };
+  const stop = await listenForSignal(room, 'core', 'linein', signal, (sound) => void heard.push(sound ? 'sound' : 'quiet'), () => undefined);
+  assert.equal(room.signal, signal);
+  assert.deepEqual(heard, []);
+  say();
+  say();
+  emitter.emit('signal', false);
+  assert.deepEqual(heard, ['sound', 'quiet']);
+  say();
+  assert.deepEqual(heard, ['sound', 'quiet', 'sound']);
+  await stop();
+  assert.equal(room.signal, null);
 });

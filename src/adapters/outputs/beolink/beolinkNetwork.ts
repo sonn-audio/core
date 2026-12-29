@@ -1,7 +1,8 @@
-import { Beolink, type AppLeader, type Playback, type Choice, type PlaybackCommand, type PlaybackOptions, type RoomOptions, type Source } from '@sonn-audio/node-beolink';
+import { Beolink, type AppLeader, type Playback, type Choice, type PlaybackCommand, type PlaybackOptions, type RoomOptions, type Signal, type Source } from '@sonn-audio/node-beolink';
 import type { BeolinkSession } from '@/adapters/outputs/beolink/beolinkSession';
-import { listenAlong, type ListeningRoom } from '@/adapters/outputs/beolink/beolinkListener';
+import { listenAlong, listenForSignal, type ListeningRoom } from '@/adapters/outputs/beolink/beolinkListener';
 import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
+import type { PlaybackSource } from '@/ports/EngineTypes';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { SessionKey } from '@/ports/types/SessionKey';
 import { isSonnRoomJid, roomSerial } from '@/domain/outputs/beolinkOutputConfig';
@@ -358,6 +359,22 @@ export class BeolinkNetwork {
       return { playbackSource, stop: () => stop().finally(() => place.release()) };
     } catch (err) {
       place.release();
+      throw err;
+    }
+  }
+
+  /** A source of a product for as long as the caller wants it, sound or not. See `listenForSignal`. */
+  public async listenForSignal(place: number, { jid, source }: AppLeader, signal: Signal | null, onSignal: (sound: PlaybackSource | null) => void, onEnd: HeardEnd): Promise<() => Promise<void>> {
+    await this.reach(jid);
+    const { room, release } = await this.take(place);
+    try {
+      const stop = await listenForSignal(room, jid, source.id, signal, onSignal, (dismissed) => {
+        release();
+        onEnd(dismissed);
+      });
+      return () => stop().finally(release);
+    } catch (err) {
+      release();
       throw err;
     }
   }

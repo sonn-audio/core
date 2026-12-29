@@ -1,3 +1,4 @@
+import { parseLineInInputId } from '@/application/zones/internal/zoneAudioHelpers';
 import path from 'node:path';
 import { loadConfig } from '@/config';
 import { moveLegacyAlertFiles } from '@/application/alerts/legacyAlertFiles';
@@ -350,8 +351,8 @@ export function createRuntime(): Runtime {
     configPort,
     network: beolinkNetwork,
     registry: lineInRegistry,
-    isPlaying: (inputId) =>
-      requireZoneManager().getAllZoneStates().some(({ mode, audiopath }) => mode === 'play' && (audiopath === `linein:${inputId}` || audiopath === `linein://${inputId}`)),
+    isPlaying: (inputId) => requireZoneManager().getAllZoneStates().some(({ mode, audiopath }) => mode === 'play' && parseLineInInputId(audiopath) === inputId),
+    isChosen: (inputId) => requireZoneManager().getAllZoneStates().some(({ mode, audiopath }) => mode !== 'stop' && parseLineInInputId(audiopath) === inputId),
     show: (inputId, track) => lineInMetadataService.applyMetadata(inputId, track),
     findProducts: () => outputDiscovery.beolink({}),
   });

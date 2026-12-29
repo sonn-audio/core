@@ -1,15 +1,17 @@
-import { WebProduct, type AppLeader, type ProductCommand, type ProductNews, type ProductSource } from '@sonn-audio/node-beolink';
+import { WebProduct, type AppLeader, type ProductCommand, type ProductNews, type ProductSource, type Signal } from '@sonn-audio/node-beolink';
 import type { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import type { BeolinkLease, BeolinkNetwork } from '@/adapters/outputs/beolink/beolinkNetwork';
 import { LINEIN_ID_START, lineInSource, resolveLineInEntries } from '@/domain/config/lineIn';
 import { beolinkOutputOf, isSonnRoomJid } from '@/domain/outputs/beolinkOutputConfig';
 import type { ConfigPort } from '@/ports/ConfigPort';
-import type { HeardSource } from '@/ports/types/heardSource';
+import type { PlaybackSource } from '@/ports/EngineTypes';
 import { createLogger } from '@/shared/logging/logger';
 
 /** A room that starts the line-in anew stops it first. */
 const LET_GO_MS = 1_500;
 const RETRY_MS = 10_000;
+/** On the line input of a Core a groove without music is at -35 to -50 dB, and a needle that is up at -90. */
+const SIGNAL: Signal = { thresholdDb: -60, holdMs: 2_000 };
 
 /** The part of a product's web interface used here; injectable for tests. */
 export type BeolinkLineInProduct = Pick<WebProduct, 'start' | 'stop' | 'command' | 'sources' | 'choose'> & {
@@ -21,10 +23,12 @@ export type BeolinkLineInSource = { jid: string; product: string; source: string
 
 export type BeolinkLineInDeps = {
   configPort: Pick<ConfigPort, 'getConfig'>;
-  network: Pick<BeolinkNetwork, 'open' | 'listenAlong' | 'addressOf' | 'products'>;
+  network: Pick<BeolinkNetwork, 'open' | 'listenForSignal' | 'addressOf' | 'products'>;
   registry: Pick<LineInIngestRegistry, 'start' | 'stop'>;
   /** Whether a room plays the line-in. */
   isPlaying: (inputId: string) => boolean;
+  /** Whether a room is on the line-in, playing or waiting for a sound. */
+  isChosen: (inputId: string) => boolean;
   /** What is on, for the rooms that play the line-in. */
   show: (inputId: string, track: { title?: string; artist?: string; album?: string; coverurl?: string }) => void;
   /** A search on the network, for when BeoLink is not in use yet. */
@@ -38,7 +42,11 @@ type LineIn = {
   leader: AppLeader;
   lease: BeolinkLease;
   wanted: boolean;
-  heard: HeardSource | null;
+  /** Ends the listening; there while the product is listened to. */
+  leave: (() => Promise<void>) | null;
+  signal: Signal | null;
+  /** Listened to, and nothing sounds. */
+  quiet: boolean;
   product: BeolinkLineInProduct | null;
   starting: boolean;
   since: number;
@@ -78,15 +86,16 @@ export class BeolinkLineInService {
     if (!this.started) return;
     const wanted = new Map(resolveLineInEntries(this.deps.configPort.getConfig()).flatMap(({ id, record }, index) => {
       const leader = leaderOf(lineInSource(record));
-      return leader ? [[id, { leader, place: LINEIN_ID_START + index }] as const] : [];
+      return leader ? [[id, { leader, place: LINEIN_ID_START + index, signal: signalOf(lineInSource(record), leader) }] as const] : [];
     }));
     for (const lineIn of [...this.lineIns.values()]) {
       const now = wanted.get(lineIn.inputId);
       if (now?.place !== lineIn.place || sourceIdOf(now.leader) !== sourceIdOf(lineIn.leader)) this.remove(lineIn);
+      else if (lineIn.signal && now.signal) Object.assign(lineIn.signal, now.signal);
     }
-    for (const [inputId, { leader, place }] of wanted) {
+    for (const [inputId, { leader, place, signal }] of wanted) {
       if (this.lineIns.has(inputId)) continue;
-      this.lineIns.set(inputId, { inputId, place, leader, lease: this.deps.network.open(place), wanted: false, heard: null, product: null, starting: false, since: 0, letGo: null, retry: null });
+      this.lineIns.set(inputId, { inputId, place, leader, lease: this.deps.network.open(place), wanted: false, leave: null, signal, quiet: false, product: null, starting: false, since: 0, letGo: null, retry: null });
     }
   }
 
@@ -118,7 +127,7 @@ export class BeolinkLineInService {
     if (!lineIn || lineIn.letGo) return;
     lineIn.letGo = setTimeout(() => {
       lineIn.letGo = null;
-      if (!this.deps.isPlaying(inputId)) this.end(lineIn);
+      if (!(lineIn.quiet ? this.deps.isChosen(inputId) : this.deps.isPlaying(inputId))) this.end(lineIn);
     }, LET_GO_MS);
     lineIn.letGo.unref();
   }
@@ -155,38 +164,60 @@ export class BeolinkLineInService {
   }
 
   private async listen(lineIn: LineIn): Promise<void> {
-    if (lineIn.heard || lineIn.starting) return;
+    if (lineIn.leave || lineIn.starting) return;
     const { inputId, leader, place } = lineIn;
     if (lineIn.retry) clearTimeout(lineIn.retry);
     lineIn.retry = null;
     lineIn.starting = true;
+    lineIn.quiet = true;
     try {
       let over = false;
-      const heard = await this.deps.network.listenAlong(place, leader, [], (dismissed) => {
-        over = true;
-        this.ended(lineIn, dismissed);
-      });
+      const leave = await this.deps.network.listenForSignal(
+        place,
+        leader,
+        lineIn.signal,
+        (sound) => {
+          if (!over) this.sounds(lineIn, sound);
+        },
+        (dismissed) => {
+          over = true;
+          this.ended(lineIn, dismissed);
+        },
+      );
       if (over) throw new Error('it ended at once');
-      if (!lineIn.wanted || this.lineIns.get(inputId) !== lineIn) {
-        await heard.stop();
+      if (!this.isWanted(lineIn)) {
+        this.silence(lineIn);
+        await leave();
         return;
       }
-      const { playbackSource } = heard;
-      if (playbackSource.kind !== 'pipe' || !playbackSource.stream) throw new Error('no audio');
-      lineIn.heard = heard;
+      lineIn.leave = leave;
       lineIn.since = Date.now();
-      this.deps.registry.start(inputId, playbackSource.stream, {
-        format: { sampleRate: playbackSource.sampleRate ?? 48_000, channels: 2, bitDepth: 16, pcmFormat: 's16le' },
-        nextAt: playbackSource.heardAlong?.nextAt,
-      });
       this.follow(lineIn);
-      this.log.info('line-in plays a source of a product', { inputId, product: leader.name, source: leader.source.name });
+      this.log.info('listening to a source of a product', { inputId, product: leader.name, source: leader.source.name, quiet: lineIn.quiet });
     } catch (err) {
       this.log.warn('source of a product not heard', { inputId, product: leader.name, source: leader.source.name, message: message(err) });
+      this.silence(lineIn);
       this.again(lineIn);
     } finally {
       lineIn.starting = false;
     }
+  }
+
+  /** It is a line-in with a signal while something sounds; the product is listened to in between as well. */
+  private sounds(lineIn: LineIn, sound: PlaybackSource | null): void {
+    if (!this.isWanted(lineIn)) return;
+    const { inputId } = lineIn;
+    lineIn.quiet = !sound;
+    if (sound?.kind === 'pipe' && sound.stream) {
+      this.deps.registry.start(inputId, sound.stream, {
+        format: { sampleRate: sound.sampleRate ?? 48_000, channels: 2, bitDepth: 16, pcmFormat: 's16le' },
+        nextAt: sound.heardAlong?.nextAt,
+      });
+    } else this.deps.registry.stop(inputId, 'beolink-silent');
+  }
+
+  private isWanted(lineIn: LineIn): boolean {
+    return lineIn.wanted && this.lineIns.get(lineIn.inputId) === lineIn;
   }
 
   /** A line input has nothing to tell; a radio has its station and what is on. */
@@ -209,17 +240,19 @@ export class BeolinkLineInService {
 
   /** The product stopped it, went on in another format, or someone took this listener out there. */
   private ended(lineIn: LineIn, dismissed: boolean): void {
-    if (!lineIn.heard) return;
-    const again = !dismissed && Date.now() - lineIn.since > RETRY_MS && this.deps.isPlaying(lineIn.inputId);
+    if (!lineIn.leave) return;
+    // Asked again it would leave what it went on to, for a source without a sound.
+    const over = dismissed || lineIn.quiet;
+    const again = !over && Date.now() - lineIn.since > RETRY_MS && this.deps.isPlaying(lineIn.inputId);
     this.silence(lineIn);
-    this.log.info('source of a product ended', { inputId: lineIn.inputId, dismissed });
+    this.log.info('source of a product ended', { inputId: lineIn.inputId, dismissed, quiet: over && !dismissed });
     if (again) void this.listen(lineIn);
-    else if (dismissed) lineIn.wanted = false;
+    else if (over) lineIn.wanted = false;
     else this.again(lineIn);
   }
 
   private again(lineIn: LineIn): void {
-    if (!lineIn.wanted || lineIn.retry || this.lineIns.get(lineIn.inputId) !== lineIn) return;
+    if (!this.isWanted(lineIn) || lineIn.retry) return;
     lineIn.retry = setTimeout(() => {
       lineIn.retry = null;
       if (lineIn.wanted) void this.listen(lineIn);
@@ -228,7 +261,8 @@ export class BeolinkLineInService {
   }
 
   private silence(lineIn: LineIn): void {
-    lineIn.heard = null;
+    lineIn.leave = null;
+    lineIn.quiet = false;
     lineIn.product?.stop();
     lineIn.product = null;
     this.deps.registry.stop(lineIn.inputId, 'beolink-ended');
@@ -239,10 +273,10 @@ export class BeolinkLineInService {
     if (lineIn.letGo) clearTimeout(lineIn.letGo);
     if (lineIn.retry) clearTimeout(lineIn.retry);
     lineIn.letGo = lineIn.retry = null;
-    const { heard } = lineIn;
-    if (!heard) return;
+    const { leave } = lineIn;
+    if (!leave) return;
     this.silence(lineIn);
-    void heard.stop().catch((err: unknown) => this.log.debug('session not left cleanly', { inputId: lineIn.inputId, message: message(err) }));
+    void leave().catch((err: unknown) => this.log.debug('session not left cleanly', { inputId: lineIn.inputId, message: message(err) }));
   }
 
   private remove(lineIn: LineIn): void {
@@ -259,6 +293,13 @@ function leaderOf(source: Record<string, unknown> | null): AppLeader | null {
   const jid = text('jid');
   const id = text('source');
   return jid && id ? { jid, name: text('product'), source: { id, name: text('sourceName'), type: text('sourceType') } } : null;
+}
+
+/** What counts as a sound on it. A radio always has one: a pause in a talk is part of it. */
+function signalOf(source: Record<string, unknown> | null, { source: { type } }: AppLeader): Signal | null {
+  if (type?.includes('RADIO')) return null;
+  const number = (key: string, otherwise: number): number => (typeof source?.[key] === 'number' && Number.isFinite(source[key]) ? source[key] : otherwise);
+  return { thresholdDb: number('vad_threshold_db', SIGNAL.thresholdDb), holdMs: number('vad_hold_ms', SIGNAL.holdMs) };
 }
 
 const sourceIdOf = ({ jid, source }: AppLeader): string => `${source.id}:${jid}`;
