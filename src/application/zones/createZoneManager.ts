@@ -1,3 +1,4 @@
+import type { BeolinkProducts } from '@/application/zones/state/BeoLinkStateController';
 import type { NotifierPort } from '@/ports/NotifierPort';
 import type { InputsPort } from '@/ports/InputsPort';
 import type { OutputsPort } from '@/ports/OutputsPort';
@@ -81,7 +82,7 @@ export type ZoneManagerDeps = {
   queueFiles?: QueueFiles;
   /** The BluOS controllers that follow a player, shared with the `bluos` output and the presets. */
   bluOsPlaybacks?: BluOsZonePlaybacks;
-  beolinkAddressOf?: (jid: string) => string | undefined;
+  beolinkProducts?: BeolinkProducts;
 };
 
 export function createZoneManager(deps: ZoneManagerDeps): ZoneManagerFacade {
@@ -96,6 +97,6 @@ export function createZoneManager(deps: ZoneManagerDeps): ZoneManagerFacade {
     deps.zoneAudioPrefs,
     deps.queueFiles ?? null,
     deps.bluOsPlaybacks ?? null,
-    deps.beolinkAddressOf,
+    deps.beolinkProducts,
   );
 }

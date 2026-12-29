@@ -4,7 +4,7 @@ import type { ZoneConfig } from '@/domain/config/types';
 import type { ExternalTakeover, SpeakerGroup, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { InternalStateController } from '@/application/zones/state/InternalStateController';
-import { BeoLinkStateController } from '@/application/zones/state/BeoLinkStateController';
+import { BeoLinkStateController, type BeolinkProducts } from '@/application/zones/state/BeoLinkStateController';
 import { SonosStateController } from '@/application/zones/state/SonosStateController';
 import { MusicAssistantStateController } from '@/application/zones/state/MusicAssistantStateController';
 import { BluOsStateController } from '@/application/zones/state/BluOsStateController';
@@ -24,8 +24,7 @@ type StateControllerManagerOptions = {
   musicKeyOf?: (zoneId: number) => number;
   /** Where a BluOS controller makes itself known to the output and the presets. */
   bluOsPlaybacks?: BluOsZonePlaybacks;
-  /** Where a product on the BeoLink network is now. */
-  beolinkAddressOf?: (jid: string) => string | undefined;
+  beolinkProducts?: BeolinkProducts;
 };
 
 export class StateControllerManager {
@@ -38,13 +37,13 @@ export class StateControllerManager {
   private readonly hasOwnSession?: (zoneId: number) => boolean;
   private readonly musicKeyOf: (zoneId: number) => number;
   private readonly bluOsPlaybacks?: BluOsZonePlaybacks;
-  private readonly beolinkAddressOf?: (jid: string) => string | undefined;
+  private readonly beolinkProducts?: BeolinkProducts;
 
   constructor(options: StateControllerManagerOptions) {
     this.hasOwnSession = options.hasOwnSession;
     this.musicKeyOf = options.musicKeyOf ?? ((zoneId) => zoneId);
     this.bluOsPlaybacks = options.bluOsPlaybacks;
-    this.beolinkAddressOf = options.beolinkAddressOf;
+    this.beolinkProducts = options.beolinkProducts;
     this.onStatePatch = options.onStatePatch;
     this.onQueueMirror = options.onQueueMirror;
     this.onExternalTakeover = options.onExternalTakeover;
@@ -191,7 +190,7 @@ export class StateControllerManager {
         onStatePatch: this.onStatePatch,
         onExternalTakeover: this.onExternalTakeover,
         hasOwnSession: hasOwnSession ? () => hasOwnSession(zoneId) : undefined,
-        addressOf: this.beolinkAddressOf,
+        products: this.beolinkProducts,
       });
     }
     if (controllerId === 'sonos') {

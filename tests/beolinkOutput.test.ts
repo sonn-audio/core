@@ -66,12 +66,26 @@ test('beolink: audio goes out a fixed time ahead, silence fills a gap, a pause g
   at(135);
   pacer.stop();
   assert.deepEqual(out, [[3, 215], [4, 225]]);
+  // Held it gives silence, and goes on with what comes next.
+  pacer.clear();
+  pacer.start(write);
+  pieces.push(7, 8);
+  pacer.hold();
+  out.length = 0;
+  at(155);
+  assert.ok(out.length > 0 && out.every(([value]) => value === 0));
+  assert.equal(pacer.sounding, false);
+  pacer.go();
+  out.length = 0;
+  at(175);
+  assert.deepEqual(out.map(([value]) => value), [7, 8]);
+  pacer.stop();
 });
 
 /** A BeoLink network with one product on it, and what happened to it. */
 function house() {
   const events: string[] = [];
-  const playbacks: Array<{ written: number; told: unknown[]; leave(jid?: string): void }> = [];
+  const playbacks: Array<{ written: number; heard: number; told: unknown[]; leave(jid?: string): void }> = [];
   let places = 0;
   const control = { invite: async (): Promise<void> => undefined };
   const link: BeolinkLink = {
@@ -84,7 +98,7 @@ function house() {
       register: async () => void events.push(`register ${place}`),
       unregister: async () => void events.push(`unregister ${place}`),
       play: async () => {
-        const state = { written: 0, told: [] as unknown[], leave: (_jid?: string): void => undefined };
+        const state = { written: 0, heard: 0, told: [] as unknown[], leave: (_jid?: string): void => undefined };
         playbacks.push(state);
         return {
           on: (event: string, listener: (jid: string) => void) => {
@@ -95,7 +109,10 @@ function house() {
             events.push(jid === JID ? `invite` : `invite ${jid}`);
           },
           dismiss: async (jid: string) => void events.push(jid === JID ? 'let go' : `let go ${jid}`),
-          write: () => void state.written++,
+          write: (pcm: Buffer) => {
+            state.written++;
+            if (pcm[0]) state.heard++;
+          },
           nowPlaying: (track: unknown, position: number) => void state.told.push([track, position]),
           stop: async () => void events.push('dismiss'),
         } as never;
@@ -111,7 +128,7 @@ function house() {
   return { events, playbacks, control, network };
 }
 
-function output(network: BeolinkNetwork, zoneId = 5, jid = JID) {
+function output(network: BeolinkNetwork, zoneId = 5, jid = JID, holdMs = 0) {
   const commands: string[] = [];
   const errors: string[] = [];
   const timers: NodeJS.Timeout[] = [];
@@ -135,7 +152,7 @@ function output(network: BeolinkNetwork, zoneId = 5, jid = JID) {
     zoneManager: { ...ports.zoneManager, getZoneState: () => state, handleCommand: (_zone: number, command: string, value?: string) => void commands.push(value ? `${command} ${value}` : command) },
     outputHandlers: { ...ports.outputHandlers, onOutputError: (_zone: number, reason: string) => void errors.push(reason) },
   });
-  const zone = new BeolinkOutput(zoneId, { jid }, ports, 200);
+  const zone = new BeolinkOutput(zoneId, { jid }, ports, 200, holdMs);
   return { zone, state, own, commands, errors, close: () => timers.forEach(clearInterval) };
 }
 
@@ -151,6 +168,7 @@ test('beolink: a room plays, is let go on a pause, and comes back', async () => 
   await zone.play(session('b'));
   assert.equal(playbacks.length, 1, 'another track plays on in the same session');
   await zone.pause(null);
+  await wait(20);
   const written = playbacks[0]!.written;
   await wait(60);
   assert.equal(playbacks[0]!.written, written);
@@ -259,6 +277,7 @@ test('beolink: rooms in a group play one session, and any of them can go without
   assert.ok(playbacks[0]!.written > before && playbacks[1]!.written > 0);
   // A pause of music in one room leaves the other alone, and a product that goes by itself takes only its room along.
   await kitchen.zone.pause(null);
+  await wait(20);
   const paused = playbacks[1]!.written;
   const playing = playbacks[0]!.written;
   await wait(60);
@@ -282,6 +301,7 @@ test('beolink: a group that pauses lets all go at once and comes back together',
   tv.own.key = 5;
   await Promise.all([kitchen.zone.play(session('a')), tv.zone.play(session('a'))]);
   await Promise.all([kitchen.zone.pause(null), tv.zone.pause(null)]);
+  await wait(20);
   assert.deepEqual(events.slice(-2), ['let go', 'dismiss']);
   const { written } = playbacks[0]!;
   await wait(50);
@@ -294,6 +314,37 @@ test('beolink: a group that pauses lets all go at once and comes back together',
   await network.stop();
   kitchen.close();
   tv.close();
+});
+
+test('beolink: at a pause the product is held on silence, goes on at once, and is let go after a while', async () => {
+  const { events, playbacks, network } = house();
+  const { zone, commands, close } = output(network, 5, JID, 150);
+  await zone.play(session('a'));
+  await wait(60);
+  await zone.pause(null);
+  const { written, heard } = playbacks[0]!;
+  await wait(80);
+  assert.ok(playbacks[0]!.written > written);
+  assert.equal(playbacks[0]!.heard, heard, 'only silence');
+  await zone.resume(session('a'));
+  await wait(200);
+  assert.ok(playbacks[0]!.heard > heard);
+  assert.equal(events.at(-1), 'invite');
+  // Somebody takes the product during a pause: it is asked again to resume.
+  await zone.pause(null);
+  playbacks[0]!.leave();
+  await wait(20);
+  assert.equal(events.at(-1), 'dismiss');
+  await zone.resume(session('a'));
+  assert.equal(playbacks.length, 2);
+  await zone.pause(null);
+  await wait(200);
+  assert.equal(events.at(-1), 'dismiss');
+  await zone.pause(null);
+  assert.deepEqual(commands, []);
+  await zone.dispose();
+  await network.stop();
+  close();
 });
 
 test('beolink: a stop does not wait for a television that is still waking', async () => {
@@ -344,11 +395,23 @@ test('beolink: the product gets the level of the room before any audio, and agai
   assert.deepEqual(levels, [30, 90]);
   state.volume = 41;
   await zone.pause(null);
+  await wait(20);
   await zone.setVolume(41);
   await zone.resume(session('a'));
   assert.deepEqual(levels, [30, 90, 41]);
-  await wait(2700);
+  // It says its own level as it starts, and is set back at once; its answer to that is no reason to do it again.
+  network.saysLevel(JID, 25);
+  network.saysLevel(JID, 41);
+  await wait(50);
   assert.deepEqual(levels, [30, 90, 41, 41]);
+  assert.equal(network.hasRoomLevel(JID), false);
+  await wait(3050);
+  assert.deepEqual(levels, [30, 90, 41, 41, 41]);
+  assert.equal(network.hasRoomLevel(JID), true);
+  // From here on somebody turned it.
+  network.saysLevel(JID, 25);
+  await wait(50);
+  assert.equal(levels.length, 5);
   await zone.dispose();
   await network.stop();
   web.closeAllConnections();

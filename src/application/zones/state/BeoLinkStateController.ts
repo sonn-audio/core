@@ -8,13 +8,22 @@ import { AudioType } from '@/domain/zones/enums';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { createLogger } from '@/shared/logging/logger';
 
+/** What is known of the products on the BeoLink network. */
+export type BeolinkProducts = {
+  /** Where a product is now. */
+  addressOf(jid: string): string | undefined;
+  /** Whether a product plays our music, at the level of its room. */
+  hasRoomLevel(jid: string): boolean;
+  /** A product says its level, before it has that of its room. */
+  saysLevel(jid: string, level: number): void;
+};
+
 type BeoLinkControllerOptions = {
   zone: ZoneConfig;
   onStatePatch: (zoneId: number, patch: Partial<ZoneState>) => void;
   onExternalTakeover?: (zoneId: number, takeover: ExternalTakeover) => void;
   hasOwnSession?: () => boolean;
-  /** Where a product on the BeoLink network is now. */
-  addressOf?: (jid: string) => string | undefined;
+  products?: BeolinkProducts;
 };
 
 const COMMANDS: Record<string, ProductCommand> = {
@@ -48,7 +57,8 @@ export class BeoLinkStateController implements ZoneStateController {
   private readonly log = createLogger('Zones', 'StateController:BeoLink');
   private readonly zone: ZoneConfig;
   private readonly product: WebProduct | null;
-  private readonly overBeolink: boolean;
+  /** The product, in a room that plays over BeoLink. */
+  private readonly jid: string | null;
   /** Whose source the product plays, in a room that plays over BeoLink. */
   private plays: 'ours' | 'other' | 'nothing' = 'nothing';
   private readonly cover = new CoverRevision();
@@ -57,11 +67,11 @@ export class BeoLinkStateController implements ZoneStateController {
 
   constructor(private readonly options: BeoLinkControllerOptions) {
     this.zone = options.zone;
-    const beolink = beolinkOutputOf(options.zone);
-    this.overBeolink = beolink !== null;
+    const jid = beolinkOutputOf(options.zone)?.jid ?? null;
+    this.jid = jid;
     const address = productAddress(options.zone);
-    const now = (): string | undefined => (beolink ? options.addressOf?.(beolink.jid) : undefined);
-    this.product = address || beolink ? new WebProduct(() => now() ?? address ?? '') : null;
+    const now = (): string | undefined => (jid ? options.products?.addressOf(jid) : undefined);
+    this.product = address || jid ? new WebProduct(() => now() ?? address ?? '') : null;
     this.product?.on('news', (news) => this.hear(news));
     this.product?.on('online', () => this.log.info('beolink state stream active', { zoneId: this.zone.id, product: this.product?.origin }));
     this.product?.on('offline', ({ reason, retryMs }) => this.log.warn('beolink state stream lost; reconnecting', { zoneId: this.zone.id, reason, retryMs }));
@@ -83,7 +93,7 @@ export class BeoLinkStateController implements ZoneStateController {
     const name = command.trim().toLowerCase();
     const parameter = payload?.trim() || undefined;
     const action = COMMANDS[name];
-    if (this.overBeolink && !this.isForProduct(action === undefined)) return false;
+    if (this.jid && !this.isForProduct(action === undefined)) return false;
     let work: Promise<void> | undefined;
     if (action) {
       work = this.product?.command(action, WITH_PARAMETER.has(action) ? parameter : undefined);
@@ -105,20 +115,25 @@ export class BeoLinkStateController implements ZoneStateController {
    */
   private isForProduct(isVolume: boolean): boolean {
     if (this.plays === 'other') return this.options.hasOwnSession?.() !== true;
-    return this.plays === 'ours' && isVolume;
+    return this.hasRoomLevel && isVolume;
+  }
+
+  /** A product that comes to our music, as a television that wakes, has a level of its own until it gets that of the room. */
+  private get hasRoomLevel(): boolean {
+    return this.plays === 'ours' && this.jid !== null && this.options.products?.hasRoomLevel(this.jid) !== false;
   }
 
   private async setVolume(level: number, isStep: boolean): Promise<void> {
     const { product } = this;
     if (!product) return;
     // Over AirPlay the output keeps to the most the room may have.
-    const most = this.overBeolink ? clampVolumeForZone(this.zone, 100) : Infinity;
+    const most = this.jid ? clampVolumeForZone(this.zone, 100) : Infinity;
     if (isStep) await product.stepLevel(level, most);
     else await product.setLevel(Math.min(most, level));
   }
 
   private hear(news: ProductNews): void {
-    if (this.overBeolink && !this.isNewsToUs(news)) return;
+    if (this.jid && !this.isNewsToUs(news)) return;
     if (news.type === 'ended') {
       // An input such as a turntable says its track has ended while it plays on.
       if (this.audiotype === AudioType.LineIn || this.audiotype === AudioType.Bluetooth) return;
@@ -135,7 +150,7 @@ export class BeoLinkStateController implements ZoneStateController {
       patch.station = '';
     }
     // Its level was not the room's until now.
-    if (this.overBeolink && this.plays === 'other' && news.type === 'source' && this.product?.level != null) patch.volume = this.product.level;
+    if (this.jid && this.plays === 'other' && news.type === 'source' && this.product?.level != null) patch.volume = this.product.level;
     this.cover.apply(patch, news.type === 'track');
     if (Object.keys(patch).length > 0) this.options.onStatePatch(this.zone.id, patch);
   }
@@ -156,7 +171,10 @@ export class BeoLinkStateController implements ZoneStateController {
     }
     if (news.type === 'volume') {
       // Let go, the product returns to a level of its own, which is not the one the room goes on at.
-      if (this.plays === 'nothing') return false;
+      if (this.plays !== 'other' && !this.hasRoomLevel) {
+        if (this.jid) this.options.products?.saysLevel(this.jid, news.level);
+        return false;
+      }
       const most = clampVolumeForZone(this.zone, news.level);
       if (news.level <= most) return true;
       void this.product?.setLevel(most).catch(() => undefined);

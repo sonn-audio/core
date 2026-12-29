@@ -138,6 +138,16 @@ export class BeolinkNetwork {
     return this.link?.addressOf(jid);
   }
 
+  /** Whether a product plays our music, at the level of its room. */
+  public hasRoomLevel(jid: string): boolean {
+    return [...this.sessions.values()].some((session) => session.hasRoomLevel(jid));
+  }
+
+  /** A product says its level, before it has that of its room. */
+  public saysLevel(jid: string, level: number): void {
+    for (const session of this.sessions.values()) session.saysLevel(jid, level);
+  }
+
   /** Waits for a product to be found and for the clock its audio is timed on. */
   public async reach(jid: string): Promise<void> {
     if (!(await until(() => this.addressOf(jid) !== undefined, this.timing.findMs))) throw new Error('the product is not on the network');

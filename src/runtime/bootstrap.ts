@@ -485,7 +485,7 @@ export function createRuntime(): Runtime {
     zoneAudioPrefs,
     queueFiles: createQueueFiles(),
     bluOsPlaybacks,
-    beolinkAddressOf: (jid) => beolinkNetwork.addressOf(jid),
+    beolinkProducts: beolinkNetwork,
   });
   zoneManagerRef = zoneManager;
   loxoneNotifier.setZoneStateLookup((zoneId) => zoneManager.getState(zoneId));

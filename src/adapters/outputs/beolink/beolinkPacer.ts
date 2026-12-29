@@ -20,6 +20,7 @@ export class BeolinkPacer {
   private next = 0n;
   private sent: Array<{ at: bigint; pcm: Buffer }> = [];
   private again: Buffer[] = [];
+  private silent = false;
 
   constructor(
     private readonly source: PacketSource,
@@ -33,8 +34,23 @@ export class BeolinkPacer {
 
   public start(write: (pcm: Buffer, playAt: bigint) => void): void {
     this.stop();
+    this.silent = false;
     this.next = this.now() + this.lead;
     this.timer = setInterval(() => this.pump(write), TICK_MS);
+  }
+
+  /** Silence in place of the source, which waits: what was handed over is still heard, and `go` goes on after it. */
+  public hold(): void {
+    this.silent = true;
+  }
+
+  public go(): void {
+    this.silent = false;
+  }
+
+  /** Whether the source is heard. */
+  public get sounding(): boolean {
+    return this.running && !this.silent;
   }
 
   /** Stops, and keeps what was not heard yet for the next start. */
@@ -58,8 +74,10 @@ export class BeolinkPacer {
     while (this.sent[0] && this.sent[0].at < now) this.sent.shift();
     let closingGap = false;
     while (this.next - now < this.lead) {
-      const pcm = this.again.shift() ?? this.source.take(PIECE_BYTES);
-      if (!pcm) {
+      const pcm = this.silent ? SILENCE : (this.again.shift() ?? this.source.take(PIECE_BYTES));
+      if (this.silent) {
+        // Nothing to keep for a next start.
+      } else if (!pcm) {
         closingGap ||= this.next - now < this.lead / 2n;
         if (!closingGap) return;
       } else {

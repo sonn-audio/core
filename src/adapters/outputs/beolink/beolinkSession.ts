@@ -16,6 +16,14 @@ type Player = {
   readonly place: BeolinkPlace;
 };
 
+/** A room whose product is in the session. */
+export type BeolinkMember = {
+  /** The product goes by itself. */
+  left(): void;
+  /** The product says its level before it is known to have that of the room. */
+  saysLevel(level: number): void;
+};
+
 /**
  * Music on the BeoLink network, whichever rooms play it. The products of those rooms are invited to it, and get
  * the same audio with the same moments on it, so they play in step. No room and no product leads: a room that
@@ -29,8 +37,10 @@ export class BeolinkSession {
   private readonly stream: AirplayStreamSession;
   private holders = 0;
   private streamId: string | null = null;
-  /** The products of the rooms, with what to do when one goes by itself. */
-  private readonly members = new Map<string, () => void>();
+  /** The rooms, by their product. */
+  private readonly members = new Map<string, BeolinkMember>();
+  /** Those that have the level of their room, so what they say of it is somebody turning it. */
+  private readonly levelled = new Set<string>();
   /** Those that are to be heard now. */
   private readonly heard = new Set<string>();
   private player: Promise<Player> | null = null;
@@ -87,13 +97,13 @@ export class BeolinkSession {
     this.stream.setPlaybackSource(playbackSource, settings);
     if (!other) return;
     // What the products already hold of the music before plays out; the rest of it is dropped.
-    if (!this.pacer.running) this.forget();
+    if (!this.pacer.sounding) this.forget();
     this.stream.switchTrack();
   }
 
-  /** Has a product play along. The first one hears nothing before `run`; `onLeave` is for one that goes by itself. */
-  public async join(jid: string, onLeave: () => void): Promise<void> {
-    this.members.set(jid, onLeave);
+  /** Has a product play along. The first one hears nothing before `run`. */
+  public async join(jid: string, member: BeolinkMember): Promise<void> {
+    this.members.set(jid, member);
     try {
       await this.ports.beolink.reach(jid);
       if (!this.members.has(jid)) return;
@@ -111,30 +121,45 @@ export class BeolinkSession {
     }
   }
 
+  public hasRoomLevel(jid: string): boolean {
+    return this.levelled.has(jid);
+  }
+
+  public setHasRoomLevel(jid: string): void {
+    if (this.members.has(jid)) this.levelled.add(jid);
+  }
+
+  public saysLevel(jid: string, level: number): void {
+    if (!this.levelled.has(jid)) this.members.get(jid)?.saysLevel(level);
+  }
+
   /** Makes a product that joined heard. */
   public run(jid: string): void {
     if (!this.playback || !this.members.has(jid)) return;
     this.heard.add(jid);
     this.feed();
-    if (!this.pacer.running) this.pacer.start((pcm, playAt) => this.playback?.write(pcm, playAt));
+    if (this.pacer.running) this.pacer.go();
+    else this.pacer.start((pcm, playAt) => this.playback?.write(pcm, playAt));
     this.ticker ??= setInterval(() => this.tell(), 1000);
   }
 
-  /** Ahead of `leave`, or of `run` again. When nobody is left to hear it no more audio goes out, and what was not heard yet is kept. */
+  /** Ahead of `leave`, or of `run` again. When nobody is left to hear it the music waits, and the products get silence. */
   public hush(jid: string): void {
     if (!this.heard.delete(jid) || this.heard.size) return;
-    this.pacer.stop();
+    this.pacer.hold();
     if (this.ticker) clearInterval(this.ticker);
     this.ticker = null;
   }
 
   public async leave(jid: string): Promise<void> {
     if (!this.members.delete(jid)) return;
+    this.levelled.delete(jid);
     this.hush(jid);
     if (this.members.size) {
       await this.playback?.dismiss(jid);
       return;
     }
+    this.pacer.stop();
     const { player } = this;
     this.player = null;
     this.playback = null;
@@ -172,7 +197,7 @@ export class BeolinkSession {
     try {
       this.feed();
       const playback = await place.room.play();
-      playback.on('leave', (jid) => this.members.get(jid)?.());
+      playback.on('leave', (jid) => this.members.get(jid)?.left());
       if (this.members.size) this.playback = playback;
       this.tell();
       return { playback, place };

@@ -1,3 +1,4 @@
+import type { BeolinkProducts } from '@/application/zones/state/BeoLinkStateController';
 import type { ZonePlayContext } from '@/domain/zones/playContext';
 import { forgetPlayContext, readPlayContext } from '@/application/zones/playback/playContext';
 import {
@@ -270,7 +271,7 @@ export class ZoneManager {
     zoneAudioPrefs: ZoneAudioPreferences,
     queueFiles: QueueFiles | null = null,
     bluOsPlaybacks: BluOsZonePlaybacks | null = null,
-    beolinkAddressOf?: (jid: string) => string | undefined,
+    beolinkProducts?: BeolinkProducts,
   ) {
     this.bluOsPlaybacks = bluOsPlaybacks;
     this.notifier = notifier;
@@ -334,7 +335,7 @@ export class ZoneManager {
       hasOwnSession: (zoneId) => this.audioManager.hasOwnSession(this.audioManager.keyOfRoom(zoneId)),
       musicKeyOf: (zoneId) => this.audioManager.keyOfRoom(zoneId),
       bluOsPlaybacks: bluOsPlaybacks ?? undefined,
-      beolinkAddressOf,
+      beolinkProducts,
     });
     this.zoneAudioPrefs = zoneAudioPrefs;
     // Share one executor so crelay/HID access is serialized across both the per-zone and

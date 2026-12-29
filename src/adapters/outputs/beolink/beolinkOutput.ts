@@ -9,8 +9,17 @@ import { createLogger } from '@/shared/logging/logger';
 
 /** How far ahead audio is sent. The products give each other two seconds; a BeoSound Shape plays clean on this. */
 const LEAD_MS = 500;
-/** A product that is let go returns to its own level about two seconds later, also when it plays here again by then. */
-const FALLBACK_MS = 2500;
+/**
+ * A product that starts to play takes its own level once more, shortly after it got that of the room, as it does a
+ * few seconds after it was let go. For this long it is set back, and no level it says is somebody turning it.
+ */
+const SETTLE_MS = 3000;
+
+/**
+ * How long a paused product stays in the session, on silence. It goes on within a second then, where one that was
+ * let go has to be asked again, and falls back to its own level meanwhile.
+ */
+const HOLD_MS = 30_000;
 
 /** A television is off when it is asked, and has no level to set until it is on. */
 const WAKE_MS = 8000;
@@ -45,8 +54,8 @@ export const BEOLINK_OUTPUT_DEFINITION: OutputConfigDefinition = {
  * Plays a zone on a B&O product over BeoLink Multiroom, in the session of the music the zone plays: rooms in a
  * group share it.
  *
- * A product plays out what it holds, so a pause lets it go, which makes it silent at once; to resume it
- * is asked again.
+ * At a pause the product stays for a while, on silence. After that it is let go, so it can go off by itself, and
+ * to resume it is asked again.
  */
 export class BeolinkOutput implements ZoneOutput {
   public readonly type = BEOLINK_OUTPUT_ID;
@@ -59,8 +68,8 @@ export class BeolinkOutput implements ZoneOutput {
   private joined: BeolinkSession | null = null;
   /** Whether the zone is to be heard. */
   private wanted = false;
-  private fallback: NodeJS.Timeout | null = null;
-  private letGoAt = 0;
+  private settling: NodeJS.Timeout | null = null;
+  private holding: NodeJS.Timeout | null = null;
   /** One thing at a time: a product that is still leaving cannot be asked back. */
   private turn: Promise<void> = Promise.resolve();
 
@@ -69,6 +78,7 @@ export class BeolinkOutput implements ZoneOutput {
     private readonly settings: BeolinkOutputSettings,
     private readonly ports: OutputPorts,
     private readonly leadMs = LEAD_MS,
+    private readonly holdMs = HOLD_MS,
   ) {
     this.lease = ports.beolink.open(zoneId);
     this.product = new WebProduct(() => ports.beolink.addressOf(settings.jid) ?? settings.host ?? '');
@@ -87,7 +97,14 @@ export class BeolinkOutput implements ZoneOutput {
   }
 
   public async pause(_session: PlaybackSession | null): Promise<void> {
-    await this.end();
+    if (!this.joined) {
+      await this.end();
+      return;
+    }
+    this.wanted = false;
+    this.joined.hush(this.settings.jid);
+    this.stopHolding();
+    this.holding = setTimeout(() => void this.end(), this.holdMs);
   }
 
   public async resume(session: PlaybackSession | null): Promise<void> {
@@ -105,7 +122,7 @@ export class BeolinkOutput implements ZoneOutput {
 
   public async setVolume(level: number): Promise<void> {
     // At rest the product keeps its own level; it gets the room's when it starts to play.
-    if (this.joined && Number.isFinite(level)) await this.sendVolume(level);
+    if ((this.settling || this.joined?.hasRoomLevel(this.settings.jid)) && Number.isFinite(level)) await this.sendVolume(level);
   }
 
   public async updateMetadata(session: PlaybackSession | null): Promise<void> {
@@ -128,6 +145,7 @@ export class BeolinkOutput implements ZoneOutput {
   private begin(session: BeolinkSession): Promise<void> {
     if (this.wanted) return this.turn;
     this.wanted = true;
+    this.stopHolding();
     return this.inTurn(async () => {
       if (!this.wanted || this.session !== session) return;
       try {
@@ -150,36 +168,51 @@ export class BeolinkOutput implements ZoneOutput {
     if (this.joined) this.joined.hush(jid);
     // Asked and not here yet, as a television that is waking up: not waited for.
     else void this.session?.leave(jid);
-    if (this.fallback) clearTimeout(this.fallback);
-    this.fallback = null;
+    this.stopHolding();
+    if (this.settling) clearTimeout(this.settling);
+    this.settling = null;
     return this.inTurn(async () => {
       const { joined } = this;
       if (!joined || (this.wanted && this.session === joined)) return;
       this.joined = null;
       await joined.leave(jid);
-      this.letGoAt = Date.now();
     });
+  }
+
+  private stopHolding(): void {
+    if (this.holding) clearTimeout(this.holding);
+    this.holding = null;
   }
 
   private async join(session: BeolinkSession): Promise<void> {
     const { jid } = this.settings;
-    await session.join(jid, () => this.left(session));
+    await session.join(jid, { left: () => this.left(session), saysLevel: (level) => this.saysLevel(level) });
     this.joined = session;
     // Paused or stopped while the product was being asked: its turn to leave comes next.
     if (!this.wanted) return;
     // Before the audio, so it never starts at a level that was left behind.
-    const level = this.ports.zoneManager.getZoneState(this.zoneId)?.volume;
-    if (level !== undefined) await this.sendVolume(level, Date.now() + WAKE_MS);
+    await this.sendRoomVolume(Date.now() + WAKE_MS);
     if (!this.wanted || this.session !== session) return;
     session.run(jid);
-    const left = this.letGoAt + FALLBACK_MS - Date.now();
-    if (level !== undefined && left > 0) this.fallback = setTimeout(() => void this.sendVolume(level), left);
+    this.settling = setTimeout(() => {
+      this.settling = null;
+      void this.sendRoomVolume().then(() => session.setHasRoomLevel(jid));
+    }, SETTLE_MS);
     this.log.info('BeoLink product plays', { zoneId: this.zoneId });
+  }
+
+  private saysLevel(level: number): void {
+    if (this.settling && level !== this.ports.zoneManager.getZoneState(this.zoneId)?.volume) void this.sendRoomVolume();
   }
 
   /** The product went by itself: somebody chose another source on it, or it was switched off. */
   private left(session: BeolinkSession): void {
-    if (this.joined !== session || !this.wanted) return;
+    if (this.joined !== session) return;
+    if (!this.wanted) {
+      // Held at a pause. To resume it is asked again.
+      void this.end();
+      return;
+    }
     const { audioManager } = this.ports;
     if (!audioManager.getSession(audioManager.keyOfRoom(this.zoneId))) {
       // The zone has given the product up already, and a stop would reach what it plays now.
@@ -202,14 +235,25 @@ export class BeolinkOutput implements ZoneOutput {
     this.ports.outputHandlers.onOutputError(this.zoneId, reason);
   }
 
-  private async sendVolume(level: number, wakesBy = 0): Promise<void> {
+  /** Asked again every time: the room can be turned down while a television wakes. */
+  private async sendRoomVolume(wakesBy = 0): Promise<void> {
+    const level = this.ports.zoneManager.getZoneState(this.zoneId)?.volume;
+    if (level === undefined) return;
     try {
       await this.product.setLevel(level);
     } catch (err) {
       if (message(err) === 'http 404' && Date.now() < wakesBy && this.wanted) {
         await new Promise((resolve) => setTimeout(resolve, WAKE_RETRY_MS));
-        return this.sendVolume(level, wakesBy);
+        return this.sendRoomVolume(wakesBy);
       }
+      this.log.warn('BeoLink volume not set', { zoneId: this.zoneId, level, message: message(err) });
+    }
+  }
+
+  private async sendVolume(level: number): Promise<void> {
+    try {
+      await this.product.setLevel(level);
+    } catch (err) {
       this.log.warn('BeoLink volume not set', { zoneId: this.zoneId, level, message: message(err) });
     }
   }

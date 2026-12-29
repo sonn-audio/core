@@ -33,7 +33,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
   const origin = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
   const patches: Array<Partial<ZoneState>> = [];
   const takeovers: unknown[] = [];
-  const own = { session: false };
+  const own = { session: false, level: true, said: [] as number[] };
   const zone = { id: 1, name: 'Living', output: { host: origin, ...output }, volumes } as any;
   const controller = new BeoLinkStateController({
     zone,
@@ -43,6 +43,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
       takeovers.push(takeover);
     },
     hasOwnSession: () => own.session,
+    products: { addressOf: () => undefined, hasRoomLevel: () => own.level, saysLevel: (_jid, level) => void own.said.push(level) },
   });
   controller.start();
   for (let i = 0; !ears && i < 100; i++) await wait(5);
@@ -121,6 +122,12 @@ test('beolink controller: in a room that plays over BeoLink only the level comes
   assert.deepEqual(await say('SOURCE', source(ROOM, 'Living', 'MUSIC', 'MUSIC')), []);
   assert.deepEqual(await say('NOW_PLAYING_STORED_MUSIC', { name: 'So What' }), []);
   assert.deepEqual(await say('PROGRESS_INFORMATION', { state: 'play', position: 3 }), []);
+  // A television that wakes for our music says its own level first.
+  own.level = false;
+  assert.deepEqual(await say('VOLUME', volume(25)), []);
+  assert.equal(own.said.at(-1), 25);
+  assert.equal(await does('volume', '30'), false);
+  own.level = true;
   assert.deepEqual(await say('VOLUME', volume(40)), [{ volume: 40 }]);
   assert.deepEqual(await say('VOLUME', volume(80)), []);
   assert.deepEqual(asked, ['PUT Sound/Volume/Speaker/Level {"level":60}']);
