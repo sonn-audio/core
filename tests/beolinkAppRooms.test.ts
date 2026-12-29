@@ -159,7 +159,7 @@ test('B&O app: it shows what the room plays, from which choice, also under anoth
   const [living] = products;
   const track = { title: 'So What', artist: 'Miles Davis', album: '', coverUrl: '' };
   tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', duration: 562, volume: 33, track: track as never, source: { id: 'library:1' } as never }) });
-  assert.deepEqual(living!.playing, { source: null, state: 'play', track: { title: 'So What', artist: 'Miles Davis', duration: 562 }, position: 0, leader: null });
+  assert.deepEqual(living!.playing, { source: null, state: 'play', kind: 'music', track: { title: 'So What', artist: 'Miles Davis', duration: 562 }, position: 0, leader: null });
   assert.deepEqual(living!.volume, [33, false]);
   assert.deepEqual(volumes.at(-1), [9, 33, false]);
   tell({ type: 'zone.progress', id: 9, position: 12 });
@@ -174,7 +174,9 @@ test('B&O app: it shows what the room plays, from which choice, also under anoth
   playing('library:2');
   assert.equal(living!.playing!.source, null);
   playing('tt', 'linein');
-  assert.equal(living!.playing!.source, 'linein-tt');
+  assert.deepEqual([living!.playing!.source, living!.playing!.kind], ['linein-tt', 'linein']);
+  tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', track: track as never, source: { id: 'tunein:s1', kind: 'radio', name: 'Radio 1' } as never }) });
+  assert.deepEqual([living!.playing!.source, living!.playing!.kind, (living!.playing!.track as { station?: string }).station], ['favorite-3', 'radio', 'Radio 1']);
   await rooms.stop();
 });
 

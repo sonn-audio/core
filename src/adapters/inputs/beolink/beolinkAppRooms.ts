@@ -2,6 +2,7 @@ import {
   AppProduct,
   MdnsDiscovery,
   type AppCommand,
+  type AppKind,
   type AppLeader,
   type AppProductOptions,
   type AppSource,
@@ -266,16 +267,19 @@ export class BeolinkAppRooms {
 
   private show(room: Room, zone: ApiZoneState): void {
     room.zone = zone;
-    const { track, duration, position } = zone;
+    const { track, duration, position, source } = zone;
+    const kind: AppKind = source?.kind === 'linein' ? 'linein' : source?.kind === 'radio' ? 'radio' : 'music';
     room.product.setPlaying({
       source: this.sourceOf(room, zone),
       state: zone.state === 'playing' ? 'play' : zone.state === 'paused' ? 'pause' : 'stop',
+      kind,
       track: track && {
         title: track.title || zone.source?.name || room.name,
         ...(track.artist ? { artist: track.artist } : {}),
         ...(track.album ? { album: track.album } : {}),
         ...(track.coverUrl ? { image: track.coverUrl } : {}),
         ...(duration > 0 ? { duration } : {}),
+        ...(kind === 'radio' && source?.name ? { station: source.name } : {}),
       },
       position,
       leader: this.deps.receivers.leaderOf(zone.id),
