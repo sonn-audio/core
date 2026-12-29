@@ -29,6 +29,8 @@ export type AlbumLookup = {
   /** Every album that has the song. */
   albumsWith(title: string, artist: string): Promise<AlbumSong[]>;
   songsOf(album: string): Promise<AlbumSong[]>;
+  /** The song with this number at Apple Music, on the album that number belongs to. */
+  song(appleId: string): Promise<AlbumSong[]>;
 };
 
 type Heard = DiscTitle & { albums: Array<{ album: string; count: number }> };
@@ -147,12 +149,12 @@ function albumOf(tracks: Heard[]): string | null {
   return all.sort((a, b) => a.count - b.count)[0]?.album ?? null;
 }
 
-function titleOf({ title, artist, albumName, coverurl, duration }: AlbumSong): DiscTitle {
+export function titleOf({ title, artist, albumName, coverurl, duration }: AlbumSong): DiscTitle {
   return { title, artist, album: albumName, ...(coverurl ? { coverurl } : {}), ...(duration ? { duration } : {}) };
 }
 
 /** Without what differs between releases: "(Remastered 2024)", "[feat. ...]", " - Single Version". */
-function plain(text: string): string {
+export function plain(text: string): string {
   const short = text.replace(/\s*[([].*?[)\]]/g, '').replace(/\s+-\s.*$/, '').trim();
   return short || text.trim();
 }
@@ -167,7 +169,7 @@ export function sameTitle(a: string | undefined, b: string | undefined): boolean
 }
 
 /** One of them can name the guests as well. */
-function sameArtist(a: string, b: string): boolean {
+export function sameArtist(a: string, b: string): boolean {
   const [one, two] = [key(a), key(b)];
   return one.includes(two) || two.includes(one);
 }

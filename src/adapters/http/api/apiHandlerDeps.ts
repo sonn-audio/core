@@ -14,7 +14,7 @@ import { toApiInput } from '@/adapters/http/api/inputProjection';
 import { getZoneEqualizerBands } from '@/domain/zones/equalizer';
 import { resizeCoverUrl, resizeTuneInCoverUrl } from '@/shared/coverArt';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
-import type { ApiChanger, ApiDisc, ApiGroup, ApiGroupChange, ApiGroupResult, ApiOutput, ApiPlaylist, ApiPowerState, ApiAudioFormat, ApiVolumeLimits, ApiZoneSession } from '@/domain/zones/apiTypes';
+import type { ApiChanger, ApiDisc, ApiRecord, ApiRecordPlayer, ApiGroup, ApiGroupChange, ApiGroupResult, ApiOutput, ApiPlaylist, ApiPowerState, ApiAudioFormat, ApiVolumeLimits, ApiZoneSession } from '@/domain/zones/apiTypes';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { AudioAnalysisService } from '@/application/audio/audioAnalysisService';
 import type { AudioAnalysisEvent, AudioAnalysisSubscription } from '@/application/audio/audioAnalysisService';
@@ -142,6 +142,8 @@ export type ApiSurfaceDeps = {
   resolveInputLabel: (inputId: string) => string | null;
   resolveChanger?: (inputId: string) => ApiChanger | null;
   resolveDiscs?: (inputId: string) => ApiDisc[];
+  resolveRecord?: (inputId: string) => ApiRecordPlayer | null;
+  resolveRecords?: (inputId: string) => ApiRecord[];
   /** What a zone is streaming, for `format`; see toApiAudioFormat. */
   resolveStreamFormat: (zoneId: number) => ApiAudioFormat | null;
   /** This run of playback's counters, for `session`; see ZoneSessionStats. */
@@ -634,6 +636,8 @@ export function createApiHandlerDeps(
     getInputLabel: (inputId) => deps.resolveInputLabel(inputId),
     getChanger: (inputId) => deps.resolveChanger?.(inputId) ?? null,
     getDiscs: (inputId) => deps.resolveDiscs?.(inputId) ?? [],
+    getRecord: (inputId) => deps.resolveRecord?.(inputId) ?? null,
+    getRecords: (inputId) => deps.resolveRecords?.(inputId) ?? [],
     getStreamFormat: (zoneId) => deps.resolveStreamFormat(zoneId),
     getZoneSession: (zoneId) => deps.resolveZoneSession(zoneId),
     getEqualizerBands: (zoneId) => {

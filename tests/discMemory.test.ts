@@ -21,6 +21,7 @@ async function memory() {
       if (state.down) throw new Error('down');
       return all.filter((entry) => entry.title.startsWith(title));
     },
+    song: async () => [],
     songsOf: async (album: string) => all.filter((entry) => entry.album === album),
   };
   return { file, state, discs: new DiscMemory(file, lookup), again: () => new DiscMemory(file, lookup) };

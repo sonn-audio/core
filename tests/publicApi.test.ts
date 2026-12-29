@@ -346,6 +346,8 @@ function harness(): Harness {
     },
     getChanger: (inputId) => (inputId === 'linein-a' ? { discs: 6, disc: 2, track: 5 } : null),
     getDiscs: () => [{ disc: 2, album: 'Achtung Baby', artist: 'U2', coverUrl: null, tracks: [{ track: 1, title: 'Zoo Station', artist: 'U2', duration: 276 }] }],
+    getRecord: (inputId) => (inputId === 'linein-b' ? { id: 'war/1', track: 2 } : null),
+    getRecords: () => [{ id: 'war/1', album: 'War', artist: 'U2', coverUrl: null, tracks: [{ track: 2, title: 'Seconds', artist: 'U2', duration: 190 }] }],
     getInputLabel: (inputId) => (inputId === 'linein-a' ? 'BeoSound 9000' : null),
     getStreamFormat: () => null,
     getAudioAnalysisFormat: () => ({ sampleRate: 44100, channels: 2, bitDepth: 16 }),
@@ -2130,6 +2132,15 @@ test('a disc is chosen on a changer only, and only one it has', async () => {
   }
   assert.equal((await call(h, 'PUT', `${API_ROOT}/zones/3/disc`, { disc: 4 })).statusCode, 204);
   assert.deepEqual(discsAsked, [[3, 4]]);
+});
+
+test('a turntable names the record on it, and the records it knows', async () => {
+  const h = harness();
+  assert.deepEqual((await call(h, 'GET', `${API_ROOT}/zones/3/records`)).json(), { records: [] });
+  h.states.set(3, { ...h.states.get(3)!, audiotype: AudioType.LineIn, audiopath: 'linein://linein-b' });
+  const { source } = (await call(h, 'GET', `${API_ROOT}/zones/3`)).json();
+  assert.deepEqual([source.record, source.changer], [{ id: 'war/1', track: 2 }, undefined]);
+  assert.equal((await call(h, 'GET', `${API_ROOT}/zones/3/records`)).json().records[0].tracks[0].title, 'Seconds');
 });
 
 test('an unknown input is a different failure from an unknown zone', async () => {

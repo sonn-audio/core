@@ -1,0 +1,190 @@
+import { createLogger } from '@/shared/logging/logger';
+import { readJson, writeJson } from '@/shared/utils/file';
+import type { ApiRecord } from '@/domain/zones/apiTypes';
+import { plain, sameArtist, sameTitle, titleOf, type AlbumLookup, type AlbumSong, type DiscTitle } from '@/adapters/inputs/linein/discMemory';
+
+/** What was recognized; `appleId` is its number at Apple Music. */
+type Recognized = DiscTitle & { appleId?: string };
+/** With the albums it is on; without them while the catalogue did not answer. */
+type Heard = Recognized & { albums?: Array<Pick<AlbumSong, 'album' | 'number' | 'count' | 'albumName'>> };
+type Known = {
+  songs: Record<string, DiscTitle>;
+  /** The titles that were recognized on it. */
+  heard: string[];
+  /** When it was last heard. */
+  at: number;
+};
+type Player = {
+  records: Record<string, Known>;
+  /** The last songs, oldest first. */
+  heard: Heard[];
+  /** The record they are on; null while that is not known. */
+  on: string | null;
+  /** When the last of them was heard. */
+  at: number;
+};
+type Kept = Record<string, Player>;
+
+/** How the catalogue signs the songs of many a soundtrack, whoever plays them. */
+const ANYBODY = 'Various Artists';
+/** How many songs back are looked at. */
+const BACK = 4;
+/** After this long without a song nobody knows what lies on the player. */
+const LEFT_MS = 15 * 60_000;
+
+/**
+ * The records that were played on a turntable. It tells nothing itself, so all there is to go by are the songs that
+ * are recognized. One song is on many albums, but a record is played in its order: two songs that follow each other on
+ * an album, heard after each other, are that album. It is kept, and from then on one song is enough to know it again.
+ */
+export class RecordMemory {
+  private readonly log = createLogger('Audio', 'RecordMemory');
+  private kept: Kept = {};
+  private last: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly file: string,
+    private readonly lookup: AlbumLookup,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  public async load(): Promise<void> {
+    const stored = await readJson<Kept>(this.file);
+    if (stored && typeof stored === 'object') this.kept = stored;
+  }
+
+  /** The song by the name it has on a record that is known: the one that lies there, or else the last one that has it. */
+  public recall(inputId: string, heard: DiscTitle): DiscTitle | null {
+    const found = this.find(inputId, heard);
+    if (!found) return null;
+    const song = this.kept[inputId]!.records[found.id]!.songs[found.track]!;
+    return song.artist === ANYBODY ? { ...song, artist: heard.artist } : song;
+  }
+
+  /** The record that lies there and the song it is at, as far as that is known. */
+  public playing(inputId: string): { id: string | null; track: number | null } {
+    const player = this.kept[inputId];
+    if (!player?.on || this.now() - player.at > LEFT_MS) return { id: null, track: null };
+    return { id: player.on, track: trackOf(player.records[player.on], player.heard.at(-1)) };
+  }
+
+  /** The records that were heard, the last one first. */
+  public contents(inputId: string): ApiRecord[] {
+    const records = Object.entries(this.kept[inputId]?.records ?? {});
+    return records.sort(([, a], [, b]) => b.at - a.at).map(([id, { songs }]) => {
+      const tracks = Object.entries(songs)
+        .map(([track, { title = '', artist = '', duration = 0 }]) => ({ track: Number(track), title, artist, duration }))
+        .sort((a, b) => a.track - b.track);
+      const first = Object.values(songs)[0];
+      const counts = new Map<string, number>();
+      tracks.forEach(({ artist }) => counts.set(artist, (counts.get(artist) ?? 0) + 1));
+      const [most] = [...counts].sort((a, b) => b[1] - a[1]);
+      const artist = most && most[0] !== ANYBODY && most[1] > tracks.length / 2 ? most[0] : '';
+      return { id, album: first?.album ?? '', artist, coverUrl: first?.coverurl ?? null, tracks };
+    });
+  }
+
+  /** Takes in what was recognized, and answers with what the song is called from now on. */
+  public learn(inputId: string, heard: Recognized): Promise<DiscTitle> {
+    const learned = this.last.then(() => this.take(inputId, heard));
+    this.last = learned.catch(() => undefined);
+    return learned;
+  }
+
+  private async take(inputId: string, heard: Recognized): Promise<DiscTitle> {
+    if (!heard.title || !heard.artist) return heard;
+    const player = (this.kept[inputId] ??= { records: {}, heard: [], on: null, at: 0 });
+    const before = player.heard.at(-1);
+    const again = before !== undefined && sameSong(before, heard);
+    player.at = this.now();
+    if (!again) {
+      const { title, artist, album, appleId } = heard;
+      player.heard = [...player.heard, { title, artist, album, appleId }].slice(-BACK);
+    }
+    const known = this.find(inputId, heard);
+    if (known) {
+      const record = player.records[known.id]!;
+      const title = record.songs[known.track]!.title!;
+      if (again && player.on === known.id) {
+        record.at = player.at;
+        return this.recall(inputId, heard)!;
+      }
+      player.on = known.id;
+      record.at = player.at;
+      if (!record.heard.includes(title)) record.heard.push(title);
+    } else {
+      // Heard before and nothing came of it: only worth asking again when the catalogue did not answer.
+      if (again && player.heard.every(({ albums }) => albums)) return heard;
+      player.on = null;
+      for (const song of player.heard) song.albums ??= await this.albumsWith(song);
+      await this.settle(inputId, player);
+    }
+    await writeJson(this.file, this.kept).catch((error: unknown) => {
+      this.log.warn('records not kept', { message: error instanceof Error ? error.message : String(error) });
+    });
+    return this.recall(inputId, heard) ?? heard;
+  }
+
+  private async settle(inputId: string, player: Player): Promise<void> {
+    const album = albumOf(player.heard);
+    if (!album) return;
+    const songs = await this.lookup.songsOf(album).catch(() => []);
+    if (!songs.length) return;
+    const record: Known = { songs: Object.fromEntries(songs.map((song) => [song.number, titleOf(song)])), heard: [], at: player.at };
+    record.heard = player.heard.filter((song) => trackOf(record, song) !== null).map(({ title }) => title!);
+    // What was taken for another record on the strength of the same songs was this one.
+    for (const [id, other] of Object.entries(player.records)) {
+      if (other.heard.every((title) => record.heard.some((mine) => sameTitle(mine, title)))) delete player.records[id];
+    }
+    player.records[album] = record;
+    player.on = album;
+    this.log.info('record on the turntable known', { inputId, album: songs[0]!.albumName, tracks: songs.length });
+  }
+
+  private find(inputId: string, heard: DiscTitle): { id: string; track: number } | null {
+    const player = this.kept[inputId];
+    if (!player) return null;
+    const order = Object.keys(player.records).sort((a, b) => Number(b === player.on) - Number(a === player.on) || player.records[b]!.at - player.records[a]!.at);
+    for (const id of order) {
+      const track = trackOf(player.records[id], heard);
+      if (track !== null) return { id, track };
+    }
+    return null;
+  }
+
+  private async albumsWith({ title, artist, appleId }: Recognized): Promise<Heard['albums']> {
+    try {
+      const [own, others] = await Promise.all([appleId ? this.lookup.song(appleId) : [], this.lookup.albumsWith(plain(title!), plain(artist!))]);
+      return [...own, ...others.filter(({ album }) => album !== own[0]?.album)]
+        .filter((song) => sameSong(song, { title, artist }))
+        .map(({ album, number, count, albumName }) => ({ album, number, count, albumName }));
+    } catch (error) {
+      this.log.debug('albums of a song not found', { title, message: error instanceof Error ? error.message : String(error) });
+      return undefined;
+    }
+  }
+}
+
+/**
+ * The album on which the songs before the last one come before it, each at most one song further away than it was heard:
+ * one can have been missed. The one with most of them; then the one the songs were recognized with; then the shortest.
+ */
+function albumOf(heard: Heard[]): string | null {
+  const now = heard.at(-1);
+  const names = heard.flatMap(({ album }) => album ?? []);
+  const found = (now?.albums ?? []).map((candidate) => {
+    const before = heard.slice(0, -1).reverse().filter(({ albums }, index) =>
+      albums?.some(({ album, number }) => album === candidate.album && number < candidate.number && candidate.number - number <= 2 * (index + 1)));
+    return { ...candidate, before: before.length, named: names.some((name) => sameTitle(name, candidate.albumName)) };
+  });
+  return found.filter(({ before }) => before > 0).sort((a, b) => b.before - a.before || Number(b.named) - Number(a.named) || a.count - b.count)[0]?.album ?? null;
+}
+
+function trackOf(record: Known | undefined, heard: DiscTitle | undefined): number | null {
+  const found = Object.entries(record?.songs ?? {}).find(([, song]) => heard && sameSong(song, heard));
+  return found ? Number(found[0]) : null;
+}
+
+function sameSong(a: DiscTitle, b: DiscTitle): boolean {
+  return sameTitle(a.title, b.title) && (a.artist === ANYBODY || b.artist === ANYBODY || sameArtist(a.artist ?? '', b.artist ?? ''));
+}

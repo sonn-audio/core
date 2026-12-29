@@ -48,6 +48,8 @@ import type {
   ApiFavorite,
   ApiChanger,
   ApiDisc,
+  ApiRecord,
+  ApiRecordPlayer,
   ApiGroup,
   ApiGroupChange,
   ApiFavorites,
@@ -195,6 +197,9 @@ export type ApiHandlerDeps = {
   getChanger?: (inputId: string) => ApiChanger | null;
   /** What is on the discs of the changer behind an input, as far as it is known. */
   getDiscs?: (inputId: string) => ApiDisc[];
+  getRecord?: (inputId: string) => ApiRecordPlayer | null;
+  /** The records that were played on the turntable behind an input, the last one first. */
+  getRecords?: (inputId: string) => ApiRecord[];
   /** What a zone is streaming right now, for `format`. */
   getStreamFormat: (zoneId: number) => ApiAudioFormat | null;
   /** This run of playback's counters; null when the room is not playing. */
@@ -904,6 +909,16 @@ export class ApiHandler {
       }
       const { source } = this.project(state);
       this.sendJson(res, 200, { discs: source?.changer && source.id ? this.deps.getDiscs?.(source.id) ?? [] : [] });
+      return;
+    }
+
+    if (action === 'records') {
+      if (method !== 'GET') {
+        this.sendJson(res, 405, { error: 'method-not-allowed' });
+        return;
+      }
+      const { source } = this.project(state);
+      this.sendJson(res, 200, { records: source?.record && source.id ? this.deps.getRecords?.(source.id) ?? [] : [] });
       return;
     }
 
@@ -2461,6 +2476,7 @@ export class ApiHandler {
       serviceLabel: (audiopath) => this.deps.getServiceLabel(audiopath),
       inputLabel: (inputId) => this.deps.getInputLabel(inputId),
       changer: (inputId) => this.deps.getChanger?.(inputId) ?? null,
+      record: (inputId) => this.deps.getRecord?.(inputId) ?? null,
       speakerSource: (zoneId) => this.deps.getSpeakerSource?.(zoneId) ?? null,
       transport: (zoneId) => this.deps.getTransport?.(zoneId) ?? null,
       autoplay: (zoneId) => this.deps.getAutoplay?.(zoneId) ?? null,

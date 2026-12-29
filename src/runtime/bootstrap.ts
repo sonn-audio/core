@@ -76,6 +76,7 @@ import { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInputServi
 import { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import { resolveDataDir } from '@/shared/utils/file';
 import { DiscMemory } from '@/adapters/inputs/linein/discMemory';
+import { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
 import { createAppleAlbumLookup } from '@/adapters/inputs/linein/appleAlbumLookup';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
 import { createLineInSourceAdapter } from '@/adapters/inputs/linein/lineInSourceAdapter';
@@ -235,6 +236,7 @@ export function createRuntime(): Runtime {
     serviceLabel: resolveServiceLabel,
     inputLabel: resolveInputLabel,
     changer: resolveChanger,
+    record: (inputId) => lineInMetadataService.recordOn(inputId),
     streamFormat: resolveStreamFormat,
     volumeLimits: resolveVolumeLimits,
     powerState: resolvePowerState,
@@ -359,9 +361,12 @@ export function createRuntime(): Runtime {
   const sendspinLineInService = new SendspinLineInService(lineInRegistry, sendspinHookRegistry, configPort);
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);
   const lineInActivation = new LineInActivationRegistry();
-  const discMemory = new DiscMemory(resolveDataDir('linein-discs.json'), createAppleAlbumLookup('US'));
+  const albumLookup = createAppleAlbumLookup('US');
+  const discMemory = new DiscMemory(resolveDataDir('linein-discs.json'), albumLookup);
   void discMemory.load();
-  const lineInMetadataService = new LineInMetadataService(lineInRegistry, discMemory);
+  const recordMemory = new RecordMemory(resolveDataDir('linein-records.json'), albumLookup);
+  void recordMemory.load();
+  const lineInMetadataService = new LineInMetadataService(lineInRegistry, discMemory, recordMemory);
   const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService });
   const beolinkNetwork = new BeolinkNetwork(configPort);
   const beolinkLineInService = new BeolinkLineInService({
@@ -1079,6 +1084,8 @@ export function createRuntime(): Runtime {
       resolveInputLabel,
       resolveChanger,
       resolveDiscs: (inputId: string) => discMemory.contents(inputId),
+      resolveRecord: (inputId: string) => lineInMetadataService.recordOn(inputId),
+      resolveRecords: (inputId: string) => recordMemory.contents(inputId),
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),
       serverVersion: readBuildVersion(),

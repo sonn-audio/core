@@ -17,6 +17,7 @@ import type {
   ApiGroup,
   ApiAudioFormat,
   ApiChanger,
+  ApiRecordPlayer,
   ApiPowerState,
   ApiVolumeLimits,
   ApiOutput,
@@ -201,6 +202,7 @@ function toSource(
   serviceLabel?: ServiceLabelLookup,
   inputLabel?: InputLabelLookup,
   changer?: ChangerLookup,
+  record?: RecordLookup,
 ): ApiSource | null {
   const id = (state.audiopath ?? '').trim();
   if (!id) {
@@ -216,6 +218,7 @@ function toSource(
     // `sourceName` holds the server's MAC — neither is usable by a caller.
     const inputId = id.replace(LINEIN_PREFIX, '');
     const machine = changer?.(inputId);
+    const lying = record?.(inputId);
     return {
       kind,
       name: inputLabel?.(inputId) || '',
@@ -223,6 +226,7 @@ function toSource(
       // Nothing to seek in a live input.
       seekable: false,
       ...(machine ? { changer: machine } : {}),
+      ...(lying ? { record: lying } : {}),
     };
   }
   // `sourceName` carries the name the Loxone clients need, and for a bridged service
@@ -274,6 +278,9 @@ export type InputLabelLookup = (inputId: string) => string | null;
 
 /** Where the CD changer behind a line-in is, or null for a line-in that is none. */
 export type ChangerLookup = (inputId: string) => ApiChanger | null;
+
+/** The record on the turntable behind a line-in, or null for a line-in that is none. */
+export type RecordLookup = (inputId: string) => ApiRecordPlayer | null;
 
 /** The speaker system whose own source a zone plays, or null when it plays this server's. */
 export type SpeakerSourceLookup = (zoneId: number) => string | null;
@@ -365,6 +372,7 @@ export type ZoneProjectionLookups = {
   /** Names a configured line-in, so `source.name` is its name and not the server's MAC. */
   inputLabel?: InputLabelLookup;
   changer?: ChangerLookup;
+  record?: RecordLookup;
   /** The speaker system whose own source the zone plays, outside this server; see `toSpeakerSource`. */
   speakerSource?: SpeakerSourceLookup;
   /**
@@ -405,7 +413,7 @@ export function toApiZoneState(state: ZoneState, lookups: ZoneProjectionLookups 
     ...(transport ? { transport: { skip: transport.skip, shuffle: transport.shuffle, repeat: transport.repeat } } : {}),
     autoplay: lookups.autoplay?.(state.id) === true,
     track: toTrack(state),
-    source: toSpeakerSource(state, lookups.speakerSource) ?? toSource(state, lookups.serviceLabel, lookups.inputLabel, lookups.changer),
+    source: toSpeakerSource(state, lookups.speakerSource) ?? toSource(state, lookups.serviceLabel, lookups.inputLabel, lookups.changer, lookups.record),
     group: toGroup(state, lookups.group),
     output: toOutput(
       state,

@@ -4,11 +4,14 @@ import { createLogger } from '@/shared/logging/logger';
 import { safeReadText } from '@/shared/bestEffort';
 import { parseLineInInputId } from '@/application/zones/internal/zoneAudioHelpers';
 import { sameTitle, type DiscMemory, type DiscTitle } from '@/adapters/inputs/linein/discMemory';
+import type { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
 import type { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import { resolveLineInSampleRate } from '@/domain/config/lineIn';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import { buildWavHeader } from '@/ports/types/audioFormat';
 import type { LineInInputConfig } from '@/domain/config/types';
+import type { ApiRecordPlayer } from '@/domain/zones/apiTypes';
+import { LineInIconType } from '@/domain/zones/enums';
 import type { ConfigPort } from '@/ports/ConfigPort';
 
 type LineInMetadata = {
@@ -63,6 +66,8 @@ export class LineInMetadataService {
   private readonly places = new Map<string, { disc: number; track: number }>();
   /** Raised with every other track, so that what was recorded of the one before is not taken for it. */
   private readonly turns = new Map<string, number>();
+  /** What was last recognized on a turntable, so that a slow answer about the song before is not shown. */
+  private readonly spinning = new Map<string, LineInMetadata>();
   private stopListeners: Array<() => void> = [];
   private zoneManager: ZoneManagerFacade | null = null;
   private configPort: ConfigPort | null = null;
@@ -70,6 +75,7 @@ export class LineInMetadataService {
   constructor(
     registry: LineInIngestRegistry,
     private readonly discs?: DiscMemory,
+    private readonly records?: RecordMemory,
   ) {
     this.registry = registry;
   }
@@ -139,6 +145,7 @@ export class LineInMetadataService {
     this.followed.clear();
     this.placeless.clear();
     this.places.clear();
+    this.spinning.clear();
   }
 
   /** The player behind the line-in went to another track: it is listened to again, and then not until the next. */
@@ -179,6 +186,26 @@ export class LineInMetadataService {
     if (this.followed.get(inputId) !== meta) return;
     this.followed.set(inputId, title);
     this.applyMetadata(inputId, title);
+  }
+
+  /** The record on a turntable; null for a line-in that is none. */
+  public recordOn(inputId: string): ApiRecordPlayer | null {
+    return this.records && this.isTurntable(inputId) ? this.records.playing(inputId) : null;
+  }
+
+  /** What was recognized on a turntable, under the name it has on its record. */
+  private async spin(inputId: string, meta: LineInMetadata): Promise<void> {
+    const title = await this.records!.learn(inputId, meta);
+    if (this.spinning.get(inputId) !== meta) return;
+    this.applyMetadata(inputId, title);
+    // Which record it is can have changed without the song being called otherwise.
+    for (const { id, audiopath } of this.zones.getAllZoneStates()) {
+      if (parseLineInInputId(audiopath) === inputId) this.zones.applyPatch(id, { album: title.album ?? '' }, true);
+    }
+  }
+
+  private isTurntable(inputId: string): boolean {
+    return this.inputOf(inputId)?.iconType === LineInIconType.TurnTable;
   }
 
   /** The player does not tell what it plays any more. */
@@ -291,12 +318,19 @@ export class LineInMetadataService {
               this.showPlace(inputId, meta.offset + (Date.now() - startedAt) / 1000);
             }
           }
+          const turns = this.records !== undefined && !this.followed.has(inputId) && this.isTurntable(inputId);
           const kept = this.keptOf(inputId);
           // The same song by the name it has on its disc; for another one, nothing of the kept one may stay.
-          if (!kept) this.applyMetadata(inputId, meta);
+          if (!kept) this.applyMetadata(inputId, (turns && this.records!.recall(inputId, meta)) || meta);
           else if (!sameTitle(kept.title, meta.title)) {
             this.clearTitle(inputId);
             this.applyMetadata(inputId, meta);
+          }
+          if (turns) {
+            this.spinning.set(inputId, meta);
+            void this.spin(inputId, meta).catch((error: unknown) => {
+              this.log.warn('line-in record not learned', { inputId, message: error instanceof Error ? error.message : String(error) });
+            });
           }
         } else {
           this.log.info('line-in metadata lookup returned no match', { inputId });
@@ -704,32 +738,18 @@ export class LineInMetadataService {
   }
 
   private isMetadataEnabledForInput(inputId: string): boolean {
-    const config = this.config.getConfig();
-    const inputs = Array.isArray(config.inputs?.lineIn?.inputs)
-      ? config.inputs!.lineIn!.inputs!
-      : [];
-    const macId = config.system?.audioserver?.macId?.trim().toUpperCase() || 'UNKNOWN';
-    if (!inputs.length) {
-      return true;
-    }
-    const match = resolveLineInInputConfig(inputId, inputs, macId);
-    if (!match) {
-      return true;
-    }
-    if (typeof match.metadataEnabled === 'boolean') {
-      return match.metadataEnabled;
-    }
-    return true;
+    return this.inputOf(inputId)?.metadataEnabled !== false;
   }
 
   private resolveSampleRate(inputId: string): number {
+    return resolveLineInSampleRate(this.inputOf(inputId));
+  }
+
+  private inputOf(inputId: string): LineInInputConfig | undefined {
     const config = this.config.getConfig();
-    const inputs = Array.isArray(config.inputs?.lineIn?.inputs)
-      ? config.inputs!.lineIn!.inputs!
-      : [];
+    const inputs = Array.isArray(config.inputs?.lineIn?.inputs) ? config.inputs!.lineIn!.inputs! : [];
     const macId = config.system?.audioserver?.macId?.trim().toUpperCase() || 'UNKNOWN';
-    const entry = resolveLineInInputConfig(inputId, inputs, macId);
-    return resolveLineInSampleRate(entry);
+    return inputs.length ? resolveLineInInputConfig(inputId, inputs, macId) ?? undefined : undefined;
   }
 
   private resolveIngestFormat(inputId: string): CaptureFormat {

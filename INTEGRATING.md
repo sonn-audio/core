@@ -313,6 +313,11 @@ A line-in that is a CD changer carries `source.changer`: `{"discs": 6, "disc": 3
 `GET /zones/{id}/discs` says what is on the discs: album, artist, sleeve and tracks, for the
 ones it has heard. After one song the album is a guess and `tracks` is empty; a second song settles it.
 
+A line-in with the icon `turntable` carries `source.record`: `{"id": "293229932/1", "track": 3}`, both
+null while it is not known which record lies there. The server recognizes the songs, and two that follow
+each other on an album are that record. `GET /zones/{id}/records` lists the records it knows, the last
+one played first, each with its album, artist, sleeve and tracks. A record it knows is known again after one song.
+
 `source.seekable` says whether `PUT /zones/{id}/position` will do anything — false for a
 live stream, which has no position to seek to.
 

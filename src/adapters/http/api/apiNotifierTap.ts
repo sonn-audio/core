@@ -31,6 +31,7 @@ import {
   type OutputProtocolLookup,
   type ServiceLabelLookup,
   type ChangerLookup,
+  type RecordLookup,
   type InputLabelLookup,
   type SpeakerSourceLookup,
   type GroupLookup,
@@ -51,6 +52,7 @@ export type ApiZoneLookups = {
   serviceLabel?: ServiceLabelLookup;
   inputLabel?: InputLabelLookup;
   changer?: ChangerLookup;
+  record?: RecordLookup;
   speakerSource?: SpeakerSourceLookup;
   transport?: (zoneId: number) => ApiTransport | null;
   autoplay?: (zoneId: number) => boolean | null;
@@ -78,6 +80,7 @@ export function projectZone(state: ZoneState, lookups: ApiZoneLookups): ApiZoneS
     serviceLabel: lookups.serviceLabel,
     inputLabel: lookups.inputLabel,
     changer: lookups.changer,
+    record: lookups.record,
     speakerSource: lookups.speakerSource,
     transport: lookups.transport,
     autoplay: lookups.autoplay,

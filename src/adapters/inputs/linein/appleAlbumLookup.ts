@@ -27,6 +27,7 @@ export function createAppleAlbumLookup(country: string): AlbumLookup {
   };
   return {
     albumsWith: (title, artist) => ask('search', { term: `${artist} ${title}` }),
+    song: (appleId) => ask('lookup', { id: appleId }),
     songsOf: async (album) => (await ask('lookup', { id: album.split('/')[0]! })).filter((song) => song.album === album),
   };
 }
