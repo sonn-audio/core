@@ -131,15 +131,22 @@ export function isVolumeOwnedByStateController(controllerId: string): boolean {
  * its inputs, a Sonos started from its own app. The zone then plays or holds a pause with nothing
  * of this server's behind it: no session in the engine and no input of its own. Everything else a
  * zone with such a controller does is this server playing on that speaker.
+ *
+ * A queue that ran out leaves the zone on its queue input until something else is played, so that
+ * input alone does not say the queue plays. What it plays has a path; a source the speaker named has
+ * replaced that path, with none where the speaker has none to give.
  */
 export function speakerSourceSystem(zone: {
   controllerId: ZoneStateControllerId;
   mode: string | undefined;
   hasSession: boolean;
   input: string | null | undefined;
+  audiopath: string | undefined;
 }): string | null {
   if (zone.controllerId === 'internal') return null;
   if (zone.mode !== 'play' && zone.mode !== 'pause') return null;
-  if (zone.hasSession || zone.input) return null;
+  if (zone.hasSession) return null;
+  const queueRanOut = zone.input === 'queue' && !zone.audiopath?.trim();
+  if (zone.input && !queueRanOut) return null;
   return zone.controllerId;
 }

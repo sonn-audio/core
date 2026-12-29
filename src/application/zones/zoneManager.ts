@@ -2171,6 +2171,7 @@ export class ZoneManager {
       mode: ctx.state?.mode,
       hasSession: session !== null && !isHeardAlong(session),
       input: ctx.activeInput ?? ctx.inputMode,
+      audiopath: ctx.state?.audiopath,
     });
   }
 

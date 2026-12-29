@@ -89,15 +89,25 @@ test('isVolumeOwnedByStateController: unknown controllers do not own volume', ()
 // ---- speakerSourceSystem ----
 
 test('a speaker that plays with nothing of ours behind it is on a source of its own', () => {
-  const tv = { controllerId: 'beolink', mode: 'play', hasSession: false, input: null };
+  const tv = { controllerId: 'beolink', mode: 'play', hasSession: false, input: null, audiopath: '' };
   assert.equal(speakerSourceSystem(tv), 'beolink');
   assert.equal(speakerSourceSystem({ ...tv, mode: 'pause' }), 'beolink', 'its own source, held');
   assert.equal(speakerSourceSystem({ ...tv, mode: 'stop' }), null, 'a speaker at rest plays nothing');
 });
 
 test('a zone playing our stream on such a speaker is not on a source of its own', () => {
-  const tv = { controllerId: 'beolink', mode: 'play', hasSession: false, input: null };
+  const tv = { controllerId: 'beolink', mode: 'play', hasSession: false, input: null, audiopath: '' };
   assert.equal(speakerSourceSystem({ ...tv, hasSession: true }), null, 'our session feeds it');
   assert.equal(speakerSourceSystem({ ...tv, input: 'airplay' }), null, 'a phone came in through our input');
   assert.equal(speakerSourceSystem({ ...tv, controllerId: 'internal' }), null, 'no system of its own to play from');
+});
+
+test('a queue that ran out does not claim what the speaker plays after it', () => {
+  const shape = { controllerId: 'beolink', mode: 'play', hasSession: false, input: 'queue', audiopath: '' };
+  assert.equal(speakerSourceSystem(shape), 'beolink', 'the speaker put its own source in place of our item');
+  assert.equal(
+    speakerSourceSystem({ ...shape, audiopath: 'applemusic:track:1' }),
+    null,
+    'our item, between two sessions',
+  );
 });
