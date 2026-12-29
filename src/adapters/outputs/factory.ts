@@ -521,15 +521,14 @@ function createGoogleCastOutput(
       typeof cfg.sendspinPlayerId === 'string'
         ? cfg.sendspinPlayerId
         : undefined;
-    const syncDelayRaw = cfg.sendspinSyncDelayMs;
-    const syncDelayMs = Number(syncDelayRaw);
+    const latencyMs = castDelayMs(cfg.latencyMs, cfg.sendspinSyncDelayMs);
     const satellites = parseSendspinSatellites((cfg as Record<string, unknown>).satellites, playerId ?? '');
     const sendspinCastConfig: SendspinCastOutputConfig = {
       host,
       name,
       namespace,
       playerId,
-      syncDelayMs: Number.isFinite(syncDelayMs) ? syncDelayMs : undefined,
+      latencyMs,
       ...(satellites.length ? { satellites } : {}),
     };
     log.info('Sendspin Cast output registered', {
@@ -542,6 +541,12 @@ function createGoogleCastOutput(
   const googleCastConfig: GoogleCastOutputConfig = { host, name, streamFormat: readStreamFormat(config) };
   log.info('Google Cast output registered', { zoneId: zone.id, host });
   return new GoogleCastOutput(zone.id, zone.name, googleCastConfig, ports);
+}
+
+/** The delay of a Cast room; it had a name of its own before every room had one. Undefined when neither was filled in. */
+function castDelayMs(...values: unknown[]): number | undefined {
+  const value = values.find((raw) => raw !== undefined && raw !== null && raw !== '' && Number.isFinite(Number(raw)));
+  return value === undefined ? undefined : Math.max(0, Number(value));
 }
 
 function createSendspinCastOutput(
@@ -560,15 +565,14 @@ function createSendspinCastOutput(
     typeof cfg.namespace === 'string' ? cfg.namespace : undefined;
   const playerId =
     typeof cfg.playerId === 'string' ? cfg.playerId : undefined;
-  const syncDelayRaw = cfg.syncDelayMs;
-  const syncDelayMs = Number(syncDelayRaw);
+  const latencyMs = castDelayMs(cfg.latencyMs, cfg.syncDelayMs);
   const satellites = parseSendspinSatellites(cfg.satellites, playerId ?? '');
   const sendspinCastConfig: SendspinCastOutputConfig = {
     host,
     name,
     namespace,
     playerId,
-    syncDelayMs: Number.isFinite(syncDelayMs) ? syncDelayMs : undefined,
+    latencyMs,
     ...(satellites.length ? { satellites } : {}),
   };
   log.info('Sendspin Cast output registered', {

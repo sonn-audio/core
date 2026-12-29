@@ -10,6 +10,7 @@ import {
 } from '@/adapters/outputs/sendspin/sendspinOutput';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import type { CastDevice, DiscoveredDevice } from '@sonn-audio/node-googlecast';
+import { castModelAt, delayOfCastModel } from '@/adapters/outputs/googleCast/castModelDelay';
 import { loadGoogleCastModule } from '@/adapters/outputs/googleCast/googlecastLoader';
 import {
   createJsonNamespaceControllerFactory,
@@ -24,7 +25,8 @@ export interface SendspinCastOutputConfig {
   name?: string;
   namespace?: string;
   playerId?: string;
-  syncDelayMs?: number;
+  /** What the speaker and all behind it add to the sound; left out, that of its model is taken. */
+  latencyMs?: number;
   /** Listen-only sendspin satellites fed the same audio as the cast primary. */
   satellites?: SendspinSatelliteConfig[];
 }
@@ -38,7 +40,15 @@ export const SENDSPIN_CAST_OUTPUT_DEFINITION: OutputConfigDefinition = {
     { id: 'name', label: 'Friendly name', type: 'text', required: false },
     { id: 'namespace', label: 'Sendspin namespace', type: 'text', required: false },
     { id: 'playerId', label: 'Sendspin player ID', type: 'text', required: false },
-    { id: 'syncDelayMs', label: 'Sendspin sync delay ms', type: 'text', required: false },
+    {
+      id: 'latencyMs',
+      label: 'Delay (ms)',
+      type: 'number',
+      required: false,
+      advanced: true,
+      description:
+        'What the speaker and an amplifier behind it add to the sound. In a group, higher = this room plays earlier. Leave it empty for the usual value of the model.',
+    },
   ],
 };
 
@@ -60,19 +70,25 @@ export class SendspinCastOutput implements ZoneOutput {
   private sendspinLastEnsureMs = 0;
   private metadataSendPending = false;
   private metadataRetryTimer: NodeJS.Timeout | null = null;
+  /** The delay was set, in the settings or with the slider, so that of the model no longer counts. */
+  private delayIsSet: boolean;
+  private modelDelay: Promise<void> | null = null;
 
   constructor(
     private readonly zoneId: number,
     private readonly zoneName: string,
     private readonly config: SendspinCastOutputConfig,
     private readonly ports: OutputPorts,
+    private readonly findModel: (host: string) => Promise<string | undefined> = castModelAt,
   ) {
+    this.delayIsSet = config.latencyMs !== undefined;
     this.clientId = config.playerId || `cast-${zoneId}`;
     this.base = new SendspinOutput(
       zoneId,
       zoneName,
       {
         clientId: this.clientId,
+        ...(config.latencyMs !== undefined ? { latencyMs: config.latencyMs } : {}),
         ...(config.satellites?.length ? { satellites: config.satellites } : {}),
       },
       {
@@ -143,6 +159,15 @@ export class SendspinCastOutput implements ZoneOutput {
     return this.base.getSyncStatus();
   }
 
+  public setLatencyMs(ms: number): void {
+    this.delayIsSet = true;
+    this.base.setLatencyMs(ms);
+  }
+
+  public setSatelliteLatencyMs(clientId: string, ms: number): boolean {
+    return this.base.setSatelliteLatencyMs(clientId, ms);
+  }
+
   public getProtocolCapabilities(): Record<string, unknown> | null {
     return this.base.getProtocolCapabilities();
   }
@@ -198,7 +223,6 @@ export class SendspinCastOutput implements ZoneOutput {
     if (!this.castDevice) return;
     const namespace = this.config.namespace || DEFAULT_SENDSPIN_NAMESPACE;
     const playerId = this.getClientId();
-    const syncDelay = Number.isFinite(Number(this.config.syncDelayMs)) ? Number(this.config.syncDelayMs) : 0;
     const session = this.castDevice.getSession();
     if (!session || session.appId !== DEFAULT_SENDSPIN_APP_ID) {
       await this.castDevice.launchApp(DEFAULT_SENDSPIN_APP_ID);
@@ -213,12 +237,13 @@ export class SendspinCastOutput implements ZoneOutput {
     if (!controller) {
       throw new Error('sendspin namespace controller missing');
     }
+    await this.takeDelayOfModel();
     const payload = {
       type: 'setup',
       serverUrl: this.buildSendspinServerUrl(),
       playerId,
       playerName: this.zoneName,
-      syncDelay,
+      syncDelay: this.base.getSyncStatus()?.delayMs ?? 0,
       codecs: ['pcm', 'opus', 'flac'],
       metadata: this.latestMetadata || undefined,
     };
@@ -229,6 +254,21 @@ export class SendspinCastOutput implements ZoneOutput {
     } catch (sendErr: unknown) {
       this.log.warn('Sendspin Cast payload failed', { zoneId: this.zoneId, message: (sendErr as { message?: string } | null)?.message });
     }
+  }
+
+  /** Until a delay is set, the one that goes with the model of the speaker. Looked up once. */
+  private async takeDelayOfModel(): Promise<void> {
+    if (this.delayIsSet) return;
+    this.modelDelay ??= this.findModel(this.config.host)
+      .catch(() => undefined)
+      .then((model) => {
+        // Set while the model was looked up: that one counts.
+        if (this.delayIsSet) return;
+        const delayMs = delayOfCastModel(model);
+        this.log.info('delay of the Cast model taken', { zoneId: this.zoneId, model, delayMs });
+        this.base.setLatencyMs(delayMs);
+      });
+    await this.modelDelay;
   }
 
   private attachCastChannel(controller: JsonNamespaceController): void {

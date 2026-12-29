@@ -202,6 +202,7 @@ import './beolinkAppRooms.test';
 import './beolinkInputService.test';
 import './beolinkLineInService.test';
 import './mixedGroup.test';
+import './sendspinCastDelay.test';
 import './beolinkSharedSources.test';
 import './pcmResampler.test';
 import './bluosDiscovery.test';
