@@ -2,6 +2,7 @@ import { AirplayStreamSession } from '@/adapters/outputs/airplay/airplayStreamSe
 import { PcmRing } from '@/adapters/outputs/airplay/pcmRing';
 import type { BeolinkPlace, BeolinkPlayback } from '@/adapters/outputs/beolink/beolinkNetwork';
 import { BeolinkPacer } from '@/adapters/outputs/beolink/beolinkPacer';
+import type { PlaybackCommand } from '@sonn-audio/node-beolink';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import type { AudioOutputSettings } from '@/ports/types/audioFormat';
 import type { PlaybackSession } from '@/ports/types/playback';
@@ -10,10 +11,14 @@ import { buildBaseUrl, resolveAbsoluteUrl } from '@/shared/streamUrl';
 
 /** Audio to have in hand before the products are given any. */
 const PRIME_MS = 250;
+/** A product that chose another source of ours gets this long to go over. Told to stop before that, it would stop the other. */
+const GO_OVER_MS = 3000;
+const goingOver = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, GO_OVER_MS).unref());
 
 type Player = {
   readonly playback: BeolinkPlayback;
-  readonly place: BeolinkPlace;
+  /** Null when the product chose what plays, so it was not asked along to a place. */
+  readonly place: BeolinkPlace | null;
 };
 
 /** A room whose product is in the session. */
@@ -22,6 +27,8 @@ export type BeolinkMember = {
   left(): void;
   /** The product says its level before it is known to have that of the room. */
   saysLevel(level: number): void;
+  /** Somebody pressed a key on the product, or in its app. */
+  pressed(command: PlaybackCommand): void;
 };
 
 /**
@@ -45,6 +52,8 @@ export class BeolinkSession {
   private readonly heard = new Set<string>();
   private player: Promise<Player> | null = null;
   private playback: BeolinkPlayback | null = null;
+  /** The product is on a radio, and shows stations. */
+  private radio = false;
   private closing: Promise<void> = Promise.resolve();
   /** Tells the position every second, as the products do; an output only hears of other changes. */
   private ticker: NodeJS.Timeout | null = null;
@@ -108,7 +117,7 @@ export class BeolinkSession {
     try {
       await this.ports.beolink.reach(jid);
       if (!this.members.has(jid)) return;
-      const { playback } = await (this.player ??= this.open());
+      const { playback } = await (this.player ??= this.open(jid));
       if (!this.members.has(jid)) return;
       await playback.invite(jid);
       if (!this.members.has(jid)) {
@@ -142,6 +151,13 @@ export class BeolinkSession {
     if (this.pacer.running) this.pacer.go();
     else this.pacer.start((pcm, playAt) => this.playback?.write(pcm, playAt));
     this.ticker ??= setInterval(() => this.tell(), 1000);
+    this.playback.setPaused(false);
+  }
+
+  /** At a pause of the room, as `hush`. The products show that it stands still, so a key there has it go on. */
+  public pause(jid: string): void {
+    this.hush(jid);
+    if (!this.heard.size) this.playback?.setPaused(true);
   }
 
   /** Ahead of `leave`, or of `run` again. When nobody is left to hear it the music waits, and the products get silence. */
@@ -156,8 +172,11 @@ export class BeolinkSession {
     if (!this.members.delete(jid)) return;
     this.levelled.delete(jid);
     this.hush(jid);
+    const goes = this.ports.beolink.hasChosen(jid);
     if (this.members.size) {
-      await this.playback?.dismiss(jid);
+      const { playback } = this;
+      if (goes) void goingOver().then(() => (this.members.has(jid) ? undefined : playback?.dismiss(jid))).catch(() => undefined);
+      else await playback?.dismiss(jid);
       return;
     }
     this.pacer.stop();
@@ -166,10 +185,11 @@ export class BeolinkSession {
     this.playback = null;
     this.closing = (async () => {
       const opened = await player?.catch(() => null);
+      if (goes) await goingOver();
       await opened?.playback.stop();
-      opened?.place.release();
+      opened?.place?.release();
     })();
-    await this.closing;
+    if (!goes) await this.closing;
   }
 
   /** Has what plays shown on the products, and in the B&O app. */
@@ -179,6 +199,12 @@ export class BeolinkSession {
     const station = metadata.station?.trim();
     const baseUrl = buildBaseUrl({ host: this.ports.config.getSystemConfig().audioserver.ip });
     const image = resolveAbsoluteUrl(baseUrl, metadata.coverurl?.trim()) ?? (cover ? resolveAbsoluteUrl(baseUrl, stream.coverUrl) : null);
+    const position = Number.isFinite(elapsed) ? elapsed : 0;
+    if (this.radio && metadata.isRadio) {
+      const live = [metadata.artist, metadata.title].filter((text) => text && text !== station).join(' - ');
+      this.playback.nowPlaying({ station: station || metadata.title || '', live, ...(image ? { image } : {}) }, position);
+      return;
+    }
     this.playback.nowPlaying(
       {
         title: metadata.title || station || '',
@@ -187,23 +213,28 @@ export class BeolinkSession {
         ...(image ? { image } : {}),
         ...(!metadata.isRadio && duration > 0 ? { duration } : {}),
       },
-      Number.isFinite(elapsed) ? elapsed : 0,
+      position,
     );
   }
 
-  private async open(): Promise<Player> {
+  private async open(first: string): Promise<Player> {
+    const chosen = this.ports.beolink.takeChosen(first);
     // Products still leaving cannot be asked back.
-    await this.closing.catch(() => undefined);
-    const place = await this.ports.beolink.take(this.zoneId);
+    if (!chosen) await this.closing.catch(() => undefined);
+    const place = chosen ? null : await this.ports.beolink.take(this.zoneId);
     try {
       this.feed();
-      const playback = await place.room.play();
-      playback.on('leave', (jid) => this.members.get(jid)?.left());
+      const playback = chosen?.playback ?? (await place!.room.play());
+      this.radio = chosen?.radio === true;
+      // One that chose something else leaves what it had, which this may not be any more.
+      playback.on('leave', (jid) => this.playback === playback && this.members.get(jid)?.left());
+      playback.on('command', (command, jid) => this.playback === playback && this.members.get(jid)?.pressed(command));
       if (this.members.size) this.playback = playback;
       this.tell();
       return { playback, place };
     } catch (err) {
-      place.release();
+      place?.release();
+      void chosen?.playback.stop().catch(() => undefined);
       this.player = null;
       throw err;
     }

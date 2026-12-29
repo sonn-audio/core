@@ -21,6 +21,7 @@ import type { FavoritesManager } from '@/application/zones/favorites/favoritesMa
 import type { GroupManagerReadPort, GroupManagerWritePort } from '@/application/groups/groupManager';
 import type { ContentManager } from '@/adapters/content/contentManager';
 import type { AlertFilesPort } from '@/ports/AlertFilesPort';
+import type { BeolinkSharedSources } from '@/adapters/inputs/beolink/beolinkSharedSources';
 import type { BeolinkLineInService } from '@/adapters/inputs/linein/beolinkLineInService';
 import type { SendspinLineInService } from '@/adapters/inputs/linein/sendspinLineInService';
 import type { DlnaLineInService } from '@/adapters/inputs/linein/dlnaLineInService';
@@ -87,6 +88,7 @@ export type AdminSurfaceDeps = {
     recentsManager: RecentsManager;
     sendspinLineInService: SendspinLineInService;
     beolinkLineInService: BeolinkLineInService;
+    beolinkSharedSources: BeolinkSharedSources;
     dlnaLineInService?: DlnaLineInService;
     snapcastCore: SnapcastCore;
     sonnCorePeers: SonnCorePeerRegistry;
@@ -131,6 +133,7 @@ export function createAdminApiDeps(
     spotifyInputService: deps.spotifyInputService,
     sendspinLineInService: deps.sendspinLineInService,
     beolinkLineInService: deps.beolinkLineInService,
+    beolinkSharedSources: deps.beolinkSharedSources,
     dlnaLineInService: deps.dlnaLineInService,
     // Start/stop the DLNA advertisement to match its enabled flag, so the Access
     // toggle takes effect at runtime instead of only on the next boot.

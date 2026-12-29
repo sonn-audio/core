@@ -105,6 +105,7 @@ function house() {
       leave: async () => void events.push(`leave ${place}`),
       register: async () => void events.push(`register ${place}`),
       unregister: async () => void events.push(`unregister ${place}`),
+      setSources: () => undefined,
       play: async () => {
         const state = { written: 0, heard: 0, told: [] as unknown[], leave: (_jid?: string): void => undefined };
         playbacks.push(state);
@@ -122,6 +123,7 @@ function house() {
             if (pcm[0]) state.heard++;
           },
           nowPlaying: (track: unknown, position: number) => void state.told.push([track, position]),
+          setPaused: () => undefined,
           stop: async () => void events.push('dismiss'),
         } as never;
       },

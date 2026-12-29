@@ -1,4 +1,4 @@
-import { WebProduct } from '@sonn-audio/node-beolink';
+import { WebProduct, type PlaybackCommand } from '@sonn-audio/node-beolink';
 import type { OutputConfigDefinition, PreferredOutput, ZoneOutput } from '@/ports/OutputsTypes';
 import type { PlaybackSession } from '@/ports/types/playback';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
@@ -102,7 +102,7 @@ export class BeolinkOutput implements ZoneOutput {
       return;
     }
     this.wanted = false;
-    this.joined.hush(this.settings.jid);
+    this.joined.pause(this.settings.jid);
     this.stopHolding();
     this.holding = setTimeout(() => void this.end(), this.holdMs);
   }
@@ -186,7 +186,7 @@ export class BeolinkOutput implements ZoneOutput {
 
   private async join(session: BeolinkSession): Promise<void> {
     const { jid } = this.settings;
-    await session.join(jid, { left: () => this.left(session), saysLevel: (level) => this.saysLevel(level) });
+    await session.join(jid, { left: () => this.left(session), saysLevel: (level) => this.saysLevel(level), pressed: (command) => this.pressed(command) });
     this.joined = session;
     // Paused or stopped while the product was being asked: its turn to leave comes next.
     if (!this.wanted) return;
@@ -199,6 +199,10 @@ export class BeolinkOutput implements ZoneOutput {
       void this.sendRoomVolume().then(() => session.setHasRoomLevel(jid));
     }, SETTLE_MS);
     this.log.info('BeoLink product plays', { zoneId: this.zoneId });
+  }
+
+  private pressed(command: PlaybackCommand): void {
+    if (!this.ports.beolink.pressed(this.zoneId, command)) this.ports.zoneManager.handleCommand(this.zoneId, command);
   }
 
   private saysLevel(level: number): void {

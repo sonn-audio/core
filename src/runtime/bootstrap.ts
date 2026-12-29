@@ -15,6 +15,7 @@ import { ServerLifecycle } from '@/domain/server/lifecycle';
 import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
 import { BeolinkAppRooms } from '@/adapters/inputs/beolink/beolinkAppRooms';
 import { beolinkOutputOf } from '@/domain/outputs/beolinkOutputConfig';
+import { BeolinkSharedSources } from '@/adapters/inputs/beolink/beolinkSharedSources';
 import { BeolinkInputService } from '@/adapters/inputs/beolink/beolinkInputService';
 import { startBeoremoteAction } from '@/adapters/http/beoremote/beoremoteActions';
 import { favoriteCandidates, lineInCandidates } from '@/adapters/http/beoremote/beoremoteMenuSource';
@@ -79,6 +80,7 @@ import { SpotifyDeviceRegistry } from '@/adapters/outputs/spotify/deviceRegistry
 import { StreamEvents } from '@/adapters/http/streams/streamEvents';
 import { SendspinClientConnector } from '@/adapters/outputs/sendspin/sendspinClientConnector';
 import { SnapcastCore } from '@/adapters/outputs/snapcast/snapcastCore';
+import { isRadioAudiopath } from '@/application/zones/internal/zoneAudioHelpers';
 import { AudioManager } from '@/application/playback/audioManager';
 import { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPreferences';
 import { SqueezeliteCore } from '@/adapters/outputs/squeezelite/squeezeliteCore';
@@ -387,6 +389,7 @@ export function createRuntime(): Runtime {
   }
   const bluetoothInputService = new BluetoothInputService(sendspinHookRegistry);
   const beolinkInputService = new BeolinkInputService(configPort, beolinkNetwork);
+  const beolinkSharedSources = new BeolinkSharedSources(configPort, beolinkNetwork);
   const inputsAdapter = createInputsAdapter({
     airplay: airplayInputService,
     spotify: spotifyInputService,
@@ -857,6 +860,27 @@ export function createRuntime(): Runtime {
       join: (zoneId, targetId) => playTogether(zoneId, targetId) && groupManager.join(zoneId, targetId).ok,
       leave: (zoneId) => void groupManager.leave(zoneId),
     });
+    beolinkSharedSources.configure({
+      stations: async (zoneId) => {
+        await collectionIndex.ensure();
+        const all = collectionIndex.rows('radio').flatMap(({ versions }) => (versions[0] ? [versions[0].entry] : []));
+        const known = new Set(all.map(({ audiopath }) => audiopath));
+        const own = (await favoriteCandidates(choiceDeps, zoneId)).filter(({ action }) => 'audiopath' in action && (known.has(action.audiopath) || isRadioAudiopath(action.audiopath)));
+        if (own.length) return own;
+        return all.map(({ name, audiopath, coverurl }) => ({ name, action: { kind: 'radio', audiopath, title: name, ...(coverurl ? { coverurl } : {}) } }));
+      },
+      playsNow: (zoneId) => {
+        const audiopath = zoneManager.getZoneState(zoneId)?.audiopath;
+        return audiopath ? { audiopath, isRadio: isRadioAudiopath(audiopath) } : null;
+      },
+      // A product that chooses something is no longer in its group, and what its room played ends.
+      clear: (zoneId) => {
+        groupManager.leave(zoneId);
+        if (audioManager.hasOwnSession(audioManager.keyOfRoom(zoneId))) zoneManager.handleCommand(zoneId, 'stop');
+      },
+      stop: (zoneId) => zoneManager.handleCommand(zoneId, 'stop'),
+      choose: (zoneId, action) => startBeoremoteAction({ zoneManager, lineIn: lineInActivationService }, zoneId, action),
+    });
     beolinkApp = new BeolinkAppRooms({
       configPort,
       receivers: beolinkInputService,
@@ -952,6 +976,7 @@ export function createRuntime(): Runtime {
       bluetoothInput: bluetoothInputService,
       sendspinLineInService,
       beolinkLineInService,
+      beolinkSharedSources,
       dlnaLineInService,
       musicAssistantStreamService,
       spotifyInputService,
@@ -1029,8 +1054,12 @@ export function createRuntime(): Runtime {
     // Deliberately not awaited into the startup path: an unreachable broker must not
     // hold up a server that plays music perfectly well without one. It retries itself.
     void mqttPublisher.start();
-    beolinkInputService.onChange(() => void beolinkApp?.sync());
+    beolinkInputService.onChange(() => {
+      void beolinkApp?.sync();
+      beolinkSharedSources.sync();
+    });
     void beolinkApp.sync();
+    beolinkSharedSources.start();
 
     /*
      * Name this server to sendspin clients, and offer the encrypted path.
@@ -1100,6 +1129,7 @@ export function createRuntime(): Runtime {
       { name: 'zones', stop: () => zoneManager.shutdown() },
     ];
     services.push({ name: 'linein-metadata', stop: async () => lineInMetadataService.stop() });
+    services.push({ name: 'beolink-sources', stop: async () => beolinkSharedSources.stop() });
     services.push({ name: 'beolink-linein', stop: async () => beolinkLineInService.stop() });
     services.push({ name: 'sendspin-linein', stop: async () => sendspinLineInService.stop() });
     services.push({ name: 'beolink', stop: () => beolinkNetwork.stop() });

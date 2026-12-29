@@ -1,4 +1,4 @@
-import { Beolink, type AppLeader, type Playback, type PlaybackOptions, type RoomOptions } from '@sonn-audio/node-beolink';
+import { Beolink, type AppLeader, type Playback, type Choice, type PlaybackCommand, type PlaybackOptions, type RoomOptions, type Source } from '@sonn-audio/node-beolink';
 import type { BeolinkSession } from '@/adapters/outputs/beolink/beolinkSession';
 import { listenAlong, type ListeningRoom } from '@/adapters/outputs/beolink/beolinkListener';
 import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
@@ -26,8 +26,9 @@ export type BeolinkRoom = ListeningRoom & {
   register(): Promise<void>;
   unregister(): Promise<void>;
   play(options?: PlaybackOptions): Promise<BeolinkPlayback>;
+  setSources(sources: Source[]): void;
 };
-export type BeolinkPlayback = Pick<Playback, 'invite' | 'dismiss' | 'write' | 'nowPlaying' | 'stop' | 'on'>;
+export type BeolinkPlayback = Pick<Playback, 'invite' | 'dismiss' | 'write' | 'nowPlaying' | 'setPaused' | 'stop' | 'on'>;
 
 /** The part of the library used here; injectable for tests. */
 export type BeolinkLink = {
@@ -59,11 +60,31 @@ export type BeolinkReceiverEvents = {
   onLeader: () => void;
 };
 
-type Receiving = BeolinkReceiverEvents & { product: BeolinkReceiverProduct; room: BeolinkRoom | null; registered: boolean; leader: AppLeader | null; released: boolean };
+/** Sources of ours that the products can choose by themselves, for as long as they are not released. */
+export type BeolinkShare = { setSources(sources: Source[]): void; release(): Promise<void> };
+
+/** What a product chose from those: its room plays to this instead of asking the product along. */
+export type BeolinkChosen = { playback: BeolinkPlayback; radio: boolean };
+type Waiting = BeolinkChosen & { timer: NodeJS.Timeout };
+
+type Receiving = BeolinkReceiverEvents & {
+  /** Without a room of the house it only shares sources. */
+  product: Omit<BeolinkReceiverProduct, 'zoneId'> & { zoneId?: number };
+  shares?: Source[];
+  room: BeolinkRoom | null;
+  registered: boolean;
+  registering: boolean;
+  /** Other sources than those that are being registered. */
+  changed: boolean;
+  leader: AppLeader | null;
+  released: boolean;
+};
 
 /** In the B&O app a room is a BeoSound Core; it is one here as well, as the app goes by the number. */
 const RECEIVER_MODEL = { type: '3051', item: '1293042' };
 const REGISTER_AGAIN_MS = 30_000;
+/** A product that chose something waits this long for its room to play it, as when a record still has to be put on. */
+const CHOSEN_MS = 60_000;
 
 type Entry = {
   serial: string;
@@ -98,6 +119,9 @@ export class BeolinkNetwork {
   private readonly log = createLogger('Output', 'BeoLink');
   private readonly entries = new Map<number, Entry>();
   private readonly receivers = new Set<Receiving>();
+  private readonly chosen = new Map<string, Waiting>();
+  /** Gets the keys that are pressed on a product first. True when it did something with them. */
+  private keys: (zoneId: number, command: PlaybackCommand) => boolean = () => false;
   private link: BeolinkLink | null = null;
   private starting: Promise<BeolinkLink> | null = null;
   private stopped = false;
@@ -164,13 +188,91 @@ export class BeolinkNetwork {
    */
   public receive(product: BeolinkReceiverProduct, events: BeolinkReceiverEvents): BeolinkReceiver {
     this.stopped = false;
-    const receiving: Receiving = { ...events, product, room: null, registered: false, leader: null, released: false };
+    const receiving: Receiving = { ...events, product, room: null, registered: false, registering: false, changed: false, leader: null, released: false };
     this.receivers.add(receiving);
     void this.admit(receiving);
     return { release: () => this.dismiss(receiving, product.serial), leader: () => receiving.leader };
   }
 
+  /** Has sources on the network that a product shows among its own, once it is linked to them on its own settings page. */
+  public share(name: string, sources: Source[], onChoose: (choice: Choice) => void): BeolinkShare {
+    this.stopped = false;
+    const { uuid, macId } = this.config.getSystemConfig().audioserver;
+    const taken = new Set([...[...this.entries.values()].map(({ serial }) => serial), ...[...this.receivers].map(({ product }) => product.serial)]);
+    const serial = roomSerial(`${macId || uuid}:sources`, 0, taken);
+    const sharing: Receiving = {
+      onRoom: (room) => void room.on('choose', onChoose),
+      onLeader: () => undefined,
+      product: { name, serial },
+      shares: sources,
+      room: null,
+      registered: false,
+      registering: false,
+      changed: false,
+      leader: null,
+      released: false,
+    };
+    this.receivers.add(sharing);
+    void this.admit(sharing);
+    return {
+      setSources: (next) => {
+        sharing.shares = next;
+        sharing.room?.setSources(next);
+        sharing.changed = true;
+        void this.admit(sharing);
+      },
+      release: () => this.dismiss(sharing, serial),
+    };
+  }
+
+  /** Keeps what a product chose until its room plays, or the product goes. */
+  public keepChosen(jid: string, chosen: BeolinkChosen, onGone: () => void): void {
+    this.dropChosen(jid);
+    const waiting: Waiting = { ...chosen, timer: setTimeout(() => this.chosen.get(jid) === waiting && this.dropChosen(jid), CHOSEN_MS) };
+    waiting.timer.unref();
+    this.chosen.set(jid, waiting);
+    chosen.playback.on('leave', () => {
+      if (this.chosen.get(jid) !== waiting) return;
+      this.dropChosen(jid);
+      onGone();
+    });
+  }
+
+  public takeChosen(jid: string): BeolinkChosen | null {
+    const waiting = this.chosen.get(jid);
+    if (!waiting) return null;
+    clearTimeout(waiting.timer);
+    this.chosen.delete(jid);
+    return waiting;
+  }
+
+  public hasChosen(jid: string): boolean {
+    return this.chosen.has(jid);
+  }
+
+  public dropChosen(jid: string): void {
+    void this.takeChosen(jid)?.playback.stop().catch(() => undefined);
+  }
+
+  public onKey(keys: (zoneId: number, command: PlaybackCommand) => boolean): void {
+    this.keys = keys;
+  }
+
+  public pressed(zoneId: number, command: PlaybackCommand): boolean {
+    return this.keys(zoneId, command);
+  }
+
   private async admit(receiving: Receiving): Promise<void> {
+    if (receiving.registering) return;
+    receiving.registering = true;
+    try {
+      await this.register(receiving);
+    } finally {
+      receiving.registering = false;
+    }
+  }
+
+  private async register(receiving: Receiving): Promise<void> {
     const { zoneId: _zoneId, ...product } = receiving.product;
     const gone = (): boolean => receiving.released || !this.receivers.has(receiving);
     for (let warned = false; !gone(); ) {
@@ -178,14 +280,17 @@ export class BeolinkNetwork {
         const link = await this.started();
         if (gone()) return;
         if (!receiving.room) {
-          receiving.room = link.addRoom({ ...product, ...RECEIVER_MODEL });
+          const { shares } = receiving;
+          receiving.room = shares ? link.addRoom(product, { listens: false, sources: shares }) : link.addRoom({ ...product, ...RECEIVER_MODEL });
           receiving.onRoom(receiving.room);
         }
         if (!(await until(() => gone() || Boolean(link.clock.state), this.timing.findMs))) throw new Error('the clock of the products was not heard');
         if (gone()) return;
+        receiving.changed = false;
         await receiving.room.register();
         receiving.registered = true;
-        this.log.info('BeoLink receiver registered', product);
+        if (receiving.changed) continue;
+        this.log.info(receiving.shares ? 'sources shared over BeoLink' : 'BeoLink receiver registered', product);
         return;
       } catch (err) {
         if (gone()) return;
@@ -242,7 +347,7 @@ export class BeolinkNetwork {
   public async listenAlong(zoneId: number, leader: AppLeader, rooms: number[], onEnd: HeardEnd): Promise<HeardSource> {
     const { jid, source: { id: source } } = leader;
     await this.reach(jid);
-    const receiving = [...this.receivers].find((one) => one.registered && !one.released && !one.leader && rooms.includes(one.product.zoneId));
+    const receiving = [...this.receivers].find((one) => one.registered && !one.released && !one.leader && one.product.zoneId !== undefined && rooms.includes(one.product.zoneId));
     if (receiving) return this.listenAs(receiving, leader, onEnd);
     const place = await this.take(zoneId);
     try {
@@ -286,6 +391,8 @@ export class BeolinkNetwork {
     for (const { leaving } of this.entries.values()) if (leaving) clearTimeout(leaving);
     this.entries.clear();
     this.receivers.clear();
+    for (const { timer } of this.chosen.values()) clearTimeout(timer);
+    this.chosen.clear();
     this.sessions.clear();
     await this.close();
   }

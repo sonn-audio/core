@@ -309,6 +309,9 @@ export function makeOutputPortsFake(
     beolink: {
       open: () => ({ release: () => undefined }),
       take: () => Promise.reject(new Error('no BeoLink in tests')),
+      takeChosen: () => null,
+      hasChosen: () => false,
+      pressed: () => false,
       sessions: new Map(),
       reach: async () => undefined,
       addressOf: () => undefined,

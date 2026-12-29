@@ -201,6 +201,7 @@ import './beolinkOutput.test';
 import './beolinkAppRooms.test';
 import './beolinkInputService.test';
 import './beolinkLineInService.test';
+import './beolinkSharedSources.test';
 import './pcmResampler.test';
 import './bluosDiscovery.test';
 import './bluosOwnership.test';

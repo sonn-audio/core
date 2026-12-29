@@ -14,6 +14,7 @@ import type { ConfigPort } from '@/ports/ConfigPort';
 import type { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInputService';
 import type { ZoneTransportConfig } from '@/domain/config/types';
 import type { LoxoneWsNotifier } from '@/adapters/loxone/ws/notifier';
+import type { BeolinkSharedSources } from '@/adapters/inputs/beolink/beolinkSharedSources';
 import type { BeolinkLineInService } from '@/adapters/inputs/linein/beolinkLineInService';
 import type { SendspinLineInService } from '@/adapters/inputs/linein/sendspinLineInService';
 import type { DlnaLineInService } from '@/adapters/inputs/linein/dlnaLineInService';
@@ -75,6 +76,7 @@ export type AdminApiOptions = {
   spotifyInputService: SpotifyInputService;
   sendspinLineInService: SendspinLineInService;
   beolinkLineInService: BeolinkLineInService;
+  beolinkSharedSources: BeolinkSharedSources;
   dlnaLineInService?: DlnaLineInService;
   syncMediaServer?: () => Promise<void>;
   /** Who plays outside the zones, for /listeners. */
@@ -241,6 +243,7 @@ export class AdminApiHandler {
   private readonly spotifyInputService: SpotifyInputService;
   private readonly sendspinLineInService: SendspinLineInService;
   private readonly beolinkLineInService: BeolinkLineInService;
+  private readonly beolinkSharedSources: BeolinkSharedSources;
   private readonly dlnaLineInService?: DlnaLineInService;
   private readonly syncMediaServer?: () => Promise<void>;
   private readonly outsideListeners?: OutsideListeners;
@@ -291,6 +294,7 @@ export class AdminApiHandler {
     this.spotifyInputService = options.spotifyInputService;
     this.sendspinLineInService = options.sendspinLineInService;
     this.beolinkLineInService = options.beolinkLineInService;
+    this.beolinkSharedSources = options.beolinkSharedSources;
     this.dlnaLineInService = options.dlnaLineInService;
     this.syncMediaServer = options.syncMediaServer;
     this.outsideListeners = options.outsideListeners;
@@ -495,6 +499,7 @@ export class AdminApiHandler {
         log: this.log,
         configPort: this.configPort,
         beolinkLineInService: this.beolinkLineInService,
+        beolinkSharedSources: this.beolinkSharedSources,
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),
