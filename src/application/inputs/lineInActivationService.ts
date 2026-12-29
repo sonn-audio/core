@@ -272,8 +272,8 @@ export class LineInActivationService {
     if (!matches) {
       return;
     }
-    // The room was stopped, and its source went with it.
-    if (zoneState.mode === 'stop') {
+    // The room was stopped or paused, and its source went with it: what was on stays in the room.
+    if (zoneState.mode === 'stop' || zoneState.mode === 'pause') {
       this.clearActiveLineIn(zoneId);
       return;
     }

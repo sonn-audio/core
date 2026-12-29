@@ -408,3 +408,17 @@ test('a room that was stopped stays so, whatever its line-in does', () => {
 
   assert.deepEqual([zones.patches, zones.played], [[], []]);
 });
+
+test('a paused room keeps what was on when its line-in goes quiet', () => {
+  const { service, source, zones } = createService();
+  source.sessions.set('in-1', { id: 'in-1', stream: new PassThrough() });
+  service.activateLineIn(12, 'in-1');
+  zones.applyPatch(12, { mode: 'pause', title: 'So What', coverurl: 'http://covers/so-what.jpg' } as never, true);
+  zones.patches.length = zones.played.length = 0;
+
+  source.fireStop('in-1');
+  assert.deepEqual(zones.patches, []);
+
+  source.fireStart('in-1');
+  assert.equal(zones.played.length, 1, 'and plays again when the sound is back');
+});
