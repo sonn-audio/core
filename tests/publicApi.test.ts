@@ -1732,6 +1732,39 @@ test('a join without a room goes to the music that last started elsewhere (#538)
   assert.deepEqual(deps.leaveGroup(2), { ok: false, error: 'fixed-group' });
 });
 
+test("a line-in's id can be played and kept, and is kept under the input's own name", async () => {
+  const done: unknown[] = [];
+  const deps = createApiHandlerDeps(
+    {
+      zoneManager: { playContent: async (...args: unknown[]) => void done.push(['play', ...args]) },
+      lineInActivationService: {
+        findLineInInput: (id: string) => (id === 'deck' ? { id, name: 'Turntable', iconType: 6, index: 0 } : null),
+        activateLineIn: (zoneId: number, id: string) => void done.push(['input', zoneId, id]),
+      },
+      favoritesManager: {
+        add: async (zoneId: number, name: string, audiopath: string) => {
+          done.push(['keep', zoneId, name, audiopath]);
+          return { id: 1, name, audiopath };
+        },
+        getAudiopathForFavorite: async () => 'linein:deck',
+      },
+    } as unknown as ApiSurfaceDeps,
+    { collection: {} } as unknown as ApiSurfaceServices,
+  );
+  await deps.playContent(3, 'deck');
+  await deps.playContent(3, 'linein://deck');
+  await deps.playContent(3, 'tunein:s1');
+  assert.equal((await deps.addFavorite(3, 'So What', 'deck')).source, 'deck');
+  await deps.playFavorite(3, 1);
+  assert.deepEqual(done, [
+    ['input', 3, 'deck'],
+    ['input', 3, 'deck'],
+    ['play', 3, 'tunein:s1', 'api'],
+    ['keep', 3, 'Turntable', 'linein:deck'],
+    ['input', 3, 'deck'],
+  ]);
+});
+
 test("a group's stop goes to every room of it as one grouped command (#538)", () => {
   const group: ApiGroup = { id: 'grp-2', kind: 'sonn', members: [2, 3, 5], origin: 2, volume: 0 };
   const sent: string[] = [];

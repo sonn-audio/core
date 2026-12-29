@@ -17,6 +17,7 @@ import type { ApiFavorite, ApiFavorites, ApiRecentItem, ApiRecents } from '@/dom
 import type { FavoriteItem } from '@/application/zones/favorites/types';
 import { toServiceNative, type BridgeRegistry } from '@/domain/zones/bridgeIdentity';
 import { detectServiceFromAudiopath } from '@/domain/zones/audiopath';
+import { parseLineInInputId } from '@/application/zones/internal/zoneAudioHelpers';
 import type { RecentItem } from '@/application/zones/recents/recentsStore';
 
 /** What follows the account in a real Spotify path: the kind of thing, where a doubled path has a service. */
@@ -37,6 +38,11 @@ function toPublicSource(
   const raw = (audiopath ?? '').trim();
   if (!raw) {
     return '';
+  }
+  // A line-in goes by its input's id, as the zone's `source.id` does.
+  const inputId = parseLineInInputId(raw);
+  if (inputId) {
+    return inputId;
   }
   // Order matters. A registered bridge prefix (`spotify@bridge-…:`) is `toServiceNative`'s
   // job and must reach it intact — stripping it first leaves a bare `track:xyz` with the

@@ -5,7 +5,7 @@ import type { ContentPort } from '@/ports/ContentPort';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import { BRIDGE_STREAMING_SERVICES, decodeAudiopath, parseServiceNativeAudiopath } from '@/domain/zones/audiopath';
 import { bestEffort } from '@/shared/bestEffort';
-import { isRadioAudiopath } from '@/application/zones/internal/zoneAudioHelpers';
+import { isLineInAudiopath, isRadioAudiopath } from '@/application/zones/internal/zoneAudioHelpers';
 import { AudioType } from '@/domain/zones/enums';
 
 function createItem(id: number, slot: number, title: string, audiopath: string): FavoriteItem {
@@ -221,7 +221,9 @@ export class FavoritesManager {
     // title, artist and cover, so five different albums all came out looking like the
     // track that happened to be on.
     const playingPath = state?.audiopath ? normalizeFavoriteAudiopath(state.audiopath) : '';
-    const isNowPlaying = Boolean(playingPath) && playingPath === normalizedAudiopath;
+    // Not a line-in's: what is recognized on it now is not what it plays next time.
+    const isNowPlaying =
+      Boolean(playingPath) && playingPath === normalizedAudiopath && !isLineInAudiopath(normalizedAudiopath);
     const stateMeta = isNowPlaying
       ? {
         title: state?.title ?? '',

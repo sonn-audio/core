@@ -25,6 +25,7 @@ import type { FavoritesManager } from '@/application/zones/favorites/favoritesMa
 import type { GroupManagerReadPort, GroupManagerWritePort, GroupMembershipResult } from '@/application/groups/groupManager';
 import type { ContentManager } from '@/adapters/content/contentManager';
 import type { AlertsPort } from '@/ports/AlertsPort';
+import { parseLineInInputId } from '@/application/zones/internal/zoneAudioHelpers';
 import type { LineInActivationService } from '@/application/inputs/lineInActivationService';
 import type { AudioManager } from '@/application/playback/audioManager';
 import type { SonnCorePeerRegistry } from '@/adapters/discovery/sonnCorePeerRegistry';
@@ -172,6 +173,31 @@ export function createApiHandlerDeps(
     }
     return changed;
   };
+  const selectInput = (zoneId: number, inputId: string): boolean => {
+    const input = deps.lineInActivationService.findLineInInput(inputId);
+    if (!input) {
+      return false;
+    }
+    // Pass the resolved name and icon: the service would otherwise look them up again,
+    // and its no-signal fallback is aimed at the Loxone client rather than at us.
+    deps.lineInActivationService.activateLineIn(zoneId, inputId, {
+      title: input.name,
+      iconType: input.iconType,
+    });
+    return true;
+  };
+  /** The configured input a `uri` names: by its own id, as `source.id` reports it, or by its audiopath. */
+  const lineInOf = (uri: string) =>
+    deps.lineInActivationService.findLineInInput(parseLineInInputId(uri) ?? uri);
+  /** A line-in is selected rather than queued; anything else plays. */
+  const playContent = async (zoneId: number, uri: string): Promise<void> => {
+    const input = lineInOf(uri);
+    if (!input || !selectInput(zoneId, input.id)) {
+      // 'api' as the type, so anything keying on how playback started can tell this
+      // apart from a Loxone tap or a favourite.
+      await deps.zoneManager.playContent(zoneId, resolveUriFromRef(uri), 'api');
+    }
+  };
   /**
    * Whether `memberId` can play in a group with `otherId`. The rule the Loxone path applies too:
    * grouping mirrors frames between outputs of one protocol, so a room on another cannot join
@@ -271,12 +297,9 @@ export function createApiHandlerDeps(
       listener: (event: AudioAnalysisEvent) => void,
     ) => deps.audioAnalysis.subscribe(zoneId, analysisOptions, listener),
     resetAudioAnalysis: (zoneId: number) => deps.audioAnalysis.reset(zoneId),
-    // 'api' as the type, so anything keying on how playback started can tell this
-    // apart from a Loxone tap or a favourite.
     // Accepts a browse id as well as a raw audiopath: browse hands out ids, and the guide
     // promises they round-trip into play.
-    playContent: (zoneId, uri) =>
-      deps.zoneManager.playContent(zoneId, resolveUriFromRef(uri), 'api'),
+    playContent,
     getOutputDevice: (zoneId) => deps.resolveOutputDevice(zoneId),
     getVolumeLimits: (zoneId) => deps.resolveVolumeLimits(zoneId),
     getPowerState: (zoneId) => deps.resolvePowerState(zoneId),
@@ -381,19 +404,7 @@ export function createApiHandlerDeps(
         });
       });
     },
-    selectInput: (zoneId, inputId) => {
-      const input = deps.lineInActivationService.findLineInInput(inputId);
-      if (!input) {
-        return false;
-      }
-      // Pass the resolved name and icon: the service would otherwise look them up again,
-      // and its no-signal fallback is aimed at the Loxone client rather than at us.
-      deps.lineInActivationService.activateLineIn(zoneId, inputId, {
-        title: input.name,
-        iconType: input.iconType,
-      });
-      return true;
-    },
+    selectInput,
     playAlert: async (request) => {
       if (!deps.zoneManager.getZoneState(request.zoneId)) {
         return null;
@@ -466,13 +477,17 @@ export function createApiHandlerDeps(
       // A browse row hands out an opaque ref, and the guide promises it works anywhere a
       // `uri` is taken. Store the audiopath it means, exactly as `play` does: an unresolved
       // ref has no metadata to look up and cannot be played back later either.
-      const created = await deps.favoritesManager.add(zoneId, name, resolveUriFromRef(uri));
+      // A line-in is kept under its own name: a song recognized on it is not what plays next time.
+      const input = lineInOf(uri);
+      const created = input
+        ? await deps.favoritesManager.add(zoneId, input.name, `linein:${input.id}`)
+        : await deps.favoritesManager.add(zoneId, name, resolveUriFromRef(uri));
       return {
         id: created.id,
         name: created.name || created.title || '',
         artist: created.artist ?? '',
         album: created.album ?? '',
-        source: created.audiopath ?? '',
+        source: input?.id ?? created.audiopath ?? '',
         coverUrl: created.coverurl ?? '',
       };
     },
@@ -492,7 +507,7 @@ export function createApiHandlerDeps(
       }
       // Resolve on the way out too, so favourites stored as a browse ref before that was
       // fixed still play instead of being handed to the queue as gibberish.
-      await deps.zoneManager.playContent(zoneId, resolveUriFromRef(uri), 'api');
+      await playContent(zoneId, uri);
       return true;
     },
     getRecents: async (zoneId, start, limit) => {
