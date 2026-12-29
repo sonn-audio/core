@@ -20,7 +20,7 @@ const PORTS = 500;
 const LOOK_EVERY_MS = 60_000;
 
 /** The part of the library used here; injectable for tests. */
-export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'setSources' | 'setPlaying' | 'setVolume' | 'on'>;
+export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'jid' | 'setSources' | 'setPlaying' | 'setListeners' | 'setVolume' | 'on'>;
 export type BeolinkAppLibrary = {
   publisher(address: string): Publisher & { stop(): Promise<void> };
   product(options: AppProductOptions): BeolinkAppProduct;
@@ -37,6 +37,14 @@ export type BeolinkAppDeps = {
   };
   eventHub: Pick<ApiEventHub, 'subscribe'>;
   getZones: () => ApiZoneState[];
+  /** The product a room plays on, when that is one of B&O. */
+  speakerOf: (zoneId: number) => string | null;
+  /** Rooms the app takes along with another are a group here. */
+  groups: {
+    canJoin(zoneId: number, targetId: number): boolean;
+    join(zoneId: number, targetId: number): void;
+    leave(zoneId: number): void;
+  };
   /** What can be chosen in a room, in the order it is shown. */
   choices: (zoneId: number) => Promise<BeoremoteCandidate[]>;
   choose: (zoneId: number, action: BeoremoteCandidate['action']) => Promise<void>;
@@ -64,6 +72,9 @@ const COMMANDS: Record<AppCommand, string> = { play: 'play', pause: 'pause', sto
  * The rooms that take BeoLink in, as products in the B&O app: added there like a BeoSound Core, under the number the
  * other products know them by, so the app can have one play along. What can be chosen in a room are the line-ins and
  * the favorites, as on a B&O remote.
+ *
+ * Under multiroom the app offers the other rooms it can know: these, and those that play on a B&O product. Taking one
+ * along there puts it in the group of the room.
  */
 export class BeolinkAppRooms {
   private readonly log = createLogger('Input', 'BeoLinkApp');
@@ -113,6 +124,35 @@ export class BeolinkAppRooms {
       if (!this.rooms.has(zone.id)) await this.open(zone, ip);
       await this.offer(zone.id);
     }
+    this.showGroups();
+  }
+
+  /** The number of a room among the products: its own, or that of the product it plays on. */
+  private jidOf(zoneId: number): string | null {
+    return this.rooms.get(zoneId)?.product.jid ?? this.deps.speakerOf(zoneId);
+  }
+
+  private group(zoneId: number, jid: string, along: boolean): void {
+    const other = this.deps.getZones().find(({ id }) => id !== zoneId && this.jidOf(id) === jid);
+    this.log.info(along ? 'room taken along in the B&O app' : 'room taken out in the B&O app', { zoneId, jid, other: other?.id });
+    if (!other) return;
+    if (along) this.deps.groups.join(other.id, zoneId);
+    else this.deps.groups.leave(other.id);
+  }
+
+  private showGroups(): void {
+    const zones = this.deps.getZones();
+    for (const [id, { product }] of this.rooms) {
+      const members = zones.find((zone) => zone.id === id)?.group?.members ?? [];
+      const others = zones.flatMap((zone) => {
+        const jid = zone.id === id ? null : this.jidOf(zone.id);
+        return jid ? [{ id: zone.id, jid }] : [];
+      });
+      product.setListeners({
+        available: others.filter((other) => this.deps.groups.canJoin(other.id, id)).map(({ jid }) => jid),
+        playing: others.filter((other) => members.includes(other.id)).map(({ jid }) => jid),
+      });
+    }
   }
 
   private async open(zone: ApiZoneState, address: string): Promise<void> {
@@ -127,6 +167,8 @@ export class BeolinkAppRooms {
       if (this.deps.receivers.leaderOf(zone.id)) this.deps.receivers.leave(zone.id);
       else this.deps.powerOff(zone.id);
     });
+    product.on('join', (jid) => this.group(zone.id, jid, true));
+    product.on('leave', (jid) => this.group(zone.id, jid, false));
     product.on('level', (level) => this.deps.handleCommand(zone.id, 'volume', String(level)));
     product.on('muted', (muted) => this.deps.handleCommand(zone.id, 'mute', muted ? '1' : '0'));
     product.on('unhandled', (question) => this.log.debug('the B&O app asked something else', { zoneId: zone.id, ...question }));
@@ -173,6 +215,8 @@ export class BeolinkAppRooms {
       } else if (event.type === 'zone.progress') {
         const room = this.rooms.get(event.id);
         if (room?.zone) this.show(room, { ...room.zone, position: event.position });
+      } else if (event.type === 'group.changed' || event.type === 'group.removed') {
+        this.showGroups();
       } else if (event.type === 'favorites.changed') {
         if (this.rooms.has(event.id)) void this.next(() => this.offer(event.id));
       }

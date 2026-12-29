@@ -13,8 +13,11 @@ class FakeProduct extends EventEmitter {
   sources: AppSource[] = [];
   playing: Playing | null = null;
   volume: [number, boolean | undefined] | null = null;
+  offered: { available: string[]; playing: string[] } | null = null;
+  readonly jid: string;
   constructor(readonly options: AppProductOptions) {
     super();
+    this.jid = `room ${options.serial}`;
   }
   async start() {
     this.running = true;
@@ -24,6 +27,9 @@ class FakeProduct extends EventEmitter {
   }
   setSources(sources: AppSource[]) {
     this.sources = sources;
+  }
+  setListeners(listeners: { available: string[]; playing: string[] }) {
+    this.offered = listeners;
   }
   setPlaying(playing: Playing) {
     this.playing = playing;
@@ -59,6 +65,12 @@ function house(on = true) {
       configPort: { getSystemConfig: () => ({ audioserver: { ip: '192.0.2.1', uuid: 'u', macId: 'm' } }) } as never,
       eventHub: { subscribe: (fn: (event: ApiEvent) => void) => ((tell = fn), () => void (tell = null)) } as never,
       getZones: () => state.zones,
+      speakerOf: (id) => (id === 20 ? 'shape' : null),
+      groups: {
+        canJoin: (id) => id !== 21,
+        join: (id, target) => void asked.push([id, 'join', target]),
+        leave: (id) => void asked.push([id, 'leave group']),
+      },
       choices: async () => state.choices,
       choose: async (id, action) => void asked.push([id, action]),
       handleCommand: (id, command, payload) => void asked.push([id, command, payload]),
@@ -172,5 +184,22 @@ test('B&O app: a room that plays along shows with whom, and off takes it out', a
   assert.deepEqual(products[0]!.playing!.leader, receivers.leader);
   products[0]!.emit('off');
   assert.deepEqual(asked, [[9, 'leave']]);
+  await rooms.stop();
+});
+
+test('B&O app: multiroom offers the rooms it can know, and a choice there groups them', async () => {
+  const { rooms, products, state, receivers, asked, tell } = house();
+  receivers.serialOf = (id) => (id < 20 ? String(90000000 + id) : null);
+  state.zones = [zone(9, 'Woonkamer'), zone(10, 'Keuken'), zone(20, 'Zolder'), zone(22, 'Schuur')];
+  await rooms.sync();
+  assert.deepEqual(products[0]!.offered, { available: ['room 90000010', 'shape'], playing: [] });
+  products[0]!.emit('join', 'shape');
+  products[0]!.emit('leave', 'room 90000010');
+  products[0]!.emit('join', 'a stranger');
+  assert.deepEqual(asked, [[20, 'join', 9], [10, 'leave group']]);
+  const group = { members: [9, 20] } as never;
+  state.zones = state.zones.map((one) => ([9, 20].includes(one.id) ? { ...one, group } : one));
+  tell({ type: 'group.changed', group });
+  assert.deepEqual(products.map(({ offered }) => offered!.playing), [['shape'], []]);
   await rooms.stop();
 });

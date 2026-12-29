@@ -14,6 +14,7 @@ import { toLoxoneAudiopath } from '@/domain/zones/bridgeIdentity';
 import { ServerLifecycle } from '@/domain/server/lifecycle';
 import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
 import { BeolinkAppRooms } from '@/adapters/inputs/beolink/beolinkAppRooms';
+import { beolinkOutputOf } from '@/domain/outputs/beolinkOutputConfig';
 import { BeolinkInputService } from '@/adapters/inputs/beolink/beolinkInputService';
 import { startBeoremoteAction } from '@/adapters/http/beoremote/beoremoteActions';
 import { favoriteCandidates, lineInCandidates } from '@/adapters/http/beoremote/beoremoteMenuSource';
@@ -841,6 +842,16 @@ export function createRuntime(): Runtime {
       receivers: beolinkInputService,
       eventHub: apiEventHub,
       getZones: () => zoneManager.getAllZoneStates().map((state) => projectZone(state, apiZoneLookups)),
+      speakerOf: (zoneId) => {
+        const zone = configPort.getConfig().zones.find(({ id }) => id === zoneId);
+        return (zone && beolinkOutputOf(zone)?.jid) ?? null;
+      },
+      groups: {
+        canJoin: (zoneId, targetId) =>
+          configPort.getConfig().groups?.mixedGroupEnabled === true || resolveOutputProtocol(zoneId) === resolveOutputProtocol(targetId),
+        join: (zoneId, targetId) => void groupManager.join(zoneId, targetId),
+        leave: (zoneId) => void groupManager.leave(zoneId),
+      },
       choices: async (zoneId) => [...lineInCandidates(choiceDeps), ...(await favoriteCandidates(choiceDeps, zoneId))],
       choose: (zoneId, action) => startBeoremoteAction({ zoneManager, lineIn: lineInActivationService }, zoneId, action),
       handleCommand: (zoneId, command, payload) => zoneManager.handleCommand(zoneId, command, payload),
