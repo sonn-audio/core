@@ -199,6 +199,10 @@ export class InputsAdapter implements InputsPort {
     return this.deps.musicAssistant.playerCommand(...args);
   }
 
+  public requestLineInStart(...args: Parameters<InputsPort['requestLineInStart']>): void {
+    this.deps.lineInActivationService?.()?.activateLineIn(...args);
+  }
+
   public requestLineInStop(...args: Parameters<InputsPort['requestLineInStop']>): void {
     // The service knows whether this source can be told to stop; when it is wired
     // up it owns the whole teardown so a controllable device does not keep playing

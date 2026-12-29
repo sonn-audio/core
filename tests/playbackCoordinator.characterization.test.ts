@@ -94,6 +94,7 @@ class FakeInputsPort implements InputsPort {
   public readonly remoteVolumeCalls: Array<{ zoneId: number; volume: number }> = [];
   public readonly spotifyVolumeCalls: Array<{ zoneId: number; volume: number }> = [];
   public readonly playerCommandCalls: Array<{ zoneId: number; command: string; args?: Record<string, unknown> }> = [];
+  public readonly requestLineInStartCalls: Array<[number, string]> = [];
   public readonly requestLineInStopCalls: string[] = [];
   public readonly requestLineInControlCalls: Array<{ inputId: string; command: LineInControlCommand }> = [];
   public readonly markSessionCalls: Array<{ zoneId: number; metadata?: PlaybackMetadata | null }> = [];
@@ -282,6 +283,10 @@ class FakeInputsPort implements InputsPort {
   ): Promise<boolean> {
     this.playerCommandCalls.push({ zoneId, command, args });
     return true;
+  }
+
+  public requestLineInStart(zoneId: number, inputId: string): void {
+    this.requestLineInStartCalls.push([zoneId, inputId]);
   }
 
   public requestLineInStop(inputId: string): void {
@@ -1157,14 +1162,27 @@ test('a line-in that takes commands is paused and played in the zone state too',
   );
 });
 
-test('a line-in that takes no commands stays on play when it is paused', () => {
+test('a line-in that takes no commands is stopped by a pause, and started by a play', () => {
   const { coordinator, ctx, inputsPort } = createHarness();
   inputsPort.lineInTakesCommands = false;
   ctx.state.audiopath = 'linein://turntable';
   ctx.state.mode = 'play';
 
   coordinator.handleCommand(ctx.id, 'pause');
-  assert.equal(ctx.state.mode, 'play');
+  assert.deepEqual([ctx.state.mode, inputsPort.requestLineInStopCalls], ['stop', ['turntable']]);
+
+  coordinator.handleCommand(ctx.id, 'play');
+  assert.deepEqual(inputsPort.requestLineInStartCalls, [[ctx.id, 'turntable']]);
+});
+
+test('a room that waits for a sound of its line-in no longer does after a pause', () => {
+  const { coordinator, ctx, inputsPort } = createHarness();
+  inputsPort.lineInTakesCommands = false;
+  ctx.state.audiopath = 'linein:turntable';
+  ctx.state.mode = 'pause';
+
+  coordinator.handleCommand(ctx.id, 'pause');
+  assert.deepEqual([ctx.state.mode, inputsPort.requestLineInStopCalls], ['stop', ['turntable']]);
 });
 
 test('a pause and a play each reach the outputs once (#457, #501)', () => {

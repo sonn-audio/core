@@ -233,6 +233,8 @@ export interface InputsPort {
    */
   spotifyVolume(zoneId: number, volumePercent: number): void;
   playerCommand(zoneId: number, command: string, args?: Record<string, unknown>): Promise<boolean>;
+  /** Has the zone play a line-in, as when it is chosen. */
+  requestLineInStart(zoneId: number, inputId: string): void;
   requestLineInStop(inputId: string): void;
   /** Whether the command went to something that can act on it; a plain jack takes none. */
   requestLineInControl(inputId: string, command: LineInControlCommand): boolean;

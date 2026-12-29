@@ -974,6 +974,7 @@ export class PlaybackCoordinator {
           return room === null ? Promise.resolve(false) : this.inputsPort.playerCommand(room, cmd, args);
         },
         requestLineInControl: (inputId, cmd) => this.inputsPort.requestLineInControl(inputId, cmd),
+        requestLineInStart: (id, inputId) => this.inputsPort.requestLineInStart(id, inputId),
         requestLineInStop: (inputId) => this.inputsPort.requestLineInStop(inputId),
         lineInPlaysElsewhere: (zone, inputId) =>
           this.zoneRepo.list().some((other) =>

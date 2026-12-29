@@ -46,6 +46,7 @@ type CommandCoordinator = {
   remoteVolume: (zoneId: number, volume: number) => void;
   playerCommand: (zoneId: number, command: string, args?: Record<string, unknown>) => Promise<boolean>;
   requestLineInControl: (inputId: string, command: LineInControlCommand) => boolean;
+  requestLineInStart: (zoneId: number, inputId: string) => void;
   requestLineInStop: (inputId: string) => void;
   /** Announce that a zone has stopped playing Spotify, whether it was an input or just a source. */
   stopSpotifySession: (zoneId: number, reason: string) => void;
@@ -140,7 +141,11 @@ function handlePlayResume(
   // Keyed off the audiopath, not inputMode: a line-in that was selected but has not started
   // streaming yet (hardware still coming up) never reached inputMode 'linein', and it is exactly
   // then that a transport command has to reach the source rather than the local queue.
-  if (routeLineInCommand(coordinator, ctx, 'play')) {
+  const lineIn = lineInOf(ctx);
+  if (lineIn) {
+    if (ctx.state.mode === 'stop' || !routeLineInCommand(coordinator, ctx, 'play')) {
+      if (ctx.state.mode !== 'play') coordinator.requestLineInStart(zoneId, lineIn);
+    }
     return;
   }
   if (mode === 'airplay') {
@@ -254,7 +259,10 @@ function handlePause(
   zoneId: number,
   mode: ZoneContext['inputMode'],
 ): void {
-  if (routeLineInCommand(coordinator, ctx, 'pause')) {
+  const lineIn = lineInOf(ctx);
+  if (lineIn) {
+    // One that takes no commands plays on by itself, and there is nothing to hold: pause ends it.
+    if (!routeLineInCommand(coordinator, ctx, 'pause')) handleStopOff(coordinator, ctx, zoneId, mode);
     return;
   }
   // The product stops sending, and the room pauses with it.
@@ -343,6 +351,8 @@ function handleStopOff(
     coordinator.setInputMode(ctx, null);
   }
   coordinator.endInputFeed(ctx);
+  // Without a sound there was no session to end, and a room that waits for one is not on stop.
+  if (lineInOf(ctx)) coordinator.applyPatch(zoneId, { mode: 'stop' });
 }
 
 function handlePosition(
@@ -570,7 +580,8 @@ function handleQueueStep(
   mode: ZoneContext['inputMode'],
   delta: 1 | -1,
 ): void {
-  if (routeLineInCommand(coordinator, ctx, delta === 1 ? 'next' : 'previous')) {
+  if (lineInOf(ctx)) {
+    routeLineInCommand(coordinator, ctx, delta === 1 ? 'next' : 'previous');
     return;
   }
   if (mode === 'airplay') {
@@ -692,44 +703,31 @@ function releaseLineInOnStop(coordinator: CommandCoordinator, ctx: ZoneContext):
   coordinator.requestLineInStop(inputId);
 }
 
+/** The line-in the zone is on. */
+function lineInOf(ctx: ZoneContext): string | null {
+  return parseLineInInputId(ctx.queueController.current()?.audiopath ?? ctx.state.audiopath ?? '') || null;
+}
+
 /**
- * Send a transport command to the line-in source when the zone is on one, and report whether it was
- * handled so the caller stops instead of also driving the local queue.
+ * Send a transport command to the line-in source of the zone, and report whether it took it.
  *
  * The server is the only place that knows which source a zone is on, so this is where the decision
- * belongs. Previously the play branch fell through to the queue as well, which is why pressing play
- * in the app moved the queue while the source itself heard nothing.
+ * belongs, and the local queue is left alone.
  */
 function routeLineInCommand(
   coordinator: CommandCoordinator,
   ctx: ZoneContext,
   command: LineInControlCommand,
 ): boolean {
-  const audiopath = ctx.queueController.current()?.audiopath ?? ctx.state.audiopath ?? '';
-  if (!parseLineInInputId(audiopath)) {
-    return false;
-  }
-  const sent = requestLineInControl(coordinator, ctx, command);
+  const inputId = lineInOf(ctx);
+  const sent = inputId !== null && coordinator.requestLineInControl(inputId, command);
   // A source that took the command is now doing what it was told, and the zone has to say so: a
   // one-key play/pause reads the mode to pick its half, and a zone left on 'play' after a pause
-  // sent pause again on every press. A plain jack took nothing and goes on playing, so it stays.
+  // sent pause again on every press.
   if (sent && (command === 'play' || command === 'pause')) {
     coordinator.applyPatch(ctx.id, { mode: command });
   }
-  return true;
-}
-
-function requestLineInControl(
-  coordinator: CommandCoordinator,
-  ctx: ZoneContext,
-  command: LineInControlCommand,
-): boolean {
-  const audiopath = ctx.queueController.current()?.audiopath ?? ctx.state.audiopath ?? '';
-  const inputId = parseLineInInputId(audiopath);
-  if (!inputId) {
-    return false;
-  }
-  return coordinator.requestLineInControl(inputId, command);
+  return sent;
 }
 
 function handleShuffle(

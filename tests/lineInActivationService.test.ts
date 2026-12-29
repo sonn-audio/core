@@ -395,3 +395,16 @@ test('the zone source mac wins over the system one', () => {
   service.activateLineIn(12, 'in-1');
   assert.equal(zones.patches.at(-1)!.sourceName, 'ZONE-MAC');
 });
+
+test('a room that was stopped stays so, whatever its line-in does', () => {
+  const { service, source, zones } = createService();
+  source.sessions.set('in-1', { id: 'in-1', stream: new PassThrough() });
+  service.activateLineIn(12, 'in-1');
+  zones.applyPatch(12, { mode: 'stop' } as never, true);
+  zones.patches.length = zones.played.length = 0;
+
+  source.fireStop('in-1');
+  source.fireStart('in-1');
+
+  assert.deepEqual([zones.patches, zones.played], [[], []]);
+});

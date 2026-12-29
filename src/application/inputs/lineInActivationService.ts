@@ -272,6 +272,11 @@ export class LineInActivationService {
     if (!matches) {
       return;
     }
+    // The room was stopped, and its source went with it.
+    if (zoneState.mode === 'stop') {
+      this.clearActiveLineIn(zoneId);
+      return;
+    }
     this.zones.applyPatch(
       zoneId,
       {
@@ -281,6 +286,7 @@ export class LineInActivationService {
         title: NO_SIGNAL_TITLE,
         artist: '',
         album: '',
+        coverurl: '',
         station: '',
         audiopath: `linein:${inputId}`,
         ...this.resolveLineInTypes(inputId),
@@ -352,7 +358,8 @@ export class LineInActivationService {
       }
       const currentPath = zoneState.audiopath ?? '';
       const matches = currentPath === `linein:${inputId}` || currentPath === `linein://${inputId}`;
-      if (!matches) {
+      // A room that was stopped is not waiting for a sound.
+      if (!matches || zoneState.mode === 'stop') {
         return;
       }
       const { title, iconType } = this.resolveLineInMeta(inputId);
