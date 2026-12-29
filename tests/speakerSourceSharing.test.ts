@@ -3,7 +3,8 @@ import { EventEmitter } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { test } from './testHarness';
 import { BeolinkPacer } from '../src/adapters/outputs/beolink/beolinkPacer';
-import { TimedPcm, listenAlong, type ListeningRoom } from '../src/adapters/outputs/beolink/beolinkListener';
+import { listenAlong, type ListeningRoom } from '../src/adapters/outputs/beolink/beolinkListener';
+import { TimedPcm } from '../src/shared/audio/timedPcm';
 import { SpeakerSourceSharing, type SpeakerSourceSharingDeps } from '../src/application/zones/SpeakerSourceSharing';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -99,7 +100,7 @@ function house() {
       if (world.fail) throw new Error('refused');
       events.push('listen');
       world.end = onEnd;
-      return { playbackSource: { kind: 'pipe', path: 'x', heardAlong: { nextAt: () => 0 } }, stop: async () => void events.push('leave') };
+      return { playbackSource: { kind: 'pipe', path: 'x', heardAlong: { nextAt: () => 0, bySpeaker: true } }, stop: async () => void events.push('leave') };
     },
     alignOutputFormat: () => undefined,
     log: { info: () => undefined, warn: () => undefined, debug: () => undefined } as never,

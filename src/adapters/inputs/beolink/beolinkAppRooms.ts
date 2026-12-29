@@ -2,6 +2,7 @@ import {
   AppProduct,
   MdnsDiscovery,
   type AppCommand,
+  type AppLeader,
   type AppProductOptions,
   type AppSource,
   type Publisher,
@@ -9,7 +10,6 @@ import {
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import type { BeoremoteCandidate } from '@/application/beoremote/beoremoteMenu';
 import type { ApiEvent, ApiZoneState } from '@/domain/zones/apiTypes';
-import { roomSerial } from '@/domain/outputs/beolinkOutputConfig';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { createLogger } from '@/shared/logging/logger';
 
@@ -27,11 +27,16 @@ export type BeolinkAppLibrary = {
 };
 
 export type BeolinkAppDeps = {
-  configPort: Pick<ConfigPort, 'getConfig' | 'getSystemConfig'>;
+  configPort: Pick<ConfigPort, 'getSystemConfig'>;
+  /** The rooms that take BeoLink in: their numbers, and what they play along with. */
+  receivers: {
+    serialOf(zoneId: number): string | null;
+    leaderOf(zoneId: number): AppLeader | null;
+    leave(zoneId: number): void;
+    setVolume(zoneId: number, level: number, muted: boolean): void;
+  };
   eventHub: Pick<ApiEventHub, 'subscribe'>;
-  /** The rooms of the house; not a browser tab. */
   getZones: () => ApiZoneState[];
-  isListed: (zoneId: number) => boolean;
   /** What can be chosen in a room, in the order it is shown. */
   choices: (zoneId: number) => Promise<BeoremoteCandidate[]>;
   choose: (zoneId: number, action: BeoremoteCandidate['action']) => Promise<void>;
@@ -41,7 +46,6 @@ export type BeolinkAppDeps = {
 
 type Room = {
   name: string;
-  serial: string;
   product: BeolinkAppProduct;
   choices: Map<string, BeoremoteCandidate>;
   zone: ApiZoneState | null;
@@ -57,11 +61,12 @@ const library: BeolinkAppLibrary = {
 const COMMANDS: Record<AppCommand, string> = { play: 'play', pause: 'pause', stop: 'stop', next: 'next', previous: 'previous' };
 
 /**
- * Every room of the house as a product in the B&O app, to be added there like a BeoSound Core. What can be chosen
- * in a room are the line-ins and the favorites, as on a B&O remote.
+ * The rooms that take BeoLink in, as products in the B&O app: added there like a BeoSound Core, under the number the
+ * other products know them by, so the app can have one play along. What can be chosen in a room are the line-ins and
+ * the favorites, as on a B&O remote.
  */
 export class BeolinkAppRooms {
-  private readonly log = createLogger('Http', 'BeoLinkApp');
+  private readonly log = createLogger('Input', 'BeoLinkApp');
   private readonly rooms = new Map<number, Room>();
   private publisher: (Publisher & { stop(): Promise<void> }) | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -74,9 +79,12 @@ export class BeolinkAppRooms {
     private readonly lib: BeolinkAppLibrary = library,
   ) {}
 
-  /** Brings the app in line with the setting and the rooms there are. */
+  /** Brings the app in line with the rooms that take BeoLink in, and what they play along with. */
   public sync(): Promise<void> {
-    return this.next(() => (this.deps.configPort.getConfig().beolink?.app === true ? this.update() : this.close()));
+    return this.next(() => {
+      const zones = this.deps.getZones().filter(({ id }) => this.deps.receivers.serialOf(id) !== null);
+      return zones.length ? this.update(zones) : this.close();
+    });
   }
 
   public stop(): Promise<void> {
@@ -88,35 +96,37 @@ export class BeolinkAppRooms {
     return this.work;
   }
 
-  private async update(): Promise<void> {
-    const { ip, uuid, macId } = this.deps.configPort.getSystemConfig().audioserver;
+  private async update(zones: ApiZoneState[]): Promise<void> {
+    const { ip } = this.deps.configPort.getSystemConfig().audioserver;
     if (!ip) throw new Error('this server has no address set');
     this.publisher ??= this.lib.publisher(ip);
     this.unsubscribe ??= this.deps.eventHub.subscribe((event) => this.hear(event));
     this.timer ??= setInterval(() => void this.sync(), LOOK_EVERY_MS);
     this.timer.unref();
 
-    const zones = this.deps.getZones();
     for (const [id, room] of this.rooms) {
       if (zones.some((zone) => zone.id === id && zone.name === room.name)) continue;
       this.rooms.delete(id);
       await room.product.stop();
     }
     for (const zone of zones) {
-      if (!this.rooms.has(zone.id)) await this.open(zone, ip, macId || uuid);
+      if (!this.rooms.has(zone.id)) await this.open(zone, ip);
       await this.offer(zone.id);
     }
   }
 
-  private async open(zone: ApiZoneState, address: string, server: string): Promise<void> {
-    // Its own range of numbers: the app does not add a product with a number it knows from another one.
-    const serial = roomSerial(`${server}:app`, zone.id, new Set([...this.rooms.values()].map((room) => room.serial)));
+  private async open(zone: ApiZoneState, address: string): Promise<void> {
+    const serial = this.deps.receivers.serialOf(zone.id);
+    if (!serial) return;
     const port = FIRST_PORT + (zone.id % PORTS);
     const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher! });
-    const room: Room = { name: zone.name, serial, product, choices: new Map(), zone: null, chosen: null };
+    const room: Room = { name: zone.name, product, choices: new Map(), zone: null, chosen: null };
     product.on('source', (id) => void this.start(zone.id, room, id));
     product.on('command', (command) => this.deps.handleCommand(zone.id, COMMANDS[command]));
-    product.on('off', () => this.deps.powerOff(zone.id));
+    product.on('off', () => {
+      if (this.deps.receivers.leaderOf(zone.id)) this.deps.receivers.leave(zone.id);
+      else this.deps.powerOff(zone.id);
+    });
     product.on('level', (level) => this.deps.handleCommand(zone.id, 'volume', String(level)));
     product.on('muted', (muted) => this.deps.handleCommand(zone.id, 'mute', muted ? '1' : '0'));
     product.on('unhandled', (question) => this.log.debug('the B&O app asked something else', { zoneId: zone.id, ...question }));
@@ -156,7 +166,7 @@ export class BeolinkAppRooms {
   private hear(event: ApiEvent): void {
     try {
       if (event.type === 'zone.changed') {
-        if (!this.deps.isListed(event.zone.id)) return;
+        if (this.deps.receivers.serialOf(event.zone.id) === null) return;
         const room = this.rooms.get(event.zone.id);
         if (room?.name === event.zone.name) this.show(room, event.zone);
         else void this.sync();
@@ -185,8 +195,10 @@ export class BeolinkAppRooms {
         ...(duration > 0 ? { duration } : {}),
       },
       position,
+      leader: this.deps.receivers.leaderOf(zone.id),
     });
     room.product.setVolume(zone.volume, zone.muted);
+    this.deps.receivers.setVolume(zone.id, zone.volume, zone.muted);
   }
 
   /** Which of the choices plays. A favorite can play under another name than it was kept under, so the choice is remembered. */

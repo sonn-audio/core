@@ -1,0 +1,246 @@
+import { performance } from 'node:perf_hooks';
+import { WebProduct, type AppLeader, type AudioChunk, type ProductCommand, type ProductNews, type Session } from '@sonn-audio/node-beolink';
+import type { BeolinkNetwork, BeolinkReceiver, BeolinkRoom } from '@/adapters/outputs/beolink/beolinkNetwork';
+import type { ZoneConfig } from '@/domain/config/types';
+import { beolinkOutputOf, roomSerial } from '@/domain/outputs/beolinkOutputConfig';
+import type { ConfigPort } from '@/ports/ConfigPort';
+import type { InputPlaybackController } from '@/ports/InputsPort';
+import { TimedPcm } from '@/shared/audio/timedPcm';
+import { createLogger } from '@/shared/logging/logger';
+
+const LABEL = 'beolink';
+/** Audio comes about two seconds early. Up to this long ahead it is waited for; then silence takes its place. */
+const LATEST_MS = 1000;
+const FILL_EVERY_MS = 100;
+/** Nothing came for this long: the product was paused. What it sent before has sounded by then. */
+const PAUSED_MS = 2500;
+/** Nobody reads any more. */
+const MOST_BYTES = 48_000 * 4 * 10;
+
+/** The part of a product's web interface used here; injectable for tests. */
+export type BeolinkLeaderProduct = Pick<WebProduct, 'start' | 'stop' | 'command'> & {
+  on(event: 'news', listener: (news: ProductNews) => void): unknown;
+};
+
+type Heard = { pcm: TimedPcm; lastAt: number; filler: NodeJS.Timeout };
+type Playing = { session: Session; product: BeolinkLeaderProduct; leader: AppLeader; paused: boolean; left: boolean };
+
+type Receiver = {
+  zoneId: number;
+  name: string;
+  serial: string;
+  lease: BeolinkReceiver;
+  room: BeolinkRoom | null;
+  playing: Playing | null;
+  heard: Heard | null;
+};
+
+/**
+ * BeoLink Multiroom as an input of a room, like AirPlay: the room is a product to those of Bang & Olufsen, and one
+ * that plays can take it along. The audio carries the moments it has to sound at, so the room stays in step.
+ *
+ * A room whose own speaker is a B&O product has none: that product is there itself.
+ */
+export class BeolinkInputService {
+  private readonly log = createLogger('Input', 'BeoLink');
+  private readonly receivers = new Map<number, Receiver>();
+  private controller: InputPlaybackController | null = null;
+  private changed: () => void = () => undefined;
+
+  constructor(
+    private readonly config: Pick<ConfigPort, 'getSystemConfig'>,
+    private readonly network: Pick<BeolinkNetwork, 'receive'>,
+    private readonly openProduct: (address: string) => BeolinkLeaderProduct = (address) => new WebProduct(address),
+  ) {}
+
+  public configure(controller: InputPlaybackController): void {
+    this.controller = controller;
+  }
+
+  /** Calls `listener` when rooms were switched on or off, or go along with another product. */
+  public onChange(listener: () => void): void {
+    this.changed = listener;
+  }
+
+  public syncZones(zones: ZoneConfig[]): void {
+    const wanted = zones.filter((zone) => zone.inputs?.beolink?.enabled === true && !beolinkOutputOf(zone));
+    for (const [zoneId, receiver] of this.receivers) {
+      if (!wanted.some((zone) => zone.id === zoneId && zone.name === receiver.name)) this.close(receiver, true);
+    }
+    for (const zone of wanted) if (!this.receivers.has(zone.id)) this.open(zone);
+    this.changed();
+  }
+
+  public shutdown(): void {
+    for (const receiver of [...this.receivers.values()]) this.close(receiver, false);
+  }
+
+  /** The number a room has among the products, and in the B&O app; null when it is none. */
+  public serialOf(zoneId: number): string | null {
+    return this.receivers.get(zoneId)?.serial ?? null;
+  }
+
+  /** What the room plays along with. */
+  public leaderOf(zoneId: number): AppLeader | null {
+    return this.receivers.get(zoneId)?.playing?.leader ?? null;
+  }
+
+  /** What another product asks a room for. */
+  public setVolume(zoneId: number, level: number, muted: boolean): void {
+    const room = this.receivers.get(zoneId)?.room;
+    if (room) room.volume = { level, muted };
+  }
+
+  /** Has the product that plays do something. All that go along with it follow, as with its own buttons. */
+  public control(zoneId: number, command: Extract<ProductCommand, 'play' | 'pause' | 'next' | 'previous'>): void {
+    const playing = this.receivers.get(zoneId)?.playing;
+    playing?.product.command(command).catch((err: unknown) => this.log.warn('the product did not take a command', { zoneId, command, message: message(err) }));
+  }
+
+  /** Takes the room out of the group it goes along with. The others play on. */
+  public leave(zoneId: number): void {
+    const receiver = this.receivers.get(zoneId);
+    if (!receiver?.playing || receiver.playing.left) return;
+    // What still comes until the product has let go is not played any more.
+    receiver.playing.left = true;
+    receiver.room?.leave().catch((err: unknown) => this.log.debug('session not left cleanly', { zoneId, message: message(err) }));
+  }
+
+  private open(zone: ZoneConfig): void {
+    const { uuid, macId } = this.config.getSystemConfig().audioserver;
+    const taken = new Set([...this.receivers.values()].map(({ serial }) => serial));
+    // Its own range of numbers: the app does not add a product with a number it knows from another one.
+    const serial = roomSerial(`${macId || uuid}:app`, zone.id, taken);
+    const receiver: Receiver = { zoneId: zone.id, name: zone.name, serial, lease: { release: async () => undefined }, room: null, playing: null, heard: null };
+    this.receivers.set(zone.id, receiver);
+    receiver.lease = this.network.receive({ name: zone.name, serial }, (room) => this.attach(receiver, room));
+  }
+
+  private attach(receiver: Receiver, room: BeolinkRoom): void {
+    const { zoneId } = receiver;
+    receiver.room = room;
+    room.on('session', (session) => this.begin(receiver, session));
+    room.on('audio', (chunk) => this.hear(receiver, chunk));
+    room.on('end', () => this.end(receiver));
+    room.on('refused', (err) => this.log.warn('the product did not take the room along', { zoneId, message: err.message }));
+    room.on('unhandled', ({ element }) => this.log.debug('a product asked something else', { zoneId, element }));
+  }
+
+  private close(receiver: Receiver, forGood: boolean): void {
+    this.receivers.delete(receiver.zoneId);
+    this.end(receiver);
+    if (forGood) void receiver.lease.release();
+  }
+
+  private begin(receiver: Receiver, session: Session): void {
+    this.silence(receiver);
+    receiver.playing?.product.stop();
+    const product = this.openProduct(session.address);
+    const playing: Playing = { session, product, leader: { jid: session.leader, source: { id: session.source } }, paused: false, left: false };
+    receiver.playing = playing;
+    product.on('news', (news) => {
+      if (receiver.playing === playing) this.show(receiver, playing, news);
+    });
+    product.start();
+    this.log.info('room taken along by a product', { zoneId: receiver.zoneId, leader: session.leader, source: session.source });
+    this.changed();
+  }
+
+  private hear(receiver: Receiver, { pcm, playAt, sampleRate }: AudioChunk): void {
+    const { playing } = receiver;
+    if (!playing || playing.left || playAt === null || !this.receivers.has(receiver.zoneId)) return;
+    const { heard } = receiver;
+    if (heard && (heard.pcm.sampleRate !== sampleRate || heard.pcm.stream.writableLength > MOST_BYTES)) this.silence(receiver);
+    const at = performance.now() + Number(playAt - process.hrtime.bigint()) / 1e6;
+    const current = receiver.heard ?? this.sound(receiver, sampleRate);
+    current.pcm.push(pcm, at);
+    if (current !== heard) this.play(receiver, playing, current);
+    current.lastAt = performance.now();
+  }
+
+  private sound(receiver: Receiver, sampleRate: number): Heard {
+    const heard: Heard = {
+      pcm: new TimedPcm(sampleRate),
+      lastAt: performance.now(),
+      filler: setInterval(() => {
+        if (performance.now() - heard.lastAt < PAUSED_MS) {
+          heard.pcm.fill(performance.now() + LATEST_MS);
+          return;
+        }
+        this.silence(receiver);
+        if (receiver.playing) receiver.playing.paused = true;
+        this.controller?.pausePlayback(receiver.zoneId);
+      }, FILL_EVERY_MS),
+    };
+    receiver.heard = heard;
+    return heard;
+  }
+
+  private play(receiver: Receiver, playing: Playing, { pcm }: Heard): void {
+    const { session, leader } = playing;
+    playing.paused = false;
+    this.controller?.startPlayback(
+      receiver.zoneId,
+      LABEL,
+      {
+        kind: 'pipe',
+        path: `beolink-${receiver.zoneId}`,
+        format: 's16le',
+        sampleRate: pcm.sampleRate,
+        channels: 2,
+        realTime: false,
+        stream: pcm.stream,
+        heardAlong: { nextAt: () => pcm.nextAt() },
+      },
+      {
+        title: leader.source.name ?? 'BeoLink',
+        artist: '',
+        album: '',
+        station: leader.source.name ?? 'BeoLink',
+        audiopath: `beolink://${session.source}/${session.leader}`,
+      },
+    );
+  }
+
+  private show(receiver: Receiver, playing: Playing, news: ProductNews): void {
+    const { zoneId } = receiver;
+    if (news.type === 'source') {
+      const { source } = news;
+      if (!source.name) return;
+      playing.leader = {
+        ...playing.leader,
+        source: { id: playing.session.source, name: source.name, ...(source.type ? { type: source.type } : {}), ...(source.category ? { category: source.category } : {}) },
+      };
+      this.controller?.updateMetadata(zoneId, { station: source.name });
+      this.changed();
+    } else if (news.type === 'track') {
+      this.controller?.updateMetadata(zoneId, { title: news.title, artist: news.artist ?? '', album: news.album ?? '', coverurl: news.image ?? '', ...(news.duration ? { duration: news.duration } : {}) });
+    } else if (news.type === 'station') {
+      this.controller?.updateMetadata(zoneId, { title: news.name, artist: news.text ?? '', album: '', station: playing.leader.source.name ?? '', coverurl: news.image ?? '', isRadio: true });
+    } else if (news.type === 'progress' && news.position !== undefined && !playing.paused) {
+      this.controller?.updateTiming(zoneId, news.position, news.duration ?? 0);
+    }
+  }
+
+  /** Lets go of the audio, not of the session: what comes next begins anew. */
+  private silence(receiver: Receiver): void {
+    const { heard } = receiver;
+    if (!heard) return;
+    receiver.heard = null;
+    clearInterval(heard.filler);
+    heard.pcm.stream.end();
+  }
+
+  private end(receiver: Receiver): void {
+    this.silence(receiver);
+    const { playing, zoneId } = receiver;
+    if (!playing) return;
+    receiver.playing = null;
+    playing.product.stop();
+    this.controller?.stopPlayback(zoneId);
+    this.log.info('room no longer goes along with a product', { zoneId, leader: playing.session.leader });
+    this.changed();
+  }
+}
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));

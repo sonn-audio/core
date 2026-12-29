@@ -83,11 +83,17 @@ export interface PlaybackSession {
  */
 export type PlaybackErrorOrigin = {
   /** The input service reporting; its errors only count while it is the zone's input. */
-  input: 'spotify' | 'airplay' | 'musicassistant' | 'linein' | 'bluetooth' | 'dlna';
+  input: 'spotify' | 'airplay' | 'musicassistant' | 'linein' | 'bluetooth' | 'dlna' | 'beolink';
 };
 
-/** Whether a session is the sound of what a speaker plays by itself, and so no music of sonn's own. */
-export function isHeardAlong(session: PlaybackSession | null | undefined): boolean {
+/** Whether the audio of a session comes with the moments it has to sound at. */
+export function isTimed(session: PlaybackSession | null | undefined): boolean {
   const source = session?.playbackSource;
   return source?.kind === 'pipe' && source.heardAlong !== undefined;
+}
+
+/** Whether a session is the sound of what a speaker of the group plays by itself, and so no music of sonn's own. */
+export function isHeardAlong(session: PlaybackSession | null | undefined): boolean {
+  const source = session?.playbackSource;
+  return source?.kind === 'pipe' && source.heardAlong?.bySpeaker === true;
 }

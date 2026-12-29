@@ -1,6 +1,10 @@
 import type { SessionKey } from '@/ports/types/SessionKey';
 
-export type HeardAlong = { nextAt(): number };
+/**
+ * Audio that comes with the moments it has to sound at. `nextAt` is that of what is read next; `bySpeaker` when it is
+ * what a speaker of the group plays by itself.
+ */
+export type HeardAlong = { nextAt(): number; bySpeaker?: boolean };
 
 export type PlaybackSource =
   | {

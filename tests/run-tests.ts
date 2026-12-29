@@ -198,6 +198,7 @@ import './bluosCommands.test';
 import './bluosCommandClient.test';
 import './beolinkOutput.test';
 import './beolinkAppRooms.test';
+import './beolinkInputService.test';
 import './bluosDiscovery.test';
 import './bluosOwnership.test';
 import './bluosStateController.test';
@@ -570,6 +571,7 @@ async function createZoneHarness(): Promise<ZoneHarness> {
       },
       // Same story as DLNA: a zone can have a Bluetooth radio in the room, but none of these tests
       // put a phone in it.
+      beolink: { configure: () => undefined, syncZones: () => undefined, control: () => undefined, leave: () => undefined } as any,
       bluetooth: {
         configure: () => {},
         syncZones: () => {},

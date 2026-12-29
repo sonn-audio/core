@@ -100,6 +100,8 @@ function house() {
      return {
       ...listening,
       jid: place,
+      volume: { level: 0, muted: false },
+      leave: async () => void events.push(`leave ${place}`),
       register: async () => void events.push(`register ${place}`),
       unregister: async () => void events.push(`unregister ${place}`),
       play: async () => {
@@ -453,4 +455,20 @@ test('beolink: products are searched for and offered only when it is switched on
   assert.equal(searched, 0);
   assert.equal((await ask(true, '/transports')).transports.length, 1);
   assert.equal((await ask(true, '/transports/speakers')).speakers[0].suggested, 'beolink');
+});
+
+test('beolink: a room others can play to keeps the network open, and is taken off it when released', async () => {
+  const { events, network } = house();
+  const got: string[] = [];
+  const one = network.receive({ name: 'Keuken', serial: '90000002' }, (room) => void got.push(room.jid));
+  const two = network.receive({ name: 'Gang', serial: '90000003' }, (room) => void got.push(room.jid));
+  await wait(30);
+  assert.deepEqual(got, ['Keuken without a source 1', 'Gang without a source 2']);
+  assert.deepEqual(events, ['start', ...got.map((jid) => `register ${jid}`)]);
+  events.length = 0;
+  await one.release();
+  await one.release();
+  assert.deepEqual(events, ['leave', 'unregister', 'remove'].map((what) => `${what} ${got[0]}`));
+  await two.release();
+  assert.equal(events.at(-1), 'stop');
 });

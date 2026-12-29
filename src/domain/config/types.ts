@@ -11,11 +11,8 @@ export interface AudioServerConfig {
    * reach this server's music.
    */
   mqtt?: MqttConfig;
-  /**
-   * Bang & Olufsen. `enabled` offers its products as speakers over BeoLink Multiroom, `app` shows the rooms in
-   * the B&O app. Both off when absent.
-   */
-  beolink?: { enabled?: boolean; app?: boolean };
+  /** Offers Bang & Olufsen products as speakers over BeoLink Multiroom. Off when absent. */
+  beolink?: { enabled?: boolean };
   /**
    * Devices running Sonn Client. Top-level for the same reason `mqtt` is: these are machines this
    * server administers, not another way to reach its music.
@@ -725,6 +722,15 @@ export interface ZoneInputConfig {
   dlna?: ZoneDlnaConfig | null;
   beoremote?: ZoneBeoremoteConfig | null;
   bluetooth?: ZoneBluetoothConfig | null;
+  beolink?: ZoneBeolinkConfig | null;
+}
+
+/**
+ * BeoLink Multiroom into this zone: B&O products can take the room along with what they play, and the B&O app can
+ * add and control it. Ignored for a zone that plays on a B&O product, which is on the network itself.
+ */
+export interface ZoneBeolinkConfig {
+  enabled: boolean;
 }
 
 /**

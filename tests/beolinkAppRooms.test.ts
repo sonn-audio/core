@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from './testHarness';
-import type { AppProductOptions, AppSource } from '@sonn-audio/node-beolink';
-import { BeolinkAppRooms, type BeolinkAppProduct } from '../src/adapters/beolinkApp/beolinkAppRooms';
+import type { AppLeader, AppProductOptions, AppSource } from '@sonn-audio/node-beolink';
+import { BeolinkAppRooms, type BeolinkAppProduct } from '../src/adapters/inputs/beolink/beolinkAppRooms';
 import type { BeoremoteCandidate } from '../src/application/beoremote/beoremoteMenu';
 import type { ApiEvent, ApiZoneState } from '../src/domain/zones/apiTypes';
 
-type Playing = { source: string | null; state: string; track?: { title: string; duration?: number } | null; position?: number };
+type Playing = { source: string | null; state: string; track?: { title: string; duration?: number } | null; position?: number; leader?: AppLeader | null };
 
 class FakeProduct extends EventEmitter {
   running = false;
@@ -39,18 +39,26 @@ const zone = (id: number, name: string, rest: Partial<ApiZoneState> = {}): ApiZo
 const turntable: BeoremoteCandidate = { name: 'Platenspeler', id: 'linein-tt', action: { kind: 'lineIn', inputId: 'tt' } };
 const station: BeoremoteCandidate = { name: 'Radio 1', id: 'favorite-3', action: { kind: 'favorite', favoriteId: 3, audiopath: 'tunein:s1' } };
 
-function house(app = true) {
-  const config = { beolink: { app } };
+function house(on = true) {
+  const receivers = {
+    on,
+    leader: null as AppLeader | null,
+    serialOf: (id: number): string | null => (receivers.on && id < 1000 ? String(90000000 + id) : null),
+    leaderOf: (): AppLeader | null => receivers.leader,
+    leave: (id: number) => void asked.push([id, 'leave']),
+    setVolume: (id: number, level: number, muted: boolean) => void volumes.push([id, level, muted]),
+  };
+  const volumes: unknown[] = [];
   const products: FakeProduct[] = [];
   const asked: unknown[] = [];
   const state = { zones: [zone(9, 'Woonkamer'), zone(10, 'Keuken')], choices: [turntable, station], stopped: 0 };
   let tell: ((event: ApiEvent) => void) | null = null;
   const rooms = new BeolinkAppRooms(
     {
-      configPort: { getConfig: () => config, getSystemConfig: () => ({ audioserver: { ip: '192.0.2.1', uuid: 'u', macId: 'm' } }) } as never,
+      receivers,
+      configPort: { getSystemConfig: () => ({ audioserver: { ip: '192.0.2.1', uuid: 'u', macId: 'm' } }) } as never,
       eventHub: { subscribe: (fn: (event: ApiEvent) => void) => ((tell = fn), () => void (tell = null)) } as never,
       getZones: () => state.zones,
-      isListed: (id) => id < 1000,
       choices: async () => state.choices,
       choose: async (id, action) => void asked.push([id, action]),
       handleCommand: (id, command, payload) => void asked.push([id, command, payload]),
@@ -65,19 +73,18 @@ function house(app = true) {
       },
     },
   );
-  return { rooms, config, products, asked, state, tell: (event: unknown) => tell?.(event as ApiEvent), listens: () => tell !== null };
+  return { rooms, receivers, volumes, products, asked, state, tell: (event: unknown) => tell?.(event as ApiEvent), listens: () => tell !== null };
 }
 
-test('B&O app: every room is a product with a number and a port of its own, the same after a restart', async () => {
+test('B&O app: every room that takes BeoLink in is a product under its number there, on a port of its own', async () => {
   const one = house();
   await one.rooms.sync();
   await one.rooms.sync();
   const [a, b] = one.products;
   assert.equal(one.products.length, 2);
   assert.deepEqual([a!.options.name, b!.options.name], ['Woonkamer', 'Keuken']);
-  assert.notEqual(a!.options.serial, b!.options.serial);
+  assert.deepEqual([a!.options.serial, b!.options.serial], ['90000009', '90000010']);
   assert.notEqual(a!.options.port, b!.options.port);
-  assert.match(a!.options.serial, /^9000\d{4}$/);
   assert.deepEqual(a!.sources, [{ id: 'linein-tt', name: 'Platenspeler' }, { id: 'favorite-3', name: 'Radio 1' }]);
   await one.rooms.stop();
   assert.ok(!a!.running && !b!.running && !one.listens());
@@ -90,14 +97,14 @@ test('B&O app: every room is a product with a number and a port of its own, the 
   await again.rooms.stop();
 });
 
-test('B&O app: nothing is shown until it is switched on, and it goes when it is switched off', async () => {
-  const { rooms, config, products, listens } = house(false);
+test('B&O app: nothing is shown until a room is switched on, and it goes when it is switched off', async () => {
+  const { rooms, receivers, products, listens } = house(false);
   await rooms.sync();
   assert.equal(products.length, 0);
-  config.beolink.app = true;
+  receivers.on = true;
   await rooms.sync();
   assert.deepEqual(products.map(({ running }) => running), [true, true]);
-  config.beolink.app = false;
+  receivers.on = false;
   await rooms.sync();
   assert.ok(products.every(({ running }) => !running) && !listens());
 });
@@ -117,13 +124,14 @@ test('B&O app: a choice, a button and the volume reach the room', async () => {
 });
 
 test('B&O app: it shows what the room plays, from which choice, also under another name', async () => {
-  const { rooms, products, tell } = house();
+  const { rooms, products, volumes, tell } = house();
   await rooms.sync();
   const [living] = products;
   const track = { title: 'So What', artist: 'Miles Davis', album: '', coverUrl: '' };
   tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', duration: 562, volume: 33, track: track as never, source: { id: 'library:1' } as never }) });
-  assert.deepEqual(living!.playing, { source: null, state: 'play', track: { title: 'So What', artist: 'Miles Davis', duration: 562 }, position: 0 });
+  assert.deepEqual(living!.playing, { source: null, state: 'play', track: { title: 'So What', artist: 'Miles Davis', duration: 562 }, position: 0, leader: null });
   assert.deepEqual(living!.volume, [33, false]);
+  assert.deepEqual(volumes.at(-1), [9, 33, false]);
   tell({ type: 'zone.progress', id: 9, position: 12 });
   assert.equal(living!.playing!.position, 12);
 
@@ -153,5 +161,16 @@ test('B&O app: rooms and favorites that change are followed, a browser tab is no
   await rooms.sync();
   assert.deepEqual(products.map(({ options, running }) => [options.name, running]), [['Woonkamer', false], ['Keuken', false], ['Zitkamer', true]]);
   assert.equal(products[2]!.options.serial, products[0]!.options.serial);
+  await rooms.stop();
+});
+
+test('B&O app: a room that plays along shows with whom, and off takes it out', async () => {
+  const { rooms, receivers, products, asked } = house();
+  await rooms.sync();
+  receivers.leader = { jid: '3051.1293042.90000099@products.bang-olufsen.com', source: { id: 'beoradio', name: 'B&O Radio' } };
+  await rooms.sync();
+  assert.deepEqual(products[0]!.playing!.leader, receivers.leader);
+  products[0]!.emit('off');
+  assert.deepEqual(asked, [[9, 'leave']]);
   await rooms.stop();
 });

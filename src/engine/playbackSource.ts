@@ -100,5 +100,5 @@ export type PlaybackSource =
       /** Optional shared readable stream to feed directly (bypasses URL). */
       stream?: NodeJS.ReadableStream;
       /** See the `PlaybackSource` of the ports. */
-      heardAlong?: { nextAt(): number };
+      heardAlong?: { nextAt(): number; bySpeaker?: boolean };
     };

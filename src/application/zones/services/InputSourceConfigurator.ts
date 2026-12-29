@@ -19,6 +19,7 @@ export type InputSourceConfiguratorDeps = {
     | 'configureAirplay'
     | 'configureDlna'
     | 'configureBluetooth'
+    | 'configureBeolink'
     | 'configureSpotify'
     | 'setAirplayPlayerResolver'
     | 'stopAirplaySession'
@@ -72,6 +73,7 @@ export class InputSourceConfigurator {
     this.configureAirplay();
     this.configureDlna();
     this.configureBluetooth();
+    this.configureBeolink();
     this.configureSpotify();
     this.deps.inputsPort.setAirplayPlayerResolver(
       (zoneId) => this.deps.zoneRepo.get(zoneId)?.player ?? null,
@@ -129,6 +131,20 @@ export class InputSourceConfigurator {
 
   private configureBluetooth(): void {
     this.deps.inputsPort.configureBluetooth(this.toMusicRoom(this.buildInputController()));
+  }
+
+  private configureBeolink(): void {
+    const controller = this.buildInputController();
+    this.deps.inputsPort.configureBeolink(this.toMusicRoom({
+      ...controller,
+      // The room can have moved on by itself; what the product does then is no longer its business.
+      pausePlayback: (zoneId) => {
+        if (this.deps.zoneRepo.get(zoneId)?.activeInput === 'beolink') controller.pausePlayback(zoneId);
+      },
+      stopPlayback: (zoneId) => {
+        if (this.deps.zoneRepo.get(zoneId)?.activeInput === 'beolink') controller.stopPlayback(zoneId);
+      },
+    }));
   }
 
   private configureSpotify(): void {

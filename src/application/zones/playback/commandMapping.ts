@@ -21,6 +21,9 @@ export function resolveInputStartDecision(label: string): InputStartDecision | n
       return resolveDlnaInputStart();
     case 'bluetooth':
       return resolveBluetoothInputStart();
+    case 'beolink':
+      // The B&O product decides what plays; the room goes along.
+      return { mode: 'beolink', queueAuthority: 'local' };
     default:
       return null;
   }

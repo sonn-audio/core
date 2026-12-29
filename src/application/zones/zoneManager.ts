@@ -562,6 +562,7 @@ export class ZoneManager {
     inputsPort.syncAirplayZones(zoneConfigs);
     inputsPort.syncDlnaZones(zoneConfigs);
     inputsPort.syncBluetoothZones(zoneConfigs);
+    inputsPort.syncBeolinkZones(zoneConfigs);
     inputsPort.syncSpotifyZones(zoneConfigs, inputs?.spotify ?? null);
     inputsPort.configureMusicAssistant(this.playbackCoordinator.getMusicAssistantInputHandlers());
     this.refreshContentProviders();
@@ -622,6 +623,7 @@ export class ZoneManager {
     inputsPort.syncAirplayZones(allZones);
     inputsPort.syncDlnaZones(allZones);
     inputsPort.syncBluetoothZones(allZones);
+    inputsPort.syncBeolinkZones(allZones);
     inputsPort.syncSpotifyZones(allZones, effectiveInputs?.spotify ?? null);
     inputsPort.configureMusicAssistant(this.playbackCoordinator.getMusicAssistantInputHandlers());
     this.refreshContentProviders();
@@ -2070,6 +2072,9 @@ export class ZoneManager {
     ctx.activeOutputTypes = new Set();
     if (input === 'airplay') {
       this.inputsPort.stopAirplaySession(ctx.id, reason);
+    }
+    if (input === 'beolink') {
+      this.inputsPort.leaveBeolink(ctx.id);
     }
     if (input === 'musicassistant') {
       void this.inputsPort.switchAway(ctx.id).catch(() => undefined);

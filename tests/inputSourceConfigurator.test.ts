@@ -13,6 +13,7 @@ type ConfiguratorFakes = {
   airplay: AirplayController | null;
   dlna: AirplayController | null;
   bluetooth: AirplayController | null;
+  beolink: AirplayController | null;
   spotify: SpotifyConnectController | null;
   airplayResolverSet: number;
   ctx: ZoneContext;
@@ -34,6 +35,7 @@ function buildConfigurator(
     airplay: null,
     dlna: null,
     bluetooth: null,
+    beolink: null,
     spotify: null,
     airplayResolverSet: 0,
     ctx: {
@@ -66,6 +68,7 @@ function buildConfigurator(
     | 'configureAirplay'
     | 'configureDlna'
     | 'configureBluetooth'
+    | 'configureBeolink'
     | 'configureSpotify'
     | 'setAirplayPlayerResolver'
     | 'stopAirplaySession'
@@ -78,6 +81,9 @@ function buildConfigurator(
     },
     configureBluetooth: (controller) => {
       fakes.bluetooth = controller;
+    },
+    configureBeolink: (controller) => {
+      fakes.beolink = controller;
     },
     configureSpotify: (controller) => {
       fakes.spotify = controller;
@@ -259,4 +265,18 @@ test('Spotify moving to the speaker itself leaves the zone showing what the spea
   assert.equal(fakes.ctx.queue.authority, 'local');
   assert.ok(fakes.playbackCalls.includes('setInputMode:null'));
   assert.deepEqual(fakes.spotifyAdapterEvents, []);
+});
+
+test('input source configurator: a B&O product stops or pauses a room only while the room goes along with it', () => {
+  const along = buildConfigurator({ activeInput: 'beolink' });
+  along.configurator.configure();
+  along.fakes.beolink!.pausePlayback(1);
+  along.fakes.beolink!.stopPlayback(1);
+  assert.deepEqual(along.fakes.playbackCalls, ['pause:1', 'stop:1']);
+
+  const elsewhere = buildConfigurator({ activeInput: 'queue' });
+  elsewhere.configurator.configure();
+  elsewhere.fakes.beolink!.pausePlayback(1);
+  elsewhere.fakes.beolink!.stopPlayback(1);
+  assert.deepEqual(elsewhere.fakes.playbackCalls, []);
 });

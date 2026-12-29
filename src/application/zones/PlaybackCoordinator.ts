@@ -962,6 +962,12 @@ export class PlaybackCoordinator {
           const room = this.inputRoomFor(id);
           if (room !== null) this.inputsPort.remoteControl(room, cmd);
         },
+        controlBeolink: (id, cmd) => {
+          const room = this.inputRoomFor(id);
+          if (room === null) return;
+          if (cmd === 'stop') this.inputsPort.leaveBeolink(room);
+          else this.inputsPort.controlBeolink(room, cmd);
+        },
         remoteVolume: (id, volume) => this.inputsPort.remoteVolume(id, volume),
         playerCommand: (id, cmd, args) => {
           const room = this.inputRoomFor(id);
@@ -1179,6 +1185,9 @@ export class PlaybackCoordinator {
     const reason = `switch_to_${nextInput ?? 'queue'}`;
     if (prevInput === 'airplay') {
       this.inputsPort.stopAirplaySession(room, reason);
+    }
+    if (prevInput === 'beolink') {
+      this.inputsPort.leaveBeolink(room);
     }
     if (prevInput === 'spotify') {
       this.inputsPort.stopSpotifySession(room, reason);

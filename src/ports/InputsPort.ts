@@ -164,6 +164,12 @@ export interface InputsPort {
   configureBluetooth(controller: AirplayController): void;
   syncBluetoothZones(zones: ZoneConfig[]): void;
   shutdownBluetooth(): void;
+  configureBeolink(controller: InputPlaybackController): void;
+  syncBeolinkZones(zones: ZoneConfig[]): void;
+  /** Has the B&O product a room goes along with do something. */
+  controlBeolink(zoneId: number, command: 'play' | 'pause' | 'next' | 'previous'): void;
+  /** Takes the room out of the B&O group it goes along with. */
+  leaveBeolink(zoneId: number): void;
   configureSpotify(controller: SpotifyConnectController): void;
   syncSpotifyZones(zones: ZoneConfig[], spotifyConfig?: GlobalSpotifyConfig | null): void;
   renameSpotifyZone(zoneId: number, name: string): Promise<void>;

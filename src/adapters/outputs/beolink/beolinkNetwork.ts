@@ -22,6 +22,7 @@ const SOURCE_NAME = 'Music';
 /** The part of a library room used here. */
 export type BeolinkRoom = ListeningRoom & {
   readonly jid: string;
+  volume: { level: number; muted: boolean };
   register(): Promise<void>;
   unregister(): Promise<void>;
   play(options?: PlaybackOptions): Promise<BeolinkPlayback>;
@@ -32,7 +33,7 @@ export type BeolinkPlayback = Pick<Playback, 'invite' | 'dismiss' | 'write' | 'n
 export type BeolinkLink = {
   start(): Promise<void>;
   stop(): Promise<void>;
-  addRoom(product: { name: string; serial: string }, options?: RoomOptions): BeolinkRoom;
+  addRoom(product: { name: string; serial: string; type?: string; item?: string }, options?: RoomOptions): BeolinkRoom;
   removeRoom(room: BeolinkRoom): Promise<void>;
   addressOf(jid: string): string | undefined;
   readonly clock: { readonly state: unknown };
@@ -43,6 +44,15 @@ export type BeolinkLease = { release(): void };
 
 /** A place on the network that some music has to itself. */
 export type BeolinkPlace = { readonly room: BeolinkRoom; release(): void };
+
+/** A room other products can play to, for as long as it is not released. */
+export type BeolinkReceiver = { release(): Promise<void> };
+
+type Receiving = { room: BeolinkRoom | null; released: boolean };
+
+/** In the B&O app a room is a BeoSound Core; it is one here as well, as the app goes by the number. */
+const RECEIVER_MODEL = { type: '3051', item: '1293042' };
+const REGISTER_AGAIN_MS = 30_000;
 
 type Entry = {
   serial: string;
@@ -64,7 +74,8 @@ const until = async (done: () => boolean, timeoutMs: number): Promise<boolean> =
 
 /**
  * This server on the BeoLink network, shared by the rooms that play there: the ports and the clock
- * exist once for an address. Nothing is opened until a room has a BeoLink output.
+ * exist once for an address. Nothing is opened until a room has a BeoLink output or
+ * input.
  *
  * To the products, music comes from a product that plays it, and a product plays one thing at a time. So there is
  * a place for every room with such an output, which is always enough, and music takes a free one when it starts.
@@ -75,6 +86,7 @@ const until = async (done: () => boolean, timeoutMs: number): Promise<boolean> =
 export class BeolinkNetwork {
   private readonly log = createLogger('Output', 'BeoLink');
   private readonly entries = new Map<number, Entry>();
+  private readonly receivers = new Set<Receiving>();
   private link: BeolinkLink | null = null;
   private starting: Promise<BeolinkLink> | null = null;
   private stopped = false;
@@ -135,6 +147,60 @@ export class BeolinkNetwork {
     }
   }
 
+  /**
+   * Has a room of ours on the network that other products can play to. `onRoom` gets it before anything can come in.
+   * Without a product that keeps the shared configuration it is tried again now and then.
+   */
+  public receive(product: { name: string; serial: string }, onRoom: (room: BeolinkRoom) => void): BeolinkReceiver {
+    this.stopped = false;
+    const receiving: Receiving = { room: null, released: false };
+    this.receivers.add(receiving);
+    void this.admit(receiving, product, onRoom);
+    return { release: () => this.dismiss(receiving, product.serial) };
+  }
+
+  private async admit(receiving: Receiving, product: { name: string; serial: string }, onRoom: (room: BeolinkRoom) => void): Promise<void> {
+    const gone = (): boolean => receiving.released || !this.receivers.has(receiving);
+    for (let warned = false; !gone(); ) {
+      try {
+        const link = await this.started();
+        if (gone()) return;
+        if (!receiving.room) {
+          receiving.room = link.addRoom({ ...product, ...RECEIVER_MODEL });
+          onRoom(receiving.room);
+        }
+        if (!(await until(() => gone() || Boolean(link.clock.state), this.timing.findMs))) throw new Error('the clock of the products was not heard');
+        if (gone()) return;
+        await receiving.room.register();
+        this.log.info('BeoLink receiver registered', product);
+        return;
+      } catch (err) {
+        if (gone()) return;
+        if (!warned) this.log.warn('BeoLink receiver not registered; tried again', { ...product, message: message(err) });
+        warned = true;
+        await new Promise((resolve) => setTimeout(resolve, REGISTER_AGAIN_MS).unref());
+      }
+    }
+  }
+
+  private async dismiss(receiving: Receiving, serial: string): Promise<void> {
+    if (receiving.released) return;
+    receiving.released = true;
+    const { link } = this;
+    if (receiving.room && link && this.receivers.has(receiving)) {
+      try {
+        await receiving.room.leave();
+        await receiving.room.unregister();
+        this.log.info('BeoLink receiver unregistered', { serial });
+      } catch (err) {
+        this.log.warn('BeoLink receiver could not be taken off the list of the products', { serial, message: message(err) });
+      }
+      await link.removeRoom(receiving.room);
+    }
+    this.receivers.delete(receiving);
+    await this.closeIfUnused();
+  }
+
   /** Where a product is now, or undefined when the network has not named it. */
   public addressOf(jid: string): string | undefined {
     return this.link?.addressOf(jid);
@@ -176,6 +242,7 @@ export class BeolinkNetwork {
     this.stopped = true;
     for (const { leaving } of this.entries.values()) if (leaving) clearTimeout(leaving);
     this.entries.clear();
+    this.receivers.clear();
     this.sessions.clear();
     await this.close();
   }
@@ -247,7 +314,11 @@ export class BeolinkNetwork {
       }
       await link.removeRoom(room);
     }
-    if (!this.entries.size) await this.close();
+    await this.closeIfUnused();
+  }
+
+  private async closeIfUnused(): Promise<void> {
+    if (!this.entries.size && !this.receivers.size) await this.close();
   }
 
   private async close(): Promise<void> {

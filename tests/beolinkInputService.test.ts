@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { performance } from 'node:perf_hooks';
+import { test } from './testHarness';
+import { BeolinkInputService, type BeolinkLeaderProduct } from '../src/adapters/inputs/beolink/beolinkInputService';
+import type { BeolinkRoom } from '../src/adapters/outputs/beolink/beolinkNetwork';
+import type { ZoneConfig } from '../src/domain/config/types';
+import type { InputPlaybackController } from '../src/ports/InputsPort';
+import type { PlaybackSource } from '../src/ports/EngineTypes';
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const LEADER = '3051.1293042.90000009@products.bang-olufsen.com';
+const room = (id: number, name: string, rest: object = {}): ZoneConfig => ({ id, name, inputs: { beolink: { enabled: true } }, ...rest }) as unknown as ZoneConfig;
+
+class FakeRoom extends EventEmitter {
+  volume = { level: 0, muted: false };
+  left = 0;
+  async leave(): Promise<void> {
+    this.left++;
+  }
+}
+
+class FakeProduct extends EventEmitter {
+  commands: string[] = [];
+  running = false;
+  constructor(readonly address: string) {
+    super();
+  }
+  start(): void {
+    this.running = true;
+  }
+  stop(): void {
+    this.running = false;
+  }
+  async command(command: string): Promise<void> {
+    this.commands.push(command);
+  }
+}
+
+function house() {
+  const rooms: Array<{ name: string; serial: string; room: FakeRoom; released: boolean }> = [];
+  const products: FakeProduct[] = [];
+  const calls: unknown[][] = [];
+  const sources: Array<Extract<PlaybackSource, { kind: 'pipe' }>> = [];
+  const state = { changes: 0 };
+  const input = new BeolinkInputService(
+    { getSystemConfig: () => ({ audioserver: { ip: '192.0.2.1', uuid: 'u', macId: 'm' } }) } as never,
+    {
+      receive: (product, onRoom) => {
+        const entry = { ...product, room: new FakeRoom(), released: false };
+        rooms.push(entry);
+        onRoom(entry.room as unknown as BeolinkRoom);
+        return { release: async () => void (entry.released = true) };
+      },
+    },
+    (address) => {
+      const product = new FakeProduct(address);
+      products.push(product);
+      return product as unknown as BeolinkLeaderProduct;
+    },
+  );
+  input.configure({
+    startPlayback: (zoneId: number, label: string, source: PlaybackSource) => {
+      calls.push(['start', zoneId, label]);
+      if (source.kind === 'pipe') sources.push(source);
+    },
+    pausePlayback: (zoneId: number) => void calls.push(['pause', zoneId]),
+    stopPlayback: (zoneId: number) => void calls.push(['stop', zoneId]),
+    updateMetadata: (zoneId: number, metadata: object) => void calls.push(['metadata', zoneId, metadata]),
+    updateTiming: (zoneId: number, elapsed: number, duration: number) => void calls.push(['timing', zoneId, elapsed, duration]),
+  } as unknown as InputPlaybackController);
+  input.onChange(() => void state.changes++);
+  const chunk = (early: number, sampleRate = 44_100) => ({ pcm: Buffer.alloc(882 * 4, 1), playAt: process.hrtime.bigint() + BigInt(early * 1_000_000), sampleRate, missing: false });
+  return { input, rooms, products, calls, sources, state, chunk };
+}
+
+const session = { leader: LEADER, address: '192.0.2.7', source: 'beoradio' };
+
+test('BeoLink input: a room is on the network only when it is switched on and plays on no product itself', () => {
+  const { input, rooms } = house();
+  const own = room(3, 'Zolder', { transports: [{ id: 'beolink', jid: LEADER }], output: { id: 'beolink', jid: LEADER } });
+  const off = room(4, 'Gang', { inputs: { beolink: { enabled: false } } });
+  input.syncZones([room(1, 'Woonkamer'), room(2, 'Keuken'), own, off]);
+  input.syncZones([room(1, 'Woonkamer'), room(2, 'Keuken'), own, off]);
+  assert.deepEqual(rooms.map(({ name }) => name), ['Woonkamer', 'Keuken']);
+  assert.match(rooms[0]!.serial, /^9000\d{4}$/);
+  assert.notEqual(rooms[0]!.serial, rooms[1]!.serial);
+  assert.equal(input.serialOf(1), rooms[0]!.serial);
+  assert.equal(input.serialOf(3), null);
+
+  input.syncZones([room(2, 'Bijkeuken')]);
+  assert.deepEqual(rooms.map(({ name, released }) => [name, released]), [['Woonkamer', true], ['Keuken', true], ['Bijkeuken', false]]);
+  assert.equal(rooms[2]!.serial, rooms[1]!.serial, 'another name, the same product');
+  input.shutdown();
+  assert.equal(rooms[2]!.released, false, 'the room stays known to the products when the server stops');
+});
+
+test('BeoLink input: a room taken along plays what comes, at its moments, and stops when it ends', async () => {
+  const { input, rooms, calls, sources, chunk } = house();
+  input.syncZones([room(1, 'Woonkamer')]);
+  const { room: receiver } = rooms[0]!;
+  receiver.emit('audio', chunk(2000));
+  assert.deepEqual(calls, [], 'audio of no session is nobody\'s');
+  receiver.emit('session', session);
+  assert.equal(input.leaderOf(1)?.jid, LEADER);
+  receiver.emit('audio', chunk(2000));
+  receiver.emit('audio', chunk(2020));
+  assert.deepEqual(calls, [['start', 1, 'beolink']]);
+  const early = sources[0]!.heardAlong!.nextAt() - performance.now();
+  assert.ok(early > 1900 && early < 2010, String(early));
+  assert.equal(sources[0]!.heardAlong!.bySpeaker, undefined, 'the music is that of the room');
+
+  receiver.emit('audio', chunk(2040, 48_000));
+  assert.deepEqual(sources.map(({ sampleRate }) => sampleRate), [44_100, 48_000]);
+  receiver.emit('end', undefined);
+  assert.deepEqual(calls.at(-1), ['stop', 1]);
+  assert.equal(input.leaderOf(1), null);
+  receiver.emit('audio', chunk(2000));
+  assert.equal(sources.length, 2);
+  input.shutdown();
+});
+
+test('BeoLink input: the product pauses, and the room with it; it goes on when audio comes again', async () => {
+  const { input, rooms, calls, sources, chunk } = house();
+  input.syncZones([room(1, 'Woonkamer')]);
+  const { room: receiver } = rooms[0]!;
+  receiver.emit('session', session);
+  receiver.emit('audio', chunk(2000));
+  await wait(2800);
+  assert.deepEqual(calls, [['start', 1, 'beolink'], ['pause', 1]]);
+  assert.ok(input.leaderOf(1), 'still in the group');
+  receiver.emit('audio', chunk(2000));
+  assert.equal(sources.length, 2);
+  assert.deepEqual(calls.at(-1), ['start', 1, 'beolink']);
+  input.shutdown();
+});
+
+test('BeoLink input: the room shows what the product plays, its buttons go there, and leaving is its own', async () => {
+  const { input, rooms, products, calls, chunk } = house();
+  input.syncZones([room(1, 'Woonkamer')]);
+  const { room: receiver } = rooms[0]!;
+  input.control(1, 'next');
+  input.leave(1);
+  assert.equal(receiver.left, 0);
+  receiver.emit('session', session);
+  const [product] = products;
+  assert.deepEqual([product!.address, product!.running], ['192.0.2.7', true]);
+  product!.emit('news', { type: 'source', source: { id: 'beoradio:x', name: 'B&O Radio', type: 'BEO RADIO', category: 'RADIO' } });
+  assert.deepEqual(input.leaderOf(1), { jid: LEADER, source: { id: 'beoradio', name: 'B&O Radio', type: 'BEO RADIO', category: 'RADIO' } });
+  product!.emit('news', { type: 'track', title: 'So What', artist: 'Miles Davis', duration: 562 });
+  product!.emit('news', { type: 'progress', position: 12, duration: 562 });
+  assert.deepEqual(calls.slice(-2), [['metadata', 1, { title: 'So What', artist: 'Miles Davis', album: '', coverurl: '', duration: 562 }], ['timing', 1, 12, 562]]);
+  input.control(1, 'next');
+  assert.deepEqual(product!.commands, ['next']);
+  input.setVolume(1, 35, true);
+  assert.deepEqual(receiver.volume, { level: 35, muted: true });
+  input.leave(1);
+  input.leave(1);
+  assert.equal(receiver.left, 1);
+  const { length } = calls;
+  receiver.emit('audio', chunk(2000));
+  assert.equal(calls.length, length, 'what still comes is not played');
+
+  receiver.emit('session', { ...session, address: '192.0.2.8' });
+  assert.deepEqual(products.map(({ running }) => running), [false, true]);
+  input.syncZones([]);
+  assert.equal(products[1]!.running, false);
+  assert.deepEqual(calls.at(-1), ['stop', 1]);
+});

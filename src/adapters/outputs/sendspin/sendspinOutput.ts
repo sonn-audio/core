@@ -1,6 +1,6 @@
 import { Jimp, JimpMime } from 'jimp';
 import { createLogger } from '@/shared/logging/logger';
-import { isHeardAlong, type PlaybackSession } from '@/ports/types/playback';
+import { isTimed, type PlaybackSession } from '@/ports/types/playback';
 import type { SessionKey } from '@/ports/types/SessionKey';
 import {
   audioOutputSettings,
@@ -1645,7 +1645,7 @@ export class SendspinOutput implements ZoneOutput {
       );
       let startedEngine = false;
       // Of a stream that keeps to the clock only the start is known. One that was read from is no longer at its start.
-      const isPastStart = isHeardAlong(current) && sessionStats.some(({ subscribers, lastEmptiedAt }) => subscribers > 0 || (lastEmptiedAt ?? 0) > 0);
+      const isPastStart = isTimed(current) && sessionStats.some(({ subscribers, lastEmptiedAt }) => subscribers > 0 || (lastEmptiedAt ?? 0) > 0);
       if ((shouldRestartForFormat || !hasTargetProfile || isPastStart) && current?.playbackSource) {
         this.ports.engine.start(this.ports.audioManager.keyOfRoom(this.zoneId), current.playbackSource, [profile], sendspinOutputSettings);
         startedEngine = true;

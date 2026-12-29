@@ -6,42 +6,33 @@ import type { Route } from '@/adapters/http/adminApi/routeTypes';
 export type BeolinkHandlerDeps = {
   log: ComponentLogger;
   configPort: ConfigPort;
-  /** Brings the rooms in the B&O app in line with the setting. */
-  syncApp?: () => Promise<void>;
   readJsonBody: (req: IncomingMessage, res: ServerResponse, maxBytes?: number) => Promise<unknown>;
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
 };
 
 /**
- * `GET /beolink/status` and `POST /beolink/config`, with one or both of:
- * - `enabled`, whether B&O products are offered as speakers. It only decides what is offered: a room that
- *   plays on one goes on when it is switched off.
- * - `app`, whether the rooms are in the B&O app.
+ * Whether B&O products are offered as speakers: `GET /beolink/status` and `POST /beolink/config`.
+ * It only decides what is offered. A room that plays on one goes on when it is switched off.
  */
 export function buildBeolinkRoutes(deps: BeolinkHandlerDeps): Route[] {
-  const status = (res: ServerResponse): void => {
-    const { enabled, app } = deps.configPort.getConfig().beolink ?? {};
-    deps.sendJson(res, 200, { enabled: enabled === true, app: app === true });
-  };
+  const status = (res: ServerResponse): void => deps.sendJson(res, 200, { enabled: deps.configPort.getConfig().beolink?.enabled === true });
   return [
     { method: 'GET', pattern: /^\/beolink\/status$/, handler: (_req, res) => status(res) },
     {
       method: 'POST',
       pattern: /^\/beolink\/config$/,
       handler: async (req, res) => {
-        const body = (await deps.readJsonBody(req, res)) as { enabled?: unknown; app?: unknown } | null;
+        const body = (await deps.readJsonBody(req, res)) as { enabled?: unknown } | null;
         if (res.writableEnded) return;
-        const { enabled, app } = body ?? {};
-        const isSwitch = (value: unknown): value is boolean | undefined => value === undefined || typeof value === 'boolean';
-        if (!isSwitch(enabled) || !isSwitch(app) || (enabled === undefined && app === undefined)) {
+        const enabled = body?.enabled;
+        if (typeof enabled !== 'boolean') {
           deps.sendJson(res, 400, { error: 'invalid-beolink-payload' });
           return;
         }
         await deps.configPort.updateConfig((cfg) => {
-          cfg.beolink = { ...cfg.beolink, ...(enabled === undefined ? {} : { enabled }), ...(app === undefined ? {} : { app }) };
+          cfg.beolink = { ...cfg.beolink, enabled };
         });
-        deps.log.info('beolink updated', { enabled, app });
-        if (app !== undefined) await deps.syncApp?.();
+        deps.log.info('beolink updated', { enabled });
         status(res);
       },
     },

@@ -6,6 +6,7 @@ import type { LineInActivationService } from '@/application/inputs/lineInActivat
 import type { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInputService';
 import type { DlnaInputService } from '@/adapters/inputs/dlna/dlnaInputService';
 import type { BluetoothInputService } from '@/adapters/inputs/bluetooth/bluetoothInputService';
+import type { BeolinkInputService } from '@/adapters/inputs/beolink/beolinkInputService';
 import type { InputsPort } from '@/ports/InputsPort';
 
 type AirplayController = Parameters<InputsPort['configureAirplay']>[0];
@@ -26,6 +27,7 @@ export type InputsAdapterDeps = {
   lineInActivationService?: () => LineInActivationService | null;
   dlna: DlnaInputService;
   bluetooth: BluetoothInputService;
+  beolink: BeolinkInputService;
 };
 
 export class InputsAdapter implements InputsPort {
@@ -73,6 +75,22 @@ export class InputsAdapter implements InputsPort {
 
   public shutdownBluetooth(): void {
     this.deps.bluetooth.shutdown();
+  }
+
+  public configureBeolink(controller: AirplayController): void {
+    this.deps.beolink.configure(controller);
+  }
+
+  public syncBeolinkZones(...args: Parameters<InputsPort['syncBeolinkZones']>): void {
+    this.deps.beolink.syncZones(...args);
+  }
+
+  public controlBeolink(...args: Parameters<InputsPort['controlBeolink']>): void {
+    this.deps.beolink.control(...args);
+  }
+
+  public leaveBeolink(zoneId: number): void {
+    this.deps.beolink.leave(zoneId);
   }
 
   public configureSpotify(controller: SpotifyConnectController): void {

@@ -11,6 +11,7 @@ const METADATA_INPUTS = new Set([
   'linein',
   'bluetooth',
   'dlna',
+  'beolink',
 ]);
 const COVER_INPUTS = new Set(['spotify', 'airplay', 'musicassistant', 'dlna']);
 const VOLUME_INPUTS = new Set(['spotify', 'airplay', 'musicassistant', 'dlna']);

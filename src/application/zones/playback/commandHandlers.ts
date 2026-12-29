@@ -41,6 +41,8 @@ type CommandCoordinator = {
   dropUnplayableQueueItem: (ctx: ZoneContext, audiopath: string) => boolean;
   audioHelpers: ZoneAudioHelpers;
   remoteControl: (zoneId: number, command: AirplayRemoteCommand) => void;
+  /** To the B&O product a room goes along with; `stop` takes only the room out. */
+  controlBeolink: (zoneId: number, command: 'play' | 'pause' | 'next' | 'previous' | 'stop') => void;
   remoteVolume: (zoneId: number, volume: number) => void;
   playerCommand: (zoneId: number, command: string, args?: Record<string, unknown>) => Promise<boolean>;
   requestLineInControl: (inputId: string, command: LineInControlCommand) => boolean;
@@ -143,6 +145,10 @@ function handlePlayResume(
   }
   if (mode === 'airplay') {
     coordinator.remoteControl(zoneId, 'Play');
+    return;
+  }
+  if (mode === 'beolink') {
+    coordinator.controlBeolink(zoneId, 'play');
     return;
   }
   if (mode === 'musicassistant') {
@@ -251,6 +257,11 @@ function handlePause(
   if (routeLineInCommand(coordinator, ctx, 'pause')) {
     return;
   }
+  // The product stops sending, and the room pauses with it.
+  if (mode === 'beolink') {
+    coordinator.controlBeolink(zoneId, 'pause');
+    return;
+  }
   if (mode === 'airplay') {
     coordinator.remoteControl(zoneId, 'Pause');
     coordinator.applyPatch(zoneId, { mode: 'pause', clientState: 'on', power: 'on' });
@@ -323,6 +334,9 @@ function handleStopOff(
   } else {
     if (mode === 'musicassistant') {
       void coordinator.playerCommand(zoneId, 'stop');
+    }
+    if (mode === 'beolink') {
+      coordinator.controlBeolink(zoneId, 'stop');
     }
     const session = ctx.player.stop('command_stop');
     coordinator.dispatchOutputs(ctx, ctx.outputs, 'stop', session ?? ctx.player.getSession());
@@ -561,6 +575,10 @@ function handleQueueStep(
   }
   if (mode === 'airplay') {
     coordinator.remoteControl(zoneId, delta === 1 ? 'Next' : 'Previous');
+    return;
+  }
+  if (mode === 'beolink') {
+    coordinator.controlBeolink(zoneId, delta === 1 ? 'next' : 'previous');
     return;
   }
   if (mode === 'musicassistant') {

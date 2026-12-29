@@ -26,12 +26,13 @@ export function zoneTransportCapabilities(
   const queueDriven = isQueueDrivenInput(mode);
   const ownQueue = queueDriven && isLocalQueueAuthority(zone.queue.authority);
   return {
-    // `handleQueueStep`: a line-in passes the step to its device, AirPlay and Music Assistant
+    // `handleQueueStep`: a line-in passes the step to its device, AirPlay, BeoLink and Music Assistant
     // to their sender, Spotify Connect to the app; a queue of our own is stepped here. Any
     // other input — Bluetooth, DLNA, a mixed group — has nobody to pass it to.
     skip:
       mode === 'linein' ||
       mode === 'airplay' ||
+      mode === 'beolink' ||
       mode === 'musicassistant' ||
       ownQueue ||
       (queueDriven && mode === 'spotify'),

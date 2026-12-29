@@ -145,6 +145,22 @@ class FakeInputsPort implements InputsPort {
     /* noop */
   }
 
+  public configureBeolink(): void {
+    /* noop */
+  }
+
+  public syncBeolinkZones(): void {
+    /* noop */
+  }
+
+  public controlBeolink(): void {
+    /* noop */
+  }
+
+  public leaveBeolink(): void {
+    /* noop */
+  }
+
   public async prefetchPlaybackSourceForUri(): Promise<void> {
     /* noop */
   }

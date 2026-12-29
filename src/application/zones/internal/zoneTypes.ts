@@ -179,7 +179,8 @@ export interface ZoneContext {
   /**
    * Explicit input mode so commands/volume can be gated consistently.
    * queue: local queue/streams, spotify: Spotify Connect, airplay: AirPlay input,
-   * musicassistant: MA stream proxy, linein: PCM ingest input, bluetooth: a phone in the room
+   * musicassistant: MA stream proxy, linein: PCM ingest input, bluetooth: a phone in the room,
+   * beolink: a B&O product the room goes along with
    */
   inputMode:
     | 'queue'
@@ -189,6 +190,7 @@ export interface ZoneContext {
     | 'linein'
     | 'dlna'
     | 'bluetooth'
+    | 'beolink'
     | 'alert'
     | null;
   alert?: ActiveAlertState;

@@ -13,7 +13,8 @@ import { createContentAdapter } from '@/adapters/content/ContentAdapter';
 import { toLoxoneAudiopath } from '@/domain/zones/bridgeIdentity';
 import { ServerLifecycle } from '@/domain/server/lifecycle';
 import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
-import { BeolinkAppRooms } from '@/adapters/beolinkApp/beolinkAppRooms';
+import { BeolinkAppRooms } from '@/adapters/inputs/beolink/beolinkAppRooms';
+import { BeolinkInputService } from '@/adapters/inputs/beolink/beolinkInputService';
 import { startBeoremoteAction } from '@/adapters/http/beoremote/beoremoteActions';
 import { favoriteCandidates, lineInCandidates } from '@/adapters/http/beoremote/beoremoteMenuSource';
 import { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
@@ -372,6 +373,8 @@ export function createRuntime(): Runtime {
     throw new Error('airplay input service not initialized');
   }
   const bluetoothInputService = new BluetoothInputService(sendspinHookRegistry);
+  const beolinkNetwork = new BeolinkNetwork(configPort);
+  const beolinkInputService = new BeolinkInputService(configPort, beolinkNetwork);
   const inputsAdapter = createInputsAdapter({
     airplay: airplayInputService,
     spotify: spotifyInputService,
@@ -381,6 +384,7 @@ export function createRuntime(): Runtime {
     lineInActivationService: () => lineInActivationService,
     dlna: dlnaInputService,
     bluetooth: bluetoothInputService,
+    beolink: beolinkInputService,
   });
   const zoneAudioPrefs = new ZoneAudioPreferences();
   const audioManager = new AudioManager(new PlaybackService(engine), outputNotifier, zoneAudioPrefs);
@@ -441,7 +445,6 @@ export function createRuntime(): Runtime {
     return zoneManagerRef;
   };
   const zoneManagerProxy = createZoneManagerProxy(requireZoneManager);
-  const beolinkNetwork = new BeolinkNetwork(configPort);
   const outputPorts: OutputPorts = {
     engine,
     audioAnalysis,
@@ -831,17 +834,13 @@ export function createRuntime(): Runtime {
       mqttListed,
     );
 
-    // The rooms in the B&O app. A choice there starts like one on a B&O remote, from the same lists.
+    // The rooms that take BeoLink in, in the B&O app. A choice there starts like one on a B&O remote, from the same lists.
     const choiceDeps = { configPort, favorites: favoritesManager, contentManager, lineIn: lineInActivationService };
     beolinkApp = new BeolinkAppRooms({
       configPort,
+      receivers: beolinkInputService,
       eventHub: apiEventHub,
-      getZones: () =>
-        zoneManager
-          .getAllZoneStates()
-          .filter((state) => mqttListed(state.id))
-          .map((state) => projectZone(state, apiZoneLookups)),
-      isListed: mqttListed,
+      getZones: () => zoneManager.getAllZoneStates().map((state) => projectZone(state, apiZoneLookups)),
       choices: async (zoneId) => [...lineInCandidates(choiceDeps), ...(await favoriteCandidates(choiceDeps, zoneId))],
       choose: (zoneId, action) => startBeoremoteAction({ zoneManager, lineIn: lineInActivationService }, zoneId, action),
       handleCommand: (zoneId, command, payload) => zoneManager.handleCommand(zoneId, command, payload),
@@ -955,7 +954,6 @@ export function createRuntime(): Runtime {
       streamProxyRoutes: streamProviders.proxyRoutes,
       mediaServer,
       mqttPublisher,
-      beolinkApp,
       alerts: alertsPort,
       subsonic: subsonicApi,
       jellyfin: jellyfinApi,
@@ -1000,6 +998,7 @@ export function createRuntime(): Runtime {
     // Deliberately not awaited into the startup path: an unreachable broker must not
     // hold up a server that plays music perfectly well without one. It retries itself.
     void mqttPublisher.start();
+    beolinkInputService.onChange(() => void beolinkApp?.sync());
     void beolinkApp.sync();
 
     /*
@@ -1104,7 +1103,15 @@ export function createRuntime(): Runtime {
       services.push({ name: 'mqtt', stop: () => mqttPublisher!.stop() });
     }
     if (beolinkApp) {
-      services.push({ name: 'beolink-app', stop: () => beolinkApp!.stop() });
+      const rooms = beolinkApp;
+      beolinkInputService.onChange(() => undefined);
+      services.push({
+        name: 'beolink-input',
+        stop: async () => {
+          beolinkInputService.shutdown();
+          await rooms.stop();
+        },
+      });
     }
     if (networkService) {
       services.push({ name: 'network', stop: () => networkService!.stop() });
