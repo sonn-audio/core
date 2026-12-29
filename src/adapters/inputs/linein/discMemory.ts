@@ -1,6 +1,6 @@
 import { createLogger } from '@/shared/logging/logger';
 import { readJson, writeJson } from '@/shared/utils/file';
-import type { ApiDisc } from '@/domain/zones/apiTypes';
+import type { ApiDisc, ApiRecord } from '@/domain/zones/apiTypes';
 
 export type DiscTitle = {
   title?: string;
@@ -37,10 +37,19 @@ type Heard = DiscTitle & { albums: Array<{ album: string; count: number }> };
 type Disc = {
   /** What was recognized, by track. */
   heard: Record<string, Heard>;
-  /** The whole disc, once enough was heard to know which album it is. */
+  /** Which album it is, once enough was heard, and all of its songs. */
+  album?: string;
   songs?: Record<string, DiscTitle>;
 };
 type Kept = Record<string, Record<string, Disc>>;
+type Cd = {
+  id: string;
+  songs: Record<string, DiscTitle>;
+  /** The titles that were recognized on it. */
+  heard: string[];
+};
+/** Every disc that was known once, the last one played first. */
+type Shelf = Record<string, Cd[]>;
 
 /** One song on the right place can be chance: every single has a first track. */
 const ENOUGH = 2;
@@ -50,11 +59,13 @@ const ENOUGH = 2;
  * them, each on its own place, are together on hardly more than one. From then on every track has its title before it
  * is heard, and they all have the same sleeve.
  *
- * Each track is still listened to. Another song than was kept means that somebody put in another disc.
+ * Each track is still listened to. Another song than was kept means that somebody put in another disc. The one that
+ * was there stays on the shelf, and is known by one song when it comes back.
  */
 export class DiscMemory {
   private readonly log = createLogger('Audio', 'DiscMemory');
   private kept: Kept = {};
+  private shelf: Shelf = {};
   private last: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -63,8 +74,10 @@ export class DiscMemory {
   ) {}
 
   public async load(): Promise<void> {
-    const stored = await readJson<Kept>(this.file);
-    if (stored && typeof stored === 'object') this.kept = stored;
+    const stored = await readJson<{ discs: Kept; shelf: Shelf }>(this.file);
+    if (!stored?.discs || !stored.shelf) return;
+    this.kept = stored.discs;
+    this.shelf = stored.shelf;
   }
 
   public recall(inputId: string, disc: number, track: number): DiscTitle | null {
@@ -92,6 +105,11 @@ export class DiscMemory {
     });
   }
 
+  /** Every disc that was known once, also those that are no longer in the changer; the last one played first. */
+  public everHeard(inputId: string): ApiRecord[] {
+    return (this.shelf[inputId] ?? []).map(({ id, songs }) => recordOf(id, songs));
+  }
+
   /** Takes in what was recognized, and answers with what the track is called from now on. */
   public learn(inputId: string, disc: number, track: number, heard: DiscTitle): Promise<DiscTitle> {
     const learned = this.last.then(() => this.take(inputId, disc, track, heard));
@@ -109,24 +127,52 @@ export class DiscMemory {
       this.log.info('another disc in the changer', { inputId, disc, track, was: before?.title ?? '', is: heard.title });
       delete discs[disc];
     } else if (before && (discs[disc]!.songs || discs[disc]!.heard[track]!.albums.length)) {
+      if (this.lay(inputId, discs[disc]!, before.title!)) await this.save();
       return before;
     }
     const known = (discs[disc] ??= { heard: {} });
     const found = await this.albumsWith(heard, track);
     const { title, artist, album, coverurl, duration } = heard;
     known.heard[track] = { title, artist, album, coverurl, duration, albums: found.map(({ album: id, count }) => ({ album: id, count })) };
-    const together = albumOf(Object.values(known.heard));
+    const together = albumOf(Object.values(known.heard)) ?? this.back(inputId, track, heard);
     if (together) {
       const songs = await this.lookup.songsOf(together).catch(() => []);
       if (songs.length) {
+        known.album = together;
         known.songs = Object.fromEntries(songs.map((song) => [song.number, titleOf(song)]));
+        for (const { title: name } of Object.values(known.heard)) this.lay(inputId, known, name!);
         this.log.info('disc in the changer known', { inputId, disc, album: songs[0]!.albumName, tracks: songs.length });
       }
     }
-    await writeJson(this.file, this.kept).catch((error: unknown) => {
+    await this.save();
+    return this.recall(inputId, disc, track) ?? heard;
+  }
+
+  private async save(): Promise<void> {
+    await writeJson(this.file, { discs: this.kept, shelf: this.shelf }).catch((error: unknown) => {
       this.log.warn('discs of the changer not kept', { message: error instanceof Error ? error.message : String(error) });
     });
-    return this.recall(inputId, disc, track) ?? heard;
+  }
+
+  /** Puts a known disc that plays in front on the shelf. True when that is new. */
+  private lay(inputId: string, { album, songs }: Disc, title: string): boolean {
+    if (!album || !songs) return false;
+    const shelf = this.shelf[inputId] ?? [];
+    const was = shelf.find(({ id }) => id === album);
+    if (was && was === shelf[0] && was.heard.includes(title)) return false;
+    const heard = [...new Set([...(was?.heard ?? []), title])];
+    // What was taken for another disc on the strength of the same songs was this one.
+    const others = shelf.filter((cd) => cd !== was && !cd.heard.every((one) => heard.includes(one)));
+    this.shelf[inputId] = [{ id: album, songs, heard }, ...others];
+    return true;
+  }
+
+  /** The disc from the shelf that has this song on this place, unless it is in the changer already. */
+  private back(inputId: string, track: number, heard: DiscTitle): string | null {
+    const inside = Object.values(this.kept[inputId] ?? {}).map(({ album }) => album);
+    const found = (this.shelf[inputId] ?? []).find(({ id, songs }) =>
+      !inside.includes(id) && sameTitle(songs[track]?.title, heard.title) && sameArtist(songs[track]!.artist ?? '', heard.artist ?? ''));
+    return found?.id ?? null;
   }
 
   private async albumsWith({ title, artist }: DiscTitle, track: number): Promise<AlbumSong[]> {
@@ -139,6 +185,22 @@ export class DiscMemory {
       return [];
     }
   }
+}
+
+/** How the catalogue signs the songs of many a soundtrack, whoever plays them. */
+export const ANYBODY = 'Various Artists';
+
+/** An album as it is listed. It is by whoever has more than half of its songs. */
+export function recordOf(id: string, songs: Record<string, DiscTitle>): ApiRecord {
+  const tracks = Object.entries(songs)
+    .map(([track, { title = '', artist = '', duration = 0 }]) => ({ track: Number(track), title, artist, duration }))
+    .sort((a, b) => a.track - b.track);
+  const first = Object.values(songs)[0];
+  const counts = new Map<string, number>();
+  tracks.forEach(({ artist }) => counts.set(artist, (counts.get(artist) ?? 0) + 1));
+  const [most] = [...counts].sort((a, b) => b[1] - a[1]);
+  const artist = most && most[0] !== ANYBODY && most[1] > tracks.length / 2 ? most[0] : '';
+  return { id, album: first?.album ?? '', artist, coverUrl: first?.coverurl ?? null, tracks };
 }
 
 /** The album that has all of them on their place. Of several, the shortest: the others have extras this disc need not have. */

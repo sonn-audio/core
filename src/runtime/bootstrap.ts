@@ -1085,7 +1085,7 @@ export function createRuntime(): Runtime {
       resolveChanger,
       resolveDiscs: (inputId: string) => discMemory.contents(inputId),
       resolveRecord: (inputId: string) => lineInMetadataService.recordOn(inputId),
-      resolveRecords: (inputId: string) => recordMemory.contents(inputId),
+      resolveRecords: (inputId: string) => (resolveChanger(inputId) ? discMemory.everHeard(inputId) : recordMemory.contents(inputId)),
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),
       serverVersion: readBuildVersion(),

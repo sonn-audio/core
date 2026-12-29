@@ -1,7 +1,7 @@
 import { createLogger } from '@/shared/logging/logger';
 import { readJson, writeJson } from '@/shared/utils/file';
 import type { ApiRecord } from '@/domain/zones/apiTypes';
-import { plain, sameArtist, sameTitle, titleOf, type AlbumLookup, type AlbumSong, type DiscTitle } from '@/adapters/inputs/linein/discMemory';
+import { ANYBODY, plain, recordOf, sameArtist, sameTitle, titleOf, type AlbumLookup, type AlbumSong, type DiscTitle } from '@/adapters/inputs/linein/discMemory';
 
 /** What was recognized; `appleId` is its number at Apple Music. */
 type Recognized = DiscTitle & { appleId?: string };
@@ -25,8 +25,6 @@ type Player = {
 };
 type Kept = Record<string, Player>;
 
-/** How the catalogue signs the songs of many a soundtrack, whoever plays them. */
-const ANYBODY = 'Various Artists';
 /** How many songs back are looked at. */
 const BACK = 4;
 /** After this long without a song nobody knows what lies on the player. */
@@ -71,17 +69,7 @@ export class RecordMemory {
   /** The records that were heard, the last one first. */
   public contents(inputId: string): ApiRecord[] {
     const records = Object.entries(this.kept[inputId]?.records ?? {});
-    return records.sort(([, a], [, b]) => b.at - a.at).map(([id, { songs }]) => {
-      const tracks = Object.entries(songs)
-        .map(([track, { title = '', artist = '', duration = 0 }]) => ({ track: Number(track), title, artist, duration }))
-        .sort((a, b) => a.track - b.track);
-      const first = Object.values(songs)[0];
-      const counts = new Map<string, number>();
-      tracks.forEach(({ artist }) => counts.set(artist, (counts.get(artist) ?? 0) + 1));
-      const [most] = [...counts].sort((a, b) => b[1] - a[1]);
-      const artist = most && most[0] !== ANYBODY && most[1] > tracks.length / 2 ? most[0] : '';
-      return { id, album: first?.album ?? '', artist, coverUrl: first?.coverurl ?? null, tracks };
-    });
+    return records.sort(([, a], [, b]) => b.at - a.at).map(([id, { songs }]) => recordOf(id, songs));
   }
 
   /** Takes in what was recognized, and answers with what the song is called from now on. */

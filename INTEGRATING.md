@@ -312,6 +312,7 @@ A line-in that is a CD changer carries `source.changer`: `{"discs": 6, "disc": 3
 `disc` without `track` is the machine on its way to that disc, and both are null until it has told.
 `GET /zones/{id}/discs` says what is on the discs: album, artist, sleeve and tracks, for the
 ones it has heard. After one song the album is a guess and `tracks` is empty; a second song settles it.
+`GET /zones/{id}/records` lists every CD that was known once, also those taken out since, the last one played first.
 
 A line-in with the icon `turntable` carries `source.record`: `{"id": "293229932/1", "track": 3}`, both
 null while it is not known which record lies there. The server recognizes the songs, and two that follow

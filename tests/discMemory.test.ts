@@ -74,3 +74,25 @@ test('discs of a changer: without the catalogue the recognized titles are kept, 
   await Promise.all([discs.learn('cd', 1, 5, { title: 'One', artist: 'U2' }), discs.learn('cd', 1, 4, { title: 'Electrical Storm', artist: 'U2' })]);
   assert.equal(discs.recall('cd', 1, 1)!.album, 'Album best/1');
 });
+
+test('discs of a changer: a disc that was taken out stays on the shelf, and is known by one song when it comes back', async () => {
+  const { discs, again } = await memory();
+  const shelf = (from = discs) => from.everHeard('cd').map(({ id }) => id);
+  const one = { title: 'One', artist: 'U2', album: 'Achtung Baby' };
+  const storm = { title: 'Electrical Storm', artist: 'U2' };
+  const you = { title: 'You', artist: 'Janet Jackson' };
+  await discs.learn('cd', 1, 5, one);
+  assert.deepEqual(shelf(), [], 'a guess is not on it');
+  await discs.learn('cd', 1, 4, storm);
+  await discs.learn('cd', 1, 5, you);
+  await discs.learn('cd', 1, 4, { title: 'My Need', artist: 'Janet Jackson' });
+  assert.deepEqual(shelf(), ['rope/1', 'best/1']);
+  assert.deepEqual([discs.everHeard('cd')[1]!.album, discs.everHeard('cd')[1]!.tracks.length], ['Album best/1', 3]);
+
+  const later = again();
+  await later.load();
+  assert.equal((await later.learn('cd', 3, 5, one)).album, 'Album best/1', 'in another place, after a restart');
+  assert.deepEqual(shelf(later), ['best/1', 'rope/1']);
+  await later.learn('cd', 1, 5, you);
+  assert.deepEqual(shelf(later), ['rope/1', 'best/1'], 'the last one played first');
+});

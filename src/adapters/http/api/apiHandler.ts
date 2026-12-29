@@ -198,7 +198,7 @@ export type ApiHandlerDeps = {
   /** What is on the discs of the changer behind an input, as far as it is known. */
   getDiscs?: (inputId: string) => ApiDisc[];
   getRecord?: (inputId: string) => ApiRecordPlayer | null;
-  /** The records that were played on the turntable behind an input, the last one first. */
+  /** The records that were played on the turntable behind an input, or the CDs in its changer, the last one first. */
   getRecords?: (inputId: string) => ApiRecord[];
   /** What a zone is streaming right now, for `format`. */
   getStreamFormat: (zoneId: number) => ApiAudioFormat | null;
@@ -918,7 +918,7 @@ export class ApiHandler {
         return;
       }
       const { source } = this.project(state);
-      this.sendJson(res, 200, { records: source?.record && source.id ? this.deps.getRecords?.(source.id) ?? [] : [] });
+      this.sendJson(res, 200, { records: (source?.record || source?.changer) && source.id ? this.deps.getRecords?.(source.id) ?? [] : [] });
       return;
     }
 
