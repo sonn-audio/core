@@ -206,7 +206,7 @@ export class LineInActivationService {
     title: string,
     iconType: number,
   ): void {
-    this.clearActiveLineIn(zoneId);
+    this.clearActiveLineIn(zoneId, inputId);
     this.source.requestStart(inputId);
     const session = this.source.getSession(inputId);
     const stream = session?.stream ?? null;
@@ -257,12 +257,13 @@ export class LineInActivationService {
     );
   }
 
-  private clearActiveLineIn(zoneId: number): void {
+  /** `next` is the input the zone goes on with: a source that is asked for again is not stopped first. */
+  private clearActiveLineIn(zoneId: number, next?: string): void {
     const active = this.activeLineInByZone.get(zoneId);
     if (active) {
       // Stop only. The want must survive, because the zone is about to be handed
       // the same or another line-in.
-      this.source.requestStop(active.inputId);
+      if (active.inputId !== next) this.source.requestStop(active.inputId);
       active.stop();
       this.activeLineInByZone.delete(zoneId);
     }

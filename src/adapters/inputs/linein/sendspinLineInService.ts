@@ -109,6 +109,8 @@ export class SendspinLineInService {
   private readonly hookStops = new Map<string, () => void>();
   /** Clients whose input was asked to start and not since to stop. */
   private readonly wanted = new Set<string>();
+  /** Clients whose stream is ending right now, by itself. */
+  private readonly ending = new Set<string>();
   private started = false;
   private readonly configPort: ConfigPort;
   private readonly spawnDecoder: NonNullable<SendspinLineInDeps['spawnDecoder']>;
@@ -206,6 +208,9 @@ export class SendspinLineInService {
       this.log.debug('sendspin line-in stop skipped; no mapping', { inputId });
       return;
     }
+    // A room that lets go because the stream ended did not choose to: the source stays wanted, and
+    // starts again when it is back.
+    if (this.ending.has(mapping.clientId)) return;
     this.log.debug('sendspin line-in stop requested', { inputId, clientId: mapping.clientId });
     this.wanted.delete(mapping.clientId);
     this.sendSourceCommand(mapping.clientId, SourceCommand.STOP);
@@ -459,7 +464,12 @@ export class SendspinLineInService {
     if (!active) return;
     this.activeSources.delete(clientId);
     active.decoder?.terminate();
-    this.registry.stop(active.inputId, reason);
+    this.ending.add(clientId);
+    try {
+      this.registry.stop(active.inputId, reason);
+    } finally {
+      this.ending.delete(clientId);
+    }
     try {
       active.stream.end();
     } catch {

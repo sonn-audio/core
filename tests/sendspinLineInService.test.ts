@@ -249,6 +249,42 @@ test('SendspinLineInService starts a wanted rc1 source again when it reports its
   }
 });
 
+test('SendspinLineInService keeps a source wanted when a room lets go because its stream ended', () => {
+  const originalGetSession = sendspinCore.getSessionByClientId;
+  const originalSendCommand = sendspinCore.sendServerCommand;
+  const sent: unknown[] = [];
+  try {
+    (sendspinCore as any).getSessionByClientId = () => ({
+      getSourceStreamFormat: () => ({ codec: 'pcm', sampleRate: 48000, channels: 2, bitDepth: 16 }),
+      getSourceSupport: () => ({}),
+    });
+    (sendspinCore as any).sendServerCommand = (_clientId: string, payload: unknown) => sent.push(payload);
+
+    const hooks = new FakeHookRegistry();
+    const registry = new FakeLineInRegistry();
+    const service = new SendspinLineInService(registry as any, hooks as any, new FakeConfigPort(createConfig()));
+    // What a room does when it hears that its line-in stopped.
+    const stop = registry.stop.bind(registry);
+    registry.stop = (inputId, reason) => {
+      stop(inputId, reason);
+      service.requestStop(inputId);
+    };
+    service.start();
+    const clientHooks = hooks.byClientId.get('client-1');
+    service.requestStart('linein-1');
+    clientHooks.onSourceStreamStart({}, { codec: 'pcm', sampleRate: 48000, channels: 2, bitDepth: 16 });
+    sent.length = 0;
+
+    clientHooks.onDisconnected();
+    assert.deepEqual(sent, []);
+    clientHooks.onSourceSignalChanged({}, 'present');
+    assert.deepEqual(sent, [{ source: { command: 'start' } }]);
+  } finally {
+    (sendspinCore as any).getSessionByClientId = originalGetSession;
+    (sendspinCore as any).sendServerCommand = originalSendCommand;
+  }
+});
+
 /** A decoder stand-in: records what goes in, and lets a test emit PCM or an exit. */
 class FakeDecoder {
   public args: string[] = [];

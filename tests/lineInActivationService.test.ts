@@ -422,3 +422,13 @@ test('a paused room keeps what was on when its line-in goes quiet', () => {
   source.fireStart('in-1');
   assert.equal(zones.played.length, 1, 'and plays again when the sound is back');
 });
+
+test('a line-in that is chosen again while it plays is not stopped first', () => {
+  const { service, source, zones } = createService();
+  source.sessions.set('in-1', { id: 'in-1', stream: new PassThrough() });
+  service.activateLineIn(12, 'in-1');
+  service.activateLineIn(12, 'in-1');
+
+  assert.equal(source.calls.filter((c) => c.fn === 'requestStop').length, 0);
+  assert.equal(zones.played.length, 2);
+});
