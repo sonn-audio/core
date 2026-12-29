@@ -76,8 +76,8 @@ function house() {
   const link: BeolinkLink = {
     start: async () => void events.push('start'),
     stop: async () => void events.push('stop'),
-    addRoom: ({ name }): BeolinkRoom => ({
-      jid: name,
+    addRoom: ({ name }, options): BeolinkRoom => ({
+      jid: options?.source ? name : `${name} without a source`,
       register: async () => void events.push(`register ${name}`),
       unregister: async () => void events.push(`unregister ${name}`),
       play: async () => {

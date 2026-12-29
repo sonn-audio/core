@@ -8,6 +8,9 @@ const FIND_TIMEOUT_MS = 12_000;
 /** How long a room stays registered after its output went: a change of settings makes a new output. */
 const LEAVE_AFTER_MS = 30_000;
 
+/** What a room offers the products. A television only plays along with a room that offers something. */
+const SOURCE_NAME = 'Music';
+
 /** The part of a library room used here. */
 export type BeolinkRoom = {
   readonly jid: string;
@@ -137,7 +140,7 @@ export class BeolinkNetwork {
   private async enter(entry: Entry): Promise<BeolinkRoom> {
     const link = await this.started();
     if (entry.room) await link.removeRoom(entry.room);
-    const room = link.addRoom({ name: entry.name, serial: entry.serial }, { listens: false });
+    const room = link.addRoom({ name: entry.name, serial: entry.serial }, { listens: false, source: SOURCE_NAME });
     entry.room = room;
     // The product that keeps the shared configuration is found a moment after the start.
     const deadline = Date.now() + this.timing.findMs;
