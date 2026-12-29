@@ -16,6 +16,11 @@ const room = (id: number, name: string, rest: object = {}): ZoneConfig => ({ id,
 class FakeRoom extends EventEmitter {
   volume = { level: 0, muted: false };
   left = 0;
+  listened: string[] = [];
+  async listen(leader: string, source: string): Promise<void> {
+    this.listened.push(`${source} ${leader}`);
+    this.emit('session', { leader, address: '192.0.2.7', source });
+  }
   async leave(): Promise<void> {
     this.left++;
   }
@@ -26,6 +31,10 @@ class FakeProduct extends EventEmitter {
   running = false;
   constructor(readonly address: string) {
     super();
+  }
+  async sources(): Promise<object[]> {
+    const one = (key: string, name: string, shareable: boolean) => ({ id: `${key}:${LEADER}`, name, type: name.toUpperCase(), product: 'Core', shareable });
+    return [one('linein', 'Line-In', true), one('spotify', 'Spotify', false)];
   }
   start(): void {
     this.running = true;
@@ -47,6 +56,8 @@ function house() {
   const input = new BeolinkInputService(
     { getSystemConfig: () => ({ audioserver: { ip: '192.0.2.1', uuid: 'u', macId: 'm' } }) } as never,
     {
+      products: () => [LEADER],
+      addressOf: () => '192.0.2.7',
       receive: (product, { onRoom }) => {
         const entry = { ...product, room: new FakeRoom(), released: false };
         rooms.push(entry);
@@ -118,6 +129,33 @@ test('BeoLink input: a room taken along plays what comes, at its moments, and st
   assert.equal(input.leaderOf(1), null);
   receiver.emit('audio', chunk(2000));
   assert.equal(sources.length, 2);
+  input.shutdown();
+});
+
+test('BeoLink input: a room plays a source of a product by itself, without a group', async () => {
+  const { input, rooms, products, calls, chunk } = house();
+  let joins = 0;
+  input.setGroups({ roomOf: () => 7, join: () => (joins++, true), leave: () => undefined });
+  input.syncZones([room(1, 'Woonkamer')]);
+  const [lineIn, ...rest] = await input.borrowable();
+  assert.deepEqual([lineIn, rest], [{ jid: LEADER, name: 'Core', source: { id: 'linein', name: 'Line-In', type: 'LINE-IN', category: undefined } }, []]);
+  const { room: receiver } = rooms[0]!;
+  await input.borrow(1, lineIn!);
+  assert.deepEqual([receiver.listened, joins, input.leaderOf(1)], [[`linein ${LEADER}`], 0, lineIn]);
+  receiver.emit('audio', chunk(2000));
+  assert.deepEqual(calls, [['start', 1, 'beolink']]);
+  // The product begins with what it was on: that is not what the room plays, and not for its keys.
+  const product = products.at(-1)!;
+  product.emit('news', { type: 'source', source: { id: `beoradio:${LEADER}`, name: 'B&O Radio' } });
+  product.emit('news', { type: 'station', name: 'Radio 1' });
+  input.control(1, 'pause');
+  assert.deepEqual([calls.length, product.commands, input.leaderOf(1)], [1, [], lineIn]);
+  product.emit('news', { type: 'source', source: { id: `linein:${LEADER}`, name: 'Line-In' } });
+  input.control(1, 'pause');
+  assert.deepEqual(product.commands, ['pause']);
+  // From then on the room goes along with it.
+  product.emit('news', { type: 'source', source: { id: `beoradio:${LEADER}`, name: 'B&O Radio' } });
+  assert.equal(input.leaderOf(1)?.source.name, 'B&O Radio');
   input.shutdown();
 });
 

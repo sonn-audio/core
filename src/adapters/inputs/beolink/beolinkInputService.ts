@@ -20,7 +20,7 @@ const JOIN_MS = 5000;
 const MOST_BYTES = 48_000 * 4 * 10;
 
 /** The part of a product's web interface used here; injectable for tests. */
-export type BeolinkLeaderProduct = Pick<WebProduct, 'start' | 'stop' | 'command'> & {
+export type BeolinkLeaderProduct = Pick<WebProduct, 'start' | 'stop' | 'command' | 'sources'> & {
   on(event: 'news', listener: (news: ProductNews) => void): unknown;
 };
 
@@ -34,7 +34,15 @@ export type BeolinkGroups = {
 };
 
 type Heard = { pcm: TimedPcm; lastAt: number; filler: NodeJS.Timeout };
-type Playing = { session: Session; product: BeolinkLeaderProduct; leader: AppLeader; paused: boolean; left: boolean };
+type Playing = {
+  session: Session;
+  product: BeolinkLeaderProduct;
+  leader: AppLeader;
+  paused: boolean;
+  left: boolean;
+  /** False until the product says it is on the source the room took from it: it starts with what it was on. */
+  tells: boolean;
+};
 
 type Receiver = {
   zoneId: number;
@@ -45,6 +53,8 @@ type Receiver = {
   playing: Playing | null;
   heard: Heard | null;
   joining: NodeJS.Timeout | null;
+  /** The source the room is taking from a product by itself. */
+  borrowing: AppLeader | null;
 };
 
 /**
@@ -56,13 +66,15 @@ type Receiver = {
 export class BeolinkInputService {
   private readonly log = createLogger('Input', 'BeoLink');
   private readonly receivers = new Map<number, Receiver>();
+  /** The sources of every product, as it last told them. */
+  private readonly offered = new Map<string, AppLeader[]>();
   private controller: InputPlaybackController | null = null;
   private changed: () => void = () => undefined;
   private groups: BeolinkGroups = { roomOf: () => null, join: () => false, leave: () => undefined };
 
   constructor(
     private readonly config: Pick<ConfigPort, 'getSystemConfig'>,
-    private readonly network: Pick<BeolinkNetwork, 'receive'>,
+    private readonly network: Pick<BeolinkNetwork, 'receive' | 'products' | 'addressOf'>,
     private readonly openProduct: (address: string) => BeolinkLeaderProduct = (address) => new WebProduct(address),
   ) {}
 
@@ -112,7 +124,46 @@ export class BeolinkInputService {
   /** Has the product that plays do something. All that go along with it follow, as with its own buttons. */
   public control(zoneId: number, command: Extract<ProductCommand, 'play' | 'pause' | 'next' | 'previous'>): void {
     const playing = this.receivers.get(zoneId)?.playing;
-    playing?.product.command(command).catch((err: unknown) => this.log.warn('the product did not take a command', { zoneId, command, message: message(err) }));
+    // Until then it would be for what the product was on before.
+    if (!playing?.tells) return;
+    playing.product.command(command).catch((err: unknown) => this.log.warn('the product did not take a command', { zoneId, command, message: message(err) }));
+  }
+
+  /** The sources of the B&O products that a room can play by itself, as those products can among each other. */
+  public async borrowable(): Promise<AppLeader[]> {
+    const jids = this.network.products();
+    await Promise.all(
+      jids.map(async (jid) => {
+        const address = this.network.addressOf(jid);
+        if (!address) return;
+        try {
+          const sources = (await this.openProduct(address).sources()).filter((source) => source.shareable && source.id === `${keyOf(source.id)}:${jid}`);
+          this.offered.set(jid, sources.map(({ id, name, type, category, product }) => ({ jid, name: product, source: { id: keyOf(id), name, type, category } })));
+        } catch (err) {
+          this.log.debug('a product did not tell its sources', { jid, message: message(err) });
+        }
+      }),
+    );
+    return jids.flatMap((jid) => this.offered.get(jid) ?? []);
+  }
+
+  /**
+   * Has a room play a source of a product, straight from it. A product is on one source at a time: one that plays
+   * something else goes over to this one too, one that is off stays silent.
+   */
+  public async borrow(zoneId: number, leader: AppLeader): Promise<void> {
+    const receiver = this.receivers.get(zoneId);
+    if (!receiver?.room) throw new Error('the room is not on the network yet');
+    if (receiver.lease.leader()) {
+      this.groups.leave(zoneId);
+      for (const deadline = Date.now() + JOIN_MS; receiver.lease.leader() && Date.now() < deadline; ) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    receiver.borrowing = leader;
+    try {
+      await receiver.room.listen(leader.jid, leader.source.id);
+    } finally {
+      if (receiver.borrowing === leader) receiver.borrowing = null;
+    }
   }
 
   /** Takes the room out of the group it goes along with. The others play on. */
@@ -133,7 +184,7 @@ export class BeolinkInputService {
     const taken = new Set([...this.receivers.values()].map(({ serial }) => serial));
     // Its own range of numbers: the app does not add a product with a number it knows from another one.
     const serial = roomSerial(`${macId || uuid}:app`, zone.id, taken);
-    const receiver: Receiver = { zoneId: zone.id, name: zone.name, serial, lease: { release: async () => undefined, leader: () => null }, room: null, playing: null, heard: null, joining: null };
+    const receiver: Receiver = { zoneId: zone.id, name: zone.name, serial, lease: { release: async () => undefined, leader: () => null }, room: null, playing: null, heard: null, joining: null, borrowing: null };
     this.receivers.set(zone.id, receiver);
     receiver.lease = this.network.receive(
       { zoneId: zone.id, name: zone.name, serial },
@@ -174,17 +225,19 @@ export class BeolinkInputService {
   }
 
   private begin(receiver: Receiver, session: Session): void {
-    if (this.joins(receiver, session)) return;
+    const { borrowing } = receiver;
+    const borrowed = borrowing?.jid === session.leader && borrowing.source.id === session.source ? borrowing : null;
+    if (!borrowed && this.joins(receiver, session)) return;
     this.silence(receiver);
     receiver.playing?.product.stop();
     const product = this.openProduct(session.address);
-    const playing: Playing = { session, product, leader: { jid: session.leader, source: { id: session.source } }, paused: false, left: false };
+    const playing: Playing = { session, product, leader: borrowed ?? { jid: session.leader, source: { id: session.source } }, paused: false, left: false, tells: !borrowed };
     receiver.playing = playing;
     product.on('news', (news) => {
       if (receiver.playing === playing) this.show(receiver, playing, news);
     });
     product.start();
-    this.log.info('room taken along by a product', { zoneId: receiver.zoneId, leader: session.leader, source: session.source });
+    this.log.info(borrowed ? 'room plays a source of a product' : 'room taken along by a product', { zoneId: receiver.zoneId, leader: session.leader, source: session.source });
     this.changed();
   }
 
@@ -248,7 +301,8 @@ export class BeolinkInputService {
     const { zoneId } = receiver;
     if (news.type === 'source') {
       const { source } = news;
-      if (!source.name) return;
+      playing.tells ||= source.id === `${playing.session.source}:${playing.session.leader}`;
+      if (!source.name || !playing.tells) return;
       playing.leader = {
         ...playing.leader,
         ...(source.product ? { name: source.product } : {}),
@@ -256,6 +310,8 @@ export class BeolinkInputService {
       };
       this.controller?.updateMetadata(zoneId, { station: source.name });
       this.changed();
+    } else if (!playing.tells) {
+      return;
     } else if (news.type === 'track') {
       this.controller?.updateMetadata(zoneId, { title: news.title, artist: news.artist ?? '', album: news.album ?? '', coverurl: news.image ?? '', ...(news.duration ? { duration: news.duration } : {}) });
     } else if (news.type === 'station') {
@@ -285,5 +341,7 @@ export class BeolinkInputService {
     this.changed();
   }
 }
+
+const keyOf = (id: string): string => id.slice(0, id.lastIndexOf(':'));
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));

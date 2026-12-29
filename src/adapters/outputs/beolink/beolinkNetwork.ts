@@ -4,7 +4,7 @@ import { listenAlong, type ListeningRoom } from '@/adapters/outputs/beolink/beol
 import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { SessionKey } from '@/ports/types/SessionKey';
-import { roomSerial } from '@/domain/outputs/beolinkOutputConfig';
+import { isSonnRoomJid, roomSerial } from '@/domain/outputs/beolinkOutputConfig';
 import { createLogger } from '@/shared/logging/logger';
 
 /** How long the products get to make themselves known, and their clock to be measured. */
@@ -36,6 +36,7 @@ export type BeolinkLink = {
   addRoom(product: { name: string; serial: string; type?: string; item?: string }, options?: RoomOptions): BeolinkRoom;
   removeRoom(room: BeolinkRoom): Promise<void>;
   addressOf(jid: string): string | undefined;
+  products(): string[];
   readonly clock: { readonly state: unknown };
 };
 
@@ -216,6 +217,11 @@ export class BeolinkNetwork {
   /** Where a product is now, or undefined when the network has not named it. */
   public addressOf(jid: string): string | undefined {
     return this.link?.addressOf(jid);
+  }
+
+  /** The products of B&O on the network. */
+  public products(): string[] {
+    return (this.link?.products() ?? []).filter((jid) => !isSonnRoomJid(jid));
   }
 
   /** Whether a product plays our music, at the level of its room. */

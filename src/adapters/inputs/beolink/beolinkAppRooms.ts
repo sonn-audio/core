@@ -18,9 +18,11 @@ const FIRST_PORT = 17_300;
 const PORTS = 500;
 /** Line-ins and rooms change without a word, so they are looked at again now and then. */
 const LOOK_EVERY_MS = 60_000;
+/** The products are found a moment after the start. */
+const LOOK_AGAIN_MS = 5_000;
 
 /** The part of the library used here; injectable for tests. */
-export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'jid' | 'setSources' | 'setPlaying' | 'setListeners' | 'setVolume' | 'on'>;
+export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'jid' | 'setSources' | 'setBorrowed' | 'setPlaying' | 'setListeners' | 'setVolume' | 'on'>;
 export type BeolinkAppLibrary = {
   publisher(address: string): Publisher & { stop(): Promise<void> };
   product(options: AppProductOptions): BeolinkAppProduct;
@@ -34,6 +36,9 @@ export type BeolinkAppDeps = {
     leaderOf(zoneId: number): AppLeader | null;
     leave(zoneId: number): void;
     setVolume(zoneId: number, level: number, muted: boolean): void;
+    /** The sources of the B&O products, and having a room play one. */
+    borrowable(): Promise<AppLeader[]>;
+    borrow(zoneId: number, leader: AppLeader): Promise<void>;
   };
   eventHub: Pick<ApiEventHub, 'subscribe'>;
   getZones: () => ApiZoneState[];
@@ -71,7 +76,7 @@ const COMMANDS: Record<AppCommand, string> = { play: 'play', pause: 'pause', sto
 /**
  * The rooms that take BeoLink in, as products in the B&O app: added there like a BeoSound Core, under the number the
  * other products know them by, so the app can have one play along. What can be chosen in a room are the line-ins and
- * the favorites, as on a B&O remote.
+ * the favorites, as on a B&O remote, and the sources of the B&O products, as on a product that is linked to them.
  *
  * Under multiroom the app offers the other rooms it can know: these, and those that play on a B&O product. Taking one
  * along there puts it in the group of the room.
@@ -82,6 +87,8 @@ export class BeolinkAppRooms {
   private publisher: (Publisher & { stop(): Promise<void> }) | null = null;
   private unsubscribe: (() => void) | null = null;
   private timer: NodeJS.Timeout | null = null;
+  /** What the products let other rooms play, and when they are asked again. */
+  private borrowed: { sources: AppLeader[]; until: number; asking: boolean } = { sources: [], until: 0, asking: false };
   /** One change at a time: a setting can be switched faster than ports open. */
   private work: Promise<void> = Promise.resolve();
 
@@ -125,6 +132,7 @@ export class BeolinkAppRooms {
       await this.offer(zone.id);
     }
     this.showGroups();
+    void this.offerBorrowed();
   }
 
   /** The number of a room among the products: its own, or that of the product it plays on. */
@@ -162,6 +170,7 @@ export class BeolinkAppRooms {
     const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher! });
     const room: Room = { name: zone.name, product, choices: new Map(), zone: null, chosen: null };
     product.on('source', (id) => void this.start(zone.id, room, id));
+    product.on('borrow', (leader) => void this.borrow(zone.id, leader));
     product.on('command', (command) => this.deps.handleCommand(zone.id, COMMANDS[command]));
     product.on('off', () => {
       if (this.deps.receivers.leaderOf(zone.id)) this.deps.receivers.leave(zone.id);
@@ -201,6 +210,36 @@ export class BeolinkAppRooms {
       await this.deps.choose(zoneId, choice.action);
     } catch (err) {
       this.log.warn('choice in the B&O app did not start', { zoneId, name: choice.name, message: message(err) });
+    }
+  }
+
+  /** A product that sleeps can take its time to answer, so nothing waits for this. */
+  private async offerBorrowed(): Promise<void> {
+    const { borrowed } = this;
+    if (!borrowed.asking && Date.now() >= borrowed.until) {
+      borrowed.asking = true;
+      try {
+        borrowed.sources = await this.deps.receivers.borrowable();
+      } catch (err) {
+        this.log.warn('sources of the products not read', { message: message(err) });
+      }
+      borrowed.asking = false;
+      borrowed.until = Date.now() + LOOK_EVERY_MS / 2;
+      if (!borrowed.sources.length && this.rooms.size) {
+        borrowed.until = 0;
+        setTimeout(() => this.rooms.size && void this.offerBorrowed(), LOOK_AGAIN_MS).unref();
+      }
+    }
+    for (const { product } of this.rooms.values()) product.setBorrowed(borrowed.sources);
+  }
+
+  private async borrow(zoneId: number, leader: AppLeader): Promise<void> {
+    const { jid, name, source } = leader;
+    this.log.info('source of a product chosen in the B&O app', { zoneId, product: name ?? jid, source: source.name });
+    try {
+      await this.deps.receivers.borrow(zoneId, leader);
+    } catch (err) {
+      this.log.warn('source of a product did not start', { zoneId, product: name ?? jid, source: source.name, message: message(err) });
     }
   }
 

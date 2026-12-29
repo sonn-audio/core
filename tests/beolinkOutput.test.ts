@@ -128,6 +128,7 @@ function house() {
      };
     },
     removeRoom: async (room) => void events.push(`remove ${room.jid}`),
+    products: () => [],
     addressOf: () => '127.0.0.1',
     clock: { state: {} },
   };

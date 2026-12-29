@@ -11,6 +11,7 @@ type Playing = { source: string | null; state: string; track?: { title: string; 
 class FakeProduct extends EventEmitter {
   running = false;
   sources: AppSource[] = [];
+  borrowed: AppLeader[] = [];
   playing: Playing | null = null;
   volume: [number, boolean | undefined] | null = null;
   offered: { available: string[]; playing: string[] } | null = null;
@@ -27,6 +28,9 @@ class FakeProduct extends EventEmitter {
   }
   setSources(sources: AppSource[]) {
     this.sources = sources;
+  }
+  setBorrowed(borrowed: AppLeader[]) {
+    this.borrowed = borrowed;
   }
   setListeners(listeners: { available: string[]; playing: string[] }) {
     this.offered = listeners;
@@ -45,6 +49,8 @@ const zone = (id: number, name: string, rest: Partial<ApiZoneState> = {}): ApiZo
 const turntable: BeoremoteCandidate = { name: 'Platenspeler', id: 'linein-tt', action: { kind: 'lineIn', inputId: 'tt' } };
 const station: BeoremoteCandidate = { name: 'Radio 1', id: 'favorite-3', action: { kind: 'favorite', favoriteId: 3, audiopath: 'tunein:s1' } };
 
+const lineIn: AppLeader = { jid: 'core', name: 'Beosound Core', source: { id: 'linein', name: 'Line-In', type: 'LINE IN' } };
+
 function house(on = true) {
   const receivers = {
     on,
@@ -52,6 +58,8 @@ function house(on = true) {
     serialOf: (id: number): string | null => (receivers.on && id < 1000 ? String(90000000 + id) : null),
     leaderOf: (): AppLeader | null => receivers.leader,
     leave: (id: number) => void asked.push([id, 'leave']),
+    borrowable: async (): Promise<AppLeader[]> => [lineIn],
+    borrow: async (id: number, leader: AppLeader) => void asked.push([id, 'borrow', leader]),
     setVolume: (id: number, level: number, muted: boolean) => void volumes.push([id, level, muted]),
   };
   const volumes: unknown[] = [];
@@ -107,6 +115,16 @@ test('B&O app: every room that takes BeoLink in is a product under its number th
   assert.equal(again.products[0]!.options.serial, a!.options.serial);
   assert.equal(again.products[0]!.options.port, a!.options.port);
   await again.rooms.stop();
+});
+
+test('B&O app: a room can choose the sources of the products, as a product that is linked to them', async () => {
+  const { rooms, products, asked } = house();
+  await rooms.sync();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(products.map(({ borrowed }) => borrowed), [[lineIn], [lineIn]]);
+  products[1]!.emit('borrow', lineIn);
+  assert.deepEqual(asked, [[10, 'borrow', lineIn]]);
+  await rooms.stop();
 });
 
 test('B&O app: nothing is shown until a room is switched on, and it goes when it is switched off', async () => {
