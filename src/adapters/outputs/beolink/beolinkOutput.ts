@@ -1,7 +1,8 @@
 import { WebProduct, type PlaybackCommand } from '@sonn-audio/node-beolink';
-import type { OutputConfigDefinition, PreferredOutput, ZoneOutput } from '@/ports/OutputsTypes';
+import type { OutputConfigDefinition, OutputSyncStatus, PreferredOutput, ZoneOutput } from '@/ports/OutputsTypes';
 import type { PlaybackSession } from '@/ports/types/playback';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
+import { delayStatus } from '@/adapters/outputs/delayStatus';
 import { message, type BeolinkLease } from '@/adapters/outputs/beolink/beolinkNetwork';
 import { BeolinkSession } from '@/adapters/outputs/beolink/beolinkSession';
 import { BEOLINK_OUTPUT_ID, type BeolinkOutputSettings } from '@/domain/outputs/beolinkOutputConfig';
@@ -47,6 +48,14 @@ export const BEOLINK_OUTPUT_DEFINITION: OutputConfigDefinition = {
       advanced: true,
       description: 'Where the product was found. The server follows it when it moves.',
     },
+    {
+      id: 'latencyMs',
+      label: 'Delay (ms)',
+      type: 'number',
+      placeholder: '0',
+      advanced: true,
+      description: 'What the product and an amplifier behind it add to the sound. In a group with other kinds of speakers, higher = this room plays earlier.',
+    },
   ],
 };
 
@@ -72,6 +81,7 @@ export class BeolinkOutput implements ZoneOutput {
   private holding: NodeJS.Timeout | null = null;
   /** One thing at a time: a product that is still leaving cannot be asked back. */
   private turn: Promise<void> = Promise.resolve();
+  private delayMs: number;
 
   constructor(
     private readonly zoneId: number,
@@ -81,6 +91,7 @@ export class BeolinkOutput implements ZoneOutput {
     private readonly holdMs = HOLD_MS,
   ) {
     this.lease = ports.beolink.open(zoneId);
+    this.delayMs = settings.latencyMs ?? 0;
     this.product = new WebProduct(() => ports.beolink.addressOf(settings.jid) ?? settings.host ?? '');
   }
 
@@ -157,6 +168,16 @@ export class BeolinkOutput implements ZoneOutput {
     return this.leadMs;
   }
 
+  /** What the product and all behind it add to the sound, for when it plays with an output of another kind. */
+  public setLatencyMs(ms: number): void {
+    this.delayMs = Math.max(0, Math.round(ms));
+    this.joined?.setDelay(this.settings.jid, this.delayMs);
+  }
+
+  public getSyncStatus(): OutputSyncStatus {
+    return delayStatus(this.delayMs, this.leadMs);
+  }
+
   public async dispose(): Promise<void> {
     await this.quit();
     this.lease.release();
@@ -208,6 +229,7 @@ export class BeolinkOutput implements ZoneOutput {
     const { jid } = this.settings;
     await session.join(jid, { left: () => this.left(session), saysLevel: (level) => this.saysLevel(level), pressed: (command) => this.pressed(command) });
     this.joined = session;
+    session.setDelay(jid, this.delayMs);
     // Paused or stopped while the product was being asked: its turn to leave comes next.
     if (!this.wanted) return;
     // Before the audio, so it never starts at a level that was left behind.

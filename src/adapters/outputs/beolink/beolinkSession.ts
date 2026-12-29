@@ -43,6 +43,8 @@ export class BeolinkSession {
   private readonly pacer: BeolinkPacer;
   private readonly stream: AirplayStreamSession;
   private holders = 0;
+  /** What each product adds to the sound. */
+  private readonly delays = new Map<string, number>();
   private streamId: string | null = null;
   /** The rooms, by their product. */
   private readonly members = new Map<string, BeolinkMember>();
@@ -143,6 +145,12 @@ export class BeolinkSession {
     if (!this.levelled.has(jid)) this.members.get(jid)?.saysLevel(level);
   }
 
+  /** What a product adds to the sound. All get the same audio with the same moments, so the one that adds the most counts. */
+  public setDelay(jid: string, delayMs: number): void {
+    this.delays.set(jid, delayMs);
+    this.pacer.setDelay(Math.max(...this.delays.values()));
+  }
+
   /** Makes a product that joined heard. */
   public run(jid: string): void {
     if (!this.playback || !this.members.has(jid)) return;
@@ -173,6 +181,8 @@ export class BeolinkSession {
 
   public async leave(jid: string): Promise<void> {
     if (!this.members.delete(jid)) return;
+    this.delays.delete(jid);
+    this.pacer.setDelay(Math.max(0, ...this.delays.values()));
     this.levelled.delete(jid);
     this.hush(jid);
     const goes = this.ports.beolink.hasChosen(jid);

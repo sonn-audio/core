@@ -12,13 +12,16 @@ export type BeolinkOutputSettings = {
   jid: string;
   /** Where it was when it was chosen, for when the network has not named it yet. */
   host?: string;
+  /** What the product and all behind it add to the sound; it is given that much earlier. */
+  latencyMs?: number;
 };
 
 export function readBeolinkOutputSettings(entry: Record<string, unknown>): BeolinkOutputSettings | null {
   const jid = typeof entry.jid === 'string' ? entry.jid.trim() : '';
   if (!JID.test(jid)) return null;
   const host = typeof entry.host === 'string' ? entry.host.trim() : '';
-  return { jid, ...(host ? { host } : {}) };
+  const latencyMs = Math.round(Number(entry.latencyMs));
+  return { jid, ...(host ? { host } : {}), ...(latencyMs > 0 ? { latencyMs } : {}) };
 }
 
 /** The zone's BeoLink settings; null when its output is another one, or names no product. */

@@ -2,7 +2,8 @@ import { createLogger } from '@/shared/logging/logger';
 import { resolveSessionCover } from '@/shared/coverArt';
 import { buildBaseUrl, resolveAbsoluteUrl, resolveStreamUrl, ensureQueryParam } from '@/shared/streamUrl';
 import type { PlaybackSession } from '@/ports/types/playback';
-import type { HttpPreferences, MemberPauseControl, OutputConfigDefinition, ZoneOutput, PreferredOutput } from '@/ports/OutputsTypes';
+import type { HttpPreferences, MemberPauseControl, OutputConfigDefinition, OutputSyncStatus, ZoneOutput, PreferredOutput } from '@/ports/OutputsTypes';
+import { delayStatus } from '@/adapters/outputs/delayStatus';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import type { SqueezeliteAlertJoin } from '@/application/outputs/squeezeliteGroupController';
 import type { SlimClient, SlimEvent } from '@sonn-audio/node-slimproto';
@@ -58,7 +59,7 @@ export const SQUEEZELITE_OUTPUT_DEFINITION: OutputConfigDefinition = {
       type: 'number',
       placeholder: '0',
       advanced: true,
-      description: 'Fixed output delay for sync groups. Higher = this room plays later.',
+      description: 'What the speaker and an amplifier behind it add to the sound. In a group, higher = this room plays earlier.',
     },
   ],
 };
@@ -559,6 +560,10 @@ export class SqueezeliteOutput implements ZoneOutput {
 
   public getLatencyMs(): number | null {
     return this.latencyMs || null;
+  }
+
+  public getSyncStatus(): OutputSyncStatus {
+    return delayStatus(this.latencyMs);
   }
 
   /** Hot-update the squeezelite static latency used for sync-group alignment. */

@@ -1,7 +1,8 @@
 import { createLogger } from '@/shared/logging/logger';
 import type { PlaybackSession } from '@/ports/types/playback';
 import { pcmCodecFromBitDepth, audioOutputSettings } from '@/ports/types/audioFormat';
-import type { PreferredOutput, OutputConfigDefinition, ZoneOutput } from '@/ports/OutputsTypes';
+import type { PreferredOutput, OutputConfigDefinition, OutputSyncStatus, ZoneOutput } from '@/ports/OutputsTypes';
+import { delayStatus } from '@/adapters/outputs/delayStatus';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import type { SnapcastHandedStream } from '@/application/outputs/snapcastGroupController';
 
@@ -182,6 +183,10 @@ export class SnapcastOutput implements ZoneOutput {
   public async dispose(): Promise<void> {
     this.stopStream();
     this.ports.snapcastGroup.unregister(this.zoneId);
+  }
+
+  public getSyncStatus(): OutputSyncStatus {
+    return delayStatus(this.configuredLatencyMs ?? 0);
   }
 
   /** Hot-update the snapclient latency; pushes the new value to the configured clients. */

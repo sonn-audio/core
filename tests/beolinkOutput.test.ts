@@ -206,6 +206,17 @@ test('beolink: a room plays, is let go on a pause, and comes back', async () => 
   close();
 });
 
+test('beolink: a room has the delay it was set up with, and takes another one at once', () => {
+  const { network } = house();
+  const { zone, close } = output(network);
+  assert.equal(zone.getSyncStatus().delayMs, 0);
+  zone.setLatencyMs(35);
+  assert.equal(zone.getSyncStatus().delayMs, 35);
+  assert.deepEqual(readBeolinkOutputSettings({ jid: JID, latencyMs: '35' }), { jid: JID, latencyMs: 35 });
+  assert.deepEqual(readBeolinkOutputSettings({ jid: JID, latencyMs: 0 }), { jid: JID });
+  close();
+});
+
 test('beolink: the product is told what plays, with a cover it can fetch, and radio has no end', async () => {
   const { playbacks, network } = house();
   const { zone, close } = output(network);

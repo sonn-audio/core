@@ -34,6 +34,7 @@ export class BeolinkPacer {
   private taken = 0;
   /** Where in the music the source begins, on the clock it shares with outputs of another kind. */
   private place: MusicPlace | null = null;
+  private delayMs = 0;
 
   constructor(
     private readonly source: PacketSource,
@@ -97,6 +98,14 @@ export class BeolinkPacer {
     this.taken = 0;
   }
 
+  /**
+   * What the products add to the sound themselves. Next to outputs of another kind they are given it that much
+   * earlier; among themselves they are in step as it is.
+   */
+  public setDelay(delayMs: number): void {
+    this.delayMs = delayMs;
+  }
+
   /** Forgets what is kept: other music follows. */
   public clear(): void {
     this.sent = [];
@@ -120,7 +129,7 @@ export class BeolinkPacer {
       if (this.next < now) this.next = this.aligned(now + this.lead / 2n);
       if (piece && piece !== 'early') {
         write(piece.pcm, this.next);
-        this.place?.clock.lead(this, this.place.start + (piece.index * PIECE_MS) / 1000, performance.now() + Number(this.next - this.now()) / 1e6);
+        this.place?.clock.lead(this, this.place.start + (piece.index * PIECE_MS) / 1000, performance.now() + Number(this.next - this.now()) / 1e6 + this.delayMs);
       } else write(SILENCE, this.next);
       this.next += PIECE_NS;
     }
@@ -134,7 +143,7 @@ export class BeolinkPacer {
       this.origin = null;
       return;
     }
-    const origin = this.now() + BigInt(Math.round((moment - performance.now()) * 1e6));
+    const origin = this.now() + BigInt(Math.round((moment - this.delayMs - performance.now()) * 1e6));
     const off = this.origin === null ? OFF_NS : origin - this.origin;
     if (off < OFF_NS && off > -OFF_NS) return;
     this.origin = origin;

@@ -80,6 +80,7 @@ async function house() {
     },
     pause: () => pacer.hold(),
     resume: () => pacer.go(),
+    setDelay: (ms: number) => pacer.setDelay(ms),
   };
   return {
     heard,
@@ -115,6 +116,11 @@ test('mixed group: who joins keeps to who plays already, and stays in step after
       beolink.resume();
       await wait(900);
       inStep();
+      // What the products add to the sound themselves is made up for, whichever of the two leads.
+      beolink.setDelay(40);
+      await wait(900);
+      const early = heard.sendspin! - heard.beolink!;
+      assert.ok(Math.abs(early - 40) < 2, `BeoLink ${early} ms earlier`);
       // Whoever is left goes on where it was.
       const then = heard.beolink!;
       await sendspin.stop();
