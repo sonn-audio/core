@@ -33,6 +33,15 @@ const ASK_MS = 1000;
 /** How long it may take until the product plays from us again. */
 const BACK_MS = 10_000;
 
+/**
+ * A product waits less than four seconds for an item, then goes on to the next by itself. For this long after a
+ * choice the same item, or the next one when it could have given up, is not somebody choosing.
+ */
+const GIVES_UP_MS = 3000;
+const GOES_ON_MS = 8000;
+/** A product that keeps going on like that is not coming back. */
+const GOES_ON_MOST = 3;
+
 /** Something was chosen on the product, which may be of our queue. */
 type Choice = {
   /** It has asked for an item of ours. */
@@ -103,6 +112,7 @@ export class BeolinkOutput implements ZoneOutput {
   private readonly queue: BeolinkQueue;
   private readonly hideQueue: () => void;
   private choice: Choice | null = null;
+  private lastAsked: { id: string; at: number; times: number } | null = null;
 
   constructor(
     private readonly zoneId: number,
@@ -348,8 +358,15 @@ export class BeolinkOutput implements ZoneOutput {
   private async choose(id: string): Promise<boolean> {
     const choice = this.choosing(BACK_MS);
     choice.asked = true;
-    if (this.ports.beolink.queues?.play(this.zoneId, id)) {
-      this.log.info('chosen in the queue of the BeoLink product', { zoneId: this.zoneId, id });
+    const { lastAsked } = this;
+    const since = lastAsked ? Date.now() - lastAsked.at : Infinity;
+    const goesOn = since < GOES_ON_MS && (id === lastAsked!.id || (since >= GIVES_UP_MS && id === this.queue.followerOf(lastAsked!.id)));
+    const times = goesOn ? lastAsked!.times + 1 : 0;
+    this.lastAsked = { id, at: Date.now(), times };
+    this.log.info(goesOn ? 'BeoLink product goes on in its queue; asked back' : 'chosen in the queue of the BeoLink product', { zoneId: this.zoneId, id });
+    if (goesOn ? times <= GOES_ON_MOST : this.ports.beolink.queues?.play(this.zoneId, id)) {
+      // Not when the item has been loaded: that can take longer than the product waits.
+      if (this.session && !this.joined) void this.begin(this.session);
       return choice.isOurs;
     }
     this.chosen(false);

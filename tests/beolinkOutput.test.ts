@@ -641,6 +641,20 @@ test('beolink: the product has the queue of the room, and what is chosen there t
     await tell();
     assert.equal(playbacks.at(-1)!.place, `plid-${at - 1}`);
   }
+  // A track that takes long to load: the product is asked back before, and what it asks for by itself is no choice.
+  const { queues } = network;
+  const chosen: string[] = [];
+  network.queues = { ...queues!, play: (_zone, id) => chosen.push(id) > 0 };
+  playbacks.at(-1)!.leave();
+  assert.equal(await network.choose(5, 'item 20'), true);
+  assert.equal(events.at(-1), 'invite');
+  playbacks.at(-1)!.leave();
+  assert.equal(await network.choose(5, 'item 20'), true);
+  await wait(3050);
+  playbacks.at(-1)!.leave();
+  assert.equal(await network.choose(5, 'item 21'), true);
+  assert.deepEqual(chosen, ['item 20']);
+  network.queues = queues;
   await wait(700);
   assert.deepEqual(commands, [], 'the room was not stopped');
   assert.equal(product.put.length, 4, 'a queue that is the same is not written again');

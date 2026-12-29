@@ -58,6 +58,13 @@ export class BeolinkQueue {
     return id === undefined ? undefined : this.ids.get(id);
   }
 
+  /** What a product goes on to when it cannot play an item. */
+  public followerOf(id: string): string | undefined {
+    const ids = [...this.ids.keys()];
+    const at = ids.indexOf(id);
+    return at < 0 ? undefined : ids[(at + 1) % ids.length];
+  }
+
   /** The product plays the room, or something of the queue has changed. */
   public show(): void {
     if (this.wanted && this.timer) return;
