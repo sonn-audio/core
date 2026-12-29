@@ -251,10 +251,13 @@ export class LoxoneConfigService {
     payload: RawConfigPayload,
   ): Promise<string> {
     const crc32 = await this.computeCrc(payload.rawString);
+    const before = cfg.rawAudioConfig;
+    const changedAt = before?.crc32 === crc32 ? before.changedAt : new Date().toISOString();
     cfg.rawAudioConfig = {
       raw: payload.raw,
       rawString: payload.rawString,
       crc32,
+      ...(changedAt ? { changedAt } : {}),
     };
     return crc32;
   }

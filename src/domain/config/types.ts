@@ -1240,4 +1240,9 @@ export interface RawAudioConfig {
   raw: unknown;
   rawString: string | null;
   crc32: string | null;
+  /**
+   * When the Miniserver last sent a config with another checksum. `updatedAt` is no such moment:
+   * any save moves that. Absent until a config has come in that way.
+   */
+  changedAt?: string;
 }

@@ -118,6 +118,18 @@ test('the same config pushed again leaves the zones alone (#441)', async () => {
   await push(music([{ playerid: 1, name: 'Kitchen' }, { playerid: 2, name: 'Office' }]));
   assert.equal(rebuilds, 2, 'a changed config still applies');
   assert.equal(cfg.zones.length, 2);
+
+  // When it changed is when the checksum did: not a push of the same, and not a save of ours.
+  const long = '2026-01-01T00:00:00.000Z';
+  cfg.rawAudioConfig.changedAt = long;
+  const stored = JSON.parse(cfg.rawAudioConfig.rawString ?? '');
+  await push(stored);
+  assert.equal(cfg.rawAudioConfig.changedAt, long);
+  cfg.zones = [];
+  await push(stored);
+  assert.equal(cfg.rawAudioConfig.changedAt, long, 'taken again for its rooms, and still the same config');
+  await push(music([{ playerid: 7, name: 'Attic' }]));
+  assert.notEqual(cfg.rawAudioConfig.changedAt, long);
 });
 
 test('a Miniserver that pairs ends the first run', async () => {
