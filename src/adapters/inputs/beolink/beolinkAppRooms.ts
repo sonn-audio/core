@@ -24,7 +24,7 @@ const LOOK_EVERY_MS = 60_000;
 /** The products are found a moment after the start. */
 const LOOK_AGAIN_MS = 5_000;
 /** What plays from the queue of the room. Any other kind is played by someone else, and leaves the queue as it was. */
-const QUEUED: ReadonlySet<ApiSourceKind> = new Set<ApiSourceKind>(['track', 'playlist']);
+export const QUEUED: ReadonlySet<ApiSourceKind> = new Set<ApiSourceKind>(['track', 'playlist']);
 
 /** The part of the library used here; injectable for tests. */
 export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'jid' | 'setSources' | 'setBorrowed' | 'setPlaying' | 'setListeners' | 'setVolume' | 'queueChanged' | 'on'>;

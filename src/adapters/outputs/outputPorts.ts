@@ -83,5 +83,5 @@ export type OutputPorts = {
   /** The BluOS controllers that follow a player, which the `bluos` output plays through. */
   bluOsPlaybacks: BluOsZonePlaybacks;
   /** This server on the BeoLink network, for the rooms that play on a B&O product. */
-  beolink: Pick<BeolinkNetwork, 'open' | 'take' | 'takeChosen' | 'hasChosen' | 'pressed' | 'reach' | 'addressOf' | 'sessions'>;
+  beolink: Pick<BeolinkNetwork, 'open' | 'take' | 'takeChosen' | 'hasChosen' | 'pressed' | 'reach' | 'addressOf' | 'sessions' | 'queues' | 'showQueueOf'>;
 };

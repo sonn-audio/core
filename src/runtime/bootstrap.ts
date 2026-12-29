@@ -14,7 +14,7 @@ import { createContentAdapter } from '@/adapters/content/ContentAdapter';
 import { toLoxoneAudiopath } from '@/domain/zones/bridgeIdentity';
 import { ServerLifecycle } from '@/domain/server/lifecycle';
 import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
-import { BeolinkAppRooms } from '@/adapters/inputs/beolink/beolinkAppRooms';
+import { BeolinkAppRooms, QUEUED } from '@/adapters/inputs/beolink/beolinkAppRooms';
 import { beolinkOutputOf } from '@/domain/outputs/beolinkOutputConfig';
 import { BeolinkSharedSources } from '@/adapters/inputs/beolink/beolinkSharedSources';
 import { BeolinkInputService } from '@/adapters/inputs/beolink/beolinkInputService';
@@ -41,6 +41,7 @@ import { LoxoneCommandProcessor } from '@/adapters/loxone/http/commandProcessor'
 import { BrowserZoneRegistry } from '@/application/zones/browserZoneRegistry';
 import { createInputsAdapter } from '@/adapters/inputs/InputsAdapter';
 import { BeolinkNetwork } from '@/adapters/outputs/beolink/beolinkNetwork';
+import { BeolinkQueueRoute } from '@/adapters/outputs/beolink/beolinkQueueRoute';
 import { createOutputsAdapter } from '@/adapters/outputs/OutputsAdapter';
 import { outputDiscovery } from '@/adapters/outputs/outputDiscovery';
 import { ytMusicAdmin } from '@/adapters/content/providers/ytmusic/ytmusicAdmin';
@@ -896,6 +897,11 @@ export function createRuntime(): Runtime {
       stop: (zoneId) => zoneManager.handleCommand(zoneId, 'stop'),
       choose: (zoneId, action) => startBeoremoteAction({ zoneManager, lineIn: lineInActivationService }, zoneId, action),
     });
+    const playFromQueue = (zoneId: number, id: string): boolean => {
+      if (!zoneManager.queue.seekInQueue(zoneId, id)) return false;
+      zoneManager.handleCommand(zoneId, 'queueplaycurrent');
+      return true;
+    };
     beolinkApp = new BeolinkAppRooms({
       configPort,
       receivers: beolinkInputService,
@@ -921,10 +927,19 @@ export function createRuntime(): Runtime {
           if (change.action === 'clear') queue.clear(zoneId);
           else if (change.action === 'remove') queue.removeByUniqueId(zoneId, change.id);
           else if (change.action === 'move') queue.moveBeforeUniqueId(zoneId, change.id, change.before ?? 'end');
-          else if (queue.seekInQueue(zoneId, change.id)) zoneManager.handleCommand(zoneId, 'queueplaycurrent');
+          else playFromQueue(zoneId, change.id);
         },
       },
     });
+    beolinkNetwork.queues = {
+      read: (zoneId, start, limit) => {
+        const state = zoneManager.getZoneState(zoneId);
+        const kind = state && projectZone(state, apiZoneLookups).source?.kind;
+        return kind && QUEUED.has(kind) ? toApiQueue(zoneId, zoneManager.getRawQueue(zoneId, start, limit)) : null;
+      },
+      play: playFromQueue,
+    };
+    apiEventHub.subscribe(({ type }) => void (type === 'queue.changed' && beolinkNetwork.queueChanged()));
 
     // Subsonic API: exposes the same browsable content (library, radio, bridges)
     // over the Subsonic REST protocol at /rest/*. Stateless and gated on
@@ -1034,6 +1049,7 @@ export function createRuntime(): Runtime {
       browserZoneRegistry,
       streamProxyRoutes: streamProviders.proxyRoutes,
       mediaServer,
+      beolinkQueue: new BeolinkQueueRoute(beolinkNetwork),
       mqttPublisher,
       alerts: alertsPort,
       subsonic: subsonicApi,

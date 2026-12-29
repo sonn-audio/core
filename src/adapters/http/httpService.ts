@@ -40,6 +40,7 @@ import type { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry
 import type { BrowserZoneRegistry } from '@/application/zones/browserZoneRegistry';
 import { connection as WebSocketConnection, server as WebSocketServer } from 'websocket';
 import type { LmsCliServer } from '@/adapters/outputs/squeezelite/lmsCliServer';
+import type { BeolinkQueueRoute } from '@/adapters/outputs/beolink/beolinkQueueRoute';
 import type { MediaServer } from '@/adapters/mediaserver/mediaServer';
 import type { JellyfinApi } from '@/adapters/jellyfin/jellyfinApi';
 import type { SubsonicApi } from '@/adapters/subsonic/subsonicApi';
@@ -56,6 +57,8 @@ import type { DlnaLineInService } from '@/adapters/inputs/linein/dlnaLineInServi
  * declares its own, so a route's needs can be read off a type instead of traced by hand.
  */
 export type TransportSurfaceDeps = {
+    /** Where a B&O product goes for what is chosen in its queue. */
+    beolinkQueue?: BeolinkQueueRoute;
     /** The Bluetooth input, so a phone's now-playing reaches the room it is playing in. */
     bluetoothInput?: BluetoothNowPlayingSink;
     browserZoneRegistry: BrowserZoneRegistry;
@@ -86,6 +89,7 @@ export class HttpService {
   private readonly audioStream: AudioStreamHandler;
   private readonly audioProxy: AudioProxyHandler;
   private readonly mediaServer?: MediaServer;
+  private readonly beolinkQueue?: BeolinkQueueRoute;
   private readonly subsonic?: SubsonicApi;
   private readonly jellyfin?: JellyfinApi;
   private readonly webdav?: WebdavServer;
@@ -179,6 +183,7 @@ export class HttpService {
     );
     this.audioProxy = new AudioProxyHandler(options.zoneManager);
     this.mediaServer = options.mediaServer;
+    this.beolinkQueue = options.beolinkQueue;
     this.subsonic = options.subsonic;
     this.jellyfin = options.jellyfin;
     this.webdav = options.webdav;
@@ -434,6 +439,11 @@ export class HttpService {
     // DLNA line-in renderers, same idea under /dlna-linein/:input/*.
     if (this.dlnaLineIn?.matches(pathname)) {
       await this.dlnaLineIn.handle(req, res, pathname);
+      return;
+    }
+
+    if (this.beolinkQueue?.matches(pathname)) {
+      await this.beolinkQueue.handle(req, res, pathname);
       return;
     }
 

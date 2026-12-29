@@ -20,6 +20,8 @@ export type BeolinkProducts = {
   saysLevel(jid: string, level: number): void;
   /** The sound of a source a product plays, for `rooms`. */
   listenAlong(zoneId: number, leader: AppLeader, rooms: number[], onEnd: HeardEnd): Promise<HeardSource>;
+  /** While something was chosen on a product, which may be of the queue we put in it: whether it was. */
+  isChoosing?(jid: string): Promise<boolean> | null;
 };
 
 type BeoLinkControllerOptions = {
@@ -73,6 +75,8 @@ export class BeoLinkStateController implements ZoneStateController {
   private readonly cover = new CoverRevision();
   private sourceName = '';
   private audiotype: number | null = null;
+  /** What the product said since something was chosen on it. */
+  private kept: ProductNews[] | null = null;
 
   constructor(private readonly options: BeoLinkControllerOptions) {
     this.zone = options.zone;
@@ -147,6 +151,7 @@ export class BeoLinkStateController implements ZoneStateController {
   }
 
   private hear(news: ProductNews): void {
+    if (news.type !== 'volume' && this.keep(news)) return;
     const followed = this.follows !== null;
     if (this.jid && !this.isNewsToUs(news)) return;
     if (news.type === 'ended') {
@@ -170,6 +175,26 @@ export class BeoLinkStateController implements ZoneStateController {
     if (this.jid && this.plays === 'other' && news.type === 'source' && this.product?.level != null) patch.volume = this.product.level;
     this.cover.apply(patch, news.type === 'track');
     if (Object.keys(patch).length > 0) this.options.onStatePatch(this.zone.id, patch);
+  }
+
+  /**
+   * A product that goes to an item of our queue plays it by itself for a moment, until it is back with us. That is
+   * not a source of its own that takes the room over, so what it says is kept until it is known what was chosen.
+   */
+  private keep(news: ProductNews): boolean {
+    if (this.kept) {
+      this.kept.push(news);
+      return true;
+    }
+    const choosing = this.jid ? this.options.products?.isChoosing?.(this.jid) : null;
+    if (!choosing) return false;
+    this.kept = [news];
+    void choosing.then((isOurs) => {
+      const kept = this.kept ?? [];
+      this.kept = null;
+      if (!isOurs) for (const one of kept) this.hear(one);
+    });
+    return true;
   }
 
   /** The product whose source this one plays along with. */

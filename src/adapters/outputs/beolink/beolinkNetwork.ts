@@ -1,4 +1,5 @@
 import { Beolink, type AppLeader, type Playback, type Choice, type PlaybackCommand, type PlaybackOptions, type RoomOptions, type Signal, type Source } from '@sonn-audio/node-beolink';
+import type { BeolinkRoomQueues } from '@/adapters/outputs/beolink/beolinkQueue';
 import type { BeolinkSession } from '@/adapters/outputs/beolink/beolinkSession';
 import { listenAlong, listenForSignal, type ListeningRoom } from '@/adapters/outputs/beolink/beolinkListener';
 import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
@@ -69,6 +70,19 @@ export type BeolinkShare = { setSources(sources: Source[]): void; release(): Pro
 export type BeolinkChosen = { playback: BeolinkPlayback; radio: boolean };
 type Waiting = BeolinkChosen & { timer: NodeJS.Timeout };
 
+/** A room whose product has its queue. */
+export type BeolinkQueueRoom = {
+  readonly jid: string;
+  /** Something in a queue has changed. */
+  queueChanged(): void;
+  /** An item is about to be asked for. */
+  choosing(): void;
+  /** Resolves to whether the product plays it, from us. */
+  choose(id: string): Promise<boolean>;
+  /** While something was chosen on the product, which may be of our queue: whether it was. */
+  isChoosing(): Promise<boolean> | null;
+};
+
 type Receiving = BeolinkReceiverEvents & {
   /** Without a room of the house it only shares sources. */
   product: Omit<BeolinkReceiverProduct, 'zoneId'> & { zoneId?: number };
@@ -127,6 +141,9 @@ export class BeolinkNetwork {
   private readonly chosen = new Map<string, Waiting>();
   /** Gets the keys that are pressed on a product first. True when it did something with them. */
   private keys: (zoneId: number, command: PlaybackCommand) => boolean = () => false;
+  private readonly queueRooms = new Map<number, BeolinkQueueRoom>();
+  /** The queues of the rooms, for the products to show. */
+  public queues: BeolinkRoomQueues | null = null;
   private link: BeolinkLink | null = null;
   private starting: Promise<BeolinkLink> | null = null;
   private checks: NodeJS.Timeout | null = null;
@@ -325,6 +342,30 @@ export class BeolinkNetwork {
     }
     this.receivers.delete(receiving);
     await this.closeIfUnused();
+  }
+
+  /** Until the function it gives is called. */
+  public showQueueOf(zoneId: number, room: BeolinkQueueRoom): () => void {
+    this.queueRooms.set(zoneId, room);
+    return () => void (this.queueRooms.get(zoneId) === room && this.queueRooms.delete(zoneId));
+  }
+
+  /** Told to all: the rooms of a group play from one queue. */
+  public queueChanged(): void {
+    for (const room of this.queueRooms.values()) room.queueChanged();
+  }
+
+  public choosing(zoneId: number): void {
+    this.queueRooms.get(zoneId)?.choosing();
+  }
+
+  public async choose(zoneId: number, id: string): Promise<boolean> {
+    return (await this.queueRooms.get(zoneId)?.choose(id)) ?? false;
+  }
+
+  public isChoosing(jid: string): Promise<boolean> | null {
+    for (const room of this.queueRooms.values()) if (room.jid === jid) return room.isChoosing();
+    return null;
   }
 
   /** Where a product is now, or undefined when the network has not named it. */

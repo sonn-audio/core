@@ -9,6 +9,7 @@ import { makeOutputDiscoveryFake } from './fakes/outputDiscovery';
 import { BeolinkNetwork, type BeolinkLink, type BeolinkRoom } from '../src/adapters/outputs/beolink/beolinkNetwork';
 import type { ListeningRoom } from '../src/adapters/outputs/beolink/beolinkListener';
 import { BeolinkOutput } from '../src/adapters/outputs/beolink/beolinkOutput';
+import { BeolinkQueueRoute } from '../src/adapters/outputs/beolink/beolinkQueueRoute';
 import { BeolinkPacer } from '../src/adapters/outputs/beolink/beolinkPacer';
 import { toBeolinkDevice } from '../src/adapters/outputs/beolink/beolinkDiscovery';
 import { buildTransportsRoutes, type TransportsHandlerDeps } from '../src/adapters/http/adminApi/transports/transportsHandlers';
@@ -90,10 +91,10 @@ const listening = {} as ListeningRoom;
 /** A BeoLink network with one product on it, and what happened to it. */
 function house(checkMs?: number) {
   const events: string[] = [];
-  const playbacks: Array<{ written: number; heard: number; told: unknown[]; leave(jid?: string): void }> = [];
+  const playbacks: Array<{ written: number; heard: number; told: unknown[]; place?: string; leave(jid?: string): void }> = [];
   let places = 0;
   const control = { invite: async (): Promise<void> => undefined };
-  const link: BeolinkLink = {
+  const link: BeolinkLink & { address?: string } = {
     start: async () => void events.push('start'),
     stop: async () => void events.push('stop'),
     addRoom: ({ name }, options): BeolinkRoom => {
@@ -111,7 +112,7 @@ function house(checkMs?: number) {
       unregister: async () => void events.push(`unregister ${place}`),
       setSources: () => undefined,
       play: async () => {
-        const state = { written: 0, heard: 0, told: [] as unknown[], leave: (_jid?: string): void => undefined };
+        const state = { written: 0, heard: 0, told: [] as unknown[], place: undefined as string | undefined, leave: (_jid?: string): void => undefined };
         playbacks.push(state);
         return {
           on: (event: string, listener: (jid: string) => void) => {
@@ -126,7 +127,10 @@ function house(checkMs?: number) {
             state.written++;
             if (pcm[0]) state.heard++;
           },
-          nowPlaying: (track: unknown, position: number) => void state.told.push([track, position]),
+          nowPlaying: (track: unknown, position: number, places: Map<string, string>) => {
+            state.told.push([track, position]);
+            state.place = places.get(JID);
+          },
           setPaused: () => undefined,
           stop: async () => void events.push('dismiss'),
         } as never;
@@ -135,19 +139,19 @@ function house(checkMs?: number) {
     },
     removeRoom: async (room) => void events.push(`remove ${room.jid}`),
     products: () => [],
-    addressOf: () => '127.0.0.1',
+    addressOf: () => link.address ?? '127.0.0.1',
     clock: { state: {} },
   };
   const config = { getSystemConfig: () => ({ audioserver: { ip: '127.0.0.1', macId: 'aa' } }) } as unknown as ConfigPort;
   const network = new BeolinkNetwork(config, () => link, { findMs: 200, leaveMs: 20, checkMs });
-  return { events, playbacks, control, network };
+  return { events, playbacks, control, network, link };
 }
 
-function output(network: BeolinkNetwork, zoneId = 5, jid = JID, holdMs = 0) {
+function output(network: BeolinkNetwork, zoneId = 5, jid = JID, holdMs = 0, host?: string) {
   const commands: string[] = [];
   const errors: string[] = [];
   const timers: NodeJS.Timeout[] = [];
-  const state = { volume: 20 };
+  const state: { volume: number; qid?: string } = { volume: 20 };
   const own: { session: unknown; key: number } = { session: { state: 'playing' }, key: zoneId };
   const ports = makeOutputPortsFake({} as ConfigPort);
   Object.assign(ports, {
@@ -167,7 +171,7 @@ function output(network: BeolinkNetwork, zoneId = 5, jid = JID, holdMs = 0) {
     zoneManager: { ...ports.zoneManager, getZoneState: () => state, handleCommand: (_zone: number, command: string, value?: string) => void commands.push(value ? `${command} ${value}` : command) },
     outputHandlers: { ...ports.outputHandlers, onOutputError: (_zone: number, reason: string) => void errors.push(reason) },
   });
-  const zone = new BeolinkOutput(zoneId, { jid }, ports, 200, holdMs);
+  const zone = new BeolinkOutput(zoneId, { jid, ...(host ? { host } : {}) }, ports, 200, holdMs);
   return { zone, state, own, commands, errors, close: () => timers.forEach(clearInterval) };
 }
 
@@ -558,4 +562,139 @@ test('beolink: a room of the group that is a product itself listens under its ow
   await receiver.release();
   lease.release();
   await network.stop();
+});
+
+/** A product with a queue, as its web interface has it. */
+async function queueProduct() {
+  const put: string[][] = [];
+  let queue: string[] = [];
+  let next = 0;
+  const web = createServer((request, response) => {
+    let body = '';
+    request.on('data', (data) => (body += data));
+    request.on('end', () => {
+      if (!request.url!.includes('/PlayQueue/')) return void response.end(JSON.stringify({ speaker: { level: 20, range: { maximum: 90 } } }));
+      if (request.method === 'DELETE') queue = [];
+      let given = queue;
+      if (request.method === 'POST') {
+        const { playQueueItem } = JSON.parse(body) as { playQueueItem: Array<{ track: { id: string } }> };
+        put.push(playQueueItem.map(({ track }) => track.id));
+        given = playQueueItem.map(() => `plid-${++next}`);
+        queue = [...queue, ...given];
+      }
+      response.end(JSON.stringify({ playQueue: { playQueueItem: given.map((id) => ({ id })) } }));
+    });
+  }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => web.once('listening', resolve));
+  const close = (): void => {
+    web.closeAllConnections();
+    web.close();
+  };
+  return { put, close, items: () => queue, address: `127.0.0.1:${(web.address() as { port: number }).port}` };
+}
+
+test('beolink: the product has the queue of the room, and what is chosen there the room plays', async () => {
+  const { events, playbacks, network, link } = house();
+  const product = await queueProduct();
+  link.address = product.address;
+  const { zone, state, commands, close } = output(network);
+  const ids = Array.from({ length: 130 }, (_, i) => `item ${i}`);
+  let current = 2;
+  network.queues = {
+    read: (_zone, start, limit) => ({ zoneId: 5, start, total: ids.length, currentIndex: current, items: ids.slice(start, start + limit).map((id) => ({ id, title: id, artist: '', album: '', coverUrl: '/covers/1.jpg', duration: 60 })) }) as never,
+    play: (_zone, id) => {
+      if (!ids.includes(id)) return false;
+      current = ids.indexOf(id);
+      state.qid = id;
+      void zone.play(session(id));
+      return true;
+    },
+  };
+  state.qid = 'item 2';
+  await zone.play(session('item 2'));
+  await wait(1000);
+  assert.deepEqual(product.put.map((part) => part.length), [25, 25, 25, 25]);
+  assert.equal(product.put[0]![0], 'http://127.0.0.1:7090/beolink/queue/5/item%202.mp3');
+  const tell = () => zone.updateMetadata({ metadata: { title: 'x' }, stream: { id: 'x' }, elapsed: 1 } as never);
+  await tell();
+  assert.equal(playbacks[0]!.place, 'plid-1');
+
+  // It leaves, and asks for the item just before or just after.
+  for (const [at, isFirst] of [[7, true], [9, false]] as const) {
+    const playback = playbacks.at(-1)!;
+    assert.equal(network.isChoosing(JID), null);
+    let back: Promise<boolean>;
+    if (isFirst) {
+      network.choosing(5);
+      back = network.choose(5, `item ${at}`);
+      playback.leave();
+    } else {
+      playback.leave();
+      assert.ok(network.isChoosing(JID));
+      back = network.choose(5, `item ${at}`);
+    }
+    assert.equal(await back, true);
+    await wait(50);
+    assert.equal(events.at(-1), 'invite');
+    assert.notEqual(playbacks.at(-1), playback);
+    assert.ok(playbacks.at(-1)!.written > 0);
+    await tell();
+    assert.equal(playbacks.at(-1)!.place, `plid-${at - 1}`);
+  }
+  await wait(700);
+  assert.deepEqual(commands, [], 'the room was not stopped');
+  assert.equal(product.put.length, 4, 'a queue that is the same is not written again');
+
+  // Far on, it moves up.
+  current = 60;
+  await tell();
+  await wait(1000);
+  assert.match(product.put[4]![0]!, /item%2060\.mp3$/);
+  assert.equal(product.items().length, 70);
+
+  // It asks for nothing: it went elsewhere.
+  playbacks.at(-1)!.leave();
+  const elsewhere = network.isChoosing(JID)!;
+  assert.deepEqual(commands, []);
+  assert.equal(await elsewhere, false);
+  assert.deepEqual(commands, ['stop']);
+  // What is no longer there is not played, and leaves nothing to go through.
+  assert.equal(await network.choose(5, 'gone'), false);
+  assert.deepEqual(product.items(), []);
+  await zone.dispose();
+  assert.equal(await network.choose(5, 'item 3'), false);
+  await network.stop();
+  product.close();
+  close();
+});
+
+test('beolink: the address of an item is held open until the product is back', async () => {
+  const asked: string[] = [];
+  let back = (_isBack: boolean): void => undefined;
+  const route = new BeolinkQueueRoute({
+    choosing: (zoneId) => void asked.push(`soon ${zoneId}`),
+    choose: (zoneId, id) => {
+      asked.push(`${zoneId} ${id}`);
+      return new Promise((resolve) => (back = resolve));
+    },
+  });
+  const web = createServer((request, response) => void route.handle(request, response, new URL(request.url!, 'http://x').pathname)).listen(0, '127.0.0.1');
+  await new Promise((resolve) => web.once('listening', resolve));
+  const at = `http://127.0.0.1:${(web.address() as { port: number }).port}/beolink/queue/`;
+  assert.equal((await fetch(`${at}5/a%20b.mp3`, { method: 'HEAD' })).headers.get('content-type'), 'audio/mpeg');
+  let isDone = false;
+  const held = fetch(`${at}5/a%20b.mp3`).then(({ status }) => status, () => 'no answer').finally(() => (isDone = true));
+  await wait(60);
+  assert.equal(isDone, false);
+  back(true);
+  assert.equal(await held, 'no answer');
+  const gone = fetch(`${at}5/a.mp3`);
+  await wait(30);
+  back(false);
+  assert.equal((await gone).status, 404);
+  assert.equal((await fetch(`${at}5/%ff.mp3`)).status, 404);
+  assert.equal((await fetch(`${at}x`)).status, 404);
+  assert.deepEqual(asked, ['soon 5', '5 a b', '5 a']);
+  web.closeAllConnections();
+  web.close();
 });

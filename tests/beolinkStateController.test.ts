@@ -33,7 +33,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
   const origin = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
   const patches: Array<Partial<ZoneState>> = [];
   const takeovers: unknown[] = [];
-  const own = { session: false, level: true, said: [] as number[], groups: 0 };
+  const own = { session: false, level: true, choosing: null as Promise<boolean> | null, said: [] as number[], groups: 0 };
   const zone = { id: 1, name: 'Living', output: { host: origin, ...output }, volumes } as any;
   const controller = new BeoLinkStateController({
     zone,
@@ -44,7 +44,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
     },
     hasOwnSession: () => own.session,
     onSpeakerGroup: () => void own.groups++,
-    products: { addressOf: () => undefined, hasRoomLevel: () => own.level, saysLevel: (_jid, level) => void own.said.push(level), listenAlong: async (...asked) => ({ asked, stop: async () => undefined }) as never },
+    products: { addressOf: () => undefined, hasRoomLevel: () => own.level, saysLevel: (_jid, level) => void own.said.push(level), isChoosing: () => own.choosing, listenAlong: async (...asked) => ({ asked, stop: async () => undefined }) as never },
   });
   controller.start();
   for (let i = 0; !ears && i < 100; i++) await wait(5);
@@ -208,5 +208,23 @@ test('beolink controller: a product that plays along with another is in its grou
   // Our own music is not that of another product.
   await say('SOURCE', lineIn(ROOM));
   assert.deepEqual([controller.getSpeakerGroup(), own.groups], [null, 4]);
+  close();
+});
+
+test('beolink controller: a product that goes to an item of our queue does not take the room over', async () => {
+  const { own, takeovers, say, close } = await room({ id: 'beolink', jid: PRODUCT });
+  own.session = true;
+  await say('SOURCE', source(ROOM, 'Music', 'MUSIC', 'MUSIC'));
+  for (const isOurs of [true, false]) {
+    let settle = (_isOurs: boolean): void => undefined;
+    own.choosing = new Promise((resolve) => (settle = resolve));
+    assert.deepEqual(await say('SOURCE', source(PRODUCT, 'Music', 'MUSIC', 'MUSIC')), []);
+    assert.deepEqual(await say('NOW_PLAYING_STORED_MUSIC', { name: 'So What', artist: 'Miles Davis' }), []);
+    assert.equal(takeovers.length, 0);
+    own.choosing = null;
+    settle(isOurs);
+    await wait(5);
+    assert.equal(takeovers.length, isOurs ? 0 : 1);
+  }
   close();
 });

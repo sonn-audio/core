@@ -316,6 +316,8 @@ export function makeOutputPortsFake(
       sessions: new Map(),
       reach: async () => undefined,
       addressOf: () => undefined,
+      queues: null,
+      showQueueOf: () => () => undefined,
     },
     engine: noopEnginePort,
     audioAnalysis: noopAudioAnalysis,

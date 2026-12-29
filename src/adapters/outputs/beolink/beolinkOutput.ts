@@ -4,9 +4,11 @@ import type { PlaybackSession } from '@/ports/types/playback';
 import type { OutputPorts } from '@/adapters/outputs/outputPorts';
 import { delayStatus } from '@/adapters/outputs/delayStatus';
 import { message, type BeolinkLease } from '@/adapters/outputs/beolink/beolinkNetwork';
+import { BeolinkQueue } from '@/adapters/outputs/beolink/beolinkQueue';
 import { BeolinkSession } from '@/adapters/outputs/beolink/beolinkSession';
 import { BEOLINK_OUTPUT_ID, type BeolinkOutputSettings } from '@/domain/outputs/beolinkOutputConfig';
 import { createLogger } from '@/shared/logging/logger';
+import { buildBaseUrl } from '@/shared/streamUrl';
 
 /** How far ahead audio is sent. The products give each other two seconds; a BeoSound Shape plays clean on this. */
 const LEAD_MS = 500;
@@ -25,6 +27,22 @@ const HOLD_MS = 30_000;
 /** A television is off when it is asked, and has no level to set until it is on. */
 const WAKE_MS = 8000;
 const WAKE_RETRY_MS = 200;
+
+/** A product that goes to something of its queue asks for it at once. One that does not ask went elsewhere. */
+const ASK_MS = 1000;
+/** How long it may take until the product plays from us again. */
+const BACK_MS = 10_000;
+
+/** Something was chosen on the product, which may be of our queue. */
+type Choice = {
+  /** It has asked for an item of ours. */
+  asked: boolean;
+  /** The room was playing when the product left. */
+  hasLeft: boolean;
+  timer: NodeJS.Timeout | null;
+  readonly isOurs: Promise<boolean>;
+  settle(isOurs: boolean): void;
+};
 
 export const BEOLINK_OUTPUT_DEFINITION: OutputConfigDefinition = {
   id: BEOLINK_OUTPUT_ID,
@@ -82,6 +100,9 @@ export class BeolinkOutput implements ZoneOutput {
   /** One thing at a time: a product that is still leaving cannot be asked back. */
   private turn: Promise<void> = Promise.resolve();
   private delayMs: number;
+  private readonly queue: BeolinkQueue;
+  private readonly hideQueue: () => void;
+  private choice: Choice | null = null;
 
   constructor(
     private readonly zoneId: number,
@@ -93,6 +114,19 @@ export class BeolinkOutput implements ZoneOutput {
     this.lease = ports.beolink.open(zoneId);
     this.delayMs = settings.latencyMs ?? 0;
     this.product = new WebProduct(() => ports.beolink.addressOf(settings.jid) ?? settings.host ?? '');
+    this.queue = new BeolinkQueue(
+      zoneId,
+      this.product,
+      () => ports.beolink.queues,
+      () => buildBaseUrl({ host: ports.config.getSystemConfig().audioserver.ip }),
+    );
+    this.hideQueue = ports.beolink.showQueueOf(zoneId, {
+      jid: settings.jid,
+      queueChanged: () => this.joined && this.queue.show(),
+      choosing: () => void this.choosing(ASK_MS),
+      choose: (id) => this.choose(id),
+      isChoosing: () => this.choice?.isOurs ?? null,
+    });
   }
 
   public async play(session: PlaybackSession): Promise<void> {
@@ -157,7 +191,9 @@ export class BeolinkOutput implements ZoneOutput {
   }
 
   public async updateMetadata(session: PlaybackSession | null): Promise<void> {
-    if (session) this.joined?.tell(session);
+    if (!session || !this.joined) return;
+    this.joined.tell(session);
+    this.queue.show();
   }
 
   public getPreferredOutput(): PreferredOutput {
@@ -179,7 +215,10 @@ export class BeolinkOutput implements ZoneOutput {
   }
 
   public async dispose(): Promise<void> {
-    await this.quit();
+    this.hideQueue();
+    if (this.choice) this.choice.hasLeft = false;
+    this.chosen(false);
+    await Promise.all([this.quit(), this.queue.clear()]);
     this.lease.release();
   }
 
@@ -206,6 +245,7 @@ export class BeolinkOutput implements ZoneOutput {
   private end(): Promise<void> {
     const { jid } = this.settings;
     this.wanted = false;
+    this.queue.hide();
     if (this.joined) this.joined.hush(jid);
     // Asked and not here yet, as a television that is waking up: not waited for.
     else void this.session?.leave(jid);
@@ -227,9 +267,11 @@ export class BeolinkOutput implements ZoneOutput {
 
   private async join(session: BeolinkSession): Promise<void> {
     const { jid } = this.settings;
-    await session.join(jid, { left: () => this.left(session), saysLevel: (level) => this.saysLevel(level), pressed: (command) => this.pressed(command) });
+    await session.join(jid, { left: () => this.left(session), saysLevel: (level) => this.saysLevel(level), pressed: (command) => this.pressed(command), place: () => this.queue.nameOf(this.ports.zoneManager.getZoneState(this.zoneId)?.qid) });
     this.joined = session;
     session.setDelay(jid, this.delayMs);
+    this.queue.show();
+    if (this.choice?.asked) this.chosen(true);
     // Paused or stopped while the product was being asked: its turn to leave comes next.
     if (!this.wanted) return;
     // Before the audio, so it never starts at a level that was left behind.
@@ -254,6 +296,10 @@ export class BeolinkOutput implements ZoneOutput {
   /** The product went by itself: somebody chose another source on it, or it was switched off. */
   private left(session: BeolinkSession): void {
     if (this.joined !== session) return;
+    if (this.queue.isShown) {
+      this.leftForQueue(session);
+      return;
+    }
     if (!this.wanted) {
       // Held at a pause. To resume it is asked again.
       void this.end();
@@ -267,6 +313,66 @@ export class BeolinkOutput implements ZoneOutput {
     }
     this.log.info('BeoLink product left; stopping zone', { zoneId: this.zoneId });
     void this.end();
+    this.ports.zoneManager.handleCommand(this.zoneId, 'stop');
+  }
+
+  /** It may have gone to an item of our queue. The room goes on until that is known. */
+  private leftForQueue(session: BeolinkSession): void {
+    const { jid } = this.settings;
+    const choice = this.choosing(ASK_MS);
+    choice.hasLeft ||= this.wanted;
+    this.wanted = false;
+    this.joined = null;
+    this.stopHolding();
+    if (this.settling) clearTimeout(this.settling);
+    this.settling = null;
+    session.hush(jid);
+    void this.inTurn(() => session.leave(jid));
+    // The room plays the item already.
+    if (choice.asked && this.session === session) void this.begin(session);
+  }
+
+  private choosing(withinMs: number): Choice {
+    let { choice } = this;
+    if (!choice) {
+      let settle = (_isOurs: boolean): void => undefined;
+      const isOurs = new Promise<boolean>((resolve) => (settle = resolve));
+      choice = this.choice = { asked: false, hasLeft: false, timer: null, isOurs, settle };
+    }
+    if (choice.asked) return choice;
+    if (choice.timer) clearTimeout(choice.timer);
+    choice.timer = setTimeout(() => this.chosen(false), withinMs);
+    return choice;
+  }
+
+  private async choose(id: string): Promise<boolean> {
+    const choice = this.choosing(BACK_MS);
+    choice.asked = true;
+    if (this.ports.beolink.queues?.play(this.zoneId, id)) {
+      this.log.info('chosen in the queue of the BeoLink product', { zoneId: this.zoneId, id });
+      return choice.isOurs;
+    }
+    this.chosen(false);
+    // Nothing in it can be played any more, and the product would go through all of it.
+    await this.queue.clear();
+    return false;
+  }
+
+  private chosen(isOurs: boolean): void {
+    const { choice } = this;
+    if (!choice) return;
+    this.choice = null;
+    if (choice.timer) clearTimeout(choice.timer);
+    choice.settle(isOurs);
+    if (isOurs || this.joined) return;
+    this.queue.hide();
+    if (!choice.hasLeft) return;
+    const { audioManager } = this.ports;
+    if (!audioManager.getSession(audioManager.keyOfRoom(this.zoneId))) {
+      void this.quit();
+      return;
+    }
+    this.log.info('BeoLink product left; stopping zone', { zoneId: this.zoneId });
     this.ports.zoneManager.handleCommand(this.zoneId, 'stop');
   }
 

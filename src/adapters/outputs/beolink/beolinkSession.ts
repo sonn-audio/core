@@ -29,6 +29,8 @@ export type BeolinkMember = {
   saysLevel(level: number): void;
   /** Somebody pressed a key on the product, or in its app. */
   pressed(command: PlaybackCommand): void;
+  /** What plays, by its name in the queue of the product. */
+  place(): string | undefined;
 };
 
 /**
@@ -213,6 +215,11 @@ export class BeolinkSession {
     const baseUrl = buildBaseUrl({ host: this.ports.config.getSystemConfig().audioserver.ip });
     const image = resolveAbsoluteUrl(baseUrl, metadata.coverurl?.trim()) ?? (cover ? resolveAbsoluteUrl(baseUrl, stream.coverUrl) : null);
     const position = Number.isFinite(elapsed) ? elapsed : 0;
+    const places = new Map<string, string>();
+    for (const [jid, member] of this.members) {
+      const place = member.place();
+      if (place !== undefined) places.set(jid, place);
+    }
     if (this.radio && metadata.isRadio) {
       const live = [metadata.artist, metadata.title].filter((text) => text && text !== station).join(' - ');
       this.playback.nowPlaying({ station: station || metadata.title || '', live, ...(image ? { image } : {}) }, position);
@@ -227,6 +234,7 @@ export class BeolinkSession {
         ...(!metadata.isRadio && duration > 0 ? { duration } : {}),
       },
       position,
+      places,
     );
   }
 
