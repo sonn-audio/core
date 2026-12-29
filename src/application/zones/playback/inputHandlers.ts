@@ -158,7 +158,9 @@ export function updateInputMetadata(args: {
   // Propagate richer metadata into the current queue item so recents/queue
   // can retain album/artist/cover details (especially for Music Assistant streams).
   const current = ctx.queueController.current();
-  if (current) {
+  // A room that waits for the sound of a line-in still has what it played before in its queue.
+  const lineIn = coordinator.audioHelpers.parseLineInInputId(ctx.state.audiopath);
+  if (current && (!lineIn || coordinator.audioHelpers.parseLineInInputId(current.audiopath) === lineIn)) {
     const { changed, updates } = computeQueueItemMetadataUpdate(current, metadata);
     if (changed) {
       Object.assign(current, updates);

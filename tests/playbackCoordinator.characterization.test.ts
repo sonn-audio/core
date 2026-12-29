@@ -992,6 +992,15 @@ test('music assistant metadata seek updates qindex/qid', () => {
   assert.equal(patches[0]?.patch.queueAuthority, 'musicassistant');
 });
 
+test('the title of a line-in stays out of the queue of a room that still waits for its sound', () => {
+  const { coordinator, ctx, patches, playbackQueue } = createHarness();
+  playbackQueue.setItems([makeQueueItem({ title: 'High And Dry', artist: 'The Rolling Stones', audiopath: 'applemusic:track:1', unique_id: 'id-1' })], 0);
+  ctx.state.audiopath = 'linein:cd';
+  coordinator.updateInputMetadata(ctx.id, { title: 'Go Deep', artist: 'Janet Jackson' });
+  assert.equal(patches[0]?.patch.title, 'Go Deep');
+  assert.deepEqual([ctx.queueController.current()?.title, ctx.queueController.current()?.artist], ['High And Dry', 'The Rolling Stones']);
+});
+
 test('output URI mismatch is ignored before first audio chunk for local queue', () => {
   const { coordinator, ctx, patches, playbackQueue } = createHarness();
   const items = [
