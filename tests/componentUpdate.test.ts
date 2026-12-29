@@ -73,8 +73,9 @@ function npmThatInstalls(calls: { args: string[]; cwd: string }[]): ComponentUpd
     run: async (command, args, cwd) => {
       assert.equal(command, 'npm');
       calls.push({ args, cwd });
-      const spec = args[1] ?? '';
-      writePackage(cwd, spec.slice(0, spec.lastIndexOf('@')), spec.slice(spec.lastIndexOf('@') + 1));
+      for (const spec of args.slice(1).filter((arg) => !arg.startsWith('--'))) {
+        writePackage(cwd, spec.slice(0, spec.lastIndexOf('@')), spec.slice(spec.lastIndexOf('@') + 1));
+      }
       return { code: 0, stdout: '', stderr: '' };
     },
   };
@@ -154,5 +155,25 @@ test('a failed component update says why and leaves the version as it was', asyn
     assert.equal(result.installed, '0.1.6');
     assert.equal(result.restartRequired, false);
     assert.equal(result.willRestart, false);
+  });
+});
+
+test('several components are one npm run and one restart', async () => {
+  const other = '@sonn-audio/node-snapcast';
+  await installation(hoisted, async ({ components }) => {
+    writePackage(components, other, '0.2.2');
+    const calls: { args: string[]; cwd: string }[] = [];
+    // The first is there already: the restart is for the one that changed.
+    const result = await performComponentPackageUpdate(COMPONENT, '0.1.6', true, npmThatInstalls(calls), [
+      { name: other, version: '0.2.3' },
+    ]);
+
+    assert.equal(calls.length, 1);
+    assert.deepEqual(
+      calls[0]?.args.filter((arg) => arg.startsWith('@')).sort(),
+      [`${COMPONENT}@0.1.6`, `${other}@0.2.3`],
+    );
+    assert.equal(readInstalledPackageVersion(other), '0.2.3');
+    assert.equal(result.willRestart, true);
   });
 });

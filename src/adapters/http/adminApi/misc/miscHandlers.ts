@@ -62,6 +62,7 @@ import { createUpdateChecker } from '@/adapters/http/adminApi/misc/updateCheck';
 import {
   ADDON_PACKAGE_PREFIX,
   performComponentPackageUpdate,
+  type ComponentVersion,
   readDeclaredAddonPackages,
   readInstalledPackageVersion,
   type ComponentPackageUpdateResult,
@@ -121,7 +122,31 @@ type AdminUiUpdateResult = {
 type ComponentPackageUpdateRequest = {
   name?: string;
   version?: string;
+  /** More components to replace in the same go, for one restart. */
+  also?: { name?: string; version?: string }[];
 };
+
+/** The components a request names, the first one first, or the error that refuses it. */
+function readComponentRequest(body: ComponentPackageUpdateRequest | null): [ComponentVersion, ...ComponentVersion[]] | string {
+  const read = (part: { name?: string; version?: string } | null): ComponentVersion | string => {
+    const name = typeof part?.name === 'string' ? part.name.trim() : '';
+    const version = typeof part?.version === 'string' ? part.version.trim() : '';
+    if (!name) return 'component-name-required';
+    if (!Object.prototype.hasOwnProperty.call(readDeclaredAddonPackages(), name)) return 'component-not-declared';
+    if (!name.startsWith(ADDON_PACKAGE_PREFIX)) return 'invalid-component-package';
+    if (version && !/^[0-9A-Za-z.+_-]+$/.test(version)) return 'invalid-component-version';
+    return { name, version: version || null };
+  };
+  const first = read(body);
+  if (typeof first === 'string') return first;
+  const wanted: [ComponentVersion, ...ComponentVersion[]] = [first];
+  for (const part of Array.isArray(body?.also) ? body.also : []) {
+    const more = read(part);
+    if (typeof more === 'string') return more;
+    wanted.push(more);
+  }
+  return wanted;
+}
 
 export type RuntimeConfigSlice = {
   loxone: { firmwareVersion: string; apiVersion: string };
@@ -329,31 +354,18 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
         if (res.writableEnded) {
           return;
         }
-        const name = typeof body?.name === 'string' ? body.name.trim() : '';
-        const requestedVersionRaw = typeof body?.version === 'string' ? body.version.trim() : '';
-        if (!name) {
-          deps.sendJson(res, 400, { error: 'component-name-required' });
+        const wanted = readComponentRequest(body);
+        if (typeof wanted === 'string') {
+          deps.sendJson(res, 400, { error: wanted });
           return;
         }
-        const declaredPackages = readDeclaredAddonPackages();
-        if (!Object.prototype.hasOwnProperty.call(declaredPackages, name)) {
-          deps.sendJson(res, 400, { error: 'component-not-declared' });
-          return;
-        }
-        if (!name.startsWith(ADDON_PACKAGE_PREFIX)) {
-          deps.sendJson(res, 400, { error: 'invalid-component-package' });
-          return;
-        }
-        const requestedVersion = requestedVersionRaw || null;
-        if (requestedVersion && !/^[0-9A-Za-z.+_-]+$/.test(requestedVersion)) {
-          deps.sendJson(res, 400, { error: 'invalid-component-version' });
-          return;
-        }
+        const [{ name, version }, ...also] = wanted;
         const task = performComponentPackageUpdate(
           name,
-          requestedVersion,
+          version,
           restartWillFollow(containerized),
           { run: spawnForCompletion, log: deps.log },
+          also,
         );
         componentPackageUpdateInFlight = task;
         try {

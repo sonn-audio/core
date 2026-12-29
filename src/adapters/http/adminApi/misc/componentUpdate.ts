@@ -124,14 +124,25 @@ export function componentInstallCommand(name: string, packageSpec: string): { cw
   return { cwd: findPackageHome(name) ?? host, args: [...args, '--omit=dev', '--ignore-scripts'] };
 }
 
+/** A component and the version asked for; null is the newest. */
+export type ComponentVersion = { name: string; version: string | null };
+
+/**
+ * Replaces a component, and with it any others named in `also`, so that several take one restart.
+ * What it answers is about the first; the restart is for all of them.
+ */
 export async function performComponentPackageUpdate(
   name: string,
   requestedVersion: string | null,
   restartFollows: boolean,
   deps: ComponentUpdateDeps,
+  also: ComponentVersion[] = [],
 ): Promise<ComponentPackageUpdateResult> {
-  const packageSpec = requestedVersion ? `${name}@${requestedVersion}` : `${name}@latest`;
-  const previous = readInstalledPackageVersion(name);
+  const wanted = [{ name, version: requestedVersion }, ...also];
+  const specs = wanted.map((part) => `${part.name}@${part.version ?? 'latest'}`);
+  const packageSpec = specs.join(' ');
+  const installedNow = (): (string | null)[] => wanted.map((part) => readInstalledPackageVersion(part.name));
+  const previous = installedNow();
   const failed = (message: string): ComponentPackageUpdateResult => {
     deps.log.warn('component update failed', { packageSpec, message });
     return {
@@ -147,18 +158,27 @@ export async function performComponentPackageUpdate(
   };
 
   try {
-    const { cwd, args } = componentInstallCommand(name, packageSpec);
-    deps.log.info('component update started', { packageSpec, previous, cwd });
-    const { code, stderr } = await deps.run('npm', args, cwd);
-    if (code !== 0) {
-      return failed(stderr.trim() || `npm exited with code ${code}`);
+    // One npm run for all that live in the same place, so they are installed together or not at all.
+    const commands = new Map<string, string[]>();
+    wanted.forEach((part, index) => {
+      const { cwd, args } = componentInstallCommand(part.name, specs[index] ?? '');
+      const before = commands.get(cwd);
+      commands.set(cwd, before ? [...before.slice(0, 1), args[1] ?? '', ...before.slice(1)] : args);
+    });
+    for (const [cwd, args] of commands) {
+      deps.log.info('component update started', { packageSpec, previous, cwd });
+      const { code, stderr } = await deps.run('npm', args, cwd);
+      if (code !== 0) {
+        return failed(stderr.trim() || `npm exited with code ${code}`);
+      }
     }
 
-    const installed = readInstalledPackageVersion(name);
+    const after = installedNow();
+    const installed = after[0] ?? null;
     const declared = readDeclaredAddonPackages()[name] ?? null;
-    const restartRequired = installed !== previous;
+    const restartRequired = after.some((version, index) => version !== previous[index]);
     const willRestart = restartRequired && restartFollows;
-    deps.log.info('component update finished', { packageSpec, previous, installed, declared, willRestart });
+    deps.log.info('component update finished', { packageSpec, previous, installed: after, declared, willRestart });
     return {
       ok: true,
       name,
