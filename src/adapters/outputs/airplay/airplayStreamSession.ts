@@ -4,6 +4,7 @@ import { createLogger } from '@/shared/logging/logger';
 import type { EnginePort } from '@/ports/EnginePort';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import { zoneSessionKey, type SessionKey } from '@/ports/types/SessionKey';
+import { placeOf, type MusicPlace } from '@/ports/types/musicClock';
 import type { AudioOutputSettings } from '@/ports/types/audioFormat';
 
 /** The one rate AirPlay and BeoLink send, at 16 bits. */
@@ -18,6 +19,10 @@ export class AirplayStreamSession {
   private readonly log = createLogger('Output', 'AirPlayStreamSession');
   private stream: PassThrough | null = null;
   private source: Readable | null = null;
+  private place: MusicPlace | null = null;
+  private nextPlace: MusicPlace | null = null;
+  /** Whether anything was put into the shared stream yet. */
+  private fed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempts = 0;
   private sourceKey: string | null = null;
@@ -26,11 +31,13 @@ export class AirplayStreamSession {
   /**
    * @param musicKey The key of the music the room plays now, asked at every subscribe: a room in
    *   a group plays the group's music.
+   * @param followsOthers Whether outputs of another kind play the same music.
    */
   constructor(
     private readonly zoneId: number,
     private readonly engine: EnginePort,
     private readonly musicKey: () => SessionKey = () => zoneSessionKey(zoneId),
+    private readonly followsOthers: () => boolean = () => false,
   ) {}
 
   /**
@@ -40,6 +47,11 @@ export class AirplayStreamSession {
    */
   public setOnResubscribe(cb: (stream: PassThrough) => void): void {
     this.onResubscribe = cb;
+  }
+
+  /** Where in the music the shared stream begins; null when that is not known, as after a reconnect within it. */
+  public get startsAt(): MusicPlace | null {
+    return this.place;
   }
 
   /**
@@ -63,6 +75,7 @@ export class AirplayStreamSession {
     // buffered audio) — so a small buffer here means little stale old-track PCM
     // survives the seam. The sender's own ~0.5s ring still smooths playback.
     const next = new PassThrough({ highWaterMark: 1024 * 16 });
+    this.fed = false;
     next.once('close', () => {
       if (this.stream === next) this.stream = null;
     });
@@ -119,9 +132,7 @@ export class AirplayStreamSession {
     const oldSource = this.source;
     const oldStream = this.stream;
     // Fresh shared stream (drop the old track's backlog) + flush/re-bind consumer.
-    this.stream = this.createGuardedStream();
-    this.onResubscribe?.(this.stream);
-    this.attachSource(next);
+    this.startOver(next);
     // Stop feeding the old track immediately. The old source's end/close is now
     // guarded (this.source !== old) so it won't trigger a duplicate reconnect.
     if (oldSource && !oldSource.destroyed) {
@@ -138,6 +149,18 @@ export class AirplayStreamSession {
         /* ignore */
       }
     }
+  }
+
+  /** Reads anew when it is no longer known where in the music the shared stream is, for others who are to be in step. */
+  public findPlace(): void {
+    if (this.fed && !this.place && this.followsOthers()) this.switchTrack();
+  }
+
+  private startOver(next: Readable): void {
+    this.stream = this.createGuardedStream();
+    this.place = this.nextPlace;
+    this.onResubscribe?.(this.stream);
+    this.attachSource(next);
   }
 
   private ensureSource(): void {
@@ -164,9 +187,12 @@ export class AirplayStreamSession {
     // the acceptable behaviour). primeWithBuffer is TRUE only for the proactive
     // switchTrack swap (new handoff session → new track from its start, paired with
     // the device flush); FALSE for the reactive reconnect (live-only, no replay).
+    // In step with others the buffer is always asked for: what they play now is in it, and
+    // what is behind them is left out.
     const key = this.musicKey();
-    const stream = this.engine.createStream(key, 'pcm', { label: 'airplay', primeWithBuffer });
+    const stream = this.engine.createStream(key, 'pcm', { label: 'airplay', primeWithBuffer: primeWithBuffer || this.followsOthers() });
     if (!stream) return null;
+    this.nextPlace = placeOf(stream);
     // A group's music has the format of the room it came from, which can be a speaker with more to it.
     const format = this.engine
       .getSessionStats(key)
@@ -181,8 +207,10 @@ export class AirplayStreamSession {
     this.clearReconnect();
     this.reconnectAttempts = 0;
     this.source = next;
+    this.place = this.fed ? null : this.nextPlace;
     next.on('data', (chunk: Buffer) => {
       if (!chunk?.length || !this.stream || this.stream.destroyed) return;
+      this.fed = true;
       // Honor backpressure: when the shared stream's buffer is full (the RaopSender
       // paused its read because the device can't keep up), pause this engine
       // subscriber so the engine pacer throttles ffmpeg to realtime instead of
@@ -229,7 +257,12 @@ export class AirplayStreamSession {
       if (!this.stream || this.stream.destroyed) return;
       const next = this.createSourceStream();
       if (next) {
-        this.attachSource(next);
+        // In step with others only what is heard next counts, not what is left of the stream before.
+        const { stream } = this;
+        if (this.followsOthers()) {
+          this.startOver(next);
+          stream.destroy();
+        } else this.attachSource(next);
         return;
       }
       this.reconnectAttempts += 1;

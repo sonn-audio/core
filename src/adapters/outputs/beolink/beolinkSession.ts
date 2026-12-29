@@ -65,7 +65,7 @@ export class BeolinkSession {
     leadMs: number,
   ) {
     this.pacer = new BeolinkPacer(this.ring, leadMs);
-    this.stream = new AirplayStreamSession(zoneId, ports.engine, () => key);
+    this.stream = new AirplayStreamSession(zoneId, ports.engine, () => key, () => (ports.groupTracker.getGroupByZone(zoneId)?.members.length ?? 1) > this.members.size);
     this.stream.setOnResubscribe((next) => {
       this.forget();
       this.ring.attach(next);
@@ -150,7 +150,10 @@ export class BeolinkSession {
     this.feed();
     if (this.pacer.running) this.pacer.go();
     else this.pacer.start((pcm, playAt) => this.playback?.write(pcm, playAt));
-    this.ticker ??= setInterval(() => this.tell(), 1000);
+    this.ticker ??= setInterval(() => {
+      this.stream.findPlace();
+      this.tell();
+    }, 1000);
     this.playback.setPaused(false);
   }
 
@@ -247,10 +250,12 @@ export class BeolinkSession {
     this.keepToClock();
   }
 
-  /** The sound of what a speaker plays by itself is played along with it. */
+  /** The sound of what a speaker plays by itself is played along with it, and other music with the outputs of another kind. */
   private keepToClock(): void {
-    const soundsAt = this.ports.engine.getSessionStats(this.key).find(({ profile }) => profile === 'pcm')?.soundsAt ?? null;
-    this.pacer.setOrigin(soundsAt);
+    const place = this.stream.startsAt;
+    const from = this.ports.engine.getSessionStats(this.key).find(({ profile }) => profile === 'pcm')?.soundsAt ?? null;
+    this.pacer.setOrigin(from === null ? null : from + (place?.start ?? 0) * 1000);
+    this.pacer.setPlace(place);
   }
 
   private forget(): void {

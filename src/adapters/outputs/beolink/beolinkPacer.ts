@@ -1,10 +1,17 @@
 import type { PacketSource } from '@/adapters/outputs/airplay/packetClock';
+import type { MusicPlace } from '@/ports/types/musicClock';
 
 /** Ten milliseconds of 44.1 kHz, 16 bit, stereo. */
 const PIECE_BYTES = 441 * 4;
 const PIECE_NS = 10_000_000n;
+const PIECE_MS = 10;
 const TICK_MS = 20;
+/** What the moments of others may differ before they are gone along with. */
+const OFF_NS = 2_000_000n;
 const SILENCE = Buffer.alloc(PIECE_BYTES);
+
+/** A piece of the source, and which one it is. */
+type Piece = { pcm: Buffer; index: number };
 
 /**
  * Hands audio over with the moment it should sound, a fixed time ahead of that moment.
@@ -18,13 +25,15 @@ const SILENCE = Buffer.alloc(PIECE_BYTES);
 export class BeolinkPacer {
   private timer: NodeJS.Timeout | null = null;
   private next = 0n;
-  private sent: Array<{ at: bigint; pcm: Buffer }> = [];
-  private again: Buffer[] = [];
+  private sent: Array<Piece & { at: bigint }> = [];
+  private again: Piece[] = [];
   private silent = false;
   /** When the first piece of the source sounds, for a source that keeps to the clock; and how many were taken. */
   private origin: bigint | null = null;
   private soundsAt: number | null = null;
   private taken = 0;
+  /** Where in the music the source begins, on the clock it shares with outputs of another kind. */
+  private place: MusicPlace | null = null;
 
   constructor(
     private readonly source: PacketSource,
@@ -39,6 +48,7 @@ export class BeolinkPacer {
   public start(write: (pcm: Buffer, playAt: bigint) => void): void {
     this.stop();
     this.silent = false;
+    this.keepUp();
     this.next = this.aligned(this.now() + this.lead);
     this.timer = setInterval(() => this.pump(write), TICK_MS);
   }
@@ -46,6 +56,7 @@ export class BeolinkPacer {
   /** Silence in place of the source, which waits: what was handed over is still heard, and `go` goes on after it. */
   public hold(): void {
     this.silent = true;
+    this.place?.clock.leave(this);
   }
 
   public go(): void {
@@ -62,8 +73,9 @@ export class BeolinkPacer {
     if (!this.timer) return;
     clearInterval(this.timer);
     this.timer = null;
+    this.place?.clock.leave(this);
     const now = this.now();
-    this.again.unshift(...this.sent.filter(({ at }) => at >= now).map(({ pcm }) => pcm));
+    this.again.unshift(...this.sent.filter(({ at }) => at >= now).map(({ pcm, index }) => ({ pcm, index })));
     this.sent = [];
   }
 
@@ -72,6 +84,16 @@ export class BeolinkPacer {
     if (soundsAt === this.soundsAt) return;
     this.soundsAt = soundsAt;
     this.origin = soundsAt === null ? null : this.now() + BigInt(Math.round((soundsAt - performance.now()) * 1e6));
+    this.taken = 0;
+  }
+
+  /** The source is a new one, which begins there in the music. */
+  public setPlace(place: MusicPlace | null): void {
+    if (place === this.place) return;
+    this.place?.clock.leave(this);
+    this.place = place;
+    if (this.soundsAt !== null) return;
+    this.origin = null;
     this.taken = 0;
   }
 
@@ -84,36 +106,57 @@ export class BeolinkPacer {
   public pump(write: (pcm: Buffer, playAt: bigint) => void): void {
     const now = this.now();
     while (this.sent[0] && this.sent[0].at < now) this.sent.shift();
+    this.keepUp();
     let closingGap = false;
     while (this.next - now < this.lead) {
-      const pcm = this.silent ? SILENCE : this.take();
+      const piece = this.silent ? null : this.take();
       if (this.silent) {
         // Nothing to keep for a next start.
-      } else if (!pcm) {
+      } else if (!piece) {
         closingGap ||= this.next - now < this.lead / 2n;
         if (!closingGap) return;
-      } else {
-        this.sent.push({ at: this.next, pcm });
-      }
+      } else if (piece !== 'early') this.sent.push({ ...piece, at: this.next });
       // Too far behind to be heard at all, as after a machine that slept.
       if (this.next < now) this.next = this.aligned(now + this.lead / 2n);
-      write(pcm ?? SILENCE, this.next);
+      if (piece && piece !== 'early') {
+        write(piece.pcm, this.next);
+        this.place?.clock.lead(this, this.place.start + (piece.index * PIECE_MS) / 1000, performance.now() + Number(this.next - this.now()) / 1e6);
+      } else write(SILENCE, this.next);
       this.next += PIECE_NS;
     }
   }
 
-  /** The next piece. Of a source that keeps to the clock, the one for this moment: silence came in place of those before. */
-  private take(): Buffer | null {
-    if (this.origin === null) return this.again.shift() ?? this.source.take(PIECE_BYTES);
-    const wanted = Number((this.next - this.origin) / PIECE_NS);
-    if (this.taken > wanted) return SILENCE;
-    let pcm = this.source.take(PIECE_BYTES);
-    if (pcm) this.taken++;
-    while (pcm && this.taken <= wanted) {
-      pcm = this.source.take(PIECE_BYTES);
-      if (pcm) this.taken++;
+  /** Goes along with another output that has this music, for as long as that one says when it sounds. */
+  private keepUp(): void {
+    if (!this.place || this.soundsAt !== null) return;
+    const moment = this.place.clock.momentOf(this, this.place.start);
+    if (moment === null) {
+      this.origin = null;
+      return;
     }
-    return pcm;
+    const origin = this.now() + BigInt(Math.round((moment - performance.now()) * 1e6));
+    const off = this.origin === null ? OFF_NS : origin - this.origin;
+    if (off < OFF_NS && off > -OFF_NS) return;
+    this.origin = origin;
+    this.next = this.aligned(this.next);
+  }
+
+  /** The next piece. Of a source that keeps to the clock, the one for this moment: silence came in place of those before. */
+  private take(): Piece | 'early' | null {
+    const wanted = this.origin === null ? null : Number((this.next - this.origin) / PIECE_NS);
+    for (;;) {
+      const piece = this.again.shift() ?? this.fresh();
+      if (!piece || wanted === null || piece.index === wanted) return piece;
+      if (piece.index > wanted) {
+        this.again.unshift(piece);
+        return 'early';
+      }
+    }
+  }
+
+  private fresh(): Piece | null {
+    const pcm = this.source.take(PIECE_BYTES);
+    return pcm && { pcm, index: this.taken++ };
   }
 
   /** A whole number of pieces from the first, for a source that keeps to the clock. */

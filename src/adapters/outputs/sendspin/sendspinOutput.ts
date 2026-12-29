@@ -1,7 +1,8 @@
 import { Jimp, JimpMime } from 'jimp';
 import { createLogger } from '@/shared/logging/logger';
 import { isTimed, type PlaybackSession } from '@/ports/types/playback';
-import type { SessionKey } from '@/ports/types/SessionKey';
+import { placeOf, type MusicPlace } from '@/ports/types/musicClock';
+import { zoneSessionKey, type SessionKey } from '@/ports/types/SessionKey';
 import {
   audioOutputSettings,
   pcmBitDepthFromFormat,
@@ -247,6 +248,8 @@ export class SendspinOutput implements ZoneOutput {
   private wallClockAnchorUs: number | null = null;
   /** Timestamp to assign to the next PCM frame (server time). */
   private nextFrameTimestampUs: number | null = null;
+  /** Where the stream begins in the music, on the clock shared with outputs of another kind. */
+  private musicPlace: MusicPlace | null = null;
   /** Last wall-clock observation for encoded streams to measure elapsed time. */
   private lastChunkWallUs: number | null = null;
   private lastRestartMs = 0;
@@ -1004,6 +1007,7 @@ export class SendspinOutput implements ZoneOutput {
       clientId: this.clientId,
     });
     this.paused = true;
+    this.musicPlace?.clock.leave(this);
     this.sendProgressUpdate();
     this.pushPlaybackState('paused');
     // End the client stream(s) on pause. Keeping the stream open (the old behaviour)
@@ -1525,6 +1529,11 @@ export class SendspinOutput implements ZoneOutput {
       if (this.isGroupLeaderWithMembers() && chosenFormat.codec !== AudioCodec.PCM) {
         chosenFormat = { ...chosenFormat, codec: AudioCodec.PCM };
       }
+      // Music another room brought plays already: this one joins it as it is, and does not start it over.
+      const musicKey = this.ports.audioManager.keyOfRoom(this.zoneId);
+      const others = musicKey === zoneSessionKey(this.zoneId) ? null : this.runningEngineFormat(musicKey);
+      const joins = others !== null && declaresFormat(this.getDeclaredFormats(), others) && this.groupMembersAccept(others);
+      if (joins) chosenFormat = others;
       const prebufferBytes = this.computePrebufferBytes(chosenFormat);
       this.log.debug('Sendspin stream prebuffer config', {
         zoneId: this.zoneId,
@@ -1571,7 +1580,7 @@ export class SendspinOutput implements ZoneOutput {
           sessionOutput.channels !== chosenFormat.channels ||
           sessionOutput.pcmBitDepth !== chosenFormat.bitDepth);
       const shouldRestartForFormat =
-        outputMismatch || (this.activeOutputFormat !== null && !formatMatchesActive);
+        outputMismatch || (!joins && this.activeOutputFormat !== null && !formatMatchesActive);
       if (outputMismatch) {
         this.log.info('Sendspin output format mismatch; restarting engine', {
           zoneId: this.zoneId,
@@ -1670,6 +1679,9 @@ export class SendspinOutput implements ZoneOutput {
       }
       const { sampleRate, channels, pcmBitDepth } = sendspinOutputSettings;
       const heardFrom = this.ports.engine.getSessionStats(this.ports.audioManager.keyOfRoom(this.zoneId)).find((stats) => stats.profile === profile)?.soundsAt ?? null;
+      this.musicPlace?.clock.leave(this);
+      const place = heardFrom === null && chosenFormat.codec === AudioCodec.PCM ? placeOf(pcmStream) : null;
+      this.musicPlace = place;
       // Delay anchoring until the first real chunk arrives to keep the full lead even if the pipeline needs time to warm up.
       this.playStartUs = null;
       this.wallClockAnchorUs = null;
@@ -1691,6 +1703,8 @@ export class SendspinOutput implements ZoneOutput {
       const frameBytes = frameSamples * bytesPerSample;
       // Per stream, so nothing of the stream before ends up in front of this one.
       const pcmChunker = new PcmChunker(frameBytes);
+      let framesTaken = 0;
+      let handedUntilUs = -Infinity;
       // Splits ffmpeg's byte chunks back into individual FLAC frames so each
       // binary message carries exactly one, as the protocol describes.
       const flacSplitter = new FlacFrameSplitter();
@@ -1965,8 +1979,20 @@ export class SendspinOutput implements ZoneOutput {
         durationUs: number,
         options: { skipLeadGate?: boolean } = {},
       ): Promise<void> => {
+        // Counted whether it is sent or not, as the next one is where it is in the music either way.
+        const position = place ? place.start + (framesTaken++ * frameSamples) / sampleRate : 0;
         if (token !== this.streamToken || this.paused) {
           return;
+        }
+        const moment = place?.clock.momentOf(this, position) ?? null;
+        if (moment !== null) {
+          // An output of another kind says when this sounds. Off by less is the rounding of a frame.
+          const momentUs = moment * 1000;
+          if (this.nextFrameTimestampUs === null || Math.abs(momentUs - this.nextFrameTimestampUs) > 1000) {
+            this.playStartUs = momentUs - modeledTimelineUs;
+            this.nextFrameTimestampUs = momentUs;
+            this.wallClockAnchorUs ??= serverNowUs();
+          }
         }
         if (this.nextFrameTimestampUs === null) {
           // `serverNowUs` is `performance.now()`.
@@ -1981,10 +2007,11 @@ export class SendspinOutput implements ZoneOutput {
         }
         let timestampUs = this.nextFrameTimestampUs;
 
-        if (heardFrom !== null) {
+        const exactUs = (Math.round((durationUs * sampleRate) / 1_000_000) * 1_000_000) / sampleRate;
+        if (heardFrom !== null || moment !== null) {
           // It sounds with the speaker it comes from: what is too late is left out, not played later.
-          const next = timestampUs + (Math.round((durationUs * sampleRate) / 1_000_000) * 1_000_000) / sampleRate;
-          if (timestampUs < serverNowUs() + sendTransmissionMarginUs) {
+          const next = timestampUs + exactUs;
+          if (timestampUs < serverNowUs() + sendTransmissionMarginUs || (moment !== null && timestampUs < handedUntilUs - 1000)) {
             this.nextFrameTimestampUs = next;
             return;
           }
@@ -2000,6 +2027,8 @@ export class SendspinOutput implements ZoneOutput {
             timestampUs += adjustUs;
           }
         }
+        // Whoever keeps to this one would drift away by what a rounded frame leaves out.
+        if (place?.clock.isFollowed) durationUs = exactUs;
         if (!options.skipLeadGate) {
           const before = serverNowUs();
           await waitUntilLeadInRange(timestampUs);
@@ -2019,6 +2048,8 @@ export class SendspinOutput implements ZoneOutput {
         // gap when the existing stream resumes.
         this.nextFrameTimestampUs = timestampUs + durationUs;
         modeledTimelineUs += durationUs;
+        handedUntilUs = timestampUs + durationUs;
+        place?.clock.lead(this, position, timestampUs / 1000);
         ensureStreamStart();
         emitFrame(Math.round(timestampUs), frameData, Math.round(durationUs));
       };
@@ -2229,6 +2260,8 @@ export class SendspinOutput implements ZoneOutput {
       this.lastMetadataSignature = null;
       this.currentCoverUrl = null;
     }
+    this.musicPlace?.clock.leave(this);
+    this.musicPlace = null;
     if (this.currentStream) {
       // Its listeners stay: the engine's own 'close' one is how the session lets go of this reader.
       const destroyable = this.currentStream as { destroy?: () => void };

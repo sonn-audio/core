@@ -1,4 +1,5 @@
 import { PassThrough } from 'node:stream';
+import { MusicClock, setPlaceOf } from '@/ports/types/musicClock';
 
 /**
  * Upstream throttle hooks. Called when the fanout wants more or less data
@@ -40,6 +41,9 @@ export interface AttachOptions {
 export class SubscriberFanout {
   private readonly subscribers = new Set<PassThrough>();
   private readonly subscriberLabels = new Map<PassThrough, string>();
+  private readonly clock = new MusicClock();
+  /** All that was handed out so far, taken by a subscriber or not. */
+  private writtenBytes = 0;
   private subscriberCounter = 0;
   private readonly backpressureListeners = new Map<PassThrough, () => void>();
   private backpressureCount = 0;
@@ -87,6 +91,11 @@ export class SubscriberFanout {
         stream.write(chunk);
         primedBytes += chunk.length;
       }
+    }
+    const { pcmFrameRate: pcm } = options;
+    if (pcm) {
+      const start = Math.max(0, this.writtenBytes - primedBytes) / (pcm.sampleRate * pcm.channels * (pcm.bitDepth / 8));
+      setPlaceOf(stream, { clock: this.clock, start });
     }
     this.subscribers.add(stream);
     if (this.subscribers.size === 1) {
@@ -140,6 +149,7 @@ export class SubscriberFanout {
   }
 
   public write(chunk: Buffer): void {
+    this.writtenBytes += chunk.length;
     for (const subscriber of Array.from(this.subscribers)) {
       // Destroyed counts as gone even when its 'close' never reached `remove`: a reader that
       // dropped our listeners first left a subscriber that refuses every write and never drains,
