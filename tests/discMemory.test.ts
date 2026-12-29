@@ -32,7 +32,7 @@ test('discs of a changer: two songs on their place give the album, and with it t
   const one = { title: 'One', artist: 'U2', album: 'Achtung Baby', coverurl: 'achtung.jpg', duration: 276 };
   assert.deepEqual(await discs.learn('cd', 1, 5, one), one, 'one song can be on any album, so it stays as it was recognized');
   assert.equal(discs.recall('cd', 1, 1), null);
-  assert.deepEqual(discs.contents('cd'), [], 'not known what else is on it');
+  assert.deepEqual(discs.contents('cd'), [{ disc: 1, album: 'Achtung Baby', artist: 'U2', coverUrl: 'achtung.jpg', tracks: [] }], 'a guess, and not known what else is on it');
 
   const storm = await discs.learn('cd', 1, 4, { title: 'Electrical Storm', artist: 'U2', album: 'Hits' });
   assert.deepEqual([storm.album, storm.coverurl, storm.duration], ['Album best/1', 'best/1.jpg', 204], 'the shortest of the albums that have both');

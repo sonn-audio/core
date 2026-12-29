@@ -74,16 +74,19 @@ export class DiscMemory {
     return title;
   }
 
-  /** The discs whose album is known, each with all of its songs. */
+  /**
+   * What the discs seem to be. With enough heard that is the album and all of its songs; before that it is an album
+   * one of the recognized songs came with, and no songs, as it can be on many.
+   */
   public contents(inputId: string): ApiDisc[] {
-    return Object.entries(this.kept[inputId] ?? {}).flatMap(([disc, { songs }]) => {
+    return Object.entries(this.kept[inputId] ?? {}).flatMap(([disc, { heard, songs }]) => {
       const tracks = Object.entries(songs ?? {})
         .map(([track, { title = '', artist = '', duration = 0 }]) => ({ track: Number(track), title, artist, duration }))
         .sort((a, b) => a.track - b.track);
-      const first = tracks[0] && songs![tracks[0].track];
-      if (!first) return [];
-      const artist = tracks.every((song) => song.artist === tracks[0]!.artist) ? tracks[0]!.artist : '';
-      return [{ disc: Number(disc), album: first.album ?? '', artist, coverUrl: first.coverurl ?? null, tracks }];
+      const from: DiscTitle | undefined = tracks[0] ? songs![tracks[0].track] : Object.values(heard).at(-1);
+      if (!from?.album) return [];
+      const artist = tracks.every((song) => song.artist === from.artist) ? from.artist ?? '' : '';
+      return [{ disc: Number(disc), album: from.album, artist, coverUrl: from.coverurl ?? null, tracks }];
     });
   }
 
