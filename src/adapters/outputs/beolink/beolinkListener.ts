@@ -35,8 +35,9 @@ export async function listenForSignal(room: ListeningRoom, jid: string, source: 
     if (playAt === null) return;
     rate ??= sampleRate;
     // The product went on to something in another format.
-    if (rate !== sampleRate || (heard && heard.stream.writableLength > MOST_BYTES)) {
-      ended();
+    const isOtherFormat = rate !== sampleRate;
+    if (isOtherFormat || (heard && heard.stream.writableLength > MOST_BYTES)) {
+      ended(undefined, isOtherFormat);
       return;
     }
     const at = performance.now() + Number(playAt - process.hrtime.bigint()) / 1e6;
@@ -69,10 +70,10 @@ export async function listenForSignal(room: ListeningRoom, jid: string, source: 
     close();
     await room.leave();
   };
-  const ended = ({ dismissed } = { dismissed: false }): void => {
+  const ended = ({ dismissed } = { dismissed: false }, isOtherFormat = false): void => {
     if (over) return;
     void stop();
-    onEnd(dismissed);
+    onEnd(dismissed, isOtherFormat);
   };
   room.signal = signal;
   room.on('signal', change);

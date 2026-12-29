@@ -8,5 +8,8 @@ export type HeardSource = {
   stop(): Promise<void>;
 };
 
-/** It ended by itself. `dismissed` when someone took the listener out at the speaker or in its app, while it plays on. */
-export type HeardEnd = (dismissed: boolean) => void;
+/**
+ * It ended by itself. `dismissed` when someone took the listener out at the speaker or in its app, while it plays on.
+ * `isOtherFormat` when the speaker goes on in another format, such as with another station: it can be heard anew at once.
+ */
+export type HeardEnd = (dismissed: boolean, isOtherFormat?: boolean) => void;

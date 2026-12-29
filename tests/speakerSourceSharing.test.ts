@@ -45,14 +45,14 @@ test('listening along: it starts with the first audio, and ends when the product
     },
     leave: async () => void events.push('leave'),
   }) as unknown as ListeningRoom;
-  const { playbackSource } = await listenAlong(room, 'tv', 'beoradio', () => void events.push('end'));
+  const { playbackSource } = await listenAlong(room, 'tv', 'beoradio', (...how) => void events.push(`end ${how.join()}`));
   assert.ok(playbackSource.kind === 'pipe');
   assert.equal(playbackSource.sampleRate, 48_000);
   const early = playbackSource.heardAlong!.nextAt() - performance.now();
   assert.ok(early > 1800 && early <= 2000, `${early}`);
   emitter.emit('audio', chunk(44_100));
   emitter.emit('audio', chunk(44_100));
-  assert.deepEqual(events, ['beoradio tv', 'leave', 'end']);
+  assert.deepEqual(events, ['beoradio tv', 'leave', 'end false,true']);
 });
 
 test('beolink pacer: a source that keeps to the clock is given on the moment, whatever was missed', () => {
@@ -76,7 +76,7 @@ function house() {
   const events: string[] = [];
   const room = (id: number, key = 10) => ({ id, music: { key, room: 10 }, outputs: [id], state: { mode: 'play', title: 'Back To Black', duration: 0 } }) as any;
   const [tv, kitchen] = [room(10), room(11)];
-  const world = { source: 'radio' as string | null, rooms: [kitchen], own: false, session: null as any, end: (_dismissed: boolean): void => undefined, fail: false, listener: undefined as number | undefined };
+  const world = { source: 'radio' as string | null, rooms: [kitchen], own: false, session: null as any, end: (_dismissed: boolean, _isOtherFormat?: boolean): void => undefined, fail: false, listener: undefined as number | undefined };
   const deps: SpeakerSourceSharingDeps = {
     audioManager: {
       startExternalPlayback: (_key: unknown, _label: string, playbackSource: unknown, metadata: { title: string }) => {
@@ -202,4 +202,13 @@ test('listening for a signal: the sound begins with the audio, ends when the roo
   assert.deepEqual(heard, ['sound', 'quiet', 'sound']);
   await stop();
   assert.equal(room.signal, null);
+});
+
+test('speaker source sharing: another station in another format is heard at once, however soon it comes', async () => {
+  const { sharing, world, after } = house();
+  await after(() => sharing.update(10));
+  for (let i = 0; i < 3; i++) {
+    const events = await after(() => world.end(false, true));
+    assert.deepEqual(events.filter((event) => event === 'listen' || event.startsWith('play')), ['listen', 'play 11']);
+  }
 });

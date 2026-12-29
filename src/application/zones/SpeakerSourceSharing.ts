@@ -84,9 +84,13 @@ export class SpeakerSourceSharing {
     const isCurrent = (): boolean => this.shared.get(ctx.id) === shared;
     try {
       const rooms = shared.rooms.map(({ id }) => id);
-      const heard = await this.deps.hearOwnSource(ctx.id, rooms, (dismissed) => {
+      const heard = await this.deps.hearOwnSource(ctx.id, rooms, (dismissed, isOtherFormat) => {
         if (!isCurrent()) return;
         if (dismissed) this.takenOut(ctx.id, shared);
+        else if (isOtherFormat) {
+          this.end(ctx.id, shared);
+          this.update(ctx.id);
+        }
         else this.giveUp(ctx.id, shared, 'it ended');
       });
       if (!isCurrent()) {
@@ -120,7 +124,7 @@ export class SpeakerSourceSharing {
     const wentWell = shared.heard !== null && Date.now() - shared.since > RETRY_MS;
     if (!wentWell) this.refused.set(zoneId, { wanted: shared.wanted, until: Date.now() + RETRY_MS });
     this.end(zoneId, shared);
-    // Another format, or a hitch in the network: it is heard again if it still plays.
+    // A hitch in the network: it is heard again if it still plays.
     if (wentWell) this.update(zoneId);
   }
 

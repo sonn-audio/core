@@ -400,9 +400,9 @@ export class BeolinkNetwork {
     if (receiving) return this.listenAs(receiving, leader, onEnd);
     const place = await this.take(zoneId);
     try {
-      const { playbackSource, stop } = await listenAlong(place.room, jid, source, (dismissed) => {
+      const { playbackSource, stop } = await listenAlong(place.room, jid, source, (...how) => {
         place.release();
-        onEnd(dismissed);
+        onEnd(...how);
       });
       return { playbackSource, stop: () => stop().finally(() => place.release()) };
     } catch (err) {
@@ -416,9 +416,9 @@ export class BeolinkNetwork {
     await this.reach(jid);
     const { room, release } = await this.take(place);
     try {
-      const stop = await listenForSignal(room, jid, source.id, signal, onSignal, (dismissed) => {
+      const stop = await listenForSignal(room, jid, source.id, signal, onSignal, (...how) => {
         release();
-        onEnd(dismissed);
+        onEnd(...how);
       });
       return () => stop().finally(release);
     } catch (err) {
@@ -434,9 +434,9 @@ export class BeolinkNetwork {
     };
     name(leader);
     try {
-      const { playbackSource, stop } = await listenAlong(receiving.room!, leader.jid, leader.source.id, (dismissed) => {
+      const { playbackSource, stop } = await listenAlong(receiving.room!, leader.jid, leader.source.id, (...how) => {
         name(null);
-        onEnd(dismissed);
+        onEnd(...how);
       });
       return { playbackSource, listener: receiving.product.zoneId, stop: () => stop().finally(() => receiving.leader === leader && name(null)) };
     } catch (err) {
