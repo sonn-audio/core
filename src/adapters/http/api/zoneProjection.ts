@@ -91,6 +91,10 @@ function toSourceKind(audiotype: number | undefined): ApiSourceKind {
  * leaving `audiotype` as the fallback.
  */
 function kindFromAudiopath(audiopath: string): ApiSourceKind | null {
+  // Once the title of what is on it is recognized, a line-in has the `audiotype` of a file.
+  if (LINEIN_PREFIX.test(audiopath)) {
+    return 'linein';
+  }
   const parsed = parseServiceNativeAudiopath(audiopath);
   if (!parsed) {
     return null;
@@ -208,7 +212,7 @@ function toSource(
     // A line-in identifies itself by the configured input's own id, so what you read here
     // is what `PUT /zones/{id}/input` accepts. The stored audiopath prefixes it and
     // `sourceName` holds the server's MAC — neither is usable by a caller.
-    const inputId = id.startsWith(LINEIN_PREFIX) ? id.slice(LINEIN_PREFIX.length) : id;
+    const inputId = id.replace(LINEIN_PREFIX, '');
     return {
       kind,
       name: inputLabel?.(inputId) || '',
@@ -258,8 +262,8 @@ function toSpeakerSource(state: ZoneState, speakerSource?: SpeakerSourceLookup):
   };
 }
 
-/** How a selected line-in is stored in `audiopath`. */
-const LINEIN_PREFIX = 'linein:';
+/** How a selected line-in is stored in `audiopath`; with the slashes once it plays. */
+const LINEIN_PREFIX = /^linein:(\/\/)?/;
 
 /** The configured name of an input, so a line-in reports it rather than the server's MAC. */
 export type InputLabelLookup = (inputId: string) => string | null;

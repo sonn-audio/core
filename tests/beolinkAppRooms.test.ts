@@ -166,14 +166,14 @@ test('B&O app: it shows what the room plays, from which choice, also under anoth
   assert.equal(living!.playing!.position, 12);
 
   living!.emit('source', 'favorite-3');
-  const playing = (id: string) => tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', track: track as never, source: { id } as never }) });
+  const playing = (id: string, kind = 'track') => tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', track: track as never, source: { id, kind } as never }) });
   playing('library:1');
   assert.equal(living!.playing!.source, null, 'what still plays is not the choice yet');
   playing('http://stream/1');
   assert.equal(living!.playing!.source, 'favorite-3');
   playing('library:2');
   assert.equal(living!.playing!.source, null);
-  playing('linein:tt');
+  playing('tt', 'linein');
   assert.equal(living!.playing!.source, 'linein-tt');
   await rooms.stop();
 });

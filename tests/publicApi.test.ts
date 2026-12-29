@@ -517,6 +517,14 @@ test('projection maps every AudioType to a readable source kind', () => {
   );
 });
 
+test('a line-in keeps its name and id when what plays on it was recognized', () => {
+  const label = (inputId: string): string | null => (inputId === 'deck' ? 'Turntable' : null);
+  for (const audiopath of ['linein:deck', 'linein://deck']) {
+    const { source, track } = toApiZoneState(zoneState({ audiopath, audiotype: AudioType.File, title: 'So What' }), { inputLabel: label });
+    assert.deepEqual([source, track?.title], [{ kind: 'linein', name: 'Turntable', id: 'deck', seekable: false }, 'So What']);
+  }
+});
+
 test('projection reports radio station as the source name', () => {
   const api = toApiZoneState(
     zoneState({ audiotype: AudioType.Radio, station: 'Radio Paradise', duration: 0 }),

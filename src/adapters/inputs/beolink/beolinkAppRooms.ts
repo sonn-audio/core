@@ -289,7 +289,7 @@ export class BeolinkAppRooms {
     const now = zone.source?.id;
     if (!now) return null;
     for (const [id, { action }] of room.choices) {
-      if (action.kind === 'lineIn' ? now.replace(/^linein:(\/\/)?/, '') === action.inputId && now.startsWith('linein:') : 'audiopath' in action && action.audiopath === now) return id;
+      if (action.kind === 'lineIn' ? zone.source?.kind === 'linein' && now === action.inputId : 'audiopath' in action && action.audiopath === now) return id;
     }
     const { chosen } = room;
     if (!chosen) return null;
