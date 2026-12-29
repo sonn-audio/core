@@ -90,6 +90,7 @@ function house(on = true) {
       choices: async () => state.choices,
       choose: async (id, action) => void asked.push([id, action]),
       discs: { has: (inputId) => inputId === 'cd', play: (inputId, disc) => void asked.push(['disc', inputId, disc]), now: () => state.deck },
+      speakersLinked: (id, speakers) => void asked.push([id, 'speakers', speakers]),
       handleCommand: (id, command, payload) => void asked.push([id, command, payload]),
       powerOff: (id) => void asked.push([id, 'off']),
       queue: {
@@ -303,12 +304,15 @@ test('B&O app: multiroom offers the rooms it can know, and a choice there groups
 });
 
 test('B&O app rooms: speakers on USB are told, and the room is shown anew when they change', async () => {
-  const { rooms, receivers, products } = house();
+  const { rooms, receivers, products, asked } = house();
   receivers.manager = 9;
   receivers.speakers = { type: 'Beolab 50', serial: '90000060' };
   await rooms.sync();
   assert.deepEqual(products.map(({ options }) => options.speakers), [receivers.speakers, undefined]);
-  receivers.speakers = { ...receivers.speakers };
+  const linked = { ...receivers.speakers, linked: true };
+  products[0]!.emit('speakers', linked);
+  assert.deepEqual(asked, [[9, 'speakers', linked]]);
+  receivers.speakers = linked;
   await rooms.sync();
   assert.equal(products.length, 2);
   receivers.speakers = null;

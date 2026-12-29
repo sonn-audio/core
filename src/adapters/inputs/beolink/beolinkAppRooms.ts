@@ -71,6 +71,8 @@ export type BeolinkAppDeps = {
     /** What plays, for a changer that tells. */
     now(inputId: string): { disc: number | null; track: number | null };
   };
+  /** Keeps that the speakers of a room were set up in the app. */
+  speakersLinked: (zoneId: number, speakers: BeolinkUsbSpeakers) => void;
   handleCommand: (zoneId: number, command: string, payload?: string) => void;
   powerOff: (zoneId: number) => void;
   queue: {
@@ -198,6 +200,7 @@ export class BeolinkAppRooms {
     const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher!, queue, ...(speakers ? { speakers } : {}) }, this.deps.receivers.isSourceManager(zone.id));
     const room: Room = { name: zone.name, serial, speakers, product, choices: new Map(), zone: null, chosen: null };
     product.on('source', (id) => void this.start(zone.id, room, id));
+    product.on('speakers', (linked) => this.deps.speakersLinked(zone.id, linked));
     product.on('disc', (id, disc) => void this.playDisc(zone.id, room, id, disc));
     product.on('borrow', (leader) => void this.borrow(zone.id, leader));
     product.on('command', (command) => this.command(zone.id, room, command));

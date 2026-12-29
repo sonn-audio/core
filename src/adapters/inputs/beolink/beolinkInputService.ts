@@ -415,8 +415,8 @@ export class BeolinkInputService {
 }
 
 const speakersOf = ({ inputs }: ZoneConfig): BeolinkUsbSpeakers | null => {
-  const { type, serial } = inputs?.beolink?.speakers ?? {};
-  return type && serial ? { type, serial } : null;
+  const speakers = inputs?.beolink?.speakers;
+  return speakers?.type && speakers.serial ? speakers : null;
 };
 
 const keyOf = (id: string): string => id.slice(0, id.lastIndexOf(':'));

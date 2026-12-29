@@ -749,6 +749,8 @@ export interface BeolinkUsbSpeakers {
   type: string;
   /** The number of the speaker itself, by which the app finds its settings. */
   serial: string;
+  /** They were set up in the app, which then shows them under this room instead of as a product of their own. */
+  linked?: boolean;
 }
 
 /**

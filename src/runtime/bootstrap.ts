@@ -937,6 +937,13 @@ export function createRuntime(): Runtime {
         play: (inputId, disc) => void lineInActivationService.sendCommandIfControllable(inputId, 'disc', [String(disc)]),
         now: (inputId) => ({ disc: lineInDecks.discOf(inputId), track: lineInDecks.trackOf(inputId) }),
       },
+      speakersLinked: (zoneId, speakers) =>
+        void configPort
+          .updateConfig(({ zones }) => {
+            const beolink = zones.find(({ id }) => id === zoneId)?.inputs?.beolink;
+            if (beolink) beolink.speakers = speakers;
+          })
+          .catch((err: unknown) => log.warn('speakers of a room not kept', { zoneId, message: err instanceof Error ? err.message : String(err) })),
       handleCommand: (zoneId, command, payload) => zoneManager.handleCommand(zoneId, command, payload),
       powerOff: (zoneId) => void zoneManager.powerOffImmediately(zoneId),
       queue: {
