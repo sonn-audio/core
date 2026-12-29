@@ -109,6 +109,17 @@ export interface ApiChanger {
   track: number | null;
 }
 
+/** What is on one disc of a changer, once the server knows the album. */
+export interface ApiDisc {
+  disc: number;
+  album: string;
+  /** Empty when its songs are by different artists. */
+  artist: string;
+  coverUrl: string | null;
+  /** In order. `duration` in seconds, 0 when it is not known. */
+  tracks: Array<{ track: number; title: string; artist: string; duration: number }>;
+}
+
 /**
  * What a zone's volume will actually accept. Reported so a client can render a slider
  * that matches, instead of discovering the ceiling by writing past it.

@@ -47,6 +47,7 @@ import type {
   ApiService,
   ApiFavorite,
   ApiChanger,
+  ApiDisc,
   ApiGroup,
   ApiGroupChange,
   ApiFavorites,
@@ -192,6 +193,8 @@ export type ApiHandlerDeps = {
   /** The configured name of a line-in, so `source.name` is not the server's MAC. */
   getInputLabel: (inputId: string) => string | null;
   getChanger?: (inputId: string) => ApiChanger | null;
+  /** What is on the discs of the changer behind an input, as far as it is known. */
+  getDiscs?: (inputId: string) => ApiDisc[];
   /** What a zone is streaming right now, for `format`. */
   getStreamFormat: (zoneId: number) => ApiAudioFormat | null;
   /** This run of playback's counters; null when the room is not playing. */
@@ -891,6 +894,16 @@ export class ApiHandler {
         return;
       }
       this.sendJson(res, 200, this.project(state));
+      return;
+    }
+
+    if (action === 'discs') {
+      if (method !== 'GET') {
+        this.sendJson(res, 405, { error: 'method-not-allowed' });
+        return;
+      }
+      const { source } = this.project(state);
+      this.sendJson(res, 200, { discs: source?.changer && source.id ? this.deps.getDiscs?.(source.id) ?? [] : [] });
       return;
     }
 

@@ -310,6 +310,8 @@ so `format` is null, and `state` is the speaker's. Show it as playing, but not a
 
 A line-in that is a CD changer carries `source.changer`: `{"discs": 6, "disc": 3, "track": 5}`.
 `disc` without `track` is the machine on its way to that disc, and both are null until it has told.
+`GET /zones/{id}/discs` says what is on the discs: album, artist, sleeve and tracks of each one the
+server has recognized. It learns a disc by hearing two of its songs, so the list starts out empty.
 
 `source.seekable` says whether `PUT /zones/{id}/position` will do anything — false for a
 live stream, which has no position to seek to.

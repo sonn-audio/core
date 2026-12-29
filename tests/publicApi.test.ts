@@ -345,6 +345,7 @@ function harness(): Harness {
       return true;
     },
     getChanger: (inputId) => (inputId === 'linein-a' ? { discs: 6, disc: 2, track: 5 } : null),
+    getDiscs: () => [{ disc: 2, album: 'Achtung Baby', artist: 'U2', coverUrl: null, tracks: [{ track: 1, title: 'Zoo Station', artist: 'U2', duration: 276 }] }],
     getInputLabel: (inputId) => (inputId === 'linein-a' ? 'BeoSound 9000' : null),
     getStreamFormat: () => null,
     getAudioAnalysisFormat: () => ({ sampleRate: 44100, channels: 2, bitDepth: 16 }),
@@ -2118,8 +2119,11 @@ test('a disc is chosen on a changer only, and only one it has', async () => {
   const none = await call(h, 'PUT', `${API_ROOT}/zones/3/disc`, { disc: 4 });
   assert.deepEqual([none.statusCode, none.json().error], [409, 'no-changer']);
 
+  assert.deepEqual((await call(h, 'GET', `${API_ROOT}/zones/3/discs`)).json(), { discs: [] }, 'nor has it discs to name');
+
   const before = h.states.get(3)!;
   h.states.set(3, { ...before, audiotype: AudioType.LineIn, audiopath: 'linein://linein-a' });
+  assert.equal((await call(h, 'GET', `${API_ROOT}/zones/3/discs`)).json().discs[0].tracks[0].title, 'Zoo Station');
   for (const disc of [0, 7, 2.5, '4', undefined]) {
     const res = await call(h, 'PUT', `${API_ROOT}/zones/3/disc`, { disc });
     assert.deepEqual([res.statusCode, res.json().error], [400, 'invalid-disc']);

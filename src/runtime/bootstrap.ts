@@ -1064,6 +1064,7 @@ export function createRuntime(): Runtime {
       resolvePowerState,
       resolveInputLabel,
       resolveChanger,
+      resolveDiscs: (inputId: string) => discMemory.contents(inputId),
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),
       serverVersion: readBuildVersion(),

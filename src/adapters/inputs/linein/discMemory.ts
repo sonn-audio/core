@@ -1,5 +1,6 @@
 import { createLogger } from '@/shared/logging/logger';
 import { readJson, writeJson } from '@/shared/utils/file';
+import type { ApiDisc } from '@/domain/zones/apiTypes';
 
 export type DiscTitle = {
   title?: string;
@@ -71,6 +72,19 @@ export class DiscMemory {
     if (!heard) return null;
     const { albums: _albums, ...title } = heard;
     return title;
+  }
+
+  /** The discs whose album is known, each with all of its songs. */
+  public contents(inputId: string): ApiDisc[] {
+    return Object.entries(this.kept[inputId] ?? {}).flatMap(([disc, { songs }]) => {
+      const tracks = Object.entries(songs ?? {})
+        .map(([track, { title = '', artist = '', duration = 0 }]) => ({ track: Number(track), title, artist, duration }))
+        .sort((a, b) => a.track - b.track);
+      const first = tracks[0] && songs![tracks[0].track];
+      if (!first) return [];
+      const artist = tracks.every((song) => song.artist === tracks[0]!.artist) ? tracks[0]!.artist : '';
+      return [{ disc: Number(disc), album: first.album ?? '', artist, coverUrl: first.coverurl ?? null, tracks }];
+    });
   }
 
   /** Takes in what was recognized, and answers with what the track is called from now on. */
