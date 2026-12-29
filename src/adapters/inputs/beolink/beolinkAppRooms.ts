@@ -65,6 +65,8 @@ export type BeolinkAppDeps = {
   discs: {
     has(inputId: string): boolean;
     play(inputId: string, disc: number): void;
+    /** What plays, for a changer that tells. */
+    now(inputId: string): { disc: number | null; track: number | null };
   };
   handleCommand: (zoneId: number, command: string, payload?: string) => void;
   powerOff: (zoneId: number) => void;
@@ -102,7 +104,7 @@ const COMMANDS: Record<Exclude<AppCommand, 'shuffle' | 'repeat'>, string> = { pl
 export class BeolinkAppRooms {
   private readonly log = createLogger('Input', 'BeoLinkApp');
   private readonly rooms = new Map<number, Room>();
-  /** The disc chosen last in every changer: it does not tell which one plays. */
+  /** The disc chosen last in every changer, for one that does not tell which one plays. */
   private readonly discs = new Map<string, number>();
   private publisher: (Publisher & { stop(): Promise<void> }) | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -331,6 +333,7 @@ export class BeolinkAppRooms {
     const kind: AppKind = source?.kind === 'linein' ? 'linein' : source?.kind === 'radio' ? 'radio' : 'music';
     const chosen = this.sourceOf(room, zone);
     const changer = this.changerOf(room, chosen);
+    const now = changer ? this.deps.discs.now(changer) : null;
     room.product.setPlaying({
       source: chosen,
       state: zone.state === 'playing' ? 'play' : zone.state === 'paused' ? 'pause' : 'stop',
@@ -341,7 +344,7 @@ export class BeolinkAppRooms {
         ...(track?.album ? { album: track.album } : {}),
         ...(track?.coverUrl ? { image: track.coverUrl } : {}),
         ...(duration > 0 ? { duration } : {}),
-        ...(changer ? { disc: this.discs.get(changer) ?? 1 } : {}),
+        ...(changer ? { disc: now?.disc ?? this.discs.get(changer) ?? 1, ...(now?.track ? { number: now.track } : {}) } : {}),
         ...(kind === 'radio' && source?.name ? { station: source.name } : {}),
       } : null,
       position,

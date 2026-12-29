@@ -1,3 +1,4 @@
+import type { DeckNews } from '@/application/inputs/lineInDeckService';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createLogger } from '@/shared/logging/logger';
 import { defaultLocalIp } from '@/shared/utils/net';
@@ -112,6 +113,11 @@ export type BluetoothNowPlayingSink = {
   updateNowPlaying(deviceId: string, playing: BluetoothNowPlaying | null | undefined): void;
 };
 
+/** Where the player behind a line-in says what it does, for the rooms that listen to it. */
+export type LineInDeckSink = {
+  hear(inputId: string, news: DeckNews | null): void;
+};
+
 type Registration = {
   deviceId: string;
   agent?: string;
@@ -194,6 +200,19 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+function toDeckNews(value: unknown): DeckNews | null {
+  const { state, disc, track, position } = (value ?? {}) as Record<string, unknown>;
+  if (state !== 'playing' && state !== 'paused' && state !== 'stopped') return null;
+  const count = (entry: unknown): number | undefined => (Number.isInteger(entry) && (entry as number) > 0 ? (entry as number) : undefined);
+  const at = asNumber(position);
+  return {
+    state,
+    ...(count(disc) ? { disc: count(disc) } : {}),
+    ...(count(track) ? { track: count(track) } : {}),
+    ...(at !== undefined && at >= 0 ? { position: at } : {}),
+  };
+}
+
 /** What this handler needs of the line-in registry: what is waiting, and what is in use. */
 export type LineInCommandSource = {
   takeCommands: (inputId: string) => Array<{ command: string; args: string[] }>;
@@ -256,6 +275,7 @@ export class SonnClientApiHandler {
      * poll, and this is what joins the two.
      */
     private readonly aliases: SendspinAliasSink = sendspinCore,
+    private readonly decks?: LineInDeckSink,
   ) {
     // Before the first speaker reconnects: after a restart they dial the Sendspin port at once,
     // well ahead of their next poll, and one that arrives unrecognised is a silent room.
@@ -505,6 +525,7 @@ export class SonnClientApiHandler {
     const payload = body as StatusPayload;
     this.statusByDevice.set(deviceId, { payload, receivedAt: Date.now() });
     this.publishBluetoothNowPlaying(deviceId, payload);
+    this.publishDecks(deviceId, payload);
     await this.noteSendspinIds(deviceId, payload);
 
     // The card lists only arrive when they changed, so an absent list means "as before" — keep the
@@ -789,6 +810,18 @@ export class SonnClientApiHandler {
    * Nothing is received here — the client terminates A2DP and streams what it gets in as a source,
    * so what goes down is a switch, a name to be seen under, and how long to stay visible.
    */
+  /** Only for the inputs this device has: a box cannot speak for the player of another. */
+  private publishDecks(deviceId: string, payload: StatusPayload): void {
+    if (!this.decks || !Array.isArray(payload.sources)) return;
+    const own = new Set((this.findDeviceConfig(deviceId)?.sources ?? []).map(({ clientId }) => clientId));
+    for (const entry of payload.sources) {
+      const report = (entry ?? {}) as { client_id?: unknown; playing?: unknown };
+      if (typeof report.client_id !== 'string' || !own.has(report.client_id)) continue;
+      const input = this.lineInIdFor(report.client_id);
+      if (input) this.decks.hear(input, toDeckNews(report.playing));
+    }
+  }
+
   private publishBluetoothNowPlaying(deviceId: string, payload: StatusPayload): void {
     if (!this.bluetoothInput) return;
     const bluetooth = payload.bluetooth;

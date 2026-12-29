@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { recognizeBytes, type DecodedSignature } from 'shazamio-core';
 import { createLogger } from '@/shared/logging/logger';
 import { safeReadText } from '@/shared/bestEffort';
+import { parseLineInInputId } from '@/application/zones/internal/zoneAudioHelpers';
 import type { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import { resolveLineInSampleRate } from '@/domain/config/lineIn';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
@@ -14,6 +15,12 @@ type LineInMetadata = {
   artist?: string;
   album?: string;
   coverurl?: string;
+  /** In seconds. */
+  duration?: number;
+  /** Of the track at Apple Music, which knows how long it is. */
+  appleId?: string;
+  /** How far into the track the recording began, in seconds. */
+  offset?: number;
 };
 
 type CaptureState = {
@@ -38,12 +45,21 @@ const DEFAULT_COOLDOWN_MS = 25000;
 const DEFAULT_POLL_INTERVAL_MS = 25000;
 const DEFAULT_SHAZAM_LOCALE = 'en-US';
 const DEFAULT_LOOKUP_TIMEOUT_MS = 15000;
+/** The sound of a new track arrives after the word that it started. */
+const NEW_TRACK_DELAY_MS = 1500;
+
 export class LineInMetadataService {
   private readonly log = createLogger('Audio', 'LineInMetadata');
   private readonly registry: LineInIngestRegistry;
   private readonly activeCaptures = new Map<string, CaptureState>();
   private readonly lastLookup = new Map<string, number>();
   private readonly pollTimers = new Map<string, NodeJS.Timeout>();
+  /** What was recognized on the line-ins whose player tells when its track changes; null while that is not known yet. */
+  private readonly followed = new Map<string, LineInMetadata | null>();
+  /** Those that were on their way when their player was first heard, so that nobody knows how far they are. */
+  private readonly placeless = new Set<string>();
+  /** Raised with every other track, so that what was recorded of the one before is not taken for it. */
+  private readonly turns = new Map<string, number>();
   private stopListeners: Array<() => void> = [];
   private zoneManager: ZoneManagerFacade | null = null;
   private configPort: ConfigPort | null = null;
@@ -114,6 +130,26 @@ export class LineInMetadataService {
       clearTimeout(timer);
     }
     this.pollTimers.clear();
+    this.followed.clear();
+    this.placeless.clear();
+  }
+
+  /** The player behind the line-in went to another track: it is listened to again, and then not until the next. */
+  public trackChanged(inputId: string, placeKnown: boolean): void {
+    if (placeKnown) this.placeless.delete(inputId);
+    else this.placeless.add(inputId);
+    this.followed.set(inputId, null);
+    this.turns.set(inputId, (this.turns.get(inputId) ?? 0) + 1);
+    if (!this.stopListeners.length) return;
+    this.activeCaptures.get(inputId)?.stop();
+    this.lastLookup.delete(inputId);
+    this.clearPoll(inputId);
+    this.scheduleNextCheck(inputId, NEW_TRACK_DELAY_MS);
+  }
+
+  /** The player does not tell what it plays any more. */
+  public unfollow(inputId: string): void {
+    if (this.followed.delete(inputId) && this.stopListeners.length) this.scheduleNextCheck(inputId);
   }
 
   private isEnabled(): boolean {
@@ -134,6 +170,12 @@ export class LineInMetadataService {
       return;
     }
     if (this.activeCaptures.has(inputId)) {
+      return;
+    }
+    const known = this.followed.get(inputId);
+    if (known) {
+      // The same track after a pause. The room names the line-in first, as its sound is there again.
+      setImmediate(() => this.followed.get(inputId) === known && this.applyMetadata(inputId, known));
       return;
     }
     const cooldown = this.getCooldownMs();
@@ -159,6 +201,9 @@ export class LineInMetadataService {
     const buffers: Buffer[] = [];
     let bytes = 0;
     let finished = false;
+    const turn = this.turns.get(inputId);
+    const outdated = (): boolean => this.turns.get(inputId) !== turn;
+    let startedAt = 0;
     const timeoutMs = targetSeconds * 1000 + 2000;
     const timeout = setTimeout(() => {
       void finish('timeout');
@@ -170,6 +215,7 @@ export class LineInMetadataService {
       clearTimeout(timeout);
       stream.off('data', onData);
       this.activeCaptures.delete(inputId);
+      if (outdated()) return;
       if (bytes <= 0) {
         this.log.info('line-in metadata capture empty', { inputId, reason: reason ?? 'empty' });
         this.scheduleNextCheck(inputId);
@@ -198,7 +244,15 @@ export class LineInMetadataService {
           bytes,
         });
         const meta = await this.lookupMetadata(pcm, targetSeconds, format);
+        if (outdated()) return;
         if (meta) {
+          if (this.followed.has(inputId)) {
+            this.followed.set(inputId, meta);
+            void this.findDuration(inputId, meta);
+            if (meta.offset !== undefined && this.placeless.delete(inputId)) {
+              this.showPlace(inputId, meta.offset + (Date.now() - startedAt) / 1000);
+            }
+          }
           this.applyMetadata(inputId, meta);
         } else {
           this.log.info('line-in metadata lookup returned no match', { inputId });
@@ -222,6 +276,7 @@ export class LineInMetadataService {
 
     const onData = (chunk: Buffer) => {
       if (!chunk?.length || finished) return;
+      startedAt ||= Date.now();
       const remaining = targetBytes - bytes;
       const slice = remaining > 0 ? chunk.slice(0, remaining) : Buffer.alloc(0);
       if (slice.length) {
@@ -303,6 +358,7 @@ export class LineInMetadataService {
         }
         const json = (await response.json()) as { matches?: unknown[]; track?: { title?: string; subtitle?: string } } | null;
         lastMatches = Array.isArray(json?.matches) ? json.matches.length : 0;
+        const offset = (json?.matches?.[0] as { offset?: unknown } | undefined)?.offset;
         if (!lastMatches) {
           continue;
         }
@@ -319,6 +375,8 @@ export class LineInMetadataService {
           artist: track.subtitle ?? undefined,
           album: this.extractShazamAlbum(track),
           coverurl: this.extractShazamCover(track),
+          appleId: this.extractAppleId(track),
+          ...(typeof offset === 'number' && offset >= 0 ? { offset } : {}),
         };
       }
       this.log.info('line-in shazam lookup returned no match', {
@@ -412,6 +470,43 @@ export class LineInMetadataService {
       return images.coverart;
     }
     return undefined;
+  }
+
+  private extractAppleId(track: unknown): string | undefined {
+    const actions = (track as { hub?: { actions?: unknown } } | null)?.hub?.actions;
+    if (!Array.isArray(actions)) return undefined;
+    const found = actions.find((action: { type?: string; id?: string }) => action?.type === 'applemusicplay')?.id;
+    return typeof found === 'string' && /^\d+$/.test(found) ? found : undefined;
+  }
+
+  /** Recognizing does not tell how long a track is. Only worth asking when the place in the track is known. */
+  private async findDuration(inputId: string, meta: LineInMetadata): Promise<void> {
+    if (!meta.appleId) return;
+    try {
+      const country = this.getShazamCountry(this.getShazamLocale());
+      const response = await this.fetchWithTimeout(`https://itunes.apple.com/lookup?id=${meta.appleId}&country=${country}`, {}, this.getLookupTimeoutMs());
+      if (!response.ok) return;
+      const json = (await response.json()) as { results?: Array<{ trackTimeMillis?: number }> } | null;
+      const length = json?.results?.[0]?.trackTimeMillis;
+      if (typeof length !== 'number' || !(length > 0) || this.followed.get(inputId) !== meta) return;
+      meta.duration = Math.round(length / 1000);
+      this.showDuration(inputId, meta.duration);
+    } catch (error) {
+      this.log.debug('line-in track length not found', { inputId, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  private showPlace(inputId: string, position: number): void {
+    for (const { id, mode, audiopath } of this.zones.getAllZoneStates()) {
+      if (mode === 'play' && parseLineInInputId(audiopath) === inputId) this.zones.inputs.updateInputTiming(id, position, 0);
+    }
+  }
+
+  /** On the room and not on its clock, which would end the music there. */
+  private showDuration(inputId: string, duration: number): void {
+    for (const { id, audiopath } of this.zones.getAllZoneStates()) {
+      if (parseLineInInputId(audiopath) === inputId) this.zones.applyPatch(id, { duration }, true);
+    }
   }
 
   private buildShazamWavBytes(pcm: Buffer, format: CaptureFormat): Buffer | null {
@@ -547,6 +642,7 @@ export class LineInMetadataService {
         coverurl: metadata.coverurl ?? undefined,
       });
     }
+    if (metadata.duration && this.followed.has(inputId)) this.showDuration(inputId, metadata.duration);
     this.lastLookup.set(inputId, Date.now());
     this.log.info('line-in metadata updated', {
       inputId,
@@ -609,11 +705,10 @@ export class LineInMetadataService {
     return DEFAULT_COOLDOWN_MS;
   }
 
-  private scheduleNextCheck(inputId: string): void {
+  private scheduleNextCheck(inputId: string, delayMs = this.getPollIntervalMs()): void {
     if (this.pollTimers.has(inputId)) {
       return;
     }
-    const delayMs = this.getPollIntervalMs();
     const timer = setTimeout(() => {
       this.pollTimers.delete(inputId);
       const stream = this.registry.getStream(inputId);

@@ -303,6 +303,10 @@ function onPlayerPosition(
   if (!ctx) {
     return;
   }
+  // The player behind it holds the music, so the clock of the room runs on.
+  if (ctx.inputMode === 'linein' && ctx.state.mode === 'pause') {
+    return;
+  }
   const controllerId = resolveZoneStateControllerId(ctx.config);
   const stateAudiopath = typeof ctx.state.audiopath === 'string' ? ctx.state.audiopath.trim() : '';
   if (controllerId !== 'internal' && !stateAudiopath) {

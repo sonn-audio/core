@@ -33,7 +33,7 @@ import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { EnginePort } from '@/ports/EnginePort';
 import type { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import type { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
-import type { BluetoothNowPlayingSink } from '@/adapters/http/sonnClientApi/sonnClientApiHandler';
+import type { BluetoothNowPlayingSink, LineInDeckSink } from '@/adapters/http/sonnClientApi/sonnClientApiHandler';
 import type { StreamEvents } from '@/adapters/http/streams/streamEvents';
 import type { LoxoneCommandProcessor } from '@/adapters/loxone/http/commandProcessor';
 import type { ConnectionRegistry } from '@/adapters/loxone/ws/connectionRegistry';
@@ -61,6 +61,7 @@ export type TransportSurfaceDeps = {
     beolinkQueue?: BeolinkQueueRoute;
     /** The Bluetooth input, so a phone's now-playing reaches the room it is playing in. */
     bluetoothInput?: BluetoothNowPlayingSink;
+    lineInDecks?: LineInDeckSink;
     browserZoneRegistry: BrowserZoneRegistry;
     connectionRegistry: ConnectionRegistry;
     dlnaInput?: DlnaInputService;
@@ -123,6 +124,8 @@ export class HttpService {
       config.port,
       options.lineInActivation,
       options.bluetoothInput,
+      undefined,
+      options.lineInDecks,
     );
     this.browseService = new BrowseService(options.contentManager, (service, folderId) =>
       options.collection.find(service, folderId),

@@ -76,6 +76,7 @@ import { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInputServi
 import { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
 import { createLineInSourceAdapter } from '@/adapters/inputs/linein/lineInSourceAdapter';
+import { LineInDeckService } from '@/application/inputs/lineInDeckService';
 import { createLineInActivationService } from '@/application/inputs/lineInActivationService';
 import { SendspinHookRegistry } from '@/adapters/outputs/sendspin/sendspinHookRegistry';
 import { SpotifyDeviceRegistry } from '@/adapters/outputs/spotify/deviceRegistry';
@@ -349,6 +350,7 @@ export function createRuntime(): Runtime {
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);
   const lineInActivation = new LineInActivationRegistry();
   const lineInMetadataService = new LineInMetadataService(lineInRegistry);
+  const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService });
   const beolinkNetwork = new BeolinkNetwork(configPort);
   const beolinkLineInService = new BeolinkLineInService({
     configPort,
@@ -921,6 +923,7 @@ export function createRuntime(): Runtime {
       discs: {
         has: (inputId) => lineInActivationService.hasDiscs(inputId),
         play: (inputId, disc) => void lineInActivationService.sendCommandIfControllable(inputId, 'disc', [String(disc)]),
+        now: (inputId) => ({ disc: lineInDecks.discOf(inputId), track: lineInDecks.trackOf(inputId) }),
       },
       handleCommand: (zoneId, command, payload) => zoneManager.handleCommand(zoneId, command, payload),
       powerOff: (zoneId) => void zoneManager.powerOffImmediately(zoneId),
@@ -1018,6 +1021,7 @@ export function createRuntime(): Runtime {
       lineInActivation,
       lineInActivationService,
       bluetoothInput: bluetoothInputService,
+      lineInDecks,
       sendspinLineInService,
       beolinkLineInService,
       beolinkSharedSources,

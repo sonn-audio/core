@@ -6,7 +6,7 @@ import { BeolinkAppRooms, type BeolinkAppProduct } from '../src/adapters/inputs/
 import type { BeoremoteCandidate } from '../src/application/beoremote/beoremoteMenu';
 import type { ApiEvent, ApiZoneState } from '../src/domain/zones/apiTypes';
 
-type Playing = { source: string | null; state: string; track?: { title: string; duration?: number; disc?: number } | null; position?: number; leader?: AppLeader | null };
+type Playing = { source: string | null; state: string; track?: { title: string; duration?: number; disc?: number; number?: number } | null; position?: number; leader?: AppLeader | null };
 
 class FakeProduct extends EventEmitter {
   running = false;
@@ -71,7 +71,7 @@ function house(on = true) {
   const volumes: unknown[] = [];
   const products: FakeProduct[] = [];
   const asked: unknown[] = [];
-  const state = { zones: [zone(9, 'Woonkamer'), zone(10, 'Keuken')], choices: [turntable, station], stopped: 0 };
+  const state = { zones: [zone(9, 'Woonkamer'), zone(10, 'Keuken')], choices: [turntable, station], stopped: 0, deck: { disc: null, track: null } as { disc: number | null; track: number | null } };
   let tell: ((event: ApiEvent) => void) | null = null;
   const rooms = new BeolinkAppRooms(
     {
@@ -87,7 +87,7 @@ function house(on = true) {
       },
       choices: async () => state.choices,
       choose: async (id, action) => void asked.push([id, action]),
-      discs: { has: (inputId) => inputId === 'cd', play: (inputId, disc) => void asked.push(['disc', inputId, disc]) },
+      discs: { has: (inputId) => inputId === 'cd', play: (inputId, disc) => void asked.push(['disc', inputId, disc]), now: () => state.deck },
       handleCommand: (id, command, payload) => void asked.push([id, command, payload]),
       powerOff: (id) => void asked.push([id, 'off']),
       queue: {
@@ -173,6 +173,9 @@ test('B&O app: the room that is the source manager is another product, and a dis
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(asked, [['disc', 'cd', 2]], 'it plays already, so only the disc changes');
   assert.equal(core.playing!.track!.disc, 2);
+  state.deck = { disc: 4, track: 7 };
+  tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', source: { kind: 'linein', id: 'cd', name: 'BeoSound 9000' } } as never) });
+  assert.deepEqual([core.playing!.track!.disc, core.playing!.track!.number], [4, 7], 'a changer that tells what plays is believed');
   core.emit('disc', 'linein-tt', 3);
   assert.equal(asked.length, 1, 'a turntable has none');
   await rooms.stop();
