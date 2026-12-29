@@ -85,6 +85,8 @@ export type AdminApiOptions = {
   apiEventHub?: ApiEventHub;
   /** Drives /mqtt/status and applies a saved broker change without a restart. */
   mqttPublisher?: MqttPublisher;
+  /** The rooms in the B&O app; `sync` brings them in line with the setting. */
+  beolinkApp?: { sync(): Promise<void> };
   musicAssistantStreamService: MusicAssistantStreamService;
   /** Shared streaming write path for the admin UI's drop zone. */
   webdav?: WebdavServer;
@@ -245,6 +247,7 @@ export class AdminApiHandler {
   private readonly inputSenders?: InputSenders;
   private readonly apiEventHub?: ApiEventHub;
   private readonly mqttPublisher?: MqttPublisher;
+  private readonly beolinkApp?: { sync(): Promise<void> };
   private readonly musicAssistantStreamService: MusicAssistantStreamService;
   private readonly webdav?: WebdavServer;
   private readonly snapcastCore: SnapcastCore;
@@ -294,6 +297,7 @@ export class AdminApiHandler {
     this.inputSenders = options.inputSenders;
     this.apiEventHub = options.apiEventHub;
     this.mqttPublisher = options.mqttPublisher;
+    this.beolinkApp = options.beolinkApp;
     this.musicAssistantStreamService = options.musicAssistantStreamService;
     this.webdav = options.webdav;
     this.snapcastCore = options.snapcastCore;
@@ -489,6 +493,7 @@ export class AdminApiHandler {
       ...buildBeolinkRoutes({
         log: this.log,
         configPort: this.configPort,
+        syncApp: () => this.beolinkApp?.sync() ?? Promise.resolve(),
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),

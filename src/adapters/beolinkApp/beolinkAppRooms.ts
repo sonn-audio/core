@@ -1,0 +1,221 @@
+import {
+  AppProduct,
+  MdnsDiscovery,
+  type AppCommand,
+  type AppProductOptions,
+  type AppSource,
+  type Publisher,
+} from '@sonn-audio/node-beolink';
+import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
+import type { BeoremoteCandidate } from '@/application/beoremote/beoremoteMenu';
+import type { ApiEvent, ApiZoneState } from '@/domain/zones/apiTypes';
+import { roomSerial } from '@/domain/outputs/beolinkOutputConfig';
+import type { ConfigPort } from '@/ports/ConfigPort';
+import { createLogger } from '@/shared/logging/logger';
+
+/** A room keeps its port: the app looks for it where it was when it was added. */
+const FIRST_PORT = 17_300;
+const PORTS = 500;
+/** Line-ins and rooms change without a word, so they are looked at again now and then. */
+const LOOK_EVERY_MS = 60_000;
+
+/** The part of the library used here; injectable for tests. */
+export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'setSources' | 'setPlaying' | 'setVolume' | 'on'>;
+export type BeolinkAppLibrary = {
+  publisher(address: string): Publisher & { stop(): Promise<void> };
+  product(options: AppProductOptions): BeolinkAppProduct;
+};
+
+export type BeolinkAppDeps = {
+  configPort: Pick<ConfigPort, 'getConfig' | 'getSystemConfig'>;
+  eventHub: Pick<ApiEventHub, 'subscribe'>;
+  /** The rooms of the house; not a browser tab. */
+  getZones: () => ApiZoneState[];
+  isListed: (zoneId: number) => boolean;
+  /** What can be chosen in a room, in the order it is shown. */
+  choices: (zoneId: number) => Promise<BeoremoteCandidate[]>;
+  choose: (zoneId: number, action: BeoremoteCandidate['action']) => Promise<void>;
+  handleCommand: (zoneId: number, command: string, payload?: string) => void;
+  powerOff: (zoneId: number) => void;
+};
+
+type Room = {
+  name: string;
+  serial: string;
+  product: BeolinkAppProduct;
+  choices: Map<string, BeoremoteCandidate>;
+  zone: ApiZoneState | null;
+  /** The last choice in the app, with what played before it and what it turned out to be. */
+  chosen: { id: string; before: string | undefined; source?: string } | null;
+};
+
+const library: BeolinkAppLibrary = {
+  publisher: (address) => new MdnsDiscovery(address),
+  product: (options) => new AppProduct(options),
+};
+
+const COMMANDS: Record<AppCommand, string> = { play: 'play', pause: 'pause', stop: 'stop', next: 'next', previous: 'previous' };
+
+/**
+ * Every room of the house as a product in the B&O app, to be added there like a BeoSound Core. What can be chosen
+ * in a room are the line-ins and the favorites, as on a B&O remote.
+ */
+export class BeolinkAppRooms {
+  private readonly log = createLogger('Http', 'BeoLinkApp');
+  private readonly rooms = new Map<number, Room>();
+  private publisher: (Publisher & { stop(): Promise<void> }) | null = null;
+  private unsubscribe: (() => void) | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  /** One change at a time: a setting can be switched faster than ports open. */
+  private work: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly deps: BeolinkAppDeps,
+    private readonly lib: BeolinkAppLibrary = library,
+  ) {}
+
+  /** Brings the app in line with the setting and the rooms there are. */
+  public sync(): Promise<void> {
+    return this.next(() => (this.deps.configPort.getConfig().beolink?.app === true ? this.update() : this.close()));
+  }
+
+  public stop(): Promise<void> {
+    return this.next(() => this.close());
+  }
+
+  private next(step: () => Promise<void>): Promise<void> {
+    this.work = this.work.then(step).catch((err: unknown) => this.log.warn('B&O app rooms not up to date', { message: message(err) }));
+    return this.work;
+  }
+
+  private async update(): Promise<void> {
+    const { ip, uuid, macId } = this.deps.configPort.getSystemConfig().audioserver;
+    if (!ip) throw new Error('this server has no address set');
+    this.publisher ??= this.lib.publisher(ip);
+    this.unsubscribe ??= this.deps.eventHub.subscribe((event) => this.hear(event));
+    this.timer ??= setInterval(() => void this.sync(), LOOK_EVERY_MS);
+    this.timer.unref();
+
+    const zones = this.deps.getZones();
+    for (const [id, room] of this.rooms) {
+      if (zones.some((zone) => zone.id === id && zone.name === room.name)) continue;
+      this.rooms.delete(id);
+      await room.product.stop();
+    }
+    for (const zone of zones) {
+      if (!this.rooms.has(zone.id)) await this.open(zone, ip, macId || uuid);
+      await this.offer(zone.id);
+    }
+  }
+
+  private async open(zone: ApiZoneState, address: string, server: string): Promise<void> {
+    // Its own range of numbers: the app does not add a product with a number it knows from another one.
+    const serial = roomSerial(`${server}:app`, zone.id, new Set([...this.rooms.values()].map((room) => room.serial)));
+    const port = FIRST_PORT + (zone.id % PORTS);
+    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher! });
+    const room: Room = { name: zone.name, serial, product, choices: new Map(), zone: null, chosen: null };
+    product.on('source', (id) => void this.start(zone.id, room, id));
+    product.on('command', (command) => this.deps.handleCommand(zone.id, COMMANDS[command]));
+    product.on('off', () => this.deps.powerOff(zone.id));
+    product.on('level', (level) => this.deps.handleCommand(zone.id, 'volume', String(level)));
+    product.on('muted', (muted) => this.deps.handleCommand(zone.id, 'mute', muted ? '1' : '0'));
+    product.on('unhandled', (question) => this.log.debug('the B&O app asked something else', { zoneId: zone.id, ...question }));
+    this.show(room, zone);
+    try {
+      await product.start();
+    } catch (err) {
+      this.log.warn('room not shown in the B&O app', { zoneId: zone.id, port, message: message(err) });
+      return;
+    }
+    this.rooms.set(zone.id, room);
+    this.log.info('room shown in the B&O app', { zoneId: zone.id, name: zone.name, serial, port });
+  }
+
+  private async offer(zoneId: number): Promise<void> {
+    const room = this.rooms.get(zoneId);
+    if (!room) return;
+    const choices = await this.deps.choices(zoneId);
+    room.choices = new Map(choices.filter(({ action }) => action.kind !== 'inert').map((choice, index) => [sourceId(choice, index), choice]));
+    room.product.setSources([...room.choices].map(([id, { name }]): AppSource => ({ id, name })));
+    if (room.zone) this.show(room, room.zone);
+  }
+
+  private async start(zoneId: number, room: Room, id: string): Promise<void> {
+    const choice = room.choices.get(id);
+    if (!choice) return;
+    room.chosen = { id, before: room.zone?.source?.id };
+    this.log.info('chosen in the B&O app', { zoneId, name: choice.name });
+    try {
+      await this.deps.choose(zoneId, choice.action);
+    } catch (err) {
+      this.log.warn('choice in the B&O app did not start', { zoneId, name: choice.name, message: message(err) });
+    }
+  }
+
+  /** The hub drops a subscriber that throws, so nothing here may. */
+  private hear(event: ApiEvent): void {
+    try {
+      if (event.type === 'zone.changed') {
+        if (!this.deps.isListed(event.zone.id)) return;
+        const room = this.rooms.get(event.zone.id);
+        if (room?.name === event.zone.name) this.show(room, event.zone);
+        else void this.sync();
+      } else if (event.type === 'zone.progress') {
+        const room = this.rooms.get(event.id);
+        if (room?.zone) this.show(room, { ...room.zone, position: event.position });
+      } else if (event.type === 'favorites.changed') {
+        if (this.rooms.has(event.id)) void this.next(() => this.offer(event.id));
+      }
+    } catch (err) {
+      this.log.warn('B&O app not told of a change', { message: message(err) });
+    }
+  }
+
+  private show(room: Room, zone: ApiZoneState): void {
+    room.zone = zone;
+    const { track, duration, position } = zone;
+    room.product.setPlaying({
+      source: this.sourceOf(room, zone),
+      state: zone.state === 'playing' ? 'play' : zone.state === 'paused' ? 'pause' : 'stop',
+      track: track && {
+        title: track.title || zone.source?.name || room.name,
+        ...(track.artist ? { artist: track.artist } : {}),
+        ...(track.album ? { album: track.album } : {}),
+        ...(track.coverUrl ? { image: track.coverUrl } : {}),
+        ...(duration > 0 ? { duration } : {}),
+      },
+      position,
+    });
+    room.product.setVolume(zone.volume, zone.muted);
+  }
+
+  /** Which of the choices plays. A favorite can play under another name than it was kept under, so the choice is remembered. */
+  private sourceOf(room: Room, zone: ApiZoneState): string | null {
+    const now = zone.source?.id;
+    if (!now) return null;
+    for (const [id, { action }] of room.choices) {
+      if (action.kind === 'lineIn' ? now.replace(/^linein:(\/\/)?/, '') === action.inputId && now.startsWith('linein:') : 'audiopath' in action && action.audiopath === now) return id;
+    }
+    const { chosen } = room;
+    if (!chosen) return null;
+    if (chosen.source === undefined && now !== chosen.before) chosen.source = now;
+    return chosen.source === now && room.choices.has(chosen.id) ? chosen.id : null;
+  }
+
+  private async close(): Promise<void> {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    const products = [...this.rooms.values()].map((room) => room.product);
+    this.rooms.clear();
+    await Promise.all(products.map((product) => product.stop()));
+    const { publisher } = this;
+    this.publisher = null;
+    await publisher?.stop();
+  }
+}
+
+const sourceId = ({ id }: BeoremoteCandidate, index: number): string => (id ?? `choice-${index}`).replace(/[^\w-]/g, '_');
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));

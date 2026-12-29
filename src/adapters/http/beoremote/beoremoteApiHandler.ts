@@ -22,7 +22,6 @@ import { readJsonBody, sendJson } from '@/adapters/http/adminApi/helpers/httpUti
 import {
   activeSourceToIndex,
   resolveBeoremoteSelection,
-  type BeoremoteAction,
   type BeoremoteSelectList,
 } from '@/application/beoremote/beoremoteMenu';
 import {
@@ -43,6 +42,7 @@ import {
   zoneBeoremoteConfig,
   type BeoremoteMenuSourceDeps,
 } from '@/adapters/http/beoremote/beoremoteMenuSource';
+import { startBeoremoteAction } from '@/adapters/http/beoremote/beoremoteActions';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 
 const API_PREFIX = '/api/beoremote';
@@ -211,7 +211,7 @@ export class BeoremoteApiHandler {
     }
 
     try {
-      await this.performAction(zoneId, resolved.action);
+      await startBeoremoteAction(this.deps, zoneId, resolved.action);
     } catch (error) {
       this.log.warn('beoremote selection failed to start', {
         zoneId,
@@ -409,35 +409,6 @@ export class BeoremoteApiHandler {
       return activeSourceToIndex(Number(body.active_source));
     }
     return null;
-  }
-
-  private async performAction(zoneId: number, action: BeoremoteAction): Promise<void> {
-    switch (action.kind) {
-      case 'favorite':
-        await this.deps.zoneManager.playContent(zoneId, action.audiopath, 'favorite', {
-          title: action.title ?? '',
-          artist: action.artist ?? '',
-          album: action.album ?? '',
-          coverurl: action.coverurl ?? '',
-        });
-        return;
-      case 'radio':
-      case 'content':
-        await this.deps.zoneManager.playContent(zoneId, action.audiopath, 'serviceplay', {
-          title: action.title ?? '',
-          artist: 'artist' in action ? action.artist ?? '' : '',
-          album: 'album' in action ? action.album ?? '' : '',
-          coverurl: action.coverurl ?? '',
-        });
-        return;
-      case 'lineIn':
-        // Synchronous, and deliberately not awaited into anything: the service
-        // parks the zone on "no signal" until audio actually arrives.
-        this.deps.lineIn.activateLineIn(zoneId, action.inputId);
-        return;
-      case 'inert':
-        return;
-    }
   }
 
   /**

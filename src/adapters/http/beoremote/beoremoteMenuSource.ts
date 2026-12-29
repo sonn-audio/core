@@ -67,7 +67,7 @@ export function isZoneBeoremoteEnabled(configPort: ConfigPort, zoneId: number): 
  * Favorites in slot order. Slot is the user's own arrangement and is stable across
  * rebuilds, which is exactly what limit 2 needs; array order after a reorder is not.
  */
-async function favoriteCandidates(
+export async function favoriteCandidates(
   deps: BeoremoteMenuSourceDeps,
   zoneId: number,
 ): Promise<BeoremoteCandidate[]> {
@@ -102,7 +102,7 @@ async function favoriteCandidates(
  * Line-in inputs, in config order. Config order is what the admin UI shows and is
  * stable across rebuilds, which is what the remote's position-as-identity needs.
  */
-function lineInCandidates(deps: BeoremoteMenuSourceDeps): BeoremoteCandidate[] {
+export function lineInCandidates(deps: BeoremoteMenuSourceDeps): BeoremoteCandidate[] {
   let inputs: ReturnType<LineInActivationService['listLineInInputs']> = [];
   try {
     inputs = deps.lineIn.listLineInInputs();

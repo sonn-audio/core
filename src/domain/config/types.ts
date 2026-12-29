@@ -11,8 +11,11 @@ export interface AudioServerConfig {
    * reach this server's music.
    */
   mqtt?: MqttConfig;
-  /** Offers Bang & Olufsen products as speakers over BeoLink Multiroom. Off when absent. */
-  beolink?: { enabled?: boolean };
+  /**
+   * Bang & Olufsen. `enabled` offers its products as speakers over BeoLink Multiroom, `app` shows the rooms in
+   * the B&O app. Both off when absent.
+   */
+  beolink?: { enabled?: boolean; app?: boolean };
   /**
    * Devices running Sonn Client. Top-level for the same reason `mqtt` is: these are machines this
    * server administers, not another way to reach its music.

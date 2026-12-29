@@ -13,6 +13,9 @@ import { createContentAdapter } from '@/adapters/content/ContentAdapter';
 import { toLoxoneAudiopath } from '@/domain/zones/bridgeIdentity';
 import { ServerLifecycle } from '@/domain/server/lifecycle';
 import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
+import { BeolinkAppRooms } from '@/adapters/beolinkApp/beolinkAppRooms';
+import { startBeoremoteAction } from '@/adapters/http/beoremote/beoremoteActions';
+import { favoriteCandidates, lineInCandidates } from '@/adapters/http/beoremote/beoremoteMenuSource';
 import { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
 import { MediaServer } from '@/adapters/mediaserver/mediaServer';
 import { JellyfinApi } from '@/adapters/jellyfin/jellyfinApi';
@@ -554,6 +557,7 @@ export function createRuntime(): Runtime {
   let browserZoneRegistry: BrowserZoneRegistry | null = null;
   let restartInFlight = false;
   let mqttPublisher: MqttPublisher | null = null;
+  let beolinkApp: BeolinkAppRooms | null = null;
   const lifecycle = new ServerLifecycle();
 
   async function handleReinitialize(): Promise<boolean> {
@@ -827,6 +831,23 @@ export function createRuntime(): Runtime {
       mqttListed,
     );
 
+    // The rooms in the B&O app. A choice there starts like one on a B&O remote, from the same lists.
+    const choiceDeps = { configPort, favorites: favoritesManager, contentManager, lineIn: lineInActivationService };
+    beolinkApp = new BeolinkAppRooms({
+      configPort,
+      eventHub: apiEventHub,
+      getZones: () =>
+        zoneManager
+          .getAllZoneStates()
+          .filter((state) => mqttListed(state.id))
+          .map((state) => projectZone(state, apiZoneLookups)),
+      isListed: mqttListed,
+      choices: async (zoneId) => [...lineInCandidates(choiceDeps), ...(await favoriteCandidates(choiceDeps, zoneId))],
+      choose: (zoneId, action) => startBeoremoteAction({ zoneManager, lineIn: lineInActivationService }, zoneId, action),
+      handleCommand: (zoneId, command, payload) => zoneManager.handleCommand(zoneId, command, payload),
+      powerOff: (zoneId) => void zoneManager.powerOffImmediately(zoneId),
+    });
+
     // Subsonic API: exposes the same browsable content (library, radio, bridges)
     // over the Subsonic REST protocol at /rest/*. Stateless and gated on
     // content.subsonic.enabled, so it needs no lifecycle of its own.
@@ -934,6 +955,7 @@ export function createRuntime(): Runtime {
       streamProxyRoutes: streamProviders.proxyRoutes,
       mediaServer,
       mqttPublisher,
+      beolinkApp,
       alerts: alertsPort,
       subsonic: subsonicApi,
       jellyfin: jellyfinApi,
@@ -978,6 +1000,7 @@ export function createRuntime(): Runtime {
     // Deliberately not awaited into the startup path: an unreachable broker must not
     // hold up a server that plays music perfectly well without one. It retries itself.
     void mqttPublisher.start();
+    void beolinkApp.sync();
 
     /*
      * Name this server to sendspin clients, and offer the encrypted path.
@@ -1079,6 +1102,9 @@ export function createRuntime(): Runtime {
       // Says goodbye on the availability topic, so consumers see us go rather than
       // waiting for the broker to notice a dropped connection.
       services.push({ name: 'mqtt', stop: () => mqttPublisher!.stop() });
+    }
+    if (beolinkApp) {
+      services.push({ name: 'beolink-app', stop: () => beolinkApp!.stop() });
     }
     if (networkService) {
       services.push({ name: 'network', stop: () => networkService!.stop() });
