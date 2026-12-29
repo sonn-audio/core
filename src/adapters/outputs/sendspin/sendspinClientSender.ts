@@ -285,6 +285,17 @@ export class SendspinClientSender {
     this.sendStaticDelay();
   }
 
+  /** The delay was set on the player itself, so there is nothing to send. */
+  public takeLatencyMs(ms: number): void {
+    this.configuredLatencyMs = ms;
+    configuredDelayByClient.set(this.clientId, ms);
+  }
+
+  /** A change of the operator is still to reach the client. */
+  public get isDelayPending(): boolean {
+    return this.delayPending;
+  }
+
   /**
    * Send the delay if the operator changed it since the client last got it.
    *

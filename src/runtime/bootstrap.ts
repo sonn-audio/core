@@ -121,6 +121,7 @@ import { CollectionIndex } from '@/adapters/content/collectionIndex';
 import { FileCollectionStore } from '@/adapters/content/collectionStore';
 import { DiscoverIndex } from '@/adapters/content/discoverIndex';
 import { publishGroupEvents } from '@/adapters/http/api/groupEvents';
+import { setOutputDelayMs } from '@/adapters/http/outputDelay';
 import { withApiEvents, projectZone, type ApiZoneLookups } from '@/adapters/http/api/apiNotifierTap';
 import { resolveUriFromRef } from '@/domain/media/browseRef';
 import { withDlnaReflection } from '@/adapters/inputs/dlna/dlnaNotifierTap';
@@ -488,7 +489,19 @@ export function createRuntime(): Runtime {
     zoneManager: zoneManagerProxy,
     groupManager,
     groupTracker,
-    outputHandlers: outputHandlersProxy,
+    outputHandlers: {
+      ...outputHandlersProxy,
+      onOutputDelay: (zoneId, delayMs) => {
+        if (!configPort.getConfig().zones.some(({ id }) => id === zoneId)) return false;
+        void setOutputDelayMs({ configPort, setOutputLatency: (id, ms) => requireZoneManager().setOutputLatency(id, ms) }, zoneId, delayMs)
+          .then(() => {
+            const state = requireZoneManager().getZoneState(zoneId);
+            if (state) apiEventHub.publishZoneChanged(projectZone(state, apiZoneLookups));
+          })
+          .catch((err: unknown) => createLogger('Server').warn('delay of a player not kept', { zoneId, message: err instanceof Error ? err.message : String(err) }));
+        return true;
+      },
+    },
     config: configPort,
     spotifyManagerProvider,
     spotifyDeviceRegistry,

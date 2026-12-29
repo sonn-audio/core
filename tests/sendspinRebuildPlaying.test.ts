@@ -124,8 +124,38 @@ function build(state: PlaybackSession['state'], zoneId = 2, groupStream = false)
   const identify = () => hooks.get('woonkamer')!.onIdentified!(playerSession(), null as never);
   const report = (volume: number) =>
     hooks.get('woonkamer')!.onPlayerState!(playerSession(), { state: 'synchronized', volume, muted: false } as never);
-  return { output, audioSession, starts, identify, joined, commands, report };
+  return { handlers: ports.outputHandlers as Record<string, unknown>, output, audioSession, starts, identify, joined, commands, report };
 }
+
+test('a delay set on the player itself becomes that of the room, one we sent or that it repeats does not', async () => {
+  let says: number | undefined = 50;
+  const client = Object.assign(playerSession(), { getPlayerTiming: () => ({ staticDelayMs: says }), getPlayerSupportedCommands: () => ['volume', 'set_static_delay'] });
+  const restore = stubCore(new Map([['woonkamer', client]]));
+  const kept: number[] = [];
+  let isRoom = true;
+  const { output, report, handlers } = build('stopped') as never as { output: any; report(volume: number): void; handlers: Record<string, unknown> };
+  handlers.onOutputDelay = (_zoneId: number, ms: number) => (isRoom && kept.push(ms), isRoom);
+  try {
+    // Connected before the room had it, and the room has no delay of its own.
+    await Promise.resolve();
+    assert.deepEqual([kept, output.getSyncStatus().delayMs], [[50], 50]);
+    says = 40;
+    report(20);
+    assert.deepEqual([kept, output.getSyncStatus().delayMs], [[50, 40], 40]);
+    // Set here: until the player says so its session holds the old one.
+    output.setLatencyMs(5);
+    report(21);
+    assert.deepEqual([kept, output.getSyncStatus().delayMs], [[50, 40], 5]);
+    // A browser is no room in the config: it keeps the delay it was given.
+    isRoom = false;
+    says = 0;
+    report(22);
+    assert.equal(output.getSyncStatus().delayMs, 5);
+  } finally {
+    await output.dispose();
+    restore();
+  }
+});
 
 /** The zone plays, and its output is replaced by a new one, as a config change does. */
 async function rebuiltWhilePlaying() {

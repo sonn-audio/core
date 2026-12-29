@@ -326,6 +326,7 @@ export class SendspinOutput implements ZoneOutput {
     return typeof reported === 'number' && reported >= 0 ? reported : null;
   }
 
+  private lastReportedDelayMs: number | null = null;
   private lastMetadataSignature: string | null = null;
   private lastStreamSignature: string | null = null;
   private lastPlayRequestAtMs: number | null = null;
@@ -548,6 +549,7 @@ export class SendspinOutput implements ZoneOutput {
         }
         this.clientConnected = false;
         this.activeSession = null;
+        this.lastReportedDelayMs = null;
         this.initialClientStateSkipped = false;
         this.lastClientStateSignature = null;
         this.lastLoggedClientState = null;
@@ -599,6 +601,7 @@ export class SendspinOutput implements ZoneOutput {
           zoneId: this.zoneId,
           clientId: this.clientId,
         });
+        this.takeReportedDelay(config.latencyMs === undefined);
         hooks.onIdentified(existing);
       });
     }
@@ -1067,7 +1070,22 @@ export class SendspinOutput implements ZoneOutput {
     }
   }
 
+  /**
+   * A delay set on the player itself becomes that of the room, so it is what the room shows and is changed from there.
+   *
+   * Only when the player says another one than before: it does not mention the one it was just sent until it has
+   * something else to say, and until then its session holds the old one.
+   */
+  private takeReportedDelay(isNew = true): void {
+    const reported = this.reportedStaticDelayMs();
+    if (reported === null || reported === this.lastReportedDelayMs) return;
+    this.lastReportedDelayMs = reported;
+    if (!isNew || reported === this.configuredLatencyMs || this.primary.isDelayPending) return;
+    if (this.ports.outputHandlers.onOutputDelay?.(this.zoneId, reported)) this.primary.takeLatencyMs(reported);
+  }
+
   private handleClientState(update: { state?: string; volume?: number; muted?: boolean }): void {
+    this.takeReportedDelay();
     const signature = JSON.stringify({
       state: update.state,
       volume: update.volume,

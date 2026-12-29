@@ -35,6 +35,8 @@ type OutputHandlers = {
   onQueueUpdate: (zoneId: number, items: QueueItem[], currentIndex: number) => void;
   onOutputError: (zoneId: number, reason?: string, origin?: PlaybackErrorOrigin) => void;
   onOutputState: (zoneId: number, state: OutputState) => void;
+  /** A player says what delay it has, set on the player itself. True when the room keeps it. */
+  onOutputDelay?: (zoneId: number, delayMs: number) => boolean;
 };
 
 type AudioManagerHandle = Pick<
