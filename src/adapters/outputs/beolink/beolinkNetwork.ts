@@ -56,7 +56,7 @@ export type BeolinkReceiver = {
   /** What the room listens to for a group of ours. Its session and audio are then not for the input. */
   leader(): AppLeader | null;
 };
-export type BeolinkReceiverProduct = { zoneId: number; name: string; serial: string };
+export type BeolinkReceiverProduct = { zoneId: number; name: string; serial: string; sourceManager?: boolean };
 export type BeolinkReceiverEvents = {
   /** Gets the room before anything can come in. */
   onRoom: (room: BeolinkRoom) => void;
@@ -98,8 +98,9 @@ type Receiving = BeolinkReceiverEvents & {
   released: boolean;
 };
 
-/** In the B&O app a room is a BeoSound Core; it is one here as well, as the app goes by the number. */
+/** In the B&O app a room is a BeoSound Core, or a Beoconnect Core; it is one here as well, as the app goes by the number. */
 const RECEIVER_MODEL = { type: '3051', item: '1293042' };
+const SOURCE_MANAGER_MODEL = { type: '3058', item: '1454530' };
 const REGISTER_AGAIN_MS = 30_000;
 /** The products can lose an entry, as when they rebuild their configuration while this server is away. */
 const CHECK_MS = 5 * 60_000;
@@ -299,7 +300,7 @@ export class BeolinkNetwork {
   }
 
   private async register(receiving: Receiving): Promise<void> {
-    const { zoneId: _zoneId, ...product } = receiving.product;
+    const { zoneId: _zoneId, sourceManager, ...product } = receiving.product;
     const gone = (): boolean => receiving.released || !this.receivers.has(receiving);
     for (let warned = false; !gone(); ) {
       try {
@@ -307,7 +308,7 @@ export class BeolinkNetwork {
         if (gone()) return;
         if (!receiving.room) {
           const { shares } = receiving;
-          receiving.room = shares ? link.addRoom(product, { listens: false, sources: shares }) : link.addRoom({ ...product, ...RECEIVER_MODEL });
+          receiving.room = shares ? link.addRoom(product, { listens: false, sources: shares }) : link.addRoom({ ...product, ...(sourceManager ? SOURCE_MANAGER_MODEL : RECEIVER_MODEL) });
           receiving.onRoom(receiving.room);
         }
         if (!(await until(() => gone() || Boolean(link.clock.state), this.timing.findMs))) throw new Error('the clock of the products was not heard');

@@ -918,6 +918,10 @@ export function createRuntime(): Runtime {
       },
       choices: async (zoneId) => [...lineInCandidates(choiceDeps), ...(await favoriteCandidates(choiceDeps, zoneId))],
       choose: (zoneId, action) => startBeoremoteAction({ zoneManager, lineIn: lineInActivationService }, zoneId, action),
+      discs: {
+        has: (inputId) => lineInActivationService.hasDiscs(inputId),
+        play: (inputId, disc) => void lineInActivationService.sendCommandIfControllable(inputId, 'disc', [String(disc)]),
+      },
       handleCommand: (zoneId, command, payload) => zoneManager.handleCommand(zoneId, command, payload),
       powerOff: (zoneId) => void zoneManager.powerOffImmediately(zoneId),
       queue: {
@@ -1017,6 +1021,7 @@ export function createRuntime(): Runtime {
       sendspinLineInService,
       beolinkLineInService,
       beolinkSharedSources,
+      beolinkInputService,
       dlnaLineInService,
       musicAssistantStreamService,
       spotifyInputService,

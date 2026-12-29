@@ -185,6 +185,7 @@ function createHandler(): AdminApiHandler {
     spotifyInputService,
     sendspinLineInService,
     beolinkSharedSources: { sync: () => undefined } as never,
+    beolinkInputService: { sourceManager: () => null } as never,
     beolinkLineInService: { refresh: () => undefined, sources: async () => [] } as never,
     musicAssistantStreamService,
     snapcastCore,

@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { WebProduct, type AppLeader, type AudioChunk, type ProductCommand, type ProductNews, type Session } from '@sonn-audio/node-beolink';
+import { ConnectCore, WebProduct, type AppLeader, type AudioChunk, type ProductCommand, type ProductNews, type Session } from '@sonn-audio/node-beolink';
 import type { BeolinkNetwork, BeolinkReceiver, BeolinkRoom } from '@/adapters/outputs/beolink/beolinkNetwork';
 import type { ZoneConfig } from '@/domain/config/types';
 import { beolinkOutputOf, roomSerial } from '@/domain/outputs/beolinkOutputConfig';
@@ -9,6 +9,9 @@ import { TimedPcm } from '@/shared/audio/timedPcm';
 import { createLogger } from '@/shared/logging/logger';
 
 const LABEL = 'beolink';
+/** A room that was one just before lets go of the ports within this time. */
+const PORTS_TRIES = 5;
+const PORTS_AGAIN_MS = 1000;
 /** Audio comes about two seconds early. Up to this long ahead it is waited for; then silence takes its place. */
 const LATEST_MS = 1000;
 const FILL_EVERY_MS = 100;
@@ -49,6 +52,8 @@ type Playing = {
 type Receiver = {
   zoneId: number;
   name: string;
+  /** Set up to be the source manager. It is one unless `managerRefused`. */
+  manager: boolean;
   serial: string;
   lease: BeolinkReceiver;
   room: BeolinkRoom | null;
@@ -72,12 +77,17 @@ export class BeolinkInputService {
   private readonly offered = new Map<string, AppLeader[]>();
   private controller: InputPlaybackController | null = null;
   private changed: () => void = () => undefined;
+  /** The room that is to be the source manager, while it is found out whether it can be. */
+  private asking: ZoneConfig | null = null;
+  private managerRefused = false;
   private groups: BeolinkGroups = { roomOf: () => null, join: () => false, leave: () => undefined };
 
   constructor(
     private readonly config: Pick<ConfigPort, 'getSystemConfig'>,
     private readonly network: Pick<BeolinkNetwork, 'receive' | 'products' | 'addressOf'>,
     private readonly openProduct: (address: string) => BeolinkLeaderProduct = (address) => new WebProduct(address),
+    private readonly managerFits: (address: string) => Promise<void> = (address) => ConnectCore.fits(address),
+    private readonly portsAgainMs = PORTS_AGAIN_MS,
   ) {}
 
   public configure(controller: InputPlaybackController): void {
@@ -95,14 +105,54 @@ export class BeolinkInputService {
 
   public syncZones(zones: ZoneConfig[]): void {
     const wanted = zones.filter((zone) => zone.inputs?.beolink?.enabled === true && !beolinkOutputOf(zone));
+    // There is one port 80, so one such room.
+    const manager = wanted.find((zone) => zone.inputs?.beolink?.sourceManager === true) ?? null;
+    if (this.asking && (this.asking.id !== manager?.id || this.asking.name !== manager.name)) this.asking = null;
     for (const [zoneId, receiver] of this.receivers) {
-      if (!wanted.some((zone) => zone.id === zoneId && zone.name === receiver.name)) this.close(receiver, true);
+      if (!wanted.some((zone) => zone.id === zoneId && zone.name === receiver.name && (zone === manager) === receiver.manager)) this.close(receiver, true);
     }
-    for (const zone of wanted) if (!this.receivers.has(zone.id)) this.open(zone);
+    for (const zone of wanted) {
+      if (this.receivers.has(zone.id)) continue;
+      if (zone !== manager) this.open(zone, false);
+      else if (!this.asking) void this.openManager(zone);
+    }
+    this.changed();
+  }
+
+  /** The room set up as the source manager, and whether it cannot be one because the ports for it are not free here. */
+  public sourceManager(): { zoneId: number; refused: boolean } | null {
+    const receiver = [...this.receivers.values()].find(({ manager }) => manager);
+    return receiver ? { zoneId: receiver.zoneId, refused: this.managerRefused } : null;
+  }
+
+  public isSourceManager(zoneId: number): boolean {
+    return this.receivers.get(zoneId)?.manager === true && !this.managerRefused;
+  }
+
+  private async openManager(zone: ZoneConfig): Promise<void> {
+    this.asking = zone;
+    let refused = '';
+    for (let tries = 1; ; tries++) {
+      try {
+        await this.managerFits(this.config.getSystemConfig().audioserver.ip);
+        refused = '';
+      } catch (err) {
+        refused = message(err);
+      }
+      if (this.asking !== zone) return;
+      if (!refused || tries === PORTS_TRIES) break;
+      await new Promise((resolve) => setTimeout(resolve, this.portsAgainMs));
+      if (this.asking !== zone) return;
+    }
+    this.asking = null;
+    this.managerRefused = refused !== '';
+    if (refused) this.log.warn('room is no source manager in the B&O app but a BeoSound Core: the ports 80 and 9339 are not free', { zoneId: zone.id, message: refused });
+    this.open(zone, true);
     this.changed();
   }
 
   public shutdown(): void {
+    this.asking = null;
     for (const receiver of [...this.receivers.values()]) this.close(receiver, false);
   }
 
@@ -181,15 +231,16 @@ export class BeolinkInputService {
     receiver.room?.leave().catch((err: unknown) => this.log.debug('session not left cleanly', { zoneId, message: message(err) }));
   }
 
-  private open(zone: ZoneConfig): void {
+  private open(zone: ZoneConfig, manager: boolean): void {
     const { uuid, macId } = this.config.getSystemConfig().audioserver;
     const taken = new Set([...this.receivers.values()].map(({ serial }) => serial));
     // Its own range of numbers: the app does not add a product with a number it knows from another one.
-    const serial = roomSerial(`${macId || uuid}:app`, zone.id, taken);
-    const receiver: Receiver = { zoneId: zone.id, name: zone.name, serial, lease: { release: async () => undefined, leader: () => null }, room: null, playing: null, heard: null, joining: null, borrowing: null };
+    const sourceManager = manager && !this.managerRefused;
+    const serial = roomSerial(`${macId || uuid}:${sourceManager ? 'manager' : 'app'}`, zone.id, taken);
+    const receiver: Receiver = { zoneId: zone.id, name: zone.name, manager, serial, lease: { release: async () => undefined, leader: () => null }, room: null, playing: null, heard: null, joining: null, borrowing: null };
     this.receivers.set(zone.id, receiver);
     receiver.lease = this.network.receive(
-      { zoneId: zone.id, name: zone.name, serial },
+      { zoneId: zone.id, name: zone.name, serial, ...(sourceManager ? { sourceManager } : {}) },
       { onRoom: (room) => this.attach(receiver, room), onLeader: () => this.changed() },
     );
   }

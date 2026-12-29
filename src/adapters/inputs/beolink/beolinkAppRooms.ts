@@ -1,5 +1,6 @@
 import {
   AppProduct,
+  ConnectCore,
   MdnsDiscovery,
   type AppCommand,
   type AppKind,
@@ -30,7 +31,7 @@ export const QUEUED: ReadonlySet<ApiSourceKind> = new Set<ApiSourceKind>(['track
 export type BeolinkAppProduct = Pick<AppProduct, 'start' | 'stop' | 'jid' | 'setSources' | 'setBorrowed' | 'setPlaying' | 'setListeners' | 'setVolume' | 'queueChanged' | 'on'>;
 export type BeolinkAppLibrary = {
   publisher(address: string): Publisher & { stop(): Promise<void> };
-  product(options: AppProductOptions): BeolinkAppProduct;
+  product(options: AppProductOptions, sourceManager: boolean): BeolinkAppProduct;
 };
 
 export type BeolinkAppDeps = {
@@ -38,6 +39,8 @@ export type BeolinkAppDeps = {
   /** The rooms that take BeoLink in: their numbers, and what they play along with. */
   receivers: {
     serialOf(zoneId: number): string | null;
+    /** Whether the app shows the discs of a changer in this room. */
+    isSourceManager(zoneId: number): boolean;
     leaderOf(zoneId: number): AppLeader | null;
     leave(zoneId: number): void;
     setVolume(zoneId: number, level: number, muted: boolean): void;
@@ -58,6 +61,11 @@ export type BeolinkAppDeps = {
   /** What can be chosen in a room, in the order it is shown. */
   choices: (zoneId: number) => Promise<BeoremoteCandidate[]>;
   choose: (zoneId: number, action: BeoremoteCandidate['action']) => Promise<void>;
+  /** The line-ins that are a changer. */
+  discs: {
+    has(inputId: string): boolean;
+    play(inputId: string, disc: number): void;
+  };
   handleCommand: (zoneId: number, command: string, payload?: string) => void;
   powerOff: (zoneId: number) => void;
   queue: {
@@ -68,6 +76,7 @@ export type BeolinkAppDeps = {
 
 type Room = {
   name: string;
+  serial: string;
   product: BeolinkAppProduct;
   choices: Map<string, BeoremoteCandidate>;
   zone: ApiZoneState | null;
@@ -77,7 +86,7 @@ type Room = {
 
 const library: BeolinkAppLibrary = {
   publisher: (address) => new MdnsDiscovery(address),
-  product: (options) => new AppProduct(options),
+  product: (options, sourceManager) => (sourceManager ? new ConnectCore(options) : new AppProduct(options)),
 };
 
 const COMMANDS: Record<Exclude<AppCommand, 'shuffle' | 'repeat'>, string> = { play: 'play', pause: 'pause', stop: 'stop', next: 'next', previous: 'previous' };
@@ -93,6 +102,8 @@ const COMMANDS: Record<Exclude<AppCommand, 'shuffle' | 'repeat'>, string> = { pl
 export class BeolinkAppRooms {
   private readonly log = createLogger('Input', 'BeoLinkApp');
   private readonly rooms = new Map<number, Room>();
+  /** The disc chosen last in every changer: it does not tell which one plays. */
+  private readonly discs = new Map<string, number>();
   private publisher: (Publisher & { stop(): Promise<void> }) | null = null;
   private unsubscribe: (() => void) | null = null;
   private timer: NodeJS.Timeout | null = null;
@@ -132,7 +143,7 @@ export class BeolinkAppRooms {
     this.timer.unref();
 
     for (const [id, room] of this.rooms) {
-      if (zones.some((zone) => zone.id === id && zone.name === room.name)) continue;
+      if (zones.some((zone) => zone.id === id && zone.name === room.name && this.deps.receivers.serialOf(id) === room.serial)) continue;
       this.rooms.delete(id);
       await room.product.stop();
     }
@@ -177,9 +188,10 @@ export class BeolinkAppRooms {
     if (!serial) return;
     const port = FIRST_PORT + (zone.id % PORTS);
     const queue = (start: number, count: number): AppQueue | null => this.queueOf(room, start, count);
-    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher!, queue });
-    const room: Room = { name: zone.name, product, choices: new Map(), zone: null, chosen: null };
+    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher!, queue }, this.deps.receivers.isSourceManager(zone.id));
+    const room: Room = { name: zone.name, serial, product, choices: new Map(), zone: null, chosen: null };
     product.on('source', (id) => void this.start(zone.id, room, id));
+    product.on('disc', (id, disc) => void this.playDisc(zone.id, room, id, disc));
     product.on('borrow', (leader) => void this.borrow(zone.id, leader));
     product.on('command', (command) => this.command(zone.id, room, command));
     product.on('queue', (change) => this.deps.queue.change(zone.id, change));
@@ -227,7 +239,7 @@ export class BeolinkAppRooms {
     if (!room) return;
     const choices = await this.deps.choices(zoneId);
     room.choices = new Map(choices.filter(({ action }) => action.kind !== 'inert').map((choice, index) => [sourceId(choice, index), choice]));
-    room.product.setSources([...room.choices].map(([id, { name }]): AppSource => ({ id, name })));
+    room.product.setSources([...room.choices].map(([id, { name }]): AppSource => ({ id, name, ...(this.changerOf(room, id) ? { discs: true } : {}) })));
     if (room.zone) this.show(room, room.zone);
   }
 
@@ -241,6 +253,21 @@ export class BeolinkAppRooms {
     } catch (err) {
       this.log.warn('choice in the B&O app did not start', { zoneId, name: choice.name, message: message(err) });
     }
+  }
+
+  /** The line-in behind a choice, when that is a changer. */
+  private changerOf(room: Room, id: string | null): string | null {
+    const action = id === null ? undefined : room.choices.get(id)?.action;
+    return action?.kind === 'lineIn' && this.deps.discs.has(action.inputId) ? action.inputId : null;
+  }
+
+  private async playDisc(zoneId: number, room: Room, id: string, disc: number): Promise<void> {
+    const inputId = this.changerOf(room, id);
+    if (!inputId) return;
+    this.discs.set(inputId, disc);
+    if (room.zone?.state !== 'playing' || this.sourceOf(room, room.zone) !== id) await this.start(zoneId, room, id);
+    this.deps.discs.play(inputId, disc);
+    if (room.zone) this.show(room, room.zone);
   }
 
   /** A product that sleeps can take its time to answer, so nothing waits for this. */
@@ -302,18 +329,21 @@ export class BeolinkAppRooms {
     room.zone = zone;
     const { track, duration, position, source } = zone;
     const kind: AppKind = source?.kind === 'linein' ? 'linein' : source?.kind === 'radio' ? 'radio' : 'music';
+    const chosen = this.sourceOf(room, zone);
+    const changer = this.changerOf(room, chosen);
     room.product.setPlaying({
-      source: this.sourceOf(room, zone),
+      source: chosen,
       state: zone.state === 'playing' ? 'play' : zone.state === 'paused' ? 'pause' : 'stop',
       kind,
-      track: track && {
-        title: track.title || zone.source?.name || room.name,
-        ...(track.artist ? { artist: track.artist } : {}),
-        ...(track.album ? { album: track.album } : {}),
-        ...(track.coverUrl ? { image: track.coverUrl } : {}),
+      track: track || changer ? {
+        title: track?.title || zone.source?.name || room.name,
+        ...(track?.artist ? { artist: track.artist } : {}),
+        ...(track?.album ? { album: track.album } : {}),
+        ...(track?.coverUrl ? { image: track.coverUrl } : {}),
         ...(duration > 0 ? { duration } : {}),
+        ...(changer ? { disc: this.discs.get(changer) ?? 1 } : {}),
         ...(kind === 'radio' && source?.name ? { station: source.name } : {}),
-      },
+      } : null,
       position,
       leader: this.deps.receivers.leaderOf(zone.id),
     });

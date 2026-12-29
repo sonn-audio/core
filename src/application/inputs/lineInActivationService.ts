@@ -156,6 +156,12 @@ export class LineInActivationService {
     return this.resolveLineInInputConfig(inputId)?.controllable === true;
   }
 
+  /** Whether this input is a changer whose discs can be chosen. */
+  public hasDiscs(inputId: string): boolean {
+    const input = this.resolveLineInInputConfig(inputId);
+    return input?.controllable === true && input.discs === true;
+  }
+
   /**
    * Send a command, but only to a source that can act on one.
    *

@@ -6,7 +6,7 @@ import { BeolinkAppRooms, type BeolinkAppProduct } from '../src/adapters/inputs/
 import type { BeoremoteCandidate } from '../src/application/beoremote/beoremoteMenu';
 import type { ApiEvent, ApiZoneState } from '../src/domain/zones/apiTypes';
 
-type Playing = { source: string | null; state: string; track?: { title: string; duration?: number } | null; position?: number; leader?: AppLeader | null };
+type Playing = { source: string | null; state: string; track?: { title: string; duration?: number; disc?: number } | null; position?: number; leader?: AppLeader | null };
 
 class FakeProduct extends EventEmitter {
   running = false;
@@ -16,7 +16,7 @@ class FakeProduct extends EventEmitter {
   volume: [number, boolean | undefined] | null = null;
   offered: { available: string[]; playing: string[] } | null = null;
   readonly jid: string;
-  constructor(readonly options: AppProductOptions) {
+  constructor(readonly options: AppProductOptions, readonly sourceManager = false) {
     super();
     this.jid = `room ${options.serial}`;
   }
@@ -59,7 +59,9 @@ function house(on = true) {
   const receivers = {
     on,
     leader: null as AppLeader | null,
-    serialOf: (id: number): string | null => (receivers.on && id < 1000 ? String(90000000 + id) : null),
+    manager: null as number | null,
+    serialOf: (id: number): string | null => (receivers.on && id < 1000 ? String(90000000 + id + (receivers.manager === id ? 500 : 0)) : null),
+    isSourceManager: (id: number) => receivers.manager === id,
     leaderOf: (): AppLeader | null => receivers.leader,
     leave: (id: number) => void asked.push([id, 'leave']),
     borrowable: async (): Promise<AppLeader[]> => [lineIn],
@@ -85,6 +87,7 @@ function house(on = true) {
       },
       choices: async () => state.choices,
       choose: async (id, action) => void asked.push([id, action]),
+      discs: { has: (inputId) => inputId === 'cd', play: (inputId, disc) => void asked.push(['disc', inputId, disc]) },
       handleCommand: (id, command, payload) => void asked.push([id, command, payload]),
       powerOff: (id) => void asked.push([id, 'off']),
       queue: {
@@ -97,8 +100,8 @@ function house(on = true) {
     },
     {
       publisher: () => ({ start: async () => undefined, stop: async () => void state.stopped++, publish: () => undefined, unpublish: () => undefined }),
-      product: (options) => {
-        const product = new FakeProduct(options);
+      product: (options, sourceManager) => {
+        const product = new FakeProduct(options, sourceManager);
         products.push(product);
         return product as unknown as BeolinkAppProduct;
       },
@@ -148,6 +151,31 @@ test('B&O app: nothing is shown until a room is switched on, and it goes when it
   receivers.on = false;
   await rooms.sync();
   assert.ok(products.every(({ running }) => !running) && !listens());
+});
+
+test('B&O app: the room that is the source manager is another product, and a disc chosen there plays', async () => {
+  const { rooms, receivers, products, state, asked, tell } = house();
+  state.choices = [{ name: 'BeoSound 9000', id: 'linein-cd', action: { kind: 'lineIn', inputId: 'cd' } }, turntable];
+  await rooms.sync();
+  receivers.manager = 9;
+  await rooms.sync();
+  assert.deepEqual(products.map(({ options, sourceManager, running }) => [options.serial, sourceManager, running]), [['90000009', false, false], ['90000010', false, true], ['90000509', true, true]]);
+  const core = products[2]!;
+  assert.deepEqual(core.sources, [{ id: 'linein-cd', name: 'BeoSound 9000', discs: true }, { id: 'linein-tt', name: 'Platenspeler' }]);
+
+  core.emit('disc', 'linein-cd', 5);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked.splice(0), [[9, { kind: 'lineIn', inputId: 'cd' }], ['disc', 'cd', 5]], 'the changer is on before it gets its disc');
+  tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', source: { kind: 'linein', id: 'cd', name: 'BeoSound 9000' } } as never) });
+  assert.deepEqual([core.playing!.source, core.playing!.track], ['linein-cd', { title: 'BeoSound 9000', disc: 5 }]);
+
+  core.emit('disc', 'linein-cd', 2);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked, [['disc', 'cd', 2]], 'it plays already, so only the disc changes');
+  assert.equal(core.playing!.track!.disc, 2);
+  core.emit('disc', 'linein-tt', 3);
+  assert.equal(asked.length, 1, 'a turntable has none');
+  await rooms.stop();
 });
 
 test('B&O app: a choice, a button and the volume reach the room', async () => {

@@ -735,6 +735,11 @@ export interface ZoneInputConfig {
  */
 export interface ZoneBeolinkConfig {
   enabled: boolean;
+  /**
+   * The room is a Beoconnect Core in the B&O app instead of a BeoSound Core, which shows the discs of a changer.
+   * The app reaches such a product on port 80 alone, so one room of a server can be one: the first that has this on.
+   */
+  sourceManager?: boolean;
 }
 
 /**
@@ -1042,6 +1047,8 @@ export interface LineInInputConfig {
    * a verb is a change to that script rather than to this server.
    */
   controllable?: boolean;
+  /** A changer with six discs, to choose from by the command `disc`. Only for a source that is controllable. */
+  discs?: boolean;
 }
 
 /**

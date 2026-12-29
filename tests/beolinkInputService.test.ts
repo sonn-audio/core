@@ -48,8 +48,8 @@ class FakeProduct extends EventEmitter {
   }
 }
 
-function house() {
-  const rooms: Array<{ name: string; serial: string; room: FakeRoom; released: boolean }> = [];
+function house(managerFits: () => Promise<void> = async () => undefined) {
+  const rooms: Array<{ name: string; serial: string; sourceManager?: boolean; room: FakeRoom; released: boolean }> = [];
   const products: FakeProduct[] = [];
   const calls: unknown[][] = [];
   const sources: Array<Extract<PlaybackSource, { kind: 'pipe' }>> = [];
@@ -71,6 +71,8 @@ function house() {
       products.push(product);
       return product as unknown as BeolinkLeaderProduct;
     },
+    managerFits,
+    1,
   );
   input.configure({
     startPlayback: (zoneId: number, label: string, source: PlaybackSource) => {
@@ -106,6 +108,51 @@ test('BeoLink input: a room is on the network only when it is switched on and pl
   assert.equal(rooms[2]!.serial, rooms[1]!.serial, 'another name, the same product');
   input.shutdown();
   assert.equal(rooms[2]!.released, false, 'the room stays known to the products when the server stops');
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
+
+test('BeoLink input: one room is the source manager, under a number of its own', async () => {
+  let taken = 2;
+  const { input, rooms, state } = house(async () => {
+    if (taken-- > 0) throw new Error('EADDRINUSE');
+  });
+  const manager = { inputs: { beolink: { enabled: true, sourceManager: true } } };
+  input.syncZones([room(1, 'Woonkamer'), room(2, 'Keuken')]);
+  const before = rooms[0]!.serial;
+  input.syncZones([room(1, 'Woonkamer', manager), room(2, 'Keuken', manager)]);
+  assert.deepEqual([rooms[0]!.released, input.serialOf(1), input.sourceManager()], [true, null, null], 'first it lets go of the ports');
+  input.syncZones([room(1, 'Woonkamer', manager), room(2, 'Keuken', manager)]);
+  const { changes } = state;
+  await settle();
+  assert.equal(rooms.length, 3);
+  assert.equal(rooms[2]!.sourceManager, true);
+  assert.notEqual(rooms[2]!.serial, before);
+  assert.ok(state.changes > changes);
+  assert.deepEqual([input.sourceManager(), input.isSourceManager(1), input.isSourceManager(2)], [{ zoneId: 1, refused: false }, true, false]);
+
+  input.syncZones([room(1, 'Woonkamer'), room(2, 'Keuken')]);
+  assert.deepEqual([rooms[3]!.serial, rooms[3]!.sourceManager, input.sourceManager()], [before, undefined, null]);
+  input.shutdown();
+});
+
+test('BeoLink input: without the ports for it, the source manager stays the product it was', async () => {
+  const { input, rooms } = house(async () => Promise.reject(new Error('EADDRINUSE')));
+  input.syncZones([room(1, 'Woonkamer', { inputs: { beolink: { enabled: true, sourceManager: true } } })]);
+  await settle();
+  assert.equal(rooms.length, 1);
+  assert.equal(rooms[0]!.sourceManager, undefined);
+  assert.deepEqual([input.sourceManager(), input.isSourceManager(1)], [{ zoneId: 1, refused: true }, false]);
+  input.shutdown();
+});
+
+test('BeoLink input: a source manager switched off while it is found out does not come up', async () => {
+  const { input, rooms } = house();
+  input.syncZones([room(1, 'Woonkamer', { inputs: { beolink: { enabled: true, sourceManager: true } } })]);
+  input.syncZones([]);
+  await settle();
+  assert.equal(rooms.length, 0);
+  input.shutdown();
 });
 
 test('BeoLink input: a room taken along plays what comes, at its moments, and stops when it ends', async () => {
