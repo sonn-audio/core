@@ -205,17 +205,22 @@ test('BeoLink input: the product pauses, and the room with it; it goes on when a
 });
 
 test('BeoLink input: a product that says it pauses has the room pause at once', () => {
-  const { input, rooms, calls, sources, chunk } = house();
+  const { input, rooms, products, calls, sources, chunk } = house();
   input.syncZones([room(1, 'Woonkamer')]);
   const { room: receiver } = rooms[0]!;
   receiver.emit('session', session);
   receiver.emit('audio', chunk(2000));
+  products[0]!.emit('news', { type: 'source', source: { id: `beoradio:${LEADER}`, name: 'B&O Radio' } });
+  products[0]!.emit('news', { type: 'station', name: 'Radio 4', text: 'Bach' });
+  const shown = calls.splice(1).at(-1);
   receiver.emit('paused', true);
   receiver.emit('paused', false);
   assert.deepEqual(calls, [['start', 1, 'beolink'], ['pause', 1]]);
   assert.equal((sources[0]!.stream as unknown as Writable).writableEnded, true);
   receiver.emit('audio', chunk(2000));
-  assert.deepEqual(calls.at(-1), ['start', 1, 'beolink']);
+  // The product does not tell again what plays.
+  assert.deepEqual(calls.slice(-2), [['start', 1, 'beolink'], shown]);
+  assert.equal((shown![2] as { title: string }).title, 'Radio 4');
   receiver.emit('end', undefined);
 });
 

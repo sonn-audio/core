@@ -39,6 +39,8 @@ type Playing = {
   product: BeolinkLeaderProduct;
   leader: AppLeader;
   paused: boolean;
+  /** What plays, as the product told it last. It does not say it again after a pause. */
+  shown: Parameters<InputPlaybackController['updateMetadata']>[1] | null;
   left: boolean;
   /** False until the product says it is on the source the room took from it: it starts with what it was on. */
   tells: boolean;
@@ -235,7 +237,7 @@ export class BeolinkInputService {
     this.silence(receiver);
     receiver.playing?.product.stop();
     const product = this.openProduct(session.address);
-    const playing: Playing = { session, product, leader: borrowed ?? { jid: session.leader, source: { id: session.source } }, paused: false, left: false, tells: !borrowed };
+    const playing: Playing = { session, product, leader: borrowed ?? { jid: session.leader, source: { id: session.source } }, paused: false, shown: null, left: false, tells: !borrowed };
     receiver.playing = playing;
     product.on('news', (news) => {
       if (receiver.playing === playing) this.show(receiver, playing, news);
@@ -297,6 +299,7 @@ export class BeolinkInputService {
         audiopath: `beolink://${session.source}/${session.leader}`,
       },
     );
+    if (playing.shown) this.controller?.updateMetadata(receiver.zoneId, playing.shown);
   }
 
   private show(receiver: Receiver, playing: Playing, news: ProductNews): void {
@@ -315,9 +318,11 @@ export class BeolinkInputService {
     } else if (!playing.tells) {
       return;
     } else if (news.type === 'track') {
-      this.controller?.updateMetadata(zoneId, { title: news.title, artist: news.artist ?? '', album: news.album ?? '', coverurl: news.image ?? '', ...(news.duration ? { duration: news.duration } : {}) });
+      playing.shown = { title: news.title, artist: news.artist ?? '', album: news.album ?? '', coverurl: news.image ?? '', ...(news.duration ? { duration: news.duration } : {}) };
+      this.controller?.updateMetadata(zoneId, playing.shown);
     } else if (news.type === 'station') {
-      this.controller?.updateMetadata(zoneId, { title: news.name, artist: news.text ?? '', album: '', station: playing.leader.source.name ?? '', coverurl: news.image ?? '', isRadio: true });
+      playing.shown = { title: news.name, artist: news.text ?? '', album: '', station: playing.leader.source.name ?? '', coverurl: news.image ?? '', isRadio: true };
+      this.controller?.updateMetadata(zoneId, playing.shown);
     } else if (news.type === 'progress' && news.position !== undefined && !playing.paused) {
       this.controller?.updateTiming(zoneId, news.position, news.duration ?? 0);
     }
