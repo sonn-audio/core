@@ -26,7 +26,7 @@ export type BeolinkSharedPlaying = {
  * own settings page, after which they stand among their own sources and in the B&O app. What is chosen there plays in
  * the room of that product, with the volume and the controls of the room.
  *
- * A line-in that is a source of such a product itself is left out: they can be linked to that one.
+ * A line-in can be a source of such a product itself. That product then goes to its own.
  */
 export class BeolinkSharedSources {
   private readonly log = createLogger('Input', 'BeoLinkSources');
@@ -35,7 +35,7 @@ export class BeolinkSharedSources {
   private share: BeolinkShare | null = null;
   private offered = '';
   /** The line-ins, by the id the products know them by. */
-  private inputs = new Map<string, string>();
+  private inputs = new Map<string, { inputId: string; jid: unknown }>();
   /** Which station a room was on last, and those there were. */
   private readonly last = new Map<number, { path: string; stations: ReadonlySet<string> }>();
 
@@ -69,8 +69,11 @@ export class BeolinkSharedSources {
       this.share = null;
       return;
     }
-    const lineIns = resolveLineInEntries(config).filter(({ record }) => lineInSource(record)?.type !== 'beolink');
-    this.inputs = new Map(lineIns.map(({ id }) => [id.replace(/[^a-z\d-]/gi, '-'), id]));
+    const lineIns = resolveLineInEntries(config);
+    this.inputs = new Map(lineIns.map(({ id, record }) => {
+      const from = lineInSource(record);
+      return [id.replace(/[^a-z\d-]/gi, '-'), { inputId: id, jid: from?.type === 'beolink' ? from.jid : null }];
+    }));
     const sources: Source[] = [...lineIns.map(({ id, name }): Source => ({ id: id.replace(/[^a-z\d-]/gi, '-'), name, kind: 'linein' })), RADIO];
     const offered = JSON.stringify(sources);
     if (this.share && offered === this.offered) return;
@@ -88,12 +91,17 @@ export class BeolinkSharedSources {
       return;
     }
     this.log.info('source chosen on a product', { zoneId, source: source.name });
+    const input = this.inputs.get(source.id);
     try {
+      if (input?.jid === jid) {
+        refuse();
+        await playing.choose(zoneId, { kind: 'lineIn', inputId: input.inputId });
+        return;
+      }
       this.network.keepChosen(jid, { playback: play(), radio: source.kind === 'radio' }, () => playing.stop(zoneId));
       playing.clear(zoneId);
-      const inputId = this.inputs.get(source.id);
       if (source.kind === 'radio') await this.playStation(zoneId, 0);
-      else if (inputId !== undefined) await playing.choose(zoneId, { kind: 'lineIn', inputId });
+      else if (input) await playing.choose(zoneId, { kind: 'lineIn', inputId: input.inputId });
     } catch (err) {
       this.log.warn('source chosen on a product did not start', { zoneId, source: source.name, message: err instanceof Error ? err.message : String(err) });
       this.network.dropChosen(jid);

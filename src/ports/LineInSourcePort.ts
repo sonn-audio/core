@@ -38,6 +38,9 @@ export interface LineInSourcePort {
   /** Withdraw the want. */
   clearWanted(inputId: string): void;
 
+  /** Has the speaker of the room play the input by itself. False unless the input is a source of that very speaker. */
+  playOnSpeaker(zoneId: number, inputId: string): boolean;
+
   requestStart(inputId: string): void;
   requestStop(inputId: string): void;
 

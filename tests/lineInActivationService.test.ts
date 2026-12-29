@@ -57,6 +57,7 @@ function createSource(): LineInSourcePort & {
     sendCommand: (inputId, command, args) => record('sendCommand', inputId, command, args),
     markWanted: (inputId) => record('markWanted', inputId),
     clearWanted: (inputId) => record('clearWanted', inputId),
+    playOnSpeaker: (zoneId, inputId) => zoneId === 12 && inputId === 'own',
     requestStart: (inputId) => record('requestStart', inputId),
     requestStop: (inputId) => record('requestStop', inputId),
     getControlSupport: (inputId) => (controls.get(inputId) ?? null) as never,
@@ -128,6 +129,12 @@ test('activating with no audio yet parks the zone on "No Signal detected"', () =
     source.calls.filter((c) => c.fn === 'markWanted' || c.fn === 'requestStart').map((c) => c.fn),
     ['markWanted', 'requestStart'],
   );
+});
+
+test('a source of the speaker of the room is left to that speaker', () => {
+  const { service, source, zones } = createService();
+  service.activateLineIn(12, 'own');
+  assert.deepEqual([source.calls, zones.patches, zones.played], [[], [], []]);
 });
 
 test('activating with a live session starts playback with the // audiopath', () => {

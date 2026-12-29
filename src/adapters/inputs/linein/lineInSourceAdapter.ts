@@ -11,7 +11,7 @@ import type { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInAc
 export type LineInSourceAdapterDeps = {
   ingest: LineInIngestRegistry;
   sendspin: SendspinLineInService;
-  beolink: Pick<BeolinkLineInService, 'requestStart' | 'requestStop' | 'command'>;
+  beolink: Pick<BeolinkLineInService, 'requestStart' | 'requestStop' | 'command' | 'playOnSpeaker'>;
   activation: LineInActivationRegistry;
 };
 
@@ -53,6 +53,10 @@ export class LineInSourceAdapter implements LineInSourcePort {
 
   public clearWanted(inputId: string): void {
     this.activation.deactivate(inputId);
+  }
+
+  public playOnSpeaker(zoneId: number, inputId: string): boolean {
+    return this.beolink.playOnSpeaker(zoneId, inputId);
   }
 
   public requestStart(inputId: string): void {

@@ -42,7 +42,7 @@ function house() {
   const config = {
     system: { audioserver: { ip: '127.0.0.1', macId: 'aa' } },
     beolink: { sources: true } as { sources?: boolean },
-    inputs: { lineIn: { inputs: [{ id: 'cd', name: 'CD' }, { name: 'Deck' }, { id: 'core', name: 'Core', source: { type: 'beolink' } }] as object[] } },
+    inputs: { lineIn: { inputs: [{ id: 'cd', name: 'CD' }, { name: 'Deck' }, { id: 'core', name: 'Core', source: { type: 'beolink', jid: JID, source: 'linein' } }] as object[] } },
     zones: [{ id: 9, name: 'Shape', output: { id: 'beolink', jid: JID } }],
   };
   const configPort = { getConfig: () => config, getSystemConfig: () => config.system } as unknown as ConfigPort;
@@ -102,12 +102,11 @@ test('BeoLink sources: the line-ins and the radio are shared when switched on, a
   shared.sync();
   shared.sync();
   await wait(5);
-  // A source of a B&O product is not offered to them once more.
-  assert.deepEqual(events.splice(0), ['register Sonn Sources: CD, Deck, Sonn Radio']);
+  assert.deepEqual(events.splice(0), ['register Sonn Sources: CD, Deck, Core, Sonn Radio']);
   config.inputs.lineIn.inputs.shift();
   shared.sync();
   await wait(5);
-  assert.deepEqual(events.splice(0), ['register Sonn Sources: Deck, Sonn Radio']);
+  assert.deepEqual(events.splice(0), ['register Sonn Sources: Deck, Core, Sonn Radio']);
   config.beolink = { sources: false };
   shared.sync();
   await wait(5);
@@ -125,6 +124,10 @@ test('BeoLink sources: a choice plays in the room of the product, and a product 
   choose(rooms[0]!.sources[1]!.id);
   await wait(5);
   assert.deepEqual(events.splice(0), ['answer', 'clear 9', 'play 9 AA#1000002']);
+  // Its own source: it goes there by itself, and does not wait for us.
+  choose('core');
+  await wait(5);
+  assert.deepEqual(events.splice(0), ['refuse', 'play 9 core']);
   choose('cd', '3051.1293042.11111111@products.bang-olufsen.com');
   await wait(5);
   assert.deepEqual(events, ['refuse']);

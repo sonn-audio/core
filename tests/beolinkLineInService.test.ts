@@ -20,6 +20,9 @@ class FakeProduct extends EventEmitter {
   async command(command: string): Promise<void> {
     this.commands.push(command);
   }
+  async choose(id: string): Promise<void> {
+    this.commands.push(id);
+  }
   async sources(): Promise<object[]> {
     const one = (key: string, name: string, type: string, shareable: boolean) => ({ id: `${key}:${CORE}`, jid: CORE, name, type, product: 'Beosound Core', shareable });
     return [one('linein', 'Line-In', 'LINE IN', true), one('beoradio', 'B&O Radio', 'BEO RADIO', true), one('spotify', 'Spotify', 'SPOTIFY', false)];
@@ -34,7 +37,7 @@ function house() {
   const radio = { id: 'radio', name: 'Radio', source: { type: 'beolink', jid: CORE, product: 'Beosound Core', source: 'beoradio', sourceName: 'B&O Radio' } };
   const world = { known: [] as string[], searches: 0, playing: false, inputs: [radio, { id: 'jack', name: 'Jack', source: { type: 'ingest' } }] as object[], end: (_dismissed: boolean): void => undefined, stream: new PassThrough() };
   const service = new BeolinkLineInService({
-    configPort: { getConfig: () => ({ inputs: { lineIn: { inputs: world.inputs } } }) } as never,
+    configPort: { getConfig: () => ({ zones: [{ id: 12, name: 'Core', output: { id: 'beolink', jid: CORE } }, { id: 9, name: 'Other' }], inputs: { lineIn: { inputs: world.inputs } } }) } as never,
     network: {
       products: () => world.known,
       open: () => (events.push('place'), { release: () => void events.push('no place') }),
@@ -104,6 +107,14 @@ test('BeoLink line-in: a radio shows its station and takes commands, and is not 
   world.end(true);
   await wait(5);
   assert.deepEqual([registry.getSession('radio'), product!.running, events.length], [null, false, 2]);
+  service.stop();
+});
+
+test('BeoLink line-in: in the room of the product itself the product goes to its own source', () => {
+  const { service, events, products } = house();
+  service.start();
+  assert.deepEqual([service.playOnSpeaker(9, 'radio'), service.playOnSpeaker(12, 'jack'), service.playOnSpeaker(12, 'radio')], [false, false, true]);
+  assert.deepEqual([products.map(({ commands }) => commands), events], [[[`beoradio:${CORE}`]], ['place']]);
   service.stop();
 });
 

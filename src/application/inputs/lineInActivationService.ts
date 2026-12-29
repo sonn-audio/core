@@ -120,6 +120,8 @@ export class LineInActivationService {
     meta?: { title: string; iconType: number },
   ): void {
     this.log.info('line-in selected', { zoneId, inputId });
+    // Its sound is there already. The room shows it as it does any source its speaker plays by itself.
+    if (this.source.playOnSpeaker(zoneId, inputId)) return;
     // Selecting the input is what makes the source wanted. A sendspin source is told
     // directly (via requestStart below); a polling device reads this on its next
     // status post and runs its own hook, which is what switches on gear that does

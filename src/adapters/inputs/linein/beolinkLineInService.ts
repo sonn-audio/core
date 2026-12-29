@@ -2,7 +2,7 @@ import { WebProduct, type AppLeader, type ProductCommand, type ProductNews, type
 import type { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import type { BeolinkLease, BeolinkNetwork } from '@/adapters/outputs/beolink/beolinkNetwork';
 import { LINEIN_ID_START, lineInSource, resolveLineInEntries } from '@/domain/config/lineIn';
-import { isSonnRoomJid } from '@/domain/outputs/beolinkOutputConfig';
+import { beolinkOutputOf, isSonnRoomJid } from '@/domain/outputs/beolinkOutputConfig';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { HeardSource } from '@/ports/types/heardSource';
 import { createLogger } from '@/shared/logging/logger';
@@ -12,7 +12,7 @@ const LET_GO_MS = 1_500;
 const RETRY_MS = 10_000;
 
 /** The part of a product's web interface used here; injectable for tests. */
-export type BeolinkLineInProduct = Pick<WebProduct, 'start' | 'stop' | 'command' | 'sources'> & {
+export type BeolinkLineInProduct = Pick<WebProduct, 'start' | 'stop' | 'command' | 'sources' | 'choose'> & {
   on(event: 'news', listener: (news: ProductNews) => void): unknown;
 };
 
@@ -88,6 +88,20 @@ export class BeolinkLineInService {
       if (this.lineIns.has(inputId)) continue;
       this.lineIns.set(inputId, { inputId, place, leader, lease: this.deps.network.open(place), wanted: false, heard: null, product: null, starting: false, since: 0, letGo: null, retry: null });
     }
+  }
+
+  /** In the room of the product whose source it is: the product plays it by itself, not by way of us. */
+  public playOnSpeaker(zoneId: number, inputId: string): boolean {
+    const leader = this.lineIns.get(inputId)?.leader;
+    const zone = this.deps.configPort.getConfig().zones.find(({ id }) => id === zoneId);
+    const speaker = zone && beolinkOutputOf(zone);
+    if (!leader || speaker?.jid !== leader.jid) return false;
+    const address = this.deps.network.addressOf(leader.jid) ?? speaker.host;
+    if (!address) return false;
+    this.openProduct(address)
+      .choose(sourceIdOf(leader))
+      .catch((err: unknown) => this.log.warn('the product did not go to its own source', { zoneId, inputId, message: message(err) }));
+    return true;
   }
 
   public requestStart(inputId: string): void {
