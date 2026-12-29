@@ -296,7 +296,7 @@ function createBeolinkOutput(config: ZoneTransportConfig, zone: ZoneConfig, port
     return null;
   }
   log.info('BeoLink output registered', { zoneId: zone.id });
-  return new BeolinkOutput(zone.id, zone.name, settings, ports);
+  return new BeolinkOutput(zone.id, settings, ports);
 }
 
 function createAirplayOutput(

@@ -1,14 +1,20 @@
 import { Beolink, type Playback, type PlaybackOptions, type RoomOptions } from '@sonn-audio/node-beolink';
+import type { BeolinkSession } from '@/adapters/outputs/beolink/beolinkSession';
 import type { ConfigPort } from '@/ports/ConfigPort';
+import type { SessionKey } from '@/ports/types/SessionKey';
 import { roomSerial } from '@/domain/outputs/beolinkOutputConfig';
 import { createLogger } from '@/shared/logging/logger';
 
 /** How long the products get to make themselves known, and their clock to be measured. */
 const FIND_TIMEOUT_MS = 12_000;
-/** How long a room stays registered after its output went: a change of settings makes a new output. */
+/** How long a place stays registered after its output went. */
 const LEAVE_AFTER_MS = 30_000;
 
-/** What a room offers the products. A television only plays along with a room that offers something. */
+/** How long music waits for a place on the network that is still being cleared. */
+const PLACE_TIMEOUT_MS = 10_000;
+/** Every place has this name: it belongs to the music it is taken for, not to a room. */
+const NAME = 'Sonn';
+/** What a place offers the products. A television only plays along with one that offers something. */
 const SOURCE_NAME = 'Music';
 
 /** The part of a library room used here. */
@@ -18,7 +24,7 @@ export type BeolinkRoom = {
   unregister(): Promise<void>;
   play(options?: PlaybackOptions): Promise<BeolinkPlayback>;
 };
-export type BeolinkPlayback = Pick<Playback, 'invite' | 'write' | 'nowPlaying' | 'stop' | 'on'>;
+export type BeolinkPlayback = Pick<Playback, 'invite' | 'dismiss' | 'write' | 'nowPlaying' | 'stop' | 'on'>;
 
 /** The part of the library used here; injectable for tests. */
 export type BeolinkLink = {
@@ -30,17 +36,16 @@ export type BeolinkLink = {
   readonly clock: { readonly state: unknown };
 };
 
-/** An output's hold on its room. */
-export type BeolinkLease = {
-  /** The room, once the products know it. Tries again after a failure. */
-  room(): Promise<BeolinkRoom>;
-  release(): void;
-};
+/** Keeps a place for an output, for as long as there is one. */
+export type BeolinkLease = { release(): void };
+
+/** A place on the network that some music has to itself. */
+export type BeolinkPlace = { readonly room: BeolinkRoom; release(): void };
 
 type Entry = {
-  name: string;
   serial: string;
   leases: Set<BeolinkLease>;
+  taken: boolean;
   room: BeolinkRoom | null;
   ready: Promise<BeolinkRoom> | null;
   leaving: NodeJS.Timeout | null;
@@ -59,9 +64,11 @@ const until = async (done: () => boolean, timeoutMs: number): Promise<boolean> =
  * This server on the BeoLink network, shared by the rooms that play there: the ports and the clock
  * exist once for an address. Nothing is opened until a room has a BeoLink output.
  *
- * Each such room is a product of its own there, since a product plays one thing at a time. It is
- * entered in the configuration the B&O products share, and taken out when the room gets another output. A
- * server that merely stops leaves it in: it comes back.
+ * To the products, music comes from a product that plays it, and a product plays one thing at a time. So there is
+ * a place for every room with such an output, which is always enough, and music takes a free one when it starts.
+ * No place belongs to a room: rooms join and leave the music while it plays. The places are entered in the
+ * configuration the B&O products share, and taken out when there are more than rooms. A server that merely
+ * stops leaves them in: it comes back.
  */
 export class BeolinkNetwork {
   private readonly log = createLogger('Output', 'BeoLink');
@@ -69,6 +76,8 @@ export class BeolinkNetwork {
   private link: BeolinkLink | null = null;
   private starting: Promise<BeolinkLink> | null = null;
   private stopped = false;
+  /** The music that plays on the network, by its key. */
+  public readonly sessions = new Map<SessionKey, BeolinkSession>();
 
   constructor(
     private readonly config: Pick<ConfigPort, 'getSystemConfig'>,
@@ -76,37 +85,52 @@ export class BeolinkNetwork {
     private readonly timing = { findMs: FIND_TIMEOUT_MS, leaveMs: LEAVE_AFTER_MS },
   ) {}
 
-  public open(zoneId: number, name: string): BeolinkLease {
+  public open(zoneId: number): BeolinkLease {
     // The server restarts its services without a new process.
     this.stopped = false;
     let entry = this.entries.get(zoneId);
     if (!entry) {
       const taken = new Set([...this.entries.values()].map((other) => other.serial));
       const { uuid, macId } = this.config.getSystemConfig().audioserver;
-      entry = { name, serial: roomSerial(macId || uuid, zoneId, taken), leases: new Set(), room: null, ready: null, leaving: null };
+      entry = { serial: roomSerial(macId || uuid, zoneId, taken), leases: new Set(), taken: false, room: null, ready: null, leaving: null };
       this.entries.set(zoneId, entry);
     }
     const held = entry;
     if (held.leaving) clearTimeout(held.leaving);
     held.leaving = null;
-    if (held.name !== name) {
-      held.name = name;
-      held.ready = null;
-    }
     const lease: BeolinkLease = {
-      room: () => this.ready(held),
       release: () => {
-        if (!held.leases.delete(lease) || held.leases.size || this.stopped) return;
-        held.leaving = setTimeout(() => void this.leave(zoneId, held), this.timing.leaveMs);
-        held.leaving.unref?.();
+        if (held.leases.delete(lease)) this.clearAway(zoneId, held);
       },
     };
     held.leases.add(lease);
     // Ahead of the first play: the clock of the products takes a few seconds to measure.
     this.ready(held).catch((err: unknown) => {
-      this.log.warn('BeoLink room not ready; tried again when it plays', { zoneId, message: message(err) });
+      this.log.warn('BeoLink place not ready; tried again when music starts', { zoneId, message: message(err) });
     });
     return lease;
+  }
+
+  /** A place for music that starts, the one kept for `zoneId` when it is free. */
+  public async take(zoneId: number): Promise<BeolinkPlace> {
+    const free = (): [number, Entry] | undefined => {
+      const all = [...this.entries].filter(([, { taken, leaving }]) => !taken && !leaving);
+      return all.find(([id]) => id === zoneId) ?? all[0];
+    };
+    if (!(await until(() => free() !== undefined, PLACE_TIMEOUT_MS))) throw new Error('every place on the network is taken');
+    const [id, entry] = free()!;
+    entry.taken = true;
+    const release = (): void => {
+      if (!entry.taken) return;
+      entry.taken = false;
+      this.clearAway(id, entry);
+    };
+    try {
+      return { room: await this.ready(entry), release };
+    } catch (err) {
+      release();
+      throw err;
+    }
   }
 
   /** Where a product is now, or undefined when the network has not named it. */
@@ -124,7 +148,15 @@ export class BeolinkNetwork {
     this.stopped = true;
     for (const { leaving } of this.entries.values()) if (leaving) clearTimeout(leaving);
     this.entries.clear();
+    this.sessions.clear();
     await this.close();
+  }
+
+  /** Takes a place off the network when no output keeps it and no music plays there. A change of settings makes a new output. */
+  private clearAway(zoneId: number, entry: Entry): void {
+    if (entry.leases.size || entry.taken || entry.leaving || this.stopped) return;
+    entry.leaving = setTimeout(() => void this.leave(zoneId, entry), this.timing.leaveMs);
+    entry.leaving.unref?.();
   }
 
   private ready(entry: Entry): Promise<BeolinkRoom> {
@@ -140,14 +172,14 @@ export class BeolinkNetwork {
   private async enter(entry: Entry): Promise<BeolinkRoom> {
     const link = await this.started();
     if (entry.room) await link.removeRoom(entry.room);
-    const room = link.addRoom({ name: entry.name, serial: entry.serial }, { listens: false, source: SOURCE_NAME });
+    const room = link.addRoom({ name: NAME, serial: entry.serial }, { listens: false, source: SOURCE_NAME });
     entry.room = room;
     // The product that keeps the shared configuration is found a moment after the start.
     const deadline = Date.now() + this.timing.findMs;
     for (;;) {
       try {
         await room.register();
-        this.log.info('BeoLink room registered', { name: entry.name, serial: entry.serial });
+        this.log.info('BeoLink place registered', { serial: entry.serial });
         return room;
       } catch (err) {
         if (this.link !== link || Date.now() >= deadline) throw err;
@@ -181,9 +213,9 @@ export class BeolinkNetwork {
     if (room && link) {
       try {
         await room.unregister();
-        this.log.info('BeoLink room unregistered', { zoneId });
+        this.log.info('BeoLink place unregistered', { zoneId });
       } catch (err) {
-        this.log.warn('BeoLink room could not be taken off the list of the products', { zoneId, message: message(err) });
+        this.log.warn('BeoLink place could not be taken off the list of the products', { zoneId, message: message(err) });
       }
       await link.removeRoom(room);
     }

@@ -71,32 +71,37 @@ test('beolink: audio goes out a fixed time ahead, silence fills a gap, a pause g
 /** A BeoLink network with one product on it, and what happened to it. */
 function house() {
   const events: string[] = [];
-  const playbacks: Array<{ written: number; told: unknown[]; leave(): void }> = [];
+  const playbacks: Array<{ written: number; told: unknown[]; leave(jid?: string): void }> = [];
+  let places = 0;
   const control = { invite: async (): Promise<void> => undefined };
   const link: BeolinkLink = {
     start: async () => void events.push('start'),
     stop: async () => void events.push('stop'),
-    addRoom: ({ name }, options): BeolinkRoom => ({
-      jid: options?.source ? name : `${name} without a source`,
-      register: async () => void events.push(`register ${name}`),
-      unregister: async () => void events.push(`unregister ${name}`),
+    addRoom: ({ name }, options): BeolinkRoom => {
+     const place = `${name}${options?.source ? '' : ' without a source'} ${++places}`;
+     return {
+      jid: place,
+      register: async () => void events.push(`register ${place}`),
+      unregister: async () => void events.push(`unregister ${place}`),
       play: async () => {
-        const state = { written: 0, told: [] as unknown[], leave: (): void => undefined };
+        const state = { written: 0, told: [] as unknown[], leave: (_jid?: string): void => undefined };
         playbacks.push(state);
         return {
-          on: (event: string, listener: () => void) => {
-            if (event === 'leave') state.leave = listener;
+          on: (event: string, listener: (jid: string) => void) => {
+            if (event === 'leave') state.leave = (jid = JID) => listener(jid);
           },
-          invite: async () => {
+          invite: async (jid: string) => {
             await control.invite();
-            events.push('invite');
+            events.push(jid === JID ? `invite` : `invite ${jid}`);
           },
+          dismiss: async (jid: string) => void events.push(jid === JID ? 'let go' : `let go ${jid}`),
           write: () => void state.written++,
           nowPlaying: (track: unknown, position: number) => void state.told.push([track, position]),
           stop: async () => void events.push('dismiss'),
         } as never;
       },
-    }),
+     };
+    },
     removeRoom: async (room) => void events.push(`remove ${room.jid}`),
     addressOf: () => '127.0.0.1',
     clock: { state: {} },
@@ -106,12 +111,12 @@ function house() {
   return { events, playbacks, control, network };
 }
 
-function output(network: BeolinkNetwork) {
+function output(network: BeolinkNetwork, zoneId = 5, jid = JID) {
   const commands: string[] = [];
   const errors: string[] = [];
   const timers: NodeJS.Timeout[] = [];
   const state = { volume: 20 };
-  const own: { session: unknown } = { session: { state: 'playing' } };
+  const own: { session: unknown; key: number } = { session: { state: 'playing' }, key: zoneId };
   const ports = makeOutputPortsFake({} as ConfigPort);
   Object.assign(ports, {
     beolink: network,
@@ -126,11 +131,11 @@ function output(network: BeolinkNetwork) {
         return stream;
       },
     },
-    audioManager: { ...ports.audioManager, getSession: () => own.session },
+    audioManager: { ...ports.audioManager, getSession: () => own.session, keyOfRoom: () => own.key },
     zoneManager: { ...ports.zoneManager, getZoneState: () => state, handleCommand: (_zone: number, command: string, value?: string) => void commands.push(value ? `${command} ${value}` : command) },
     outputHandlers: { ...ports.outputHandlers, onOutputError: (_zone: number, reason: string) => void errors.push(reason) },
   });
-  const zone = new BeolinkOutput(5, 'Keuken', { jid: JID }, ports, 200);
+  const zone = new BeolinkOutput(zoneId, { jid }, ports, 200);
   return { zone, state, own, commands, errors, close: () => timers.forEach(clearInterval) };
 }
 
@@ -141,7 +146,7 @@ test('beolink: a room plays, is let go on a pause, and comes back', async () => 
   const { zone, errors, close } = output(network);
   await zone.play(session('a'));
   await wait(100);
-  assert.deepEqual(events, ['start', 'register Keuken', 'invite']);
+  assert.deepEqual(events, ['start', 'register Sonn 1', 'invite']);
   assert.ok(playbacks[0]!.written > 0);
   await zone.play(session('b'));
   assert.equal(playbacks.length, 1, 'another track plays on in the same session');
@@ -167,7 +172,7 @@ test('beolink: a room plays, is let go on a pause, and comes back', async () => 
   assert.equal(playbacks.length, 2);
   await zone.dispose();
   await wait(60);
-  assert.deepEqual(events.slice(-4), ['dismiss', 'unregister Keuken', 'remove Keuken', 'stop']);
+  assert.deepEqual(events.slice(-4), ['dismiss', 'unregister Sonn 1', 'remove Sonn 1', 'stop']);
   assert.deepEqual(errors, []);
   close();
 });
@@ -216,21 +221,97 @@ test('beolink: a product that chooses another source stops the zone, one that do
   close();
 });
 
-test('beolink: a new output for the same room keeps it registered, a restart leaves it on the list', async () => {
+test('beolink: a new output for the same room keeps its place, a restart leaves it on the list', async () => {
   const { events, network } = house();
-  const first = network.open(5, 'Keuken');
-  await first.room();
-  const second = network.open(5, 'Keuken');
+  const first = network.open(5);
+  await wait(20);
+  const second = network.open(5);
   first.release();
   await wait(50);
-  assert.deepEqual(events, ['start', 'register Keuken']);
+  assert.deepEqual(events, ['start', 'register Sonn 1']);
   await network.stop();
   second.release();
   await wait(50);
-  assert.deepEqual(events, ['start', 'register Keuken', 'stop']);
-  await network.open(5, 'Keuken').room();
-  assert.deepEqual(events.slice(3), ['start', 'register Keuken']);
+  assert.deepEqual(events, ['start', 'register Sonn 1', 'stop']);
+  network.open(5);
+  await wait(20);
+  assert.deepEqual(events.slice(3), ['start', 'register Sonn 2']);
   await network.stop();
+});
+
+test('beolink: rooms in a group play one session, and any of them can go without a break for the others', async () => {
+  const { events, playbacks, network } = house();
+  const [kitchen, tv] = [output(network), output(network, 6, 'tv')];
+  await kitchen.zone.play(session('a'));
+  // The television comes along: its product is asked to the music that plays.
+  tv.own.key = 5;
+  await tv.zone.play(session('a'));
+  assert.deepEqual(events.filter((event) => !/^(start|reg)/.test(event)), ['invite', 'invite tv']);
+  assert.equal(playbacks.length, 1);
+  // The first room goes, and plays something of its own while the other plays on.
+  const before = playbacks[0]!.written;
+  await kitchen.zone.stop(null);
+  kitchen.own.key = 77;
+  await kitchen.zone.play(session('b'));
+  await wait(80);
+  assert.equal(events.at(-2), 'let go');
+  assert.equal(playbacks.length, 2);
+  assert.ok(playbacks[0]!.written > before && playbacks[1]!.written > 0);
+  // A pause of music in one room leaves the other alone, and a product that goes by itself takes only its room along.
+  await kitchen.zone.pause(null);
+  const paused = playbacks[1]!.written;
+  const playing = playbacks[0]!.written;
+  await wait(60);
+  assert.equal(playbacks[1]!.written, paused);
+  assert.ok(playbacks[0]!.written > playing);
+  playbacks[0]!.leave('somebody else');
+  assert.deepEqual([kitchen.commands, tv.commands], [[], []]);
+  playbacks[0]!.leave('tv');
+  assert.deepEqual([kitchen.commands, tv.commands], [[], ['stop']]);
+  await Promise.all([kitchen.zone.dispose(), tv.zone.dispose()]);
+  assert.equal(network.sessions.size, 0);
+  await network.stop();
+  assert.deepEqual([...kitchen.errors, ...tv.errors], []);
+  kitchen.close();
+  tv.close();
+});
+
+test('beolink: a group that pauses lets all go at once and comes back together', async () => {
+  const { events, playbacks, network } = house();
+  const [kitchen, tv] = [output(network), output(network, 6, 'tv')];
+  tv.own.key = 5;
+  await Promise.all([kitchen.zone.play(session('a')), tv.zone.play(session('a'))]);
+  await Promise.all([kitchen.zone.pause(null), tv.zone.pause(null)]);
+  assert.deepEqual(events.slice(-2), ['let go', 'dismiss']);
+  const { written } = playbacks[0]!;
+  await wait(50);
+  assert.equal(playbacks[0]!.written, written);
+  await Promise.all([kitchen.zone.resume(session('a')), tv.zone.resume(session('a'))]);
+  await wait(50);
+  assert.equal(playbacks.length, 2);
+  assert.ok(playbacks[1]!.written > 0);
+  await Promise.all([kitchen.zone.dispose(), tv.zone.dispose()]);
+  await network.stop();
+  kitchen.close();
+  tv.close();
+});
+
+test('beolink: a stop does not wait for a television that is still waking', async () => {
+  const { events, control, network } = house();
+  const { zone, errors, close } = output(network);
+  let wake = (): void => undefined;
+  control.invite = () => new Promise((_resolve, reject) => (wake = () => reject(new Error('the playback has stopped'))));
+  void zone.play(session('a'));
+  await wait(150);
+  void zone.stop(null);
+  await wait(20);
+  assert.equal(events.at(-1), 'dismiss');
+  wake();
+  await wait(20);
+  assert.deepEqual(errors, []);
+  await zone.dispose();
+  await network.stop();
+  close();
 });
 
 test('beolink: the product gets the level of the room before any audio, and again after it fell back to its own', async () => {

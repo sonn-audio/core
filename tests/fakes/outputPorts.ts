@@ -307,7 +307,9 @@ export function makeOutputPortsFake(
   return {
     bluOsPlaybacks: deps.bluOsPlaybacks ?? new BluOsZonePlaybacks(),
     beolink: {
-      open: () => ({ room: () => Promise.reject(new Error('no BeoLink in tests')), release: () => undefined }),
+      open: () => ({ release: () => undefined }),
+      take: () => Promise.reject(new Error('no BeoLink in tests')),
+      sessions: new Map(),
       reach: async () => undefined,
       addressOf: () => undefined,
     },
