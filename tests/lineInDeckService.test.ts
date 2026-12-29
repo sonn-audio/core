@@ -11,6 +11,7 @@ function house() {
     { id: 3, mode: 'play', audiopath: 'linein:tape', title: 'Tape' },
   ];
   const asked: unknown[] = [];
+  const shown: string[] = [];
   const decks = new LineInDeckService({
     zones: () =>
       ({
@@ -19,15 +20,16 @@ function house() {
         inputs: { updateInputTiming: (id: number, time: number, duration: number) => void (asked.push([id, time, duration]), (rooms.find((room) => room.id === id)!.time = time)) },
       }) as never,
     titles: {
-      trackChanged: (inputId, placeKnown) => void asked.push([inputId, placeKnown ? 'track' : 'track, place unknown']),
+      trackChanged: (inputId, { position }) => void asked.push([inputId, position !== undefined ? 'track' : 'track, place unknown']),
+      showKept: (inputId) => void shown.push(rooms[0]!.title + '|' + inputId),
       unfollow: (inputId) => void asked.push([inputId, 'unfollow']),
     },
   });
-  return { rooms, asked, decks, room: rooms[0]! };
+  return { rooms, asked, shown, decks, room: rooms[0]! };
 }
 
 test('line-in player: another track shows in the rooms that listen, and is recognized again', () => {
-  const { rooms, asked, decks, room } = house();
+  const { rooms, asked, shown, decks, room } = house();
   decks.hear('cd', { state: 'playing', disc: 1, track: 1 });
   assert.deepEqual(asked.splice(0), [['cd', 'track, place unknown']]);
   assert.equal(room.title, 'Zoo Station', 'the first word of the player changes nothing that was known');
@@ -36,6 +38,7 @@ test('line-in player: another track shows in the rooms that listen, and is recog
   assert.deepEqual(asked.splice(0), [['cd', 'track'], [1, 0.4, 0]], 'without a length, at which the clock would stop the room');
   assert.deepEqual([room.title, room.album, room.artist, room.duration], ['Track 2', 'CD 1', '', 0]);
   assert.deepEqual([rooms[1]!.title, rooms[2]!.title], ['Old', 'Tape']);
+  assert.deepEqual(shown, ['Zoo Station|cd', 'Track 2|cd'], 'what is kept of the track comes over its number');
 
   room.title = 'Even Better Than the Real Thing';
   decks.hear('cd', { state: 'playing', disc: 1, track: 2, position: 1.4 });

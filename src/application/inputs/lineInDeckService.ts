@@ -16,7 +16,9 @@ export type LineInDeckServiceDeps = {
   zones: () => Pick<ZoneManagerFacade, 'getAllZoneStates' | 'applyPatch' | 'inputs'>;
   titles: {
     /** Another track plays: what was recognized no longer holds. */
-    trackChanged(inputId: string, placeKnown: boolean): void;
+    trackChanged(inputId: string, news: DeckNews): void;
+    /** Shows what is known of the track already, on the rooms that listen. */
+    showKept(inputId: string): void;
     /** The player no longer tells what it plays, so the sound has to be listened to again. */
     unfollow(inputId: string): void;
   };
@@ -56,7 +58,7 @@ export class LineInDeckService {
     if (!before || moved || before.state !== news.state) {
       this.log.info('line-in player', { inputId, ...news });
     }
-    if (!before || moved) this.deps.titles.trackChanged(inputId, news.position !== undefined);
+    if (!before || moved) this.deps.titles.trackChanged(inputId, news);
     if (news.state === 'stopped') return;
 
     const zones = this.deps.zones();
@@ -87,5 +89,6 @@ export class LineInDeckService {
         zones.inputs.updateInputTiming(room.id, position, 0);
       }
     }
+    if (!before || moved) this.deps.titles.showKept(inputId);
   }
 }

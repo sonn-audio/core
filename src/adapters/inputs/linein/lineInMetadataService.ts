@@ -3,6 +3,7 @@ import { recognizeBytes, type DecodedSignature } from 'shazamio-core';
 import { createLogger } from '@/shared/logging/logger';
 import { safeReadText } from '@/shared/bestEffort';
 import { parseLineInInputId } from '@/application/zones/internal/zoneAudioHelpers';
+import { sameTitle, type DiscMemory, type DiscTitle } from '@/adapters/inputs/linein/discMemory';
 import type { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import { resolveLineInSampleRate } from '@/domain/config/lineIn';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
@@ -58,13 +59,18 @@ export class LineInMetadataService {
   private readonly followed = new Map<string, LineInMetadata | null>();
   /** Those that were on their way when their player was first heard, so that nobody knows how far they are. */
   private readonly placeless = new Set<string>();
+  /** The place in the changer that plays, for a player that tells. */
+  private readonly places = new Map<string, { disc: number; track: number }>();
   /** Raised with every other track, so that what was recorded of the one before is not taken for it. */
   private readonly turns = new Map<string, number>();
   private stopListeners: Array<() => void> = [];
   private zoneManager: ZoneManagerFacade | null = null;
   private configPort: ConfigPort | null = null;
 
-  constructor(registry: LineInIngestRegistry) {
+  constructor(
+    registry: LineInIngestRegistry,
+    private readonly discs?: DiscMemory,
+  ) {
     this.registry = registry;
   }
 
@@ -132,11 +138,14 @@ export class LineInMetadataService {
     this.pollTimers.clear();
     this.followed.clear();
     this.placeless.clear();
+    this.places.clear();
   }
 
   /** The player behind the line-in went to another track: it is listened to again, and then not until the next. */
-  public trackChanged(inputId: string, placeKnown: boolean): void {
-    if (placeKnown) this.placeless.delete(inputId);
+  public trackChanged(inputId: string, { disc, track, position }: { disc?: number; track?: number; position?: number }): void {
+    if (disc !== undefined && track !== undefined) this.places.set(inputId, { disc, track });
+    else this.places.delete(inputId);
+    if (position !== undefined) this.placeless.delete(inputId);
     else this.placeless.add(inputId);
     this.followed.set(inputId, null);
     this.turns.set(inputId, (this.turns.get(inputId) ?? 0) + 1);
@@ -147,8 +156,34 @@ export class LineInMetadataService {
     this.scheduleNextCheck(inputId, NEW_TRACK_DELAY_MS);
   }
 
+  /** What was kept of the track that plays, until it is recognized. */
+  public showKept(inputId: string): void {
+    const kept = this.keptOf(inputId);
+    if (!kept || this.followed.get(inputId)) return;
+    this.applyMetadata(inputId, kept);
+    // It still has to be listened to: there can be another disc on that place.
+    this.lastLookup.delete(inputId);
+  }
+
+  private keptOf(inputId: string): DiscTitle | null {
+    const place = this.places.get(inputId);
+    return place && this.isMetadataEnabledForInput(inputId) ? (this.discs?.recall(inputId, place.disc, place.track) ?? null) : null;
+  }
+
+  /** What was recognized, under the name it has on its disc. */
+  private async settle(inputId: string, meta: LineInMetadata): Promise<void> {
+    const place = this.places.get(inputId);
+    await this.findDuration(inputId, meta);
+    if (!place || !this.discs) return;
+    const title = await this.discs.learn(inputId, place.disc, place.track, meta);
+    if (this.followed.get(inputId) !== meta) return;
+    this.followed.set(inputId, title);
+    this.applyMetadata(inputId, title);
+  }
+
   /** The player does not tell what it plays any more. */
   public unfollow(inputId: string): void {
+    this.places.delete(inputId);
     if (this.followed.delete(inputId) && this.stopListeners.length) this.scheduleNextCheck(inputId);
   }
 
@@ -178,6 +213,7 @@ export class LineInMetadataService {
       setImmediate(() => this.followed.get(inputId) === known && this.applyMetadata(inputId, known));
       return;
     }
+    setImmediate(() => this.showKept(inputId));
     const cooldown = this.getCooldownMs();
     const last = this.lastLookup.get(inputId) ?? 0;
     if (Date.now() - last < cooldown) {
@@ -248,12 +284,20 @@ export class LineInMetadataService {
         if (meta) {
           if (this.followed.has(inputId)) {
             this.followed.set(inputId, meta);
-            void this.findDuration(inputId, meta);
+            void this.settle(inputId, meta).catch((error: unknown) => {
+              this.log.warn('line-in disc not learned', { inputId, message: error instanceof Error ? error.message : String(error) });
+            });
             if (meta.offset !== undefined && this.placeless.delete(inputId)) {
               this.showPlace(inputId, meta.offset + (Date.now() - startedAt) / 1000);
             }
           }
-          this.applyMetadata(inputId, meta);
+          const kept = this.keptOf(inputId);
+          // The same song by the name it has on its disc; for another one, nothing of the kept one may stay.
+          if (!kept) this.applyMetadata(inputId, meta);
+          else if (!sameTitle(kept.title, meta.title)) {
+            this.clearTitle(inputId);
+            this.applyMetadata(inputId, meta);
+          }
         } else {
           this.log.info('line-in metadata lookup returned no match', { inputId });
           if (allowRetry && targetSeconds <= 5) {
@@ -499,6 +543,12 @@ export class LineInMetadataService {
   private showPlace(inputId: string, position: number): void {
     for (const { id, mode, audiopath } of this.zones.getAllZoneStates()) {
       if (mode === 'play' && parseLineInInputId(audiopath) === inputId) this.zones.inputs.updateInputTiming(id, position, 0);
+    }
+  }
+
+  private clearTitle(inputId: string): void {
+    for (const { id, audiopath } of this.zones.getAllZoneStates()) {
+      if (parseLineInInputId(audiopath) === inputId) this.zones.applyPatch(id, { artist: '', album: '', coverurl: '', duration: 0 }, true);
     }
   }
 

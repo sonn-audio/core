@@ -98,6 +98,7 @@ import './mdnsAdvertisedAddresses.test';
 import './lineInCommandQueue.test';
 import './lineInActivationService.test';
 import './lineInDeckService.test';
+import './discMemory.test';
 import './coverRevision.test';
 import './libraryUploadFiling.test';
 import './adminApiJsonBody.test';

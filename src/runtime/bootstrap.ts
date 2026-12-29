@@ -74,6 +74,9 @@ import { MusicAssistantStreamService } from '@/adapters/inputs/musicassistant/mu
 import { MusicAssistantInputService } from '@/adapters/inputs/musicassistant/musicAssistantInputService';
 import { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInputService';
 import { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
+import { resolveDataDir } from '@/shared/utils/file';
+import { DiscMemory } from '@/adapters/inputs/linein/discMemory';
+import { createAppleAlbumLookup } from '@/adapters/inputs/linein/appleAlbumLookup';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
 import { createLineInSourceAdapter } from '@/adapters/inputs/linein/lineInSourceAdapter';
 import { LineInDeckService } from '@/application/inputs/lineInDeckService';
@@ -356,7 +359,9 @@ export function createRuntime(): Runtime {
   const sendspinLineInService = new SendspinLineInService(lineInRegistry, sendspinHookRegistry, configPort);
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);
   const lineInActivation = new LineInActivationRegistry();
-  const lineInMetadataService = new LineInMetadataService(lineInRegistry);
+  const discMemory = new DiscMemory(resolveDataDir('linein-discs.json'), createAppleAlbumLookup('US'));
+  void discMemory.load();
+  const lineInMetadataService = new LineInMetadataService(lineInRegistry, discMemory);
   const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService });
   const beolinkNetwork = new BeolinkNetwork(configPort);
   const beolinkLineInService = new BeolinkLineInService({
