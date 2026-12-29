@@ -101,7 +101,8 @@ export class BeoLinkStateController implements ZoneStateController {
     let work: Promise<void> | undefined;
     if (action) {
       work = this.product?.command(action, WITH_PARAMETER.has(action) ? parameter : undefined);
-    } else if (name === 'volume' && Number.isFinite(Number(payload))) {
+    } else if ((name === 'volume' || (name === 'volume_set' && this.plays === 'other' && this.jid)) && parameter && Number.isFinite(Number(payload))) {
+      // The level of a group comes as `volume_set`, which the output passes on only while it plays.
       work = this.setVolume(Number(payload), /^[+-]/.test(parameter ?? ''));
     } else {
       return false;

@@ -153,8 +153,9 @@ test('beolink controller: a source of the product itself takes the room over, an
   assert.deepEqual([patch!.sourceName, patch!.mode, patch!.volume], ['B&O Radio', 'play', 25]);
   assert.deepEqual(await say('VOLUME', volume(33)), [{ volume: 33 }]);
   assert.equal((await say('NOW_PLAYING_NET_RADIO', { name: 'RTV Noord' }))[0]!.title, 'RTV Noord');
+  assert.equal(await does('volume_set', '20'), true, 'as the level of a group is set');
   await does('stop');
-  assert.deepEqual(asked, ['POST Stream/Stop']);
+  assert.deepEqual(asked, ['PUT Sound/Volume/Speaker/Level {"level":20}', 'POST Stream/Stop']);
   assert.equal((await say('SOURCE', {}))[0]!.volume, undefined, 'at rest the room keeps its level');
   await say('SOURCE', source(PRODUCT, 'B&O Radio', 'BEO RADIO', 'RADIO'));
   // Our own play, while the radio is still on: nothing of the radio comes through any more.
