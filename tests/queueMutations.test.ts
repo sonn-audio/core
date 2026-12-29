@@ -151,6 +151,22 @@ test('a shuffled queue on repeat-all wraps to its first row', () => {
   assert.equal(ctx.queueController.nextIndex(), 0);
 });
 
+test('a track put at a place in the queue leaves what plays selected', async () => {
+  const { qc, ctx } = makeController(3, 1);
+  let n = 10;
+  (qc as unknown as { contentPort: object }).contentPort = { getBridgeRegistry: () => ({ size: 0, get: () => undefined, values: () => [], entries: () => [] }) };
+  (qc as unknown as { buildQueueForUri: () => Promise<QueueItem[]> }).buildQueueForUri = async () => [makeItem(n++)];
+  const queue = () => ctx.queue.items.map((item) => item.unique_id).join(' ');
+
+  assert.equal(await qc.insertUriAt(1, 'library:track:10', 2), 2);
+  assert.deepEqual([queue(), ctx.queueController.current()?.unique_id], ['u1 u2 u10 u3', 'u2']);
+  assert.equal(await qc.insertUriAt(1, 'library:track:11', 0), 0);
+  assert.deepEqual([queue(), ctx.queueController.current()?.unique_id], ['u11 u1 u2 u10 u3', 'u2'], 'it moved along');
+  assert.equal(await qc.insertUriAt(1, 'library:track:12', 99), 5, 'past the end is the end');
+  assert.equal(await qc.insertUriAfterCurrent(1, 'library:track:13'), 3);
+  assert.deepEqual([queue(), ctx.queueController.current()?.unique_id], ['u11 u1 u2 u13 u10 u3 u12', 'u2']);
+});
+
 test('what is added while the queue is still being put together is not lost', async () => {
   const { qc, ctx } = makeController(1);
   (qc as unknown as { contentPort: object }).contentPort = { getBridgeRegistry: () => ({ size: 0, get: () => undefined, values: () => [], entries: () => [] }) };
@@ -166,5 +182,5 @@ test('what is added while the queue is still being put together is not lost', as
   done();
   assert.deepEqual(await added, [true, 1]);
   assert.equal(ctx.queue.items.map((item) => item.unique_id).join(' '), 'u1 u11 u2 u10');
-  assert.equal(await qc.appendUri(1, 'library:track:12'), true, 'and no longer than that');
+  assert.equal(await qc.insertUriAt(1, 'library:track:12', 0), 0, 'and no longer than that');
 });

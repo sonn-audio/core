@@ -6,6 +6,7 @@ import {
   type AppKind,
   type AppLeader,
   type AppQueue,
+  type AppQueueAdd,
   type AppQueueChange,
   type AppSource,
   type ConnectCoreOptions,
@@ -77,7 +78,11 @@ export type BeolinkAppDeps = {
   powerOff: (zoneId: number) => void;
   queue: {
     read(zoneId: number, start: number, limit: number): ApiQueue | null;
-    change(zoneId: number, change: AppQueueChange): void;
+    change(zoneId: number, change: Exclude<AppQueueChange, AppQueueAdd>): void;
+    /** What a track of our own media server is, by its address. Null for one of another. */
+    audiopathOf(url: string): string | null;
+    /** `index` is null for the end. */
+    insert(zoneId: number, audiopath: string, index: number | null, play: boolean): Promise<void>;
   };
 };
 
@@ -90,6 +95,8 @@ type Room = {
   zone: ApiZoneState | null;
   /** The last choice in the app, with what played before it and what it turned out to be. */
   chosen: { id: string; before: string | undefined; source?: string } | null;
+  /** Settles when all that was added to the queue in the app is in it. */
+  adding: Promise<void>;
 };
 
 const library: BeolinkAppLibrary = {
@@ -197,14 +204,18 @@ export class BeolinkAppRooms {
     const port = FIRST_PORT + (zone.id % PORTS);
     const queue = (start: number, count: number): AppQueue | null => this.queueOf(room, start, count);
     const speakers = this.deps.receivers.speakersOf(zone.id);
-    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher!, queue, ...(speakers ? { speakers } : {}) }, this.deps.receivers.isSourceManager(zone.id));
-    const room: Room = { name: zone.name, serial, speakers, product, choices: new Map(), zone: null, chosen: null };
+    const product = this.lib.product({ name: zone.name, serial, address, port, publisher: this.publisher!, queue, plays: (url) => this.deps.queue.audiopathOf(url) !== null, ...(speakers ? { speakers } : {}) }, this.deps.receivers.isSourceManager(zone.id));
+    const room: Room = { name: zone.name, serial, speakers, product, choices: new Map(), zone: null, chosen: null, adding: Promise.resolve() };
     product.on('source', (id) => void this.start(zone.id, room, id));
     product.on('speakers', (linked) => this.deps.speakersLinked(zone.id, linked));
     product.on('disc', (id, disc) => void this.playDisc(zone.id, room, id, disc));
     product.on('borrow', (leader) => void this.borrow(zone.id, leader));
     product.on('command', (command) => this.command(zone.id, room, command));
-    product.on('queue', (change) => this.deps.queue.change(zone.id, change));
+    product.on('queue', (change) => {
+      if (change.action === 'add') void this.add(zone.id, room, change);
+      else this.deps.queue.change(zone.id, change);
+    });
+    product.on('seek', (seconds) => this.deps.handleCommand(zone.id, 'position', String(Math.round(seconds))));
     product.on('off', () => {
       if (this.deps.receivers.leaderOf(zone.id)) this.deps.receivers.leave(zone.id);
       else this.deps.powerOff(zone.id);
@@ -223,6 +234,22 @@ export class BeolinkAppRooms {
     }
     this.rooms.set(zone.id, room);
     this.log.info('room shown in the B&O app', { zoneId: zone.id, name: zone.name, serial, port });
+  }
+
+  /**
+   * A track of our own media server, chosen in the app. It is played as what it is here, not fetched from ourselves.
+   * An album comes track by track, so each waits for the one before.
+   */
+  private add(zoneId: number, room: Room, { url, title, artist, index, play }: AppQueueAdd): Promise<void> {
+    room.adding = room.adding.then(async () => {
+      const audiopath = this.deps.queue.audiopathOf(url);
+      if (audiopath === null) return;
+      // The app does not know of a queue that is not playing, so it means nothing by the place.
+      const queued = !!room.zone?.source && QUEUED.has(room.zone.source.kind) && room.zone.state !== 'stopped';
+      if (play && !queued) await this.deps.choose(zoneId, { kind: 'content', audiopath, title, artist });
+      else await this.deps.queue.insert(zoneId, audiopath, queued ? index : null, play);
+    }).catch((err: unknown) => this.log.warn('a track chosen in the B&O app is not played', { zoneId, title, message: message(err) }));
+    return room.adding;
   }
 
   private command(zoneId: number, { zone }: Room, command: AppCommand): void {

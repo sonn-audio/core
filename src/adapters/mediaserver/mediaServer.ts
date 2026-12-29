@@ -18,7 +18,7 @@ import type { CollectionIndex } from '@/adapters/content/collectionIndex';
 import type { DiscoverIndex } from '@/adapters/content/discoverIndex';
 import type { MediaServerService } from '@/adapters/mediaserver/objectId';
 import type { OutsideTracks } from '@/application/playback/outsideTracks';
-import { TrackStreamHandler } from '@/adapters/mediaserver/trackStreamHandler';
+import { audiopathOfTrack, TrackStreamHandler } from '@/adapters/mediaserver/trackStreamHandler';
 import type { OutsideListeners } from '@/application/playback/outsideListeners';
 
 /** Base path under the shared HTTP server that this MediaServer serves. */
@@ -197,6 +197,12 @@ export class MediaServer {
     const uuid = this.config.getConfig().system.audioserver.uuid?.trim();
     const base = uuid && uuid.length >= 8 ? uuid : 'sonn-audio-mediaserver-0000';
     return `uuid:${base}`;
+  }
+
+  /** What a track of ours is, by the address a controller was given for it. Null for anything else. */
+  public audiopathOf(url: string): string | null {
+    const tracks = `${this.baseUrl()}/dlna/track/`;
+    return url.startsWith(tracks) ? audiopathOfTrack(url.slice(tracks.length)) : null;
   }
 
   private baseUrl(): string {

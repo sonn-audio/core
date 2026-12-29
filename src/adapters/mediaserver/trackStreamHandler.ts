@@ -46,14 +46,11 @@ export class TrackStreamHandler {
     res: ServerResponse,
     pathname: string,
   ): Promise<void> {
-    const encoded = stripAudioExtension(pathname.slice('/dlna/track/'.length));
-    const objectId = safeDecodeURIComponent(encoded);
-    const ref = decodeObjectId(objectId);
-    if (!ref || ref.kind !== 'item') {
+    const audiopath = audiopathOfTrack(pathname.slice('/dlna/track/'.length));
+    if (audiopath === null) {
       this.notFound(res);
       return;
     }
-    const audiopath = ref.audiopath;
 
     const isHead = (req.method ?? 'GET').toUpperCase() === 'HEAD';
     // A probe does not start a track that has to be played to be had.
@@ -358,6 +355,12 @@ export function rendererName(userAgent: string | string[] | undefined): string |
     .filter((name) => name && !generic.test(name));
   const name = products[products.length - 1] ?? (raw.includes('/') ? undefined : raw);
   return name?.slice(0, 40) || undefined;
+}
+
+/** What to play for the last part of a track's address, or null when it is not one of ours. */
+export function audiopathOfTrack(page: string): string | null {
+  const ref = decodeObjectId(safeDecodeURIComponent(stripAudioExtension(page)));
+  return ref?.kind === 'item' ? ref.audiopath : null;
 }
 
 function safeDecodeURIComponent(value: string): string {

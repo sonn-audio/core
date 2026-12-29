@@ -964,6 +964,19 @@ export class QueueController {
    * track stays selected.
    */
   public async insertUriAfterCurrent(zoneId: number, audiopath: string): Promise<number> {
+    return this.insertUri(zoneId, audiopath, (ctx) => ctx.queueController.currentIndex() + 1);
+  }
+
+  /**
+   * Insert the resolved item(s) for `audiopath` at `index`, or at the end when the queue is not that
+   * long. Returns where they went, or -1 on failure. The current track stays selected.
+   */
+  public async insertUriAt(zoneId: number, audiopath: string, index: number): Promise<number> {
+    return this.insertUri(zoneId, audiopath, () => index);
+  }
+
+  /** `place` is asked once the items are there: until then the queue goes on. */
+  private async insertUri(zoneId: number, audiopath: string, place: (ctx: ZoneContext) => number): Promise<number> {
     const ctx = this.zoneRepo.get(zoneId);
     if (!ctx) {
       return -1;
@@ -975,10 +988,11 @@ export class QueueController {
     }
     this.pushUndoSnapshot(ctx);
     const currentIndex = ctx.queueController.currentIndex();
-    const insertAt = ctx.queue.items.length ? currentIndex + 1 : 0;
+    const insertAt = Math.min(Math.max(0, place(ctx)), ctx.queue.items.length);
     const next = ctx.queue.items.slice();
     next.splice(insertAt, 0, ...items);
-    ctx.queueController.setItems(next, currentIndex);
+    const pushedOn = ctx.queue.items.length > 0 && insertAt <= currentIndex;
+    ctx.queueController.setItems(next, pushedOn ? currentIndex + items.length : currentIndex);
     this.deps.notifier.notifyQueueUpdated(zoneId, ctx.queue.items.length);
     this.log.debug('queue insert', { zoneId, added: items.length, insertAt, total: ctx.queue.items.length });
     return insertAt;

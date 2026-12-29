@@ -955,6 +955,13 @@ export function createRuntime(): Runtime {
           else if (change.action === 'move') queue.moveBeforeUniqueId(zoneId, change.id, change.before ?? 'end');
           else playFromQueue(zoneId, change.id);
         },
+        audiopathOf: (url) => mediaServer?.audiopathOf(url) ?? null,
+        insert: async (zoneId, audiopath, index, play) => {
+          const { queue } = zoneManager;
+          const insertedAt = await queue.insertUriAt(zoneId, audiopath, index ?? Number.MAX_SAFE_INTEGER);
+          if (insertedAt < 0) throw new Error('nothing to play');
+          if (play && queue.selectIndex(zoneId, insertedAt)) zoneManager.handleCommand(zoneId, 'queueplaycurrent');
+        },
       },
     });
     beolinkNetwork.queues = {

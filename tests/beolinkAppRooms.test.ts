@@ -99,6 +99,12 @@ function house(on = true) {
           return { zoneId, items: items.slice(start, start + limit), start, total: items.length, currentIndex: 1 };
         },
         change: (id, change) => void asked.push([id, change]),
+        audiopathOf: (url) => (url.startsWith('http://192.0.2.1/') ? `library:${url.slice(17)}` : null),
+        insert: async (id, audiopath, index, play) => {
+          // The first one takes the longest to find.
+          await new Promise((resolve) => setTimeout(resolve, play ? 20 : 0));
+          asked.push([id, 'insert', audiopath, index, play]);
+        },
       },
     },
     {
@@ -319,5 +325,29 @@ test('B&O app rooms: speakers on USB are told, and the room is shown anew when t
   await rooms.sync();
   assert.equal(products.length, 3);
   assert.deepEqual([products[2]!.options.name, products[2]!.options.speakers], ['Woonkamer', undefined]);
+  await rooms.stop();
+});
+
+test('B&O app: tracks of our media server chosen in the app play as what they are, in the order they were sent', async () => {
+  const { rooms, products, asked, tell } = house();
+  await rooms.sync();
+  const product = products[0]!;
+  assert.deepEqual([product.options.plays?.('http://192.0.2.1/1'), product.options.plays?.('http://192.0.2.7/1')], [true, false]);
+  const add = (n: number, index: number, play = false) => product.emit('queue', { action: 'add', url: `http://192.0.2.1/${n}`, title: `Track ${n}`, artist: 'Miles Davis', index, play });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  add(1, 0, true);
+  add(2, 1);
+  await settled();
+  assert.deepEqual(asked.splice(0), [[9, { kind: 'content', audiopath: 'library:1', title: 'Track 1', artist: 'Miles Davis' }], [9, 'insert', 'library:2', null, false]], 'nothing played, so there was no queue to keep');
+
+  tell({ type: 'zone.changed', zone: zone(9, 'Woonkamer', { state: 'playing', source: { kind: 'track', id: 'library:1' } } as never) });
+  add(3, 2, true);
+  add(4, 3);
+  await settled();
+  assert.deepEqual(asked.splice(0), [[9, 'insert', 'library:3', 2, true], [9, 'insert', 'library:4', 3, false]]);
+
+  product.emit('seek', 61.5);
+  assert.deepEqual(asked, [[9, 'position', '62']]);
   await rooms.stop();
 });
