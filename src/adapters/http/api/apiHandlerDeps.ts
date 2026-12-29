@@ -187,6 +187,11 @@ export function createApiHandlerDeps(
     });
     return true;
   };
+  const playDisc = (zoneId: number, disc: number): boolean => {
+    const inputId = parseLineInInputId(deps.zoneManager.getZoneState(zoneId)?.audiopath ?? '');
+    return Boolean(inputId) && deps.lineInActivationService.hasDiscs(inputId!)
+      && deps.lineInActivationService.sendCommandIfControllable(inputId!, 'disc', [String(disc)]);
+  };
   /** The configured input a `uri` names: by its own id, as `source.id` reports it, or by its audiopath. */
   const lineInOf = (uri: string) =>
     deps.lineInActivationService.findLineInInput(parseLineInInputId(uri) ?? uri);
@@ -406,6 +411,7 @@ export function createApiHandlerDeps(
       });
     },
     selectInput,
+    playDisc,
     playAlert: async (request) => {
       if (!deps.zoneManager.getZoneState(request.zoneId)) {
         return null;

@@ -744,6 +744,7 @@ PUT  /api/v1/zones/{id}/mute       {"muted": true}  or  no body to toggle
 PUT  /api/v1/zones/{id}/position   {"position": 90}
 PUT  /api/v1/zones/{id}/power      {"power": "on"}
 PUT  /api/v1/zones/{id}/input      {"input": "linein-ms3h9f42"}
+PUT  /api/v1/zones/{id}/disc       {"disc": 3}             with a `source.changer`
 PUT  /api/v1/zones/{id}/equalizer  {"bands": [3,3,2,1,0,0,-1,-2,-2,-3]}
 PUT  /api/v1/zones/{id}/repeat     {"repeat": "off" | "all" | "one"}
 PUT  /api/v1/zones/{id}/shuffle    {"shuffle": true}

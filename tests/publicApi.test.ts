@@ -110,6 +110,7 @@ let libOps: string[] = [];
 let coverAsks: Array<{ zoneId: number; targetSize: number }> = [];
 let zoneCover: { data: Buffer; mime?: string } | string | null = null;
 let inputSelections: Array<{ zoneId: number; inputId: string }> = [];
+let discsAsked: Array<[zoneId: number, disc: number]> = [];
 let alertCalls: Array<Record<string, unknown>> = [];
 let alertResult: { success: boolean; action: 'on' | 'off'; reason?: string } | null = null;
 let analysisListener: ((event: AudioAnalysisEvent) => void) | null = null;
@@ -145,6 +146,7 @@ function harness(): Harness {
   coverAsks = [];
   zoneCover = { data: Buffer.from('jpegbytes'), mime: 'image/png' };
   inputSelections = [];
+  discsAsked = [];
   alertCalls = [];
   alertResult = { success: true, action: 'on' };
   analysisListener = null;
@@ -338,6 +340,11 @@ function harness(): Harness {
       inputSelections.push({ zoneId, inputId });
       return true;
     },
+    playDisc: (zoneId, disc) => {
+      discsAsked.push([zoneId, disc]);
+      return true;
+    },
+    getChanger: (inputId) => (inputId === 'linein-a' ? { discs: 6, disc: 2, track: 5 } : null),
     getInputLabel: (inputId) => (inputId === 'linein-a' ? 'BeoSound 9000' : null),
     getStreamFormat: () => null,
     getAudioAnalysisFormat: () => ({ sampleRate: 44100, channels: 2, bitDepth: 16 }),
@@ -2104,6 +2111,21 @@ test('a zone can be switched to an input', async () => {
   const res = await call(h, 'PUT', `${API_ROOT}/zones/3/input`, { input: 'linein-a' });
   assert.equal(res.statusCode, 204);
   assert.deepEqual(inputSelections, [{ zoneId: 3, inputId: 'linein-a' }]);
+});
+
+test('a disc is chosen on a changer only, and only one it has', async () => {
+  const h = harness();
+  const none = await call(h, 'PUT', `${API_ROOT}/zones/3/disc`, { disc: 4 });
+  assert.deepEqual([none.statusCode, none.json().error], [409, 'no-changer']);
+
+  const before = h.states.get(3)!;
+  h.states.set(3, { ...before, audiotype: AudioType.LineIn, audiopath: 'linein://linein-a' });
+  for (const disc of [0, 7, 2.5, '4', undefined]) {
+    const res = await call(h, 'PUT', `${API_ROOT}/zones/3/disc`, { disc });
+    assert.deepEqual([res.statusCode, res.json().error], [400, 'invalid-disc']);
+  }
+  assert.equal((await call(h, 'PUT', `${API_ROOT}/zones/3/disc`, { disc: 4 })).statusCode, 204);
+  assert.deepEqual(discsAsked, [[3, 4]]);
 });
 
 test('an unknown input is a different failure from an unknown zone', async () => {

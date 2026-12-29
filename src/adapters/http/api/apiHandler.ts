@@ -327,6 +327,8 @@ export type ApiHandlerDeps = {
    * ordinary play/favourite paths already do.
    */
   selectInput: (zoneId: number, inputId: string) => boolean;
+  /** Sends the CD changer a zone listens to to one of its discs. False when it listens to none. */
+  playDisc: (zoneId: number, disc: number) => boolean;
   /** The current health verdict; see buildHealthReport. */
   getHealth: () => HealthReport;
   /** Whether the server is serving yet, for the cheap readiness probe. */
@@ -1017,6 +1019,25 @@ export class ApiHandler {
           return;
         }
         this.deps.handleCommand(zoneId, 'position', String(position));
+        res.writeHead(204).end();
+        return;
+      }
+      case 'disc': {
+        const discs = this.project(state).source?.changer?.discs;
+        if (discs === undefined) {
+          this.sendJson(res, 409, { error: 'no-changer' });
+          return;
+        }
+        const { disc } = body;
+        // Not clamped: disc 9 of six is a mistake, not a wish for the sixth.
+        if (typeof disc !== 'number' || !Number.isInteger(disc) || disc < 1 || disc > discs) {
+          this.sendJson(res, 400, { error: 'invalid-disc' });
+          return;
+        }
+        if (!this.deps.playDisc(zoneId, disc)) {
+          this.sendJson(res, 409, { error: 'no-changer' });
+          return;
+        }
         res.writeHead(204).end();
         return;
       }
