@@ -9,6 +9,9 @@
  * path. Sharing it is what keeps a fix on one lane from being a bug on the other.
  */
 
+import type { Readable } from 'node:stream';
+import { placeOf, type MusicPlace } from '@/ports/types/musicClock';
+
 const SAMPLE_RATE = 44_100;
 const BYTES_PER_FRAME = 4; // s16le stereo
 const BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_FRAME;
@@ -31,6 +34,9 @@ const BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_FRAME;
 const PAUSE_RING_BYTES = Math.round(BYTES_PER_SECOND * 1.2);
 const RESUME_RING_BYTES = Math.round(BYTES_PER_SECOND * 0.7);
 const MAX_RING_BYTES = BYTES_PER_SECOND * 3;
+
+/** What was read from a stream so far, by any ring: a lane that gives up hands its stream on to the next. */
+const readBytes = new WeakMap<object, number>();
 
 export class PcmRing {
   private readonly chunks: Buffer[] = [];
@@ -58,6 +64,7 @@ export class PcmRing {
     this.detach();
     this.source = source;
     this.onData = (chunk: Buffer): void => {
+      readBytes.set(source, (readBytes.get(source) ?? 0) + chunk.length);
       if (this.bytes >= MAX_RING_BYTES) {
         return;
       }
@@ -90,6 +97,18 @@ export class PcmRing {
     this.source = null;
     this.onData = null;
     this.sourcePaused = false;
+  }
+
+  /** Where in the music the next byte is, in seconds, and the clock of that music; null when that is not known. */
+  public get place(): { clock: MusicPlace['clock']; at: number } | null {
+    const place = this.source && placeOf(this.source as Readable);
+    return place && { clock: place.clock, at: place.start + ((readBytes.get(this.source!) ?? 0) - this.bytes) / BYTES_PER_SECOND };
+  }
+
+  /** Leaves out the next `size` bytes, or what there is of them. */
+  public drop(size: number): void {
+    const there = Math.min(size, this.bytes - (this.bytes % BYTES_PER_FRAME));
+    if (there > 0) this.take(there);
   }
 
   public clear(): void {

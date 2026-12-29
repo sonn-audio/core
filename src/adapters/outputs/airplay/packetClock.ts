@@ -50,6 +50,11 @@ export class PacketClock {
     private readonly bytesPerPacket: number,
   ) {}
 
+  /** When the next packet sounds, on `Date.now()`, for a timeline that is the stream itself. */
+  public get nextSoundsAt(): number {
+    return this.startedAt + ((this.packetsSent * this.framesPerPacket) / SAMPLE_RATE) * 1000;
+  }
+
   /** Start counting from now, as a fresh stream does. */
   public restart(now = Date.now()): void {
     this.startedAt = now;

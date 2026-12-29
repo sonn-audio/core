@@ -4,7 +4,7 @@ import { createLogger } from '@/shared/logging/logger';
 import type { EnginePort } from '@/ports/EnginePort';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import { zoneSessionKey, type SessionKey } from '@/ports/types/SessionKey';
-import { placeOf, type MusicPlace } from '@/ports/types/musicClock';
+import { placeOf, setPlaceOf, type MusicPlace } from '@/ports/types/musicClock';
 import type { AudioOutputSettings } from '@/ports/types/audioFormat';
 
 /** The one rate AirPlay and BeoLink send, at 16 bits. */
@@ -159,6 +159,7 @@ export class AirplayStreamSession {
   private startOver(next: Readable): void {
     this.stream = this.createGuardedStream();
     this.place = this.nextPlace;
+    setPlaceOf(this.stream, this.place);
     this.onResubscribe?.(this.stream);
     this.attachSource(next);
   }
@@ -208,6 +209,7 @@ export class AirplayStreamSession {
     this.reconnectAttempts = 0;
     this.source = next;
     this.place = this.fed ? null : this.nextPlace;
+    if (this.stream) setPlaceOf(this.stream, this.place);
     next.on('data', (chunk: Buffer) => {
       if (!chunk?.length || !this.stream || this.stream.destroyed) return;
       this.fed = true;

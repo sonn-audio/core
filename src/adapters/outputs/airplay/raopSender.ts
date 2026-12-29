@@ -14,6 +14,7 @@ import { createLogger } from '@/shared/logging/logger';
 import { collapseRepeats } from '@/shared/logging/collapseRepeats';
 import type { AirplaySender } from '@/adapters/outputs/airplay/airplaySender';
 import { PcmRing } from '@/adapters/outputs/airplay/pcmRing';
+import { ALONE, InStepSource, type InStep } from '@/adapters/outputs/airplay/inStepSource';
 import { PacketClock } from '@/adapters/outputs/airplay/packetClock';
 
 const SAMPLE_RATE = 44_100;
@@ -85,6 +86,7 @@ export interface RaopSenderConfig {
    * receiver can report its own volume changes back to us.
    */
   dacp?: { dacpId: string; activeRemote: string };
+  inStep?: InStep;
 }
 
 /**
@@ -105,6 +107,9 @@ export class RaopSender implements AirplaySender {
   private session: RaopSession | null = null;
   private streamer: RaopStreamer | null = null;
   private readonly ring = new PcmRing();
+  private readonly source: InStepSource;
+  /** When the first packet of the session sounds, on `performance.now()`. */
+  private firstSoundsAt = 0;
 
   private sendTimer: NodeJS.Timeout | null = null;
   private statsTimer: NodeJS.Timeout | null = null;
@@ -122,6 +127,7 @@ export class RaopSender implements AirplaySender {
     private readonly config: RaopSenderConfig,
     private readonly context: { zoneId: number; zoneName: string },
   ) {
+    this.source = new InStepSource(this.ring, config.inStep ?? ALONE);
     const bufferMs = Number.isFinite(config.bufferMs)
       ? Math.min(MAX_BUFFER_MS, Math.max(MIN_BUFFER_MS, config.bufferMs as number))
       : DEFAULT_BUFFER_MS;
@@ -378,6 +384,8 @@ export class RaopSender implements AirplaySender {
       const startNtp = this.groupStartNtp ?? ntpNow();
       this.anchorFrames = ntpToFrames(startNtp);
       this.streamer.start(startNtp);
+      // The device plays a frame its read-ahead after the moment the frame is stamped with.
+      this.firstSoundsAt = performance.now() + ntpToUnixMs(startNtp) - Date.now() + this.streamer.latencyMs;
       await this.setVolume(this.currentVolume);
       this.startSendLoop();
       this.log.info('RAOP sender started', {
@@ -429,6 +437,7 @@ export class RaopSender implements AirplaySender {
   }
 
   private stopSendLoop(): void {
+    this.source.leave();
     if (this.statsTimer) {
       clearInterval(this.statsTimer);
       this.statsTimer = null;
@@ -448,7 +457,9 @@ export class RaopSender implements AirplaySender {
     if (!streamer || this.paused) {
       return;
     }
-    this.clock.pump(this.ring, (pcm) => streamer.sendPacket(pcm), this.getLatencyMs(), true);
+    const soundsAt = (): number => this.firstSoundsAt + ((streamer.packetsSent * RAOP_FRAMES_PER_PACKET) / SAMPLE_RATE) * 1000;
+    const source = { take: (size: number) => this.source.take(size, soundsAt()) };
+    this.clock.pump(source, (pcm) => streamer.sendPacket(pcm), this.getLatencyMs(), true);
   }
 }
 

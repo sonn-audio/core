@@ -19,6 +19,8 @@ export type AirplayGroupParticipant = {
   getZoneId(): number;
   getCurrentVolume(): number;
   isRunning(): boolean;
+  /** What the speaker and all behind it add to the sound. */
+  getDelayMs(): number;
   getSharedStream(): NodeJS.ReadableStream | null;
   startFromLeaderStream(stream: NodeJS.ReadableStream, volume: number): Promise<void>;
   /** Compute the shared NTP playback anchor (delegated to the RAOP adapter). */
@@ -49,6 +51,7 @@ export type AirplayGroupCoordinator = {
   /** True when the group plays on in step as it was, with nothing to sync again. */
   handOver: (from: number, to: number, members: readonly number[]) => boolean;
   carried: (output: AirplayGroupParticipant) => boolean;
+  keepsToClock: (zoneId: number) => boolean;
 };
 
 class AirplayGroupController {
@@ -257,6 +260,17 @@ class AirplayGroupController {
     const synced = this.syncedSignature.get(zoneId);
     const ids = [...new Set([zoneId, ...group.members])];
     return synced !== undefined && (synced === [...ids].sort((a, b) => a - b).join(',') || this.leftOnly(synced, ids, zoneId));
+  }
+
+  /**
+   * Whether a room keeps to when its group's music sounds, packet by packet. A group of AirPlay speakers alone is in
+   * step from its start, so only with rooms of another kind in it, or a speaker that adds a delay of its own.
+   */
+  public keepsToClock(zoneId: number): boolean {
+    const group = getGroupByZone(zoneId);
+    if (!group) return false;
+    const ids = [...new Set([group.leader, ...group.members])];
+    return ids.length > 1 && ids.some((id) => (this.outputs.get(id)?.getDelayMs() ?? 1) > 0);
   }
 
   /** Without the leader's stream a member has nothing to play, so its session ends as well. */

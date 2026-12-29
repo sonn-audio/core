@@ -21,6 +21,7 @@ import { collapseRepeats } from '@/shared/logging/collapseRepeats';
 import type { AirplaySender } from '@/adapters/outputs/airplay/airplaySender';
 import { ntpToUnixMs } from '@/adapters/outputs/airplay/raopSender';
 import { PcmRing } from '@/adapters/outputs/airplay/pcmRing';
+import { ALONE, InStepSource, type InStep } from '@/adapters/outputs/airplay/inStepSource';
 import { PacketClock } from '@/adapters/outputs/airplay/packetClock';
 
 const BYTES_PER_FRAME = 4; // s16le stereo
@@ -139,6 +140,7 @@ export interface Ap2SenderConfig {
    */
   dacp?: { dacpId: string; activeRemote: string };
   onUnavailable?: (reason: string) => void;
+  inStep?: InStep;
 }
 
 /**
@@ -155,6 +157,13 @@ export class Ap2Sender implements AirplaySender {
   private ptp: PtpEngine | null = null;
 
   private readonly ring = new PcmRing();
+  private readonly source: InStepSource;
+  /** When the first packet of the session sounds, on `performance.now()`, where the clock is the receiver's timeline. */
+  private firstSoundsAt = 0;
+  /** The session went on after a pause: its timeline ran on meanwhile, and when a packet sounds is no longer known. */
+  private displaced = false;
+  /** Counts pauses and stops, as one that comes while a session opens anew finds nothing to end. */
+  private halts = 0;
 
   private sendTimer: NodeJS.Timeout | null = null;
   private statsTimer: NodeJS.Timeout | null = null;
@@ -174,7 +183,9 @@ export class Ap2Sender implements AirplaySender {
   constructor(
     private readonly config: Ap2SenderConfig,
     private readonly context: { zoneId: number; zoneName: string },
-  ) {}
+  ) {
+    this.source = new InStepSource(this.ring, config.inStep ?? ALONE);
+  }
 
   public isRunning(): boolean {
     return this.sender !== null;
@@ -256,7 +267,14 @@ export class Ap2Sender implements AirplaySender {
   public pause(): void {
     const wasPaused = this.paused;
     this.paused = true;
+    this.halts += 1;
     this.stopSendLoop();
+    // The timeline of a session runs on through a pause, and what follows would be placed in the past. Alone nobody
+    // can tell; next to others the session is opened anew.
+    if (this.config.inStep?.isWanted()) {
+      this.closeSession();
+      return;
+    }
     if (wasPaused || !this.sender) {
       return;
     }
@@ -288,6 +306,7 @@ export class Ap2Sender implements AirplaySender {
         this.sender.markDiscontinuity();
         this.flushed = false;
       }
+      this.displaced = true;
       this.startSendLoop();
     }
   }
@@ -410,9 +429,14 @@ export class Ap2Sender implements AirplaySender {
   }
 
   public stop(): void {
+    this.halts += 1;
     this.stopSendLoop();
     this.ring.detach();
     this.ring.clear();
+    this.closeSession();
+  }
+
+  private closeSession(): void {
     this.sender?.stop();
     this.sender = null;
     this.connection?.close();
@@ -529,6 +553,8 @@ export class Ap2Sender implements AirplaySender {
         sockets.control,
       );
       this.sender.start(this.groupStartUnixMs ?? undefined);
+      this.firstSoundsAt = performance.now() + (this.groupStartUnixMs === null ? LEAD_MS : this.groupStartUnixMs - Number(this.ptp.now()) / 1e6);
+      this.displaced = false;
       this.startSendLoop();
       this.log.info('AirPlay 2 sender started', {
         ...this.context,
@@ -550,6 +576,24 @@ export class Ap2Sender implements AirplaySender {
       this.ntpResponder?.stop();
       this.ntpResponder = null;
       return false;
+    }
+  }
+
+  /** A room of another kind came along: only a session of which the timeline is known can keep to it. */
+  private async reopen(): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    const { halts } = this;
+    this.stopSendLoop();
+    this.closeSession();
+    try {
+      const opened = await this.openSession();
+      if (this.halts !== halts) {
+        this.stopSendLoop();
+        this.closeSession();
+      } else if (!opened) this.config.onUnavailable?.('the session could not be opened again');
+    } finally {
+      this.starting = false;
     }
   }
 
@@ -598,6 +642,7 @@ export class Ap2Sender implements AirplaySender {
   }
 
   private stopSendLoop(): void {
+    this.source.leave();
     if (this.statsTimer) {
       clearInterval(this.statsTimer);
       this.statsTimer = null;
@@ -627,7 +672,16 @@ export class Ap2Sender implements AirplaySender {
     if (!sender || this.paused) {
       return;
     }
-    this.clock.pump(this.ring, (pcm) => sender.sendPacket(pcm), LEAD_MS, this.timing === 'ntp');
+    if (this.displaced && this.timing === 'ptp' && this.config.inStep?.isWanted()) {
+      void this.reopen();
+      return;
+    }
+    const soundsAt = (): number =>
+      this.timing === 'ntp'
+        ? this.clock.nextSoundsAt - Date.now() + performance.now()
+        : this.firstSoundsAt + ((sender.packetsSent * FRAMES_PER_PACKET) / 44_100) * 1000;
+    const source = { take: (size: number) => this.source.take(size, soundsAt()) };
+    this.clock.pump(source, (pcm) => sender.sendPacket(pcm), LEAD_MS, this.timing === 'ntp');
   }
 }
 

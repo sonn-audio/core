@@ -14,6 +14,7 @@ export class MusicClock {
   private at = 0;
   private saidAt = 0;
   private followedAt = -Infinity;
+  private later = 0;
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
@@ -31,6 +32,22 @@ export class MusicClock {
     if (!this.isLedByOther(who)) return null;
     this.followedAt = this.now();
     return this.at + (position - this.position) * 1000;
+  }
+
+  /**
+   * The music does not reach `who` in time to sound with the others, by `ms`: a speaker that wants it far ahead, and
+   * music that is made as it is heard. The one that leads moves it back for all, once.
+   */
+  public askLater(who: object, ms: number): void {
+    if (this.isLedByOther(who)) this.later = Math.max(this.later, ms);
+  }
+
+  /** How much later `who`, that leads, is to have the music sound from here on. */
+  public takeLater(who: object): number {
+    if (this.leader !== who) return 0;
+    const { later } = this;
+    this.later = 0;
+    return later;
   }
 
   /** Whether another output keeps to this one. */
@@ -53,5 +70,8 @@ export type MusicPlace = { clock: MusicClock; start: number };
 
 const places = new WeakMap<Readable, MusicPlace>();
 
-export const setPlaceOf = (stream: Readable, place: MusicPlace): void => void places.set(stream, place);
+export const setPlaceOf = (stream: Readable, place: MusicPlace | null): void => {
+  if (place) places.set(stream, place);
+  else places.delete(stream);
+};
 export const placeOf = (stream: Readable): MusicPlace | null => places.get(stream) ?? null;

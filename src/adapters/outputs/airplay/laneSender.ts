@@ -1,6 +1,7 @@
 import { readCapabilities } from '@sonn-audio/node-airplay';
 import { createLogger } from '@/shared/logging/logger';
 import type { AirplaySender } from '@/adapters/outputs/airplay/airplaySender';
+import type { InStep } from '@/adapters/outputs/airplay/inStepSource';
 import { Ap2Sender } from '@/adapters/outputs/airplay/ap2Sender';
 import { RaopSender } from '@/adapters/outputs/airplay/raopSender';
 
@@ -24,6 +25,7 @@ export interface LaneSenderConfig {
    */
   dacp?: { dacpId: string; activeRemote: string };
   onUnavailable?: (reason: string) => void;
+  inStep?: InStep;
 }
 
 /**
@@ -84,6 +86,7 @@ export class AirplayLaneSender implements AirplaySender {
               ...(config.password !== undefined ? { password: config.password } : {}),
               ...(config.name !== undefined ? { name: config.name } : {}),
               ...(config.dacp ? { dacp: config.dacp } : {}),
+              ...(config.inStep ? { inStep: config.inStep } : {}),
               ...(config.onUnavailable ? { onUnavailable: config.onUnavailable } : {}),
             },
             context,
@@ -95,6 +98,7 @@ export class AirplayLaneSender implements AirplaySender {
         ...(config.et !== undefined ? { et: config.et } : {}),
         ...(config.bufferMs !== undefined ? { bufferMs: config.bufferMs } : {}),
         ...(config.dacp ? { dacp: config.dacp } : {}),
+        ...(config.inStep ? { inStep: config.inStep } : {}),
       },
       context,
     );

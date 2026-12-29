@@ -8,6 +8,10 @@ const PIECE_MS = 10;
 const TICK_MS = 20;
 /** What the moments of others may differ before they are gone along with. */
 const OFF_NS = 2_000_000n;
+/** Without audio in time for this long, it will not come in time by itself either. */
+const STARVED_MS = 2000;
+/** What is asked for on top of what is short. */
+const SPARE_MS = 100;
 const SILENCE = Buffer.alloc(PIECE_BYTES);
 
 /** A piece of the source, and which one it is. */
@@ -35,6 +39,9 @@ export class BeolinkPacer {
   /** Where in the music the source begins, on the clock it shares with outputs of another kind. */
   private place: MusicPlace | null = null;
   private delayMs = 0;
+  /** Pieces of silence to come, as another output asked for the music to sound later. */
+  private later = 0;
+  private starvedAt: number | null = null;
 
   constructor(
     private readonly source: PacketSource,
@@ -118,10 +125,13 @@ export class BeolinkPacer {
     this.keepUp();
     let closingGap = false;
     while (this.next - now < this.lead) {
-      const piece = this.silent ? null : this.take();
+      this.later += Math.ceil((this.place?.clock.takeLater(this) ?? 0) / PIECE_MS);
+      const piece = this.silent ? null : this.later > 0 ? 'early' : this.take();
+      if (this.later > 0) this.later--;
       if (this.silent) {
         // Nothing to keep for a next start.
       } else if (!piece) {
+        this.askLater();
         closingGap ||= this.next - now < this.lead / 2n;
         if (!closingGap) return;
       } else if (piece !== 'early') this.sent.push({ ...piece, at: this.next });
@@ -129,6 +139,7 @@ export class BeolinkPacer {
       if (this.next < now) this.next = this.aligned(now + this.lead / 2n);
       if (piece && piece !== 'early') {
         write(piece.pcm, this.next);
+        this.starvedAt = null;
         this.place?.clock.lead(this, this.place.start + (piece.index * PIECE_MS) / 1000, performance.now() + Number(this.next - this.now()) / 1e6 + this.delayMs);
       } else write(SILENCE, this.next);
       this.next += PIECE_NS;
@@ -148,6 +159,15 @@ export class BeolinkPacer {
     if (off < OFF_NS && off > -OFF_NS) return;
     this.origin = origin;
     this.next = this.aligned(this.next);
+  }
+
+  /** The music does not come in time to sound with that of the others: they are asked to have it later. */
+  private askLater(): void {
+    this.starvedAt ??= performance.now();
+    if (this.origin === null || this.soundsAt !== null || performance.now() - this.starvedAt < STARVED_MS) return;
+    this.starvedAt = null;
+    const due = this.origin + BigInt(this.taken) * PIECE_NS;
+    this.place?.clock.askLater(this, Number(this.next - due) / 1e6 + SPARE_MS);
   }
 
   /** The next piece. Of a source that keeps to the clock, the one for this moment: silence came in place of those before. */

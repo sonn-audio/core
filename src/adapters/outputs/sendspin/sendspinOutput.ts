@@ -2023,6 +2023,12 @@ export class SendspinOutput implements ZoneOutput {
             sampleRate,
           });
         }
+        // An output that wants the music further ahead cannot keep up with what is made as it is heard.
+        const laterUs = (place?.clock.takeLater(this) ?? 0) * 1000;
+        if (laterUs > 0) {
+          this.log.info('Sendspin plays later, for the others in the group', { zoneId: this.zoneId, ms: Math.round(laterUs / 1000) });
+          shiftTimeline(laterUs);
+        }
         let timestampUs = this.nextFrameTimestampUs;
 
         const exactUs = (Math.round((durationUs * sampleRate) / 1_000_000) * 1_000_000) / sampleRate;

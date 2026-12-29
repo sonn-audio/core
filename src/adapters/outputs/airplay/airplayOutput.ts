@@ -4,7 +4,8 @@ import { artworkService } from '@/application/artwork/artworkService';
 import { createLogger } from '@/shared/logging/logger';
 import type { PassThrough } from 'node:stream';
 import type { PlaybackSession } from '@/ports/types/playback';
-import type { PreferredOutput, OutputConfigDefinition, ZoneOutput } from '@/ports/OutputsTypes';
+import type { PreferredOutput, OutputConfigDefinition, OutputSyncStatus, ZoneOutput } from '@/ports/OutputsTypes';
+import { delayStatus } from '@/adapters/outputs/delayStatus';
 import { computeGroupAnchorNtp } from '@/adapters/outputs/airplay/ap2Sender';
 import { AirplayLaneSender } from '@/adapters/outputs/airplay/laneSender';
 import type { AirplaySender } from '@/adapters/outputs/airplay/airplaySender';
@@ -41,7 +42,7 @@ export interface AirPlayOutputConfig {
   features?: string;
   flags?: string;
   model?: string;
-  /** Multiroom sync offset (ms) for this output; positive = plays later. NOT the buffer. */
+  /** What the speaker and all behind it add to the sound (ms): it is given it that much earlier. NOT the buffer. */
   latencyMs?: number;
   /**
    * Per-output device read-ahead buffer (ms). Default 750; raise for stutter-prone
@@ -126,6 +127,8 @@ export class AirPlayOutput implements ZoneOutput {
   private readonly log = createLogger('Output', 'AirPlay');
   private readonly sender: AirplaySender;
   private readonly streamSession: AirplayStreamSession;
+  private delayMs: number;
+  private placeTimer: NodeJS.Timeout | null = null;
   private currentVolume = 0;
   private running = false;
   private starting = false;
@@ -164,6 +167,8 @@ export class AirPlayOutput implements ZoneOutput {
   ) {
     this.remote = this.ports.airplayRemote.createRemote((command) => this.onReceiverCommand(command));
     this.progressWanted = config.md === undefined || config.md.split(',').map((v) => v.trim()).includes('2');
+    this.delayMs = Math.max(0, Math.round(Number(config.latencyMs) || 0));
+    const keepsToClock = (): boolean => this.ports.airplayGroup.keepsToClock(zoneId);
     this.sender = new AirplayLaneSender(
       {
         host: config.host.trim(),
@@ -177,12 +182,20 @@ export class AirPlayOutput implements ZoneOutput {
         name: zoneName,
         dacp: { dacpId: this.remote.dacpId, activeRemote: this.remote.activeRemote },
         onUnavailable: (reason: string) => this.handleSenderUnavailable(reason),
+        inStep: { isWanted: keepsToClock, delayMs: () => this.delayMs },
       },
       { zoneId, zoneName },
     );
-    this.streamSession = new AirplayStreamSession(zoneId, this.ports.engine, () =>
-      this.ports.audioManager.keyOfRoom(zoneId),
+    this.streamSession = new AirplayStreamSession(
+      zoneId,
+      this.ports.engine,
+      () => this.ports.audioManager.keyOfRoom(zoneId),
+      keepsToClock,
     );
+    this.placeTimer = setInterval(() => {
+      if (this.running && !this.groupSource) this.streamSession.findPlace();
+    }, 1000);
+    this.placeTimer.unref?.();
     // On a track-change source swap, flush the device buffer + ring and re-bind to
     // the fresh stream so the old track's buffered tail is dropped at the seam.
     this.streamSession.setOnResubscribe((stream) => this.sender.rebind(stream));
@@ -416,7 +429,20 @@ export class AirPlayOutput implements ZoneOutput {
     return this.sender.getLatencyMs();
   }
 
+  public getDelayMs(): number {
+    return this.delayMs;
+  }
+
+  public setLatencyMs(ms: number): void {
+    this.delayMs = Math.max(0, Math.round(ms));
+  }
+
+  public getSyncStatus(): OutputSyncStatus {
+    return delayStatus(this.delayMs, this.getLatencyMs());
+  }
+
   public async dispose(): Promise<void> {
+    if (this.placeTimer) clearInterval(this.placeTimer);
     // First: a changed zone registers its new output while this one still stops.
     this.ports.airplayGroup.unregister(this.zoneId);
     await this.stop(null);
