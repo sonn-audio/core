@@ -55,7 +55,10 @@ function house() {
         jid: name,
         sources: options?.sources ?? [],
         volume: { level: 0, muted: false },
-        register: async () => void events.push(`register ${name}: ${room.sources.map((source) => source.name).join(', ')}`),
+        register: async () => {
+          events.push(`register ${name}: ${room.sources.map((source) => source.name).join(', ')}`);
+          return true;
+        },
         unregister: async () => void events.push(`unregister ${name}`),
         leave: async () => undefined,
         setSources: (sources: Source[]) => void (room.sources = sources),

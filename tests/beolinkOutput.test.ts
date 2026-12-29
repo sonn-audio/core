@@ -88,7 +88,7 @@ test('beolink: audio goes out a fixed time ahead, silence fills a gap, a pause g
 const listening = {} as ListeningRoom;
 
 /** A BeoLink network with one product on it, and what happened to it. */
-function house() {
+function house(checkMs?: number) {
   const events: string[] = [];
   const playbacks: Array<{ written: number; heard: number; told: unknown[]; leave(jid?: string): void }> = [];
   let places = 0;
@@ -103,7 +103,11 @@ function house() {
       jid: place,
       volume: { level: 0, muted: false },
       leave: async () => void events.push(`leave ${place}`),
-      register: async () => void events.push(`register ${place}`),
+      session: null,
+      register: async () => {
+        events.push(`register ${place}`);
+        return false;
+      },
       unregister: async () => void events.push(`unregister ${place}`),
       setSources: () => undefined,
       play: async () => {
@@ -135,7 +139,7 @@ function house() {
     clock: { state: {} },
   };
   const config = { getSystemConfig: () => ({ audioserver: { ip: '127.0.0.1', macId: 'aa' } }) } as unknown as ConfigPort;
-  const network = new BeolinkNetwork(config, () => link, { findMs: 200, leaveMs: 20 });
+  const network = new BeolinkNetwork(config, () => link, { findMs: 200, leaveMs: 20, checkMs });
   return { events, playbacks, control, network };
 }
 
@@ -489,6 +493,29 @@ test('beolink: a room others can play to keeps the network open, and is taken of
   assert.equal(events.at(-1), 'stop');
 });
 
+test('beolink: what the products lost of us is put back, but not under music that plays', async () => {
+  const { events, network } = house(40);
+  const lease = network.open(5);
+  const free = network.open(6);
+  const room = network.receive({ zoneId: 2, name: 'Keuken', serial: '90000002' }, { onRoom: () => undefined, onLeader: () => undefined });
+  const place = await network.take(5);
+  await wait(20);
+  events.length = 0;
+  await wait(40);
+  assert.deepEqual(events.sort(), ['register Keuken without a source 3', 'register Sonn 2']);
+  place.release();
+  events.length = 0;
+  await wait(40);
+  assert.deepEqual(events.sort(), ['register Keuken without a source 3', 'register Sonn 1', 'register Sonn 2']);
+  await room.release();
+  lease.release();
+  free.release();
+  await wait(60);
+  events.length = 0;
+  await wait(60);
+  assert.deepEqual(events, []);
+});
+
 test('beolink: a room of the group that is a product itself listens under its own name, others take a place', async () => {
   const names: string[] = [];
   const rooms = new Map<string, EventEmitter>();
@@ -499,7 +526,7 @@ test('beolink: a room of the group that is a product itself listens under its ow
       const room = Object.assign(new EventEmitter(), {
         jid: name,
         session: null,
-        register: async () => undefined,
+        register: async () => false,
         unregister: async () => undefined,
         leave: async () => undefined,
         listen: async () => {
