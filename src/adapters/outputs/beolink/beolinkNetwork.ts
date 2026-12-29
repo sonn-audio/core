@@ -1,5 +1,7 @@
 import { Beolink, type Playback, type PlaybackOptions, type RoomOptions } from '@sonn-audio/node-beolink';
 import type { BeolinkSession } from '@/adapters/outputs/beolink/beolinkSession';
+import { listenAlong, type ListeningRoom } from '@/adapters/outputs/beolink/beolinkListener';
+import type { HeardSource } from '@/ports/types/heardSource';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { SessionKey } from '@/ports/types/SessionKey';
 import { roomSerial } from '@/domain/outputs/beolinkOutputConfig';
@@ -18,7 +20,7 @@ const NAME = 'Sonn';
 const SOURCE_NAME = 'Music';
 
 /** The part of a library room used here. */
-export type BeolinkRoom = {
+export type BeolinkRoom = ListeningRoom & {
   readonly jid: string;
   register(): Promise<void>;
   unregister(): Promise<void>;
@@ -146,6 +148,22 @@ export class BeolinkNetwork {
   /** A product says its level, before it has that of its room. */
   public saysLevel(jid: string, level: number): void {
     for (const session of this.sessions.values()) session.saysLevel(jid, level);
+  }
+
+  /** The sound of a source a product plays. It takes a place, as music of our own does: the one kept for the room is free. */
+  public async listenAlong(zoneId: number, jid: string, source: string, onEnd: () => void): Promise<HeardSource> {
+    await this.reach(jid);
+    const place = await this.take(zoneId);
+    try {
+      const { playbackSource, stop } = await listenAlong(place.room, jid, source, () => {
+        place.release();
+        onEnd();
+      });
+      return { playbackSource, stop: () => stop().finally(() => place.release()) };
+    } catch (err) {
+      place.release();
+      throw err;
+    }
   }
 
   /** Waits for a product to be found and for the clock its audio is timed on. */

@@ -60,6 +60,7 @@ export class BeolinkSession {
     this.stream.setOnResubscribe((next) => {
       this.forget();
       this.ring.attach(next);
+      this.keepToClock();
     });
   }
 
@@ -212,6 +213,13 @@ export class BeolinkSession {
     const stream = this.stream.getStream();
     if (!stream) throw new Error('no audio');
     this.ring.attach(stream);
+    this.keepToClock();
+  }
+
+  /** The sound of what a speaker plays by itself is played along with it. */
+  private keepToClock(): void {
+    const soundsAt = this.ports.engine.getSessionStats(this.key).find(({ profile }) => profile === 'pcm')?.soundsAt ?? null;
+    this.pacer.setOrigin(soundsAt);
   }
 
   private forget(): void {

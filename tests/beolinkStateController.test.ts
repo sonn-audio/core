@@ -43,7 +43,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
       takeovers.push(takeover);
     },
     hasOwnSession: () => own.session,
-    products: { addressOf: () => undefined, hasRoomLevel: () => own.level, saysLevel: (_jid, level) => void own.said.push(level) },
+    products: { addressOf: () => undefined, hasRoomLevel: () => own.level, saysLevel: (_jid, level) => void own.said.push(level), listenAlong: async (...asked) => ({ asked, stop: async () => undefined }) as never },
   });
   controller.start();
   for (let i = 0; !ears && i < 100; i++) await wait(5);
@@ -63,7 +63,7 @@ async function room(output: Record<string, unknown>, volumes?: { maxVolume: numb
     web.closeAllConnections();
     web.close();
   };
-  return { zone, asked, own, takeovers, origin, say, does, close };
+  return { controller, zone, asked, own, takeovers, origin, say, does, close };
 }
 
 const source = (jid: string, friendlyName: string, type: string, category: string) => ({
@@ -161,5 +161,25 @@ test('beolink controller: a source of the product itself takes the room over, an
   own.session = true;
   assert.deepEqual(await say('SOURCE', source(PRODUCT, 'B&O Radio', 'BEO RADIO', 'RADIO')), []);
   assert.equal(takeovers.length, 1);
+  close();
+});
+
+test('beolink controller: other rooms may hear a source of the product itself, unless it is protected or ours', async () => {
+  const { controller, say, close } = await room({ id: 'beolink', jid: PRODUCT });
+  const radio = (scheme: string, linkable = true, jid = PRODUCT) => {
+    const said = source(jid, 'B&O Radio', 'BEO RADIO', 'RADIO');
+    Object.assign(said.primaryExperience.source, { linkable, contentProtection: { schemeList: [scheme] } });
+    return said;
+  };
+  assert.equal(controller.getOwnSource(), null);
+  await say('SOURCE', radio('NONE'));
+  assert.equal(controller.getOwnSource(), `x:${PRODUCT}`);
+  const { asked } = (await controller.hearOwnSource(() => undefined)) as unknown as { asked: unknown[] };
+  assert.deepEqual(asked.slice(0, 3), [1, PRODUCT, 'x']);
+  for (const said of [radio('DECIMATE'), radio('NONE', false), radio('NONE', true, ROOM), {}]) {
+    await say('SOURCE', said);
+    assert.equal(controller.getOwnSource(), null);
+    await assert.rejects(controller.hearOwnSource(() => undefined));
+  }
   close();
 });

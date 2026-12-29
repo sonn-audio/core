@@ -85,3 +85,9 @@ export type PlaybackErrorOrigin = {
   /** The input service reporting; its errors only count while it is the zone's input. */
   input: 'spotify' | 'airplay' | 'musicassistant' | 'linein' | 'bluetooth' | 'dlna';
 };
+
+/** Whether a session is the sound of what a speaker plays by itself, and so no music of sonn's own. */
+export function isHeardAlong(session: PlaybackSession | null | undefined): boolean {
+  const source = session?.playbackSource;
+  return source?.kind === 'pipe' && source.heardAlong !== undefined;
+}

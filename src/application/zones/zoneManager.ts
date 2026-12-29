@@ -33,7 +33,8 @@ import { followsLeaderStream } from '@/application/zones/helpers/groupFollower';
 import type { OutputsPort } from '@/ports/OutputsPort';
 import type { MemberPauseControl, OutputDeviceLink, OutputSyncStatus, ZoneOutput } from '@/ports/OutputsTypes';
 import type { InputsPort } from '@/ports/InputsPort';
-import type { PlaybackErrorOrigin, PlaybackMetadata, PlaybackSession } from '@/ports/types/playback';
+import { isHeardAlong, type PlaybackErrorOrigin, type PlaybackMetadata, type PlaybackSession } from '@/ports/types/playback';
+import { SpeakerSourceSharing } from '@/application/zones/SpeakerSourceSharing';
 import type {
   MusicContext,
   QueueAuthority,
@@ -222,6 +223,7 @@ export class ZoneManager {
   private readonly inputsPort: InputsPort;
   private readonly audioHelpers: ZoneAudioHelpers;
   private readonly stateControllers: StateControllerManager;
+  private readonly sourceSharing: SpeakerSourceSharing;
   private readonly externalStateRouter: ExternalStateRouter;
   private readonly outputsPort: OutputsPort;
   private readonly contentPort: ContentPort;
@@ -327,7 +329,10 @@ export class ZoneManager {
       log: this.log,
     });
     this.stateControllers = new StateControllerManager({
-      onStatePatch: (zoneId, patch) => this.externalStateRouter.onStatePatch(zoneId, patch),
+      onStatePatch: (zoneId, patch) => {
+        this.externalStateRouter.onStatePatch(zoneId, patch);
+        this.sourceSharing.update(zoneId, patch);
+      },
       onQueueMirror: (zoneId, items, currentIndex) =>
         this.externalStateRouter.onQueueMirror(zoneId, items, currentIndex),
       onExternalTakeover: (zoneId, takeover) => this.externalStateRouter.onExternalTakeover(zoneId, takeover),
@@ -421,6 +426,16 @@ export class ZoneManager {
     this.outputRouter = new OutputRouter(this.log, (zoneId, reason) => {
       this.playbackCoordinator.handlePlaybackError(zoneId, reason, 'output');
     }, this.audioManager);
+    this.sourceSharing = new SpeakerSourceSharing({
+      audioManager: this.audioManager,
+      outputRouter: this.outputRouter,
+      getRoom: (zoneId) => this.zoneRepo.get(zoneId),
+      roomsPlayingOnOwnOutputs: (ctx) => this.roomsPlayingOnOwnOutputs(ctx),
+      ownSourceOf: (zoneId) => this.stateControllers.ownSourceOf(zoneId),
+      hearOwnSource: (zoneId, onEnd) => this.stateControllers.hearOwnSource(zoneId, onEnd),
+      alignOutputFormat: (carrierId, room) => this.playbackCoordinator.alignOutputFormat(carrierId, 'speaker', room),
+      log: this.log,
+    });
     this.playbackCoordinator = new PlaybackCoordinator({
       zones: this.zoneRepo,
       queueController: this.queueController,
@@ -527,6 +542,7 @@ export class ZoneManager {
     this.lastInputs = inputs ?? null;
     this.lastGroups = groups ?? null;
     const carried = this.playbackToCarry(zoneConfigs);
+    this.sourceSharing.stopAll();
     this.powerManager.clearAll();
     this.sharedPowerGroupManager.clearAll();
     this.disposeAllOutputs();
@@ -645,7 +661,7 @@ export class ZoneManager {
       const session = this.audioManager.getSession(ctx.music.key);
       // A room that plays its group's music has nothing of its own to carry: it plays the music of
       // the room carrying it again once the zones are back.
-      if (!cfg || !session || session.state === 'stopped' || ctx.music.room !== ctx.id) continue;
+      if (!cfg || !session || session.state === 'stopped' || isHeardAlong(session) || ctx.music.room !== ctx.id) continue;
       if (JSON.stringify(primaryZoneOutput(ctx.config)) !== JSON.stringify(primaryZoneOutput(cfg))) continue;
       const state: Partial<ZoneState> = {};
       for (const key of CARRIED_STATE_KEYS) {
@@ -720,6 +736,7 @@ export class ZoneManager {
     // First, while every zone still shows where it is: stopping the players below rewinds them.
     await this.queuePersistence.close(this.zoneRepo.list().map((ctx) => ctx.id));
     this.heartbeat.stop();
+    this.sourceSharing.stopAll();
     await this.stateControllers.stopAll();
     this.powerManager.clearAll();
     this.sharedPowerGroupManager.clearAll();
@@ -1783,6 +1800,7 @@ export class ZoneManager {
         this.playOwnMusic(ctx);
       }
     }
+    this.sourceSharing.updateAll(getAllGroups().map(({ leader }) => leader));
   }
 
   /**
@@ -1890,7 +1908,7 @@ export class ZoneManager {
     delete ctx.ownMusic;
     const session = this.audioManager.getSession(ctx.music.key);
     this.log.info('room carries its group\'s music now', { zoneId: ctx.id, from, session: session?.state ?? null });
-    if (!session || session.state === 'stopped') {
+    if (!session || session.state === 'stopped' || isHeardAlong(session)) {
       return;
     }
     if (ctx.outputs.some((output) => output.carryGroup)) {
@@ -1955,6 +1973,8 @@ export class ZoneManager {
     this.log.debug('room plays its group\'s music', { zoneId: ctx.id, carrier: music.room, key: music.key });
     const carrier = this.zoneRepo.get(music.room);
     const session = this.audioManager.getSession(music.key);
+    // What a speaker plays by itself is started anew for all who hear it (`sourceSharing`).
+    if (isHeardAlong(session)) return;
     if (carrier && session?.state === 'playing' && this.playsOnOwnOutputs(carrier.id, ctx.id)) {
       this.outputRouter.dispatchOutputs(ctx, ctx.outputs, 'play', session);
     }
@@ -2096,10 +2116,11 @@ export class ZoneManager {
     const playsAs = this.deviceGroupLeaderOf(zoneId) ?? getGroupByZone(zoneId)?.leader ?? zoneId;
     const ctx = this.zoneRepo.get(playsAs);
     if (!ctx || !this.zoneRepo.get(zoneId)) return null;
+    const session = this.audioManager.getSession(this.audioManager.keyOfRoom(playsAs));
     return speakerSourceSystem({
       controllerId: resolveZoneStateControllerId(ctx.config),
       mode: ctx.state?.mode,
-      hasSession: Boolean(this.audioManager.getSession(this.audioManager.keyOfRoom(playsAs))),
+      hasSession: session !== null && !isHeardAlong(session),
       input: ctx.activeInput ?? ctx.inputMode,
     });
   }

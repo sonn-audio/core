@@ -6,6 +6,7 @@ import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 import { beolinkOutputOf, isSonnRoomJid } from '@/domain/outputs/beolinkOutputConfig';
 import { AudioType } from '@/domain/zones/enums';
 import type { ZoneState } from '@/domain/zones/zoneState';
+import type { HeardSource } from '@/ports/types/heardSource';
 import { createLogger } from '@/shared/logging/logger';
 
 /** What is known of the products on the BeoLink network. */
@@ -16,6 +17,8 @@ export type BeolinkProducts = {
   hasRoomLevel(jid: string): boolean;
   /** A product says its level, before it has that of its room. */
   saysLevel(jid: string, level: number): void;
+  /** The sound of a source a product plays. */
+  listenAlong(zoneId: number, jid: string, source: string, onEnd: () => void): Promise<HeardSource>;
 };
 
 type BeoLinkControllerOptions = {
@@ -61,6 +64,7 @@ export class BeoLinkStateController implements ZoneStateController {
   private readonly jid: string | null;
   /** Whose source the product plays, in a room that plays over BeoLink. */
   private plays: 'ours' | 'other' | 'nothing' = 'nothing';
+  private source: ProductSource | null = null;
   private readonly cover = new CoverRevision();
   private sourceName = '';
   private audiotype: number | null = null;
@@ -155,12 +159,25 @@ export class BeoLinkStateController implements ZoneStateController {
     if (Object.keys(patch).length > 0) this.options.onStatePatch(this.zone.id, patch);
   }
 
+  public getOwnSource(): string | null {
+    const { source } = this;
+    return this.plays === 'other' && source?.shareable && source.jid ? source.id : null;
+  }
+
+  public hearOwnSource(onEnd: () => void): Promise<HeardSource> {
+    const { source } = this;
+    const { products } = this.options;
+    if (!products || !this.getOwnSource()) return Promise.reject(new Error('the product plays nothing others may hear'));
+    return products.listenAlong(this.zone.id, source!.jid!, source!.id.split(':')[0]!, onEnd);
+  }
+
   /** In a room that plays over BeoLink: whether this is about the product, and not our own music coming back. */
   private isNewsToUs(news: ProductNews): boolean {
     const session = this.options.hasOwnSession?.() === true;
     if (news.type === 'source') {
       const { source } = news;
       const before = this.plays;
+      this.source = source;
       this.plays = !source.id ? 'nothing' : isSonnRoomJid(source.jid ?? source.id) ? 'ours' : 'other';
       // Also while we are paused. A source that already played is the one we are about to replace.
       if (before !== 'other' && this.plays === 'other' && session) {

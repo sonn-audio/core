@@ -64,6 +64,7 @@ test('a pipe source survives the round trip, stream reference included', () => {
     channels: 2,
     realTime: false,
     stream,
+    heardAlong: { nextAt: () => 0 },
   };
   const round = toPlaybackSource(toEngineInputSpec(source)) as Extract<PlaybackSource, { kind: 'pipe' }>;
   assert.deepEqual({ ...round, stream: undefined }, { ...source, stream: undefined });

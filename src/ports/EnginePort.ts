@@ -19,6 +19,12 @@ export type EngineSessionStats = {
    * described whichever came first out of the map, which was the one being torn down.
    */
   startedAt: number;
+  /**
+   * When the first frame of the session is to sound, in milliseconds on `performance.now()`, for the sound of a
+   * source that a speaker plays by itself (`PlaybackSource`, `heardAlong`): an output that plays by the clock keeps
+   * to it. Null or absent for all else.
+   */
+  soundsAt?: number | null;
   profile: OutputProfile;
   /**
    * The format this session actually encodes at. Callers must compare this — not

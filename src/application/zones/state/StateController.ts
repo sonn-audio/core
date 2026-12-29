@@ -1,6 +1,7 @@
 import type { ZoneTransportCapabilities } from '@/application/zones/playback/transportCapabilities';
 import type { ZoneConfig } from '@/domain/config/types';
 import type { ZoneState } from '@/domain/zones/zoneState';
+import type { HeardSource } from '@/ports/types/heardSource';
 
 /** A speaker that switched itself to a source of its own while it was playing ours. */
 export type ExternalTakeover = {
@@ -28,6 +29,10 @@ export interface ZoneStateController {
    * speakers group by themselves, outside sonn's own groups (Sonos).
    */
   getSpeakerGroup?(): SpeakerGroup | null;
+  /** The source of its own the player is on, when other rooms may hear it; null otherwise. */
+  getOwnSource?(): string | null;
+  /** Its sound. `onEnd` is for when it ends by itself. */
+  hearOwnSource?(onEnd: () => void): Promise<HeardSource>;
 }
 
 /** Ids of a speaker and of the speaker leading its group, as the protocol names them. */

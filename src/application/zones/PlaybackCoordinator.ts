@@ -399,9 +399,10 @@ export class PlaybackCoordinator {
    * 24-bit). That format-mismatch restart races the source and can leave a
    * started-but-starved stream — an audible dmix loop / noise. Call this just before
    * playing so ffmpeg spawns at the sink's rate the first time, no restart.
+   * `heardIn` is the room it is made for, when the zone's own speaker does not play it.
    */
-  public alignOutputFormat(zoneId: number, audiopath: string): void {
-    const ctx = this.zoneRepo.get(zoneId);
+  public alignOutputFormat(zoneId: number, audiopath: string, heardIn?: ZoneContext): void {
+    const ctx = heardIn ?? this.zoneRepo.get(zoneId);
     if (!ctx) {
       return;
     }

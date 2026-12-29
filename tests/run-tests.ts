@@ -190,6 +190,7 @@ import './radioBrowserSearch.test';
 import './runtimeShutdown.test';
 import './sourceResolver.test';
 import './beolinkStateController.test';
+import './speakerSourceSharing.test';
 import './bluosStatus.test';
 import './bluosReadClient.test';
 import './bluosStatusMonitor.test';

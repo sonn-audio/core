@@ -6,6 +6,7 @@ import { test } from './testHarness';
 import { makeOutputPortsFake } from './fakes/outputPorts';
 import { makeOutputDiscoveryFake } from './fakes/outputDiscovery';
 import { BeolinkNetwork, type BeolinkLink, type BeolinkRoom } from '../src/adapters/outputs/beolink/beolinkNetwork';
+import type { ListeningRoom } from '../src/adapters/outputs/beolink/beolinkListener';
 import { BeolinkOutput } from '../src/adapters/outputs/beolink/beolinkOutput';
 import { BeolinkPacer } from '../src/adapters/outputs/beolink/beolinkPacer';
 import { toBeolinkDevice } from '../src/adapters/outputs/beolink/beolinkDiscovery';
@@ -82,6 +83,9 @@ test('beolink: audio goes out a fixed time ahead, silence fills a gap, a pause g
   pacer.stop();
 });
 
+/** Nobody listens along here; see `speakerSourceSharing.test`. */
+const listening = {} as ListeningRoom;
+
 /** A BeoLink network with one product on it, and what happened to it. */
 function house() {
   const events: string[] = [];
@@ -94,6 +98,7 @@ function house() {
     addRoom: ({ name }, options): BeolinkRoom => {
      const place = `${name}${options?.source ? '' : ' without a source'} ${++places}`;
      return {
+      ...listening,
       jid: place,
       register: async () => void events.push(`register ${place}`),
       unregister: async () => void events.push(`unregister ${place}`),

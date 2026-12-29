@@ -49,6 +49,7 @@ export function toEngineInputSpec(source: PlaybackSource): EngineInputSpec {
         channels: source.channels,
         realTime: source.realTime,
         stream: source.stream,
+        heardAlong: source.heardAlong,
       };
     case 'file':
       return {
@@ -102,6 +103,7 @@ export function toPlaybackSource(input: EngineInputSpec): PlaybackSource {
         channels: input.channels,
         realTime: input.realTime,
         stream: input.stream,
+        heardAlong: input.heardAlong,
       };
     case 'file':
       return {

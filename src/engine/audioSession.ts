@@ -557,6 +557,7 @@ export class AudioSession {
     });
 
     if (this.source.kind === 'pipe' && this.source.stream) {
+      this.soundsAt = this.source.heardAlong?.nextAt() ?? null;
       const pipeSource = this.source as typeof this.source & { stream: NodeJS.ReadableStream };
       const fmt = this.source.format ?? 's16le';
       const sr = this.source.sampleRate ?? this.outputSettings.sampleRate;
@@ -1176,10 +1177,14 @@ export class AudioSession {
     });
   }
 
+  /** When its first frame sounds, for a source heard along with the speaker that plays it. */
+  private soundsAt: number | null = null;
+
   public getStats(): EngineSessionStats {
     const drops = this.fanout.drops;
     return {
       startedAt: this.createdAt,
+      soundsAt: this.soundsAt,
       profile: this.profile,
       sampleRate: this.outputSettings.sampleRate,
       channels: this.outputSettings.channels,

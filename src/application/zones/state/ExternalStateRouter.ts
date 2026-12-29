@@ -1,7 +1,7 @@
 import type { ComponentLogger } from '@/shared/logging/logger';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import type { AudioManager } from '@/application/playback/audioManager';
-import type { PlaybackSession } from '@/ports/types/playback';
+import { isHeardAlong, type PlaybackSession } from '@/ports/types/playback';
 import type { ZoneRepository } from '@/application/zones/ZoneRepository';
 import type { QueueItem } from '@/application/zones/internal/zoneTypes';
 import {
@@ -166,7 +166,8 @@ export class ExternalStateRouter {
       return;
     }
     const session = this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId));
-    if (session) {
+    // One that other rooms hear the speaker's own source from goes with it, not against it.
+    if (session && !isHeardAlong(session)) {
       if (isOwnPauseEcho(session, patch, stateControllerReportsItsTakeovers(controllerId))) {
         // Not a stale session: it is the pause we just performed, coming back at us. Sonos does
         // not pause a length-less HTTP stream — it drops the connection and reports STOPPED —

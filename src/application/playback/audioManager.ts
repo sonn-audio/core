@@ -28,6 +28,7 @@ export type DeclaredFileFormat = {
 };
 
 import { toEngineInputSpec } from '@/ports/playbackSourceMapping';
+import { isHeardAlong } from '@/ports/types/playback';
 import type {
   PlaybackMetadata,
   AudioStreamHandle,
@@ -203,7 +204,7 @@ export class AudioManager {
    */
   public hasOwnSession(key: SessionKey): boolean {
     const session = this.getSession(key);
-    return (session !== null && session.state !== 'stopped') || this.peekPlayRequest(key) !== null;
+    return (session !== null && session.state !== 'stopped' && !isHeardAlong(session)) || this.peekPlayRequest(key) !== null;
   }
 
   public clearPlayRequest(key: SessionKey): void {
@@ -645,7 +646,7 @@ export class AudioManager {
     if (session.state !== 'playing') {
       return false;
     }
-    if (!session.playbackSource) {
+    if (!session.playbackSource || isHeardAlong(session)) {
       // Output-only sessions do not own engine playback and should not block external state.
       return false;
     }
@@ -691,7 +692,7 @@ export class AudioManager {
     if (!session) {
       return false;
     }
-    if (!session.playbackSource) {
+    if (!session.playbackSource || isHeardAlong(session)) {
       return false;
     }
     return this.playbackService.hasSession(key);

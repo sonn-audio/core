@@ -1,5 +1,7 @@
 import type { SessionKey } from '@/ports/types/SessionKey';
 
+export type HeardAlong = { nextAt(): number };
+
 export type PlaybackSource =
   | {
       kind: 'file';
@@ -106,6 +108,11 @@ export type PlaybackSource =
        * is on is then not the length of the stream. For the outputs; the engine has no use for it.
        */
       spansTracks?: boolean;
+      /**
+       * The sound of a source the room's speaker plays by itself, for the other rooms of its group. `nextAt` is when
+       * the first frame nobody has read yet sounds there, in milliseconds on `performance.now()`.
+       */
+      heardAlong?: HeardAlong;
     }
 ;
 
@@ -187,6 +194,8 @@ export type EngineInputSpec =
       path: string;
       preDelayMs?: number;
       stream?: NodeJS.ReadableStream;
+      /** See `PlaybackSource`. */
+      heardAlong?: HeardAlong;
       label?: string;
       format?: 's16le' | 's24le' | 's32le' | 's16be' | 'f32le';
       /** The width actually in use, when narrower than the words carrying it. */

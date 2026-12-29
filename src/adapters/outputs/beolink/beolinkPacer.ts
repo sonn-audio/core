@@ -21,6 +21,10 @@ export class BeolinkPacer {
   private sent: Array<{ at: bigint; pcm: Buffer }> = [];
   private again: Buffer[] = [];
   private silent = false;
+  /** When the first piece of the source sounds, for a source that keeps to the clock; and how many were taken. */
+  private origin: bigint | null = null;
+  private soundsAt: number | null = null;
+  private taken = 0;
 
   constructor(
     private readonly source: PacketSource,
@@ -35,7 +39,7 @@ export class BeolinkPacer {
   public start(write: (pcm: Buffer, playAt: bigint) => void): void {
     this.stop();
     this.silent = false;
-    this.next = this.now() + this.lead;
+    this.next = this.aligned(this.now() + this.lead);
     this.timer = setInterval(() => this.pump(write), TICK_MS);
   }
 
@@ -63,6 +67,14 @@ export class BeolinkPacer {
     this.sent = [];
   }
 
+  /** When the first piece of the source sounds, on `performance.now()`; null for one that does not keep to the clock. */
+  public setOrigin(soundsAt: number | null): void {
+    if (soundsAt === this.soundsAt) return;
+    this.soundsAt = soundsAt;
+    this.origin = soundsAt === null ? null : this.now() + BigInt(Math.round((soundsAt - performance.now()) * 1e6));
+    this.taken = 0;
+  }
+
   /** Forgets what is kept: other music follows. */
   public clear(): void {
     this.sent = [];
@@ -74,7 +86,7 @@ export class BeolinkPacer {
     while (this.sent[0] && this.sent[0].at < now) this.sent.shift();
     let closingGap = false;
     while (this.next - now < this.lead) {
-      const pcm = this.silent ? SILENCE : (this.again.shift() ?? this.source.take(PIECE_BYTES));
+      const pcm = this.silent ? SILENCE : this.take();
       if (this.silent) {
         // Nothing to keep for a next start.
       } else if (!pcm) {
@@ -84,10 +96,31 @@ export class BeolinkPacer {
         this.sent.push({ at: this.next, pcm });
       }
       // Too far behind to be heard at all, as after a machine that slept.
-      if (this.next < now) this.next = now + this.lead / 2n;
+      if (this.next < now) this.next = this.aligned(now + this.lead / 2n);
       write(pcm ?? SILENCE, this.next);
       this.next += PIECE_NS;
     }
+  }
+
+  /** The next piece. Of a source that keeps to the clock, the one for this moment: silence came in place of those before. */
+  private take(): Buffer | null {
+    if (this.origin === null) return this.again.shift() ?? this.source.take(PIECE_BYTES);
+    const wanted = Number((this.next - this.origin) / PIECE_NS);
+    if (this.taken > wanted) return SILENCE;
+    let pcm = this.source.take(PIECE_BYTES);
+    if (pcm) this.taken++;
+    while (pcm && this.taken <= wanted) {
+      pcm = this.source.take(PIECE_BYTES);
+      if (pcm) this.taken++;
+    }
+    return pcm;
+  }
+
+  /** A whole number of pieces from the first, for a source that keeps to the clock. */
+  private aligned(at: bigint): bigint {
+    if (this.origin === null) return at;
+    const past = (((at - this.origin) % PIECE_NS) + PIECE_NS) % PIECE_NS;
+    return past ? at + PIECE_NS - past : at;
   }
 
   private get lead(): bigint {

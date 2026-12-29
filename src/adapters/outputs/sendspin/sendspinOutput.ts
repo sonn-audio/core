@@ -1,6 +1,6 @@
 import { Jimp, JimpMime } from 'jimp';
 import { createLogger } from '@/shared/logging/logger';
-import type { PlaybackSession } from '@/ports/types/playback';
+import { isHeardAlong, type PlaybackSession } from '@/ports/types/playback';
 import type { SessionKey } from '@/ports/types/SessionKey';
 import {
   audioOutputSettings,
@@ -1644,7 +1644,9 @@ export class SendspinOutput implements ZoneOutput {
           s.pcmBitDepth === chosenFormat.bitDepth,
       );
       let startedEngine = false;
-      if ((shouldRestartForFormat || !hasTargetProfile) && current?.playbackSource) {
+      // Of a stream that keeps to the clock only the start is known. One that was read from is no longer at its start.
+      const isPastStart = isHeardAlong(current) && sessionStats.some(({ subscribers, lastEmptiedAt }) => subscribers > 0 || (lastEmptiedAt ?? 0) > 0);
+      if ((shouldRestartForFormat || !hasTargetProfile || isPastStart) && current?.playbackSource) {
         this.ports.engine.start(this.ports.audioManager.keyOfRoom(this.zoneId), current.playbackSource, [profile], sendspinOutputSettings);
         startedEngine = true;
       }
@@ -1667,6 +1669,7 @@ export class SendspinOutput implements ZoneOutput {
         return;
       }
       const { sampleRate, channels, pcmBitDepth } = sendspinOutputSettings;
+      const heardFrom = this.ports.engine.getSessionStats(this.ports.audioManager.keyOfRoom(this.zoneId)).find((stats) => stats.profile === profile)?.soundsAt ?? null;
       // Delay anchoring until the first real chunk arrives to keep the full lead even if the pipeline needs time to warm up.
       this.playStartUs = null;
       this.wallClockAnchorUs = null;
@@ -1966,7 +1969,8 @@ export class SendspinOutput implements ZoneOutput {
           return;
         }
         if (this.nextFrameTimestampUs === null) {
-          this.playStartUs = serverNowUs() + this.anchorLeadUs;
+          // `serverNowUs` is `performance.now()`.
+          this.playStartUs = heardFrom !== null ? heardFrom * 1000 : serverNowUs() + this.anchorLeadUs;
           this.nextFrameTimestampUs = this.playStartUs;
           this.wallClockAnchorUs = serverNowUs();
           this.log.debug('Sendspin anchor set', {
@@ -1977,7 +1981,15 @@ export class SendspinOutput implements ZoneOutput {
         }
         let timestampUs = this.nextFrameTimestampUs;
 
-        if (timestampUs < serverNowUs() + sendTransmissionMarginUs) {
+        if (heardFrom !== null) {
+          // It sounds with the speaker it comes from: what is too late is left out, not played later.
+          const next = timestampUs + (Math.round((durationUs * sampleRate) / 1_000_000) * 1_000_000) / sampleRate;
+          if (timestampUs < serverNowUs() + sendTransmissionMarginUs) {
+            this.nextFrameTimestampUs = next;
+            return;
+          }
+          durationUs = next - timestampUs;
+        } else if (timestampUs < serverNowUs() + sendTransmissionMarginUs) {
           const adjustUs = computeAdjustForStale(timestampUs, durationUs);
           if (adjustUs > 0) {
             this.log.info('Sendspin timeline adjusted to avoid stale send', {
@@ -2008,7 +2020,7 @@ export class SendspinOutput implements ZoneOutput {
         this.nextFrameTimestampUs = timestampUs + durationUs;
         modeledTimelineUs += durationUs;
         ensureStreamStart();
-        emitFrame(timestampUs, frameData, durationUs);
+        emitFrame(Math.round(timestampUs), frameData, Math.round(durationUs));
       };
 
       const processFrame = async (frameData: Buffer<ArrayBufferLike>, durationUs: number): Promise<void> => {
