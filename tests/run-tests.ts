@@ -97,6 +97,7 @@ import './airplayGroupEnd.test';
 import './mdnsAdvertisedAddresses.test';
 import './lineInCommandQueue.test';
 import './lineInActivationService.test';
+import './coverRevision.test';
 import './libraryUploadFiling.test';
 import './adminApiJsonBody.test';
 import './transportsDiscovery.test';

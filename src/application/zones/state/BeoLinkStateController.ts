@@ -8,6 +8,7 @@ import { AudioType } from '@/domain/zones/enums';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
 import { createLogger } from '@/shared/logging/logger';
+import { withCoverRevision } from '@/shared/coverArt';
 
 /** What is known of the products on the BeoLink network. */
 export type BeolinkProducts = {
@@ -365,17 +366,6 @@ class CoverRevision {
     const isNewUrl = url !== '' && url !== this.url;
     if (isNewUrl) this.url = url;
     if (isNewUrl || (isOther && isTrack)) this.revision += 1;
-    if (this.url && (url || (isOther && isTrack))) patch.coverurl = withRevision(this.url, this.revision, this.track.album || 'unknown');
-  }
-}
-
-function withRevision(url: string, revision: number, album: string): string {
-  try {
-    const parsed = new URL(url);
-    parsed.searchParams.set('cb', String(revision));
-    parsed.searchParams.set('album', album);
-    return parsed.toString();
-  } catch {
-    return `${url}${url.includes('?') ? '&' : '?'}cb=${revision}&album=${encodeURIComponent(album)}`;
+    if (this.url && (url || (isOther && isTrack))) patch.coverurl = withCoverRevision(this.url, { cb: String(this.revision), album: this.track.album || 'unknown' });
   }
 }

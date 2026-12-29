@@ -127,3 +127,26 @@ function inferCoverFromAudiopath(source: string): string {
 export function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
 }
+
+/** The query parameters that carry a signature: S3 and its like, Google storage, CloudFront, Azure. */
+const SIGNATURE_PARAMS = new Set(['x-amz-signature', 'x-goog-signature', 'signature', 'sig']);
+
+/**
+ * A cover on an address that stays the same whatever picture is there, made to look new with a
+ * number, so that a client that keeps pictures by address fetches it again. A signed address is left
+ * as it is: the signature covers the query, so one parameter more has it refused, and it is made for
+ * one picture anyway.
+ */
+export function withCoverRevision(url: string, params: Record<string, string>): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return `${url}${url.includes('?') ? '&' : '?'}${new URLSearchParams(params).toString()}`;
+  }
+  for (const name of parsed.searchParams.keys()) {
+    if (SIGNATURE_PARAMS.has(name.toLowerCase())) return url;
+  }
+  for (const [name, value] of Object.entries(params)) parsed.searchParams.set(name, value);
+  return parsed.toString();
+}

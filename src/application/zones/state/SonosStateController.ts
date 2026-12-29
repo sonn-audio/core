@@ -29,6 +29,7 @@ import {
 import { settleWithin } from '@/shared/utils/settleWithin';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import { createLogger } from '@/shared/logging/logger';
+import { withCoverRevision } from '@/shared/coverArt';
 import { reportedVolumeForZone } from '@/application/zones/helpers/stateHelpers';
 import type { ExternalTakeover, SpeakerGroup, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneTransportCapabilities } from '@/application/zones/playback/transportCapabilities';
@@ -682,7 +683,7 @@ export class SonosStateController implements ZoneStateController {
         this.lastCoverRaw = rawCover;
       }
 
-      coverurl = withCacheBust(rawCover, this.coverRevision);
+      coverurl = withCoverRevision(rawCover, { cb: String(this.coverRevision) });
     }
 
     this.lastTrackSignature = signature;
@@ -1220,15 +1221,4 @@ function normalizeCoverUrl(value: string, host: string | null, port: number): st
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (!host) return null;
   return `${sonosUpnpOrigin(host, port)}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
-}
-
-function withCacheBust(url: string, revision: number): string {
-  try {
-    const parsed = new URL(url);
-    parsed.searchParams.set('cb', String(revision));
-    return parsed.toString();
-  } catch {
-    const join = url.includes('?') ? '&' : '?';
-    return `${url}${join}cb=${revision}`;
-  }
 }
