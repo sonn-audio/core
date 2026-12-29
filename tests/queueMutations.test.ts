@@ -150,3 +150,21 @@ test('a shuffled queue on repeat-all wraps to its first row', () => {
   ctx.queueController.setCurrentIndex(3);
   assert.equal(ctx.queueController.nextIndex(), 0);
 });
+
+test('what is added while the queue is still being put together is not lost', async () => {
+  const { qc, ctx } = makeController(1);
+  (qc as unknown as { contentPort: object }).contentPort = { getBridgeRegistry: () => ({ size: 0, get: () => undefined, values: () => [], entries: () => [] }) };
+  let n = 10;
+  (qc as unknown as { buildQueueForUri: () => Promise<QueueItem[]> }).buildQueueForUri = async () => [makeItem(n++)];
+  let done = () => {};
+  const build = new Promise<void>((resolve) => (done = resolve)).then(() => ctx.queueController.setItems([makeItem(1), makeItem(2)], 0));
+  qc.holdEdits(ctx, build);
+
+  const added = Promise.all([qc.appendUri(1, 'library:track:10'), qc.insertUriAfterCurrent(1, 'library:track:11')]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(ctx.queue.items.length, 1, 'it waits');
+  done();
+  assert.deepEqual(await added, [true, 1]);
+  assert.equal(ctx.queue.items.map((item) => item.unique_id).join(' '), 'u1 u11 u2 u10');
+  assert.equal(await qc.appendUri(1, 'library:track:12'), true, 'and no longer than that');
+});

@@ -443,7 +443,7 @@ export class PlayRequestService {
     if (queueBuild.shouldFillInBackground && queueBuild.fillArgs) {
       const token = `${Date.now()}_${Math.random().toString(16).slice(2)}`;
       ctx.metadata.queueFillToken = token;
-      void this.deps.queueController.fillQueueInBackground(
+      const filled = this.deps.queueController.fillQueueInBackground(
         ctx,
         queueBuild.fillArgs.resolvedTarget,
         ctx.name,
@@ -451,6 +451,7 @@ export class PlayRequestService {
         queueBuild.fillArgs.queueSourcePath,
         token,
       );
+      this.deps.queueController.holdEdits(ctx, filled);
     }
     return queueBuild;
   }
@@ -515,7 +516,7 @@ export class PlayRequestService {
     }
     const token = `${Date.now()}_${Math.random().toString(16).slice(2)}`;
     this.queueBuildTokens.set(ctx.id, token);
-    void this.rebuildQueue(ctx, req, metadata, { applyToken: token })
+    const built = this.rebuildQueue(ctx, req, metadata, { applyToken: token })
       .then((queueBuild) => {
         if (!queueBuild) {
           return;
@@ -561,6 +562,7 @@ export class PlayRequestService {
           error: error instanceof Error ? error.message : String(error),
         });
       });
+    this.deps.queueController.holdEdits(ctx, built);
     return true;
   }
 

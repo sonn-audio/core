@@ -863,6 +863,26 @@ export class QueueController {
     return items.findIndex((item) => QueueController.matchesTarget(item, target, normalized));
   }
 
+  /**
+   * What is still putting the queue of a room together after its first track started. It sets the
+   * queue as a whole, so whatever was added before it is done would be gone.
+   */
+  private readonly builds = new WeakMap<ZoneContext, Promise<unknown>>();
+
+  /** Has the edits of a queue wait for `build`, which must not reject. */
+  public holdEdits(ctx: ZoneContext, build: Promise<unknown>): void {
+    const all: Promise<unknown> = Promise.all([this.builds.get(ctx), build]).then(() => {
+      if (this.builds.get(ctx) === all) this.builds.delete(ctx);
+    });
+    this.builds.set(ctx, all);
+  }
+
+  private async built(ctx: ZoneContext): Promise<void> {
+    while (this.builds.has(ctx)) {
+      await this.builds.get(ctx);
+    }
+  }
+
   private pushUndoSnapshot(ctx: ZoneContext): void {
     const stack =
       (ctx.metadata.queueUndoStack as Array<{ items: QueueItem[]; currentIndex: number }> | undefined) ?? [];
@@ -926,6 +946,7 @@ export class QueueController {
       return false;
     }
     const items = await this.resolveItemsForUri(ctx, this.toCoreAudiopath(audiopath));
+    await this.built(ctx);
     if (!items.length) {
       return false;
     }
@@ -948,6 +969,7 @@ export class QueueController {
       return -1;
     }
     const items = await this.resolveItemsForUri(ctx, this.toCoreAudiopath(audiopath));
+    await this.built(ctx);
     if (!items.length) {
       return -1;
     }
