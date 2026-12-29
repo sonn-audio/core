@@ -90,7 +90,7 @@ export class BeolinkOutput implements ZoneOutput {
       return;
     }
     // The zone joined other music, or has its own again.
-    if (this.session && !this.session.isOf(this.ports.audioManager.keyOfRoom(this.zoneId))) void this.stop(null);
+    if (this.session && !this.session.isOf(this.ports.audioManager.keyOfRoom(this.zoneId))) void this.quit();
     this.session ??= BeolinkSession.hold(this.zoneId, this.ports, this.leadMs);
     this.session.setMusic(session, this.ports.zoneAudioPrefs.getEffectiveOutputSettings(this.zoneId));
     await this.begin(this.session);
@@ -101,8 +101,12 @@ export class BeolinkOutput implements ZoneOutput {
       await this.end();
       return;
     }
+    this.hold(this.joined);
+  }
+
+  private hold(joined: BeolinkSession): void {
     this.wanted = false;
-    this.joined.pause(this.settings.jid);
+    joined.pause(this.settings.jid);
     this.stopHolding();
     this.holding = setTimeout(() => void this.end(), this.holdMs);
   }
@@ -112,7 +116,23 @@ export class BeolinkOutput implements ZoneOutput {
     else if (this.session) await this.begin(this.session);
   }
 
+  /** Radio cannot go on where it was, so a room that pauses it stops its outputs, and says after that that it is paused. */
   public async stop(_session: PlaybackSession | null): Promise<void> {
+    const { joined } = this;
+    if (joined) {
+      this.wanted = false;
+      joined.hush(this.settings.jid);
+      await new Promise((resolve) => setImmediate(resolve));
+      if (this.wanted) return;
+      if (this.joined === joined && this.ports.zoneManager.getZoneState(this.zoneId)?.mode === 'pause') {
+        this.hold(joined);
+        return;
+      }
+    }
+    await this.quit();
+  }
+
+  private async quit(): Promise<void> {
     const { session } = this;
     const ended = this.end();
     this.session = null;
@@ -138,7 +158,7 @@ export class BeolinkOutput implements ZoneOutput {
   }
 
   public async dispose(): Promise<void> {
-    await this.stop(null);
+    await this.quit();
     this.lease.release();
   }
 
@@ -220,7 +240,7 @@ export class BeolinkOutput implements ZoneOutput {
     const { audioManager } = this.ports;
     if (!audioManager.getSession(audioManager.keyOfRoom(this.zoneId))) {
       // The zone has given the product up already, and a stop would reach what it plays now.
-      void this.stop(null);
+      void this.quit();
       return;
     }
     this.log.info('BeoLink product left; stopping zone', { zoneId: this.zoneId });
