@@ -199,6 +199,7 @@ import './bluosCommandClient.test';
 import './beolinkOutput.test';
 import './beolinkAppRooms.test';
 import './beolinkInputService.test';
+import './pcmResampler.test';
 import './bluosDiscovery.test';
 import './bluosOwnership.test';
 import './bluosStateController.test';

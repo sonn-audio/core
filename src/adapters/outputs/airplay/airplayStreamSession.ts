@@ -1,9 +1,13 @@
-import { PassThrough } from 'node:stream';
+import { PassThrough, pipeline, type Readable } from 'node:stream';
+import { PcmResampler } from '@/shared/audio/pcmResampler';
 import { createLogger } from '@/shared/logging/logger';
 import type { EnginePort } from '@/ports/EnginePort';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import { zoneSessionKey, type SessionKey } from '@/ports/types/SessionKey';
 import type { AudioOutputSettings } from '@/ports/types/audioFormat';
+
+/** The one rate AirPlay and BeoLink send, at 16 bits. */
+const SAMPLE_RATE = 44_100;
 
 /**
  * Minimal shared PCM stream session for AirPlay.
@@ -13,7 +17,7 @@ import type { AudioOutputSettings } from '@/ports/types/audioFormat';
 export class AirplayStreamSession {
   private readonly log = createLogger('Output', 'AirPlayStreamSession');
   private stream: PassThrough | null = null;
-  private source: PassThrough | null = null;
+  private source: Readable | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempts = 0;
   private sourceKey: string | null = null;
@@ -150,7 +154,7 @@ export class AirplayStreamSession {
     this.attachSource(next);
   }
 
-  private createSourceStream(primeWithBuffer = false): PassThrough | null {
+  private createSourceStream(primeWithBuffer = false): Readable | null {
     // Engine stream only. We deliberately do NOT fall back to a local decoder when
     // the engine has no session: at a track boundary the engine session for the old
     // track ends (EOF) before the next track's session exists, and a local fallback
@@ -160,10 +164,20 @@ export class AirplayStreamSession {
     // the acceptable behaviour). primeWithBuffer is TRUE only for the proactive
     // switchTrack swap (new handoff session → new track from its start, paired with
     // the device flush); FALSE for the reactive reconnect (live-only, no replay).
-    return this.engine.createStream(this.musicKey(), 'pcm', { label: 'airplay', primeWithBuffer });
+    const key = this.musicKey();
+    const stream = this.engine.createStream(key, 'pcm', { label: 'airplay', primeWithBuffer });
+    if (!stream) return null;
+    // A group's music has the format of the room it came from, which can be a speaker with more to it.
+    const format = this.engine
+      .getSessionStats(key)
+      .filter(({ profile }) => profile === 'pcm')
+      .sort((a, b) => b.startedAt - a.startedAt)[0];
+    if (!format || (format.sampleRate === SAMPLE_RATE && format.pcmBitDepth === 16 && format.channels === 2)) return stream;
+    this.log.info('music converted for a speaker of one format', { zoneId: this.zoneId, sampleRate: format.sampleRate, bitDepth: format.pcmBitDepth });
+    return pipeline(stream, new PcmResampler(format, SAMPLE_RATE), () => undefined);
   }
 
-  private attachSource(next: PassThrough): void {
+  private attachSource(next: Readable): void {
     this.clearReconnect();
     this.reconnectAttempts = 0;
     this.source = next;

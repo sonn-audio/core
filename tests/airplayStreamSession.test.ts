@@ -61,3 +61,22 @@ test('airplay stream session uses zone engine stream before local fallback', () 
   assert.equal(createLocalSessionCalls, 0);
   session.dispose();
 });
+
+test('airplay stream session converts the music of a group that has another format', async () => {
+  const source = new PassThrough();
+  const engine = {
+    createStream: () => source,
+    getSessionStats: () => [{ profile: 'pcm', startedAt: 1, sampleRate: 48_000, channels: 2, pcmBitDepth: 24 }],
+  } as unknown as EnginePort;
+  const session = new AirplayStreamSession(6, engine);
+  const stream = session.getStream()!;
+  let bytes = 0;
+  stream.on('data', (chunk: Buffer) => (bytes += chunk.length));
+  source.write(Buffer.alloc(4800 * 6));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // A tenth of a second, less the little the filter still waits for.
+  assert.ok(bytes > 4340 * 4 && bytes <= 4410 * 4, String(bytes));
+  session.dispose();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(source.destroyed, true);
+});
