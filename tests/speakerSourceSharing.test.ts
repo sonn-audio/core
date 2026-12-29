@@ -76,7 +76,7 @@ function house() {
   const events: string[] = [];
   const room = (id: number, key = 10) => ({ id, music: { key, room: 10 }, outputs: [id], state: { mode: 'play', title: 'Back To Black', duration: 0 } }) as any;
   const [tv, kitchen] = [room(10), room(11)];
-  const world = { source: 'radio' as string | null, rooms: [kitchen], own: false, session: null as any, end: (): void => undefined, fail: false };
+  const world = { source: 'radio' as string | null, rooms: [kitchen], own: false, session: null as any, end: (_dismissed: boolean): void => undefined, fail: false, listener: undefined as number | undefined };
   const deps: SpeakerSourceSharingDeps = {
     audioManager: {
       startExternalPlayback: (_key: unknown, _label: string, playbackSource: unknown, metadata: { title: string }) => {
@@ -96,11 +96,15 @@ function house() {
     getRoom: (id) => (id === 10 ? tv : kitchen),
     roomsPlayingOnOwnOutputs: () => world.rooms,
     ownSourceOf: () => world.source,
-    hearOwnSource: async (_zone, onEnd) => {
+    hearOwnSource: async (_zone, _rooms, onEnd) => {
       if (world.fail) throw new Error('refused');
       events.push('listen');
       world.end = onEnd;
-      return { playbackSource: { kind: 'pipe', path: 'x', heardAlong: { nextAt: () => 0, bySpeaker: true } }, stop: async () => void events.push('leave') };
+      return { listener: world.listener, playbackSource: { kind: 'pipe', path: 'x', heardAlong: { nextAt: () => 0, bySpeaker: true } }, stop: async () => void events.push('leave') };
+    },
+    leaveGroup: (id) => {
+      events.push(`leave group ${id}`);
+      world.rooms = world.rooms.filter((one) => one.id !== id);
     },
     alignOutputFormat: () => undefined,
     log: { info: () => undefined, warn: () => undefined, debug: () => undefined } as never,
@@ -114,6 +118,36 @@ function house() {
   };
   return { sharing, world, tv, kitchen, after };
 }
+
+test('listening along: a session the room has already is used as it is, and being taken out is told', async () => {
+  const emitter = new EventEmitter();
+  const events: string[] = [];
+  const room = Object.assign(emitter, {
+    session: { leader: 'core', address: '', source: 'linein' },
+    listen: async () => void events.push('listen'),
+    leave: async () => void events.push('leave'),
+  }) as unknown as ListeningRoom;
+  setTimeout(() => emitter.emit('audio', { pcm: piece(1), playAt: process.hrtime.bigint() + 2_000_000_000n, sampleRate: 48_000 }), 5);
+  await listenAlong(room, 'core', 'linein', (dismissed) => void events.push(`end ${dismissed}`));
+  emitter.emit('end', { dismissed: true });
+  assert.deepEqual(events, ['leave', 'end true']);
+});
+
+test('sharing a speaker\'s own source: a room taken out at the speaker leaves the group, the others listen on', async () => {
+  const { sharing, world, kitchen, after } = house();
+  world.rooms = [kitchen, { ...kitchen, id: 12 }];
+  world.listener = 12;
+  await after(() => sharing.update(10));
+  assert.deepEqual(await after(() => {
+    world.end(true);
+    sharing.update(10);
+  }), ['stop 11', 'stop 12', 'end session', 'leave', 'leave group 12', 'listen', 'start Back To Black', 'play 11']);
+  // Without a name of its own it was all of them.
+  world.listener = undefined;
+  assert.deepEqual((await after(() => sharing.stopAll())).at(-1), 'leave');
+  await after(() => sharing.update(10));
+  assert.ok((await after(() => world.end(true))).includes('leave group 11'));
+});
 
 test('sharing a speaker\'s own source: the other rooms hear it for as long as it plays, the speaker is left alone', async () => {
   const { sharing, world, tv, kitchen, after } = house();
@@ -146,6 +180,6 @@ test('sharing a speaker\'s own source: one that refuses is not asked again and a
   assert.deepEqual(await after(() => sharing.update(10)), []);
   world.source = 'another radio';
   assert.deepEqual(await after(() => sharing.update(10)), ['listen', 'start Back To Black', 'play 11']);
-  assert.deepEqual(await after(() => world.end()), ['stop 11', 'end session', 'leave']);
+  assert.deepEqual(await after(() => world.end(false)), ['stop 11', 'end session', 'leave']);
   sharing.stopAll();
 });

@@ -14,12 +14,23 @@ const LATEST_MS = 1000;
 const FILL_EVERY_MS = 100;
 /** Nothing came for this long: the product was paused. What it sent before has sounded by then. */
 const PAUSED_MS = 2500;
+/** How long a group gets to take over a session that began in the app. */
+const JOIN_MS = 5000;
 /** Nobody reads any more. */
 const MOST_BYTES = 48_000 * 4 * 10;
 
 /** The part of a product's web interface used here; injectable for tests. */
 export type BeolinkLeaderProduct = Pick<WebProduct, 'start' | 'stop' | 'command'> & {
   on(event: 'news', listener: (news: ProductNews) => void): unknown;
+};
+
+/** Being taken along by the speaker of another room is joining that room. */
+export type BeolinkGroups = {
+  /** The room that has this product as its speaker. */
+  roomOf(jid: string): number | null;
+  /** False when the rooms cannot play together. */
+  join(zoneId: number, targetId: number): boolean;
+  leave(zoneId: number): void;
 };
 
 type Heard = { pcm: TimedPcm; lastAt: number; filler: NodeJS.Timeout };
@@ -33,6 +44,7 @@ type Receiver = {
   room: BeolinkRoom | null;
   playing: Playing | null;
   heard: Heard | null;
+  joining: NodeJS.Timeout | null;
 };
 
 /**
@@ -46,6 +58,7 @@ export class BeolinkInputService {
   private readonly receivers = new Map<number, Receiver>();
   private controller: InputPlaybackController | null = null;
   private changed: () => void = () => undefined;
+  private groups: BeolinkGroups = { roomOf: () => null, join: () => false, leave: () => undefined };
 
   constructor(
     private readonly config: Pick<ConfigPort, 'getSystemConfig'>,
@@ -55,6 +68,10 @@ export class BeolinkInputService {
 
   public configure(controller: InputPlaybackController): void {
     this.controller = controller;
+  }
+
+  public setGroups(groups: BeolinkGroups): void {
+    this.groups = groups;
   }
 
   /** Calls `listener` when rooms were switched on or off, or go along with another product. */
@@ -82,7 +99,8 @@ export class BeolinkInputService {
 
   /** What the room plays along with. */
   public leaderOf(zoneId: number): AppLeader | null {
-    return this.receivers.get(zoneId)?.playing?.leader ?? null;
+    const receiver = this.receivers.get(zoneId);
+    return receiver?.playing?.leader ?? receiver?.lease.leader() ?? null;
   }
 
   /** What another product asks a room for. */
@@ -100,6 +118,10 @@ export class BeolinkInputService {
   /** Takes the room out of the group it goes along with. The others play on. */
   public leave(zoneId: number): void {
     const receiver = this.receivers.get(zoneId);
+    if (receiver?.lease.leader()) {
+      this.groups.leave(zoneId);
+      return;
+    }
     if (!receiver?.playing || receiver.playing.left) return;
     // What still comes until the product has let go is not played any more.
     receiver.playing.left = true;
@@ -111,9 +133,12 @@ export class BeolinkInputService {
     const taken = new Set([...this.receivers.values()].map(({ serial }) => serial));
     // Its own range of numbers: the app does not add a product with a number it knows from another one.
     const serial = roomSerial(`${macId || uuid}:app`, zone.id, taken);
-    const receiver: Receiver = { zoneId: zone.id, name: zone.name, serial, lease: { release: async () => undefined }, room: null, playing: null, heard: null };
+    const receiver: Receiver = { zoneId: zone.id, name: zone.name, serial, lease: { release: async () => undefined, leader: () => null }, room: null, playing: null, heard: null, joining: null };
     this.receivers.set(zone.id, receiver);
-    receiver.lease = this.network.receive({ name: zone.name, serial }, (room) => this.attach(receiver, room));
+    receiver.lease = this.network.receive(
+      { zoneId: zone.id, name: zone.name, serial },
+      { onRoom: (room) => this.attach(receiver, room), onLeader: () => this.changed() },
+    );
   }
 
   private attach(receiver: Receiver, room: BeolinkRoom): void {
@@ -128,11 +153,28 @@ export class BeolinkInputService {
 
   private close(receiver: Receiver, forGood: boolean): void {
     this.receivers.delete(receiver.zoneId);
+    if (receiver.joining) clearTimeout(receiver.joining);
     this.end(receiver);
     if (forGood) void receiver.lease.release();
   }
 
+  /** Whether the session is that of a group, which listens through the room itself (`BeolinkNetwork.listenAlong`). */
+  private joins(receiver: Receiver, session: Session): boolean {
+    if (receiver.lease.leader()) return true;
+    const { zoneId, room } = receiver;
+    const target = this.groups.roomOf(session.leader);
+    if (target === null || target === zoneId || !this.groups.join(zoneId, target)) return false;
+    this.log.info('room taken along by the speaker of another, so it joins that room', { zoneId, target });
+    if (receiver.joining) clearTimeout(receiver.joining);
+    receiver.joining = setTimeout(() => {
+      receiver.joining = null;
+      if (!receiver.lease.leader() && !receiver.playing) void room?.leave().catch(() => undefined);
+    }, JOIN_MS);
+    return true;
+  }
+
   private begin(receiver: Receiver, session: Session): void {
+    if (this.joins(receiver, session)) return;
     this.silence(receiver);
     receiver.playing?.product.stop();
     const product = this.openProduct(session.address);
@@ -209,6 +251,7 @@ export class BeolinkInputService {
       if (!source.name) return;
       playing.leader = {
         ...playing.leader,
+        ...(source.product ? { name: source.product } : {}),
         source: { id: playing.session.source, name: source.name, ...(source.type ? { type: source.type } : {}), ...(source.category ? { category: source.category } : {}) },
       };
       this.controller?.updateMetadata(zoneId, { station: source.name });

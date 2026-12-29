@@ -3,7 +3,7 @@ import type { ZoneContext } from '@/application/zones/internal/zoneTypes';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import type { AudioManager } from '@/application/playback/audioManager';
 import type { OutputRouter } from '@/application/zones/OutputRouter';
-import type { HeardSource } from '@/ports/types/heardSource';
+import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
 import { isHeardAlong, type PlaybackMetadata } from '@/ports/types/playback';
 import type { SessionKey } from '@/ports/types/SessionKey';
 
@@ -15,7 +15,8 @@ export type SpeakerSourceSharingDeps = {
   roomsPlayingOnOwnOutputs: (ctx: ZoneContext) => ZoneContext[];
   /** What the room's speaker plays from a source of its own that others may hear; null when there is no such thing. */
   ownSourceOf: (zoneId: number) => string | null;
-  hearOwnSource: (zoneId: number, onEnd: () => void) => Promise<HeardSource>;
+  hearOwnSource: (zoneId: number, rooms: number[], onEnd: HeardEnd) => Promise<HeardSource>;
+  leaveGroup: (zoneId: number) => void;
   /** Has the session made in the format of the outputs of `room`. */
   alignOutputFormat: (carrierId: number, room: ZoneContext) => void;
   log: ComponentLogger;
@@ -82,8 +83,11 @@ export class SpeakerSourceSharing {
     const { audioManager, outputRouter, log } = this.deps;
     const isCurrent = (): boolean => this.shared.get(ctx.id) === shared;
     try {
-      const heard = await this.deps.hearOwnSource(ctx.id, () => {
-        if (isCurrent()) this.giveUp(ctx.id, shared, 'it ended');
+      const rooms = shared.rooms.map(({ id }) => id);
+      const heard = await this.deps.hearOwnSource(ctx.id, rooms, (dismissed) => {
+        if (!isCurrent()) return;
+        if (dismissed) this.takenOut(ctx.id, shared);
+        else this.giveUp(ctx.id, shared, 'it ended');
       });
       if (!isCurrent()) {
         await heard.stop();
@@ -98,6 +102,17 @@ export class SpeakerSourceSharing {
     } catch (err) {
       if (isCurrent()) this.giveUp(ctx.id, shared, err instanceof Error ? err.message : String(err));
     }
+  }
+
+  /** Someone took the listener out in the app of the speaker. That is leaving the group; the others go on listening. */
+  private takenOut(zoneId: number, shared: Shared): void {
+    const listener = shared.heard?.listener;
+    const rooms = listener === undefined ? shared.rooms.map(({ id }) => id) : [listener];
+    this.deps.log.info('rooms taken out at the speaker they listened to', { zoneId, rooms });
+    this.end(zoneId, shared);
+    // A room of a fixed group stays in it. It is not brought back at once.
+    this.refused.set(zoneId, { wanted: shared.wanted, until: Date.now() + RETRY_MS });
+    for (const room of rooms) this.deps.leaveGroup(room);
   }
 
   private giveUp(zoneId: number, shared: Shared, reason: string): void {

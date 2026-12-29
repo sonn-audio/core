@@ -1,4 +1,4 @@
-import { WebProduct, type ProductCommand, type ProductNews, type ProductSource } from '@sonn-audio/node-beolink';
+import { WebProduct, type AppLeader, type ProductCommand, type ProductNews, type ProductSource } from '@sonn-audio/node-beolink';
 import { clampVolumeForZone } from '@/application/zones/helpers/stateHelpers';
 import type { ExternalTakeover, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneConfig } from '@/domain/config/types';
@@ -6,7 +6,7 @@ import { primaryZoneOutput } from '@/domain/config/zoneOutput';
 import { beolinkOutputOf, isSonnRoomJid } from '@/domain/outputs/beolinkOutputConfig';
 import { AudioType } from '@/domain/zones/enums';
 import type { ZoneState } from '@/domain/zones/zoneState';
-import type { HeardSource } from '@/ports/types/heardSource';
+import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
 import { createLogger } from '@/shared/logging/logger';
 
 /** What is known of the products on the BeoLink network. */
@@ -17,8 +17,8 @@ export type BeolinkProducts = {
   hasRoomLevel(jid: string): boolean;
   /** A product says its level, before it has that of its room. */
   saysLevel(jid: string, level: number): void;
-  /** The sound of a source a product plays. */
-  listenAlong(zoneId: number, jid: string, source: string, onEnd: () => void): Promise<HeardSource>;
+  /** The sound of a source a product plays, for `rooms`. */
+  listenAlong(zoneId: number, leader: AppLeader, rooms: number[], onEnd: HeardEnd): Promise<HeardSource>;
 };
 
 type BeoLinkControllerOptions = {
@@ -165,11 +165,12 @@ export class BeoLinkStateController implements ZoneStateController {
     return this.plays === 'other' && source?.shareable && source.jid ? source.id : null;
   }
 
-  public hearOwnSource(onEnd: () => void): Promise<HeardSource> {
+  public hearOwnSource(rooms: number[], onEnd: HeardEnd): Promise<HeardSource> {
     const { source } = this;
     const { products } = this.options;
     if (!products || !this.getOwnSource()) return Promise.reject(new Error('the product plays nothing others may hear'));
-    return products.listenAlong(this.zone.id, source!.jid!, source!.id.split(':')[0]!, onEnd);
+    const { jid, id, name, type, category, product } = source!;
+    return products.listenAlong(this.zone.id, { jid: jid!, ...(product ? { name: product } : {}), source: { id: id.split(':')[0]!, name, type, category } }, rooms, onEnd);
   }
 
   /** In a room that plays over BeoLink: whether this is about the product, and not our own music coming back. */

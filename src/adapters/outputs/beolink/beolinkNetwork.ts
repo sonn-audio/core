@@ -1,7 +1,7 @@
-import { Beolink, type Playback, type PlaybackOptions, type RoomOptions } from '@sonn-audio/node-beolink';
+import { Beolink, type AppLeader, type Playback, type PlaybackOptions, type RoomOptions } from '@sonn-audio/node-beolink';
 import type { BeolinkSession } from '@/adapters/outputs/beolink/beolinkSession';
 import { listenAlong, type ListeningRoom } from '@/adapters/outputs/beolink/beolinkListener';
-import type { HeardSource } from '@/ports/types/heardSource';
+import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { SessionKey } from '@/ports/types/SessionKey';
 import { roomSerial } from '@/domain/outputs/beolinkOutputConfig';
@@ -46,9 +46,19 @@ export type BeolinkLease = { release(): void };
 export type BeolinkPlace = { readonly room: BeolinkRoom; release(): void };
 
 /** A room other products can play to, for as long as it is not released. */
-export type BeolinkReceiver = { release(): Promise<void> };
+export type BeolinkReceiver = {
+  release(): Promise<void>;
+  /** What the room listens to for a group of ours. Its session and audio are then not for the input. */
+  leader(): AppLeader | null;
+};
+export type BeolinkReceiverProduct = { zoneId: number; name: string; serial: string };
+export type BeolinkReceiverEvents = {
+  /** Gets the room before anything can come in. */
+  onRoom: (room: BeolinkRoom) => void;
+  onLeader: () => void;
+};
 
-type Receiving = { room: BeolinkRoom | null; released: boolean };
+type Receiving = BeolinkReceiverEvents & { product: BeolinkReceiverProduct; room: BeolinkRoom | null; registered: boolean; leader: AppLeader | null; released: boolean };
 
 /** In the B&O app a room is a BeoSound Core; it is one here as well, as the app goes by the number. */
 const RECEIVER_MODEL = { type: '3051', item: '1293042' };
@@ -148,18 +158,19 @@ export class BeolinkNetwork {
   }
 
   /**
-   * Has a room of ours on the network that other products can play to. `onRoom` gets it before anything can come in.
+   * Has a room of ours on the network that other products can play to.
    * Without a product that keeps the shared configuration it is tried again now and then.
    */
-  public receive(product: { name: string; serial: string }, onRoom: (room: BeolinkRoom) => void): BeolinkReceiver {
+  public receive(product: BeolinkReceiverProduct, events: BeolinkReceiverEvents): BeolinkReceiver {
     this.stopped = false;
-    const receiving: Receiving = { room: null, released: false };
+    const receiving: Receiving = { ...events, product, room: null, registered: false, leader: null, released: false };
     this.receivers.add(receiving);
-    void this.admit(receiving, product, onRoom);
-    return { release: () => this.dismiss(receiving, product.serial) };
+    void this.admit(receiving);
+    return { release: () => this.dismiss(receiving, product.serial), leader: () => receiving.leader };
   }
 
-  private async admit(receiving: Receiving, product: { name: string; serial: string }, onRoom: (room: BeolinkRoom) => void): Promise<void> {
+  private async admit(receiving: Receiving): Promise<void> {
+    const { zoneId: _zoneId, ...product } = receiving.product;
     const gone = (): boolean => receiving.released || !this.receivers.has(receiving);
     for (let warned = false; !gone(); ) {
       try {
@@ -167,11 +178,12 @@ export class BeolinkNetwork {
         if (gone()) return;
         if (!receiving.room) {
           receiving.room = link.addRoom({ ...product, ...RECEIVER_MODEL });
-          onRoom(receiving.room);
+          receiving.onRoom(receiving.room);
         }
         if (!(await until(() => gone() || Boolean(link.clock.state), this.timing.findMs))) throw new Error('the clock of the products was not heard');
         if (gone()) return;
         await receiving.room.register();
+        receiving.registered = true;
         this.log.info('BeoLink receiver registered', product);
         return;
       } catch (err) {
@@ -216,18 +228,43 @@ export class BeolinkNetwork {
     for (const session of this.sessions.values()) session.saysLevel(jid, level);
   }
 
-  /** The sound of a source a product plays. It takes a place, as music of our own does: the one kept for the room is free. */
-  public async listenAlong(zoneId: number, jid: string, source: string, onEnd: () => void): Promise<HeardSource> {
+  /**
+   * The sound of a source a product plays, for `rooms`. One of them that is a product itself listens under its own
+   * name, so the products and the app show who plays along. Of several on this address a product names only one.
+   * Without such a room it takes a place, as music of our own does: the one kept for `zoneId` is free.
+   */
+  public async listenAlong(zoneId: number, leader: AppLeader, rooms: number[], onEnd: HeardEnd): Promise<HeardSource> {
+    const { jid, source: { id: source } } = leader;
     await this.reach(jid);
+    const receiving = [...this.receivers].find((one) => one.registered && !one.released && !one.leader && rooms.includes(one.product.zoneId));
+    if (receiving) return this.listenAs(receiving, leader, onEnd);
     const place = await this.take(zoneId);
     try {
-      const { playbackSource, stop } = await listenAlong(place.room, jid, source, () => {
+      const { playbackSource, stop } = await listenAlong(place.room, jid, source, (dismissed) => {
         place.release();
-        onEnd();
+        onEnd(dismissed);
       });
       return { playbackSource, stop: () => stop().finally(() => place.release()) };
     } catch (err) {
       place.release();
+      throw err;
+    }
+  }
+
+  private async listenAs(receiving: Receiving, leader: AppLeader, onEnd: HeardEnd): Promise<HeardSource> {
+    const name = (now: AppLeader | null): void => {
+      receiving.leader = now;
+      receiving.onLeader();
+    };
+    name(leader);
+    try {
+      const { playbackSource, stop } = await listenAlong(receiving.room!, leader.jid, leader.source.id, (dismissed) => {
+        name(null);
+        onEnd(dismissed);
+      });
+      return { playbackSource, listener: receiving.product.zoneId, stop: () => stop().finally(() => receiving.leader === leader && name(null)) };
+    } catch (err) {
+      name(null);
       throw err;
     }
   }

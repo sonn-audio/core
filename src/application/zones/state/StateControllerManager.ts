@@ -3,7 +3,7 @@ import type { ZoneTransportCapabilities } from '@/application/zones/playback/tra
 import type { ZoneConfig } from '@/domain/config/types';
 import type { ExternalTakeover, SpeakerGroup, ZoneStateController } from '@/application/zones/state/StateController';
 import type { ZoneState } from '@/domain/zones/zoneState';
-import type { HeardSource } from '@/ports/types/heardSource';
+import type { HeardEnd, HeardSource } from '@/ports/types/heardSource';
 import { InternalStateController } from '@/application/zones/state/InternalStateController';
 import { BeoLinkStateController, type BeolinkProducts } from '@/application/zones/state/BeoLinkStateController';
 import { SonosStateController } from '@/application/zones/state/SonosStateController';
@@ -91,8 +91,8 @@ export class StateControllerManager {
     return this.controllers.get(zoneId)?.getOwnSource?.() ?? null;
   }
 
-  public async hearOwnSource(zoneId: number, onEnd: () => void): Promise<HeardSource> {
-    const heard = this.controllers.get(zoneId)?.hearOwnSource?.(onEnd);
+  public async hearOwnSource(zoneId: number, rooms: number[], onEnd: HeardEnd): Promise<HeardSource> {
+    const heard = this.controllers.get(zoneId)?.hearOwnSource?.(rooms, onEnd);
     if (!heard) throw new Error('the speaker does not share what it plays');
     return heard;
   }

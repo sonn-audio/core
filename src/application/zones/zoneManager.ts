@@ -432,7 +432,8 @@ export class ZoneManager {
       getRoom: (zoneId) => this.zoneRepo.get(zoneId),
       roomsPlayingOnOwnOutputs: (ctx) => this.roomsPlayingOnOwnOutputs(ctx),
       ownSourceOf: (zoneId) => this.stateControllers.ownSourceOf(zoneId),
-      hearOwnSource: (zoneId, onEnd) => this.stateControllers.hearOwnSource(zoneId, onEnd),
+      hearOwnSource: (zoneId, rooms, onEnd) => this.stateControllers.hearOwnSource(zoneId, rooms, onEnd),
+      leaveGroup: (zoneId) => void this.groupLeaveHook?.(zoneId),
       alignOutputFormat: (carrierId, room) => this.playbackCoordinator.alignOutputFormat(carrierId, 'speaker', room),
       log: this.log,
     });

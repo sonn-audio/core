@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { test } from './testHarness';
+import type { AppLeader } from '@sonn-audio/node-beolink';
 import { BeolinkInputService, type BeolinkLeaderProduct } from '../src/adapters/inputs/beolink/beolinkInputService';
 import type { BeolinkRoom } from '../src/adapters/outputs/beolink/beolinkNetwork';
 import type { ZoneConfig } from '../src/domain/config/types';
@@ -42,15 +43,15 @@ function house() {
   const products: FakeProduct[] = [];
   const calls: unknown[][] = [];
   const sources: Array<Extract<PlaybackSource, { kind: 'pipe' }>> = [];
-  const state = { changes: 0 };
+  const state = { changes: 0, leader: null as AppLeader | null };
   const input = new BeolinkInputService(
     { getSystemConfig: () => ({ audioserver: { ip: '192.0.2.1', uuid: 'u', macId: 'm' } }) } as never,
     {
-      receive: (product, onRoom) => {
+      receive: (product, { onRoom }) => {
         const entry = { ...product, room: new FakeRoom(), released: false };
         rooms.push(entry);
         onRoom(entry.room as unknown as BeolinkRoom);
-        return { release: async () => void (entry.released = true) };
+        return { release: async () => void (entry.released = true), leader: () => state.leader };
       },
     },
     (address) => {
@@ -117,6 +118,35 @@ test('BeoLink input: a room taken along plays what comes, at its moments, and st
   assert.equal(input.leaderOf(1), null);
   receiver.emit('audio', chunk(2000));
   assert.equal(sources.length, 2);
+  input.shutdown();
+});
+
+test('BeoLink input: taken along by the speaker of another room, a room joins that room', async () => {
+  const { input, rooms, products, calls, state, chunk } = house();
+  const asked: string[] = [];
+  let together = true;
+  input.setGroups({
+    roomOf: (jid) => (jid === LEADER ? 7 : null),
+    join: (zoneId, targetId) => (asked.push(`join ${zoneId} ${targetId}`), together),
+    leave: (zoneId) => void asked.push(`leave ${zoneId}`),
+  });
+  input.syncZones([room(1, 'Woonkamer')]);
+  const { room: receiver } = rooms[0]!;
+  receiver.emit('session', session);
+  receiver.emit('audio', chunk(2000));
+  assert.deepEqual([asked, products.length, calls], [['join 1 7'], 0, []], 'its music is that of the group');
+  // The group listens through the room.
+  state.leader = { jid: LEADER, source: { id: 'linein' } };
+  receiver.emit('session', session);
+  assert.deepEqual([asked.length, input.leaderOf(1)], [1, state.leader]);
+  input.leave(1);
+  assert.deepEqual([asked.at(-1), receiver.left], ['leave 1', 0]);
+  // Rooms that cannot play together: it plays by itself.
+  state.leader = null;
+  together = false;
+  receiver.emit('session', session);
+  receiver.emit('audio', chunk(2000));
+  assert.deepEqual(calls, [['start', 1, 'beolink']]);
   input.shutdown();
 });
 

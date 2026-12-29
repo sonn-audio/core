@@ -175,12 +175,12 @@ test('beolink controller: other rooms may hear a source of the product itself, u
   assert.equal(controller.getOwnSource(), null);
   await say('SOURCE', radio('NONE'));
   assert.equal(controller.getOwnSource(), `x:${PRODUCT}`);
-  const { asked } = (await controller.hearOwnSource(() => undefined)) as unknown as { asked: unknown[] };
-  assert.deepEqual(asked.slice(0, 3), [1, PRODUCT, 'x']);
+  const { asked } = (await controller.hearOwnSource([2], () => undefined)) as unknown as { asked: unknown[] };
+  assert.deepEqual(asked.slice(0, 3), [1, { jid: PRODUCT, source: { id: 'x', name: 'B&O Radio', type: 'BEO RADIO', category: 'RADIO' } }, [2]]);
   for (const said of [radio('DECIMATE'), radio('NONE', false), radio('NONE', true, ROOM), {}]) {
     await say('SOURCE', said);
     assert.equal(controller.getOwnSource(), null);
-    await assert.rejects(controller.hearOwnSource(() => undefined));
+    await assert.rejects(controller.hearOwnSource([2], () => undefined));
   }
   close();
 });

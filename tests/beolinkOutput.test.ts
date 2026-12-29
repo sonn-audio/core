@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import { PassThrough } from 'node:stream';
 import type { ServerResponse } from 'node:http';
@@ -460,8 +461,9 @@ test('beolink: products are searched for and offered only when it is switched on
 test('beolink: a room others can play to keeps the network open, and is taken off it when released', async () => {
   const { events, network } = house();
   const got: string[] = [];
-  const one = network.receive({ name: 'Keuken', serial: '90000002' }, (room) => void got.push(room.jid));
-  const two = network.receive({ name: 'Gang', serial: '90000003' }, (room) => void got.push(room.jid));
+  const receive = (zoneId: number, name: string, serial: string) => network.receive({ zoneId, name, serial }, { onRoom: (room) => void got.push(room.jid), onLeader: () => undefined });
+  const one = receive(2, 'Keuken', '90000002');
+  const two = receive(3, 'Gang', '90000003');
   await wait(30);
   assert.deepEqual(got, ['Keuken without a source 1', 'Gang without a source 2']);
   assert.deepEqual(events, ['start', ...got.map((jid) => `register ${jid}`)]);
@@ -471,4 +473,48 @@ test('beolink: a room others can play to keeps the network open, and is taken of
   assert.deepEqual(events, ['leave', 'unregister', 'remove'].map((what) => `${what} ${got[0]}`));
   await two.release();
   assert.equal(events.at(-1), 'stop');
+});
+
+test('beolink: a room of the group that is a product itself listens under its own name, others take a place', async () => {
+  const names: string[] = [];
+  const rooms = new Map<string, EventEmitter>();
+  const link = {
+    start: async () => undefined,
+    stop: async () => undefined,
+    addRoom: ({ name }: { name: string }) => {
+      const room = Object.assign(new EventEmitter(), {
+        jid: name,
+        session: null,
+        register: async () => undefined,
+        unregister: async () => undefined,
+        leave: async () => undefined,
+        listen: async () => {
+          names.push(name);
+          setTimeout(() => room.emit('audio', { pcm: Buffer.alloc(1920), playAt: process.hrtime.bigint() + 2_000_000_000n, sampleRate: 48_000 }), 5);
+        },
+      });
+      rooms.set(name, room);
+      return room;
+    },
+    removeRoom: async () => undefined,
+    addressOf: () => '192.0.2.1',
+    clock: { state: {} },
+  } as unknown as BeolinkLink;
+  const network = new BeolinkNetwork({ getSystemConfig: () => ({ audioserver: { ip: '192.0.2.9', uuid: 'u', macId: 'm' } }) } as never, () => link, { findMs: 200, leaveMs: 1 });
+  const lease = network.open(1);
+  const told: Array<string | null> = [];
+  const receiver = network.receive({ zoneId: 2, name: 'Keuken', serial: '90000002' }, { onRoom: () => undefined, onLeader: () => void told.push(receiver.leader()?.jid ?? null) });
+  await wait(30);
+  const leader = { jid: JID, source: { id: 'linein', name: 'Line-In' } };
+  const ends: boolean[] = [];
+  const heard = await network.listenAlong(1, leader, [3, 2], (dismissed) => void ends.push(dismissed));
+  assert.deepEqual([heard.listener, names, told], [2, ['Keuken'], [JID]]);
+  rooms.get('Keuken')!.emit('end', { dismissed: true });
+  assert.deepEqual([ends, told], [[true], [JID, null]]);
+  const other = await network.listenAlong(1, leader, [3], () => undefined);
+  assert.deepEqual([other.listener, names], [undefined, ['Keuken', 'Sonn']]);
+  await other.stop();
+  await receiver.release();
+  lease.release();
+  await network.stop();
 });

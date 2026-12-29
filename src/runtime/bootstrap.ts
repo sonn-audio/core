@@ -837,6 +837,13 @@ export function createRuntime(): Runtime {
 
     // The rooms that take BeoLink in, in the B&O app. A choice there starts like one on a B&O remote, from the same lists.
     const choiceDeps = { configPort, favorites: favoritesManager, contentManager, lineIn: lineInActivationService };
+    const playTogether = (zoneId: number, targetId: number): boolean =>
+      configPort.getConfig().groups?.mixedGroupEnabled === true || resolveOutputProtocol(zoneId) === resolveOutputProtocol(targetId);
+    beolinkInputService.setGroups({
+      roomOf: (jid) => configPort.getConfig().zones.find((zone) => beolinkOutputOf(zone)?.jid === jid)?.id ?? null,
+      join: (zoneId, targetId) => playTogether(zoneId, targetId) && groupManager.join(zoneId, targetId).ok,
+      leave: (zoneId) => void groupManager.leave(zoneId),
+    });
     beolinkApp = new BeolinkAppRooms({
       configPort,
       receivers: beolinkInputService,
@@ -847,8 +854,7 @@ export function createRuntime(): Runtime {
         return (zone && beolinkOutputOf(zone)?.jid) ?? null;
       },
       groups: {
-        canJoin: (zoneId, targetId) =>
-          configPort.getConfig().groups?.mixedGroupEnabled === true || resolveOutputProtocol(zoneId) === resolveOutputProtocol(targetId),
+        canJoin: playTogether,
         join: (zoneId, targetId) => void groupManager.join(zoneId, targetId),
         leave: (zoneId) => void groupManager.leave(zoneId),
       },
