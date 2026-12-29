@@ -50,6 +50,7 @@ function makeSenderFake(): { volumes: number[] } & Record<string, unknown> {
 
 function makeStreamSessionFake(stream: PassThrough): Record<string, unknown> {
   return {
+    findPlace: () => undefined,
     getStream: () => stream,
     setPlaybackSource: () => undefined,
     setOnResubscribe: () => undefined,
