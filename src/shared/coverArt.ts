@@ -35,11 +35,12 @@ export function resizeCoverUrl(url: string, targetSize: number): string {
       parsed.searchParams.set('size', String(targetSize));
       return parsed.toString();
     }
-    // Apple Music images: .../<hash>/<filename>/<WxH>bb.jpg → force square target.
+    // Apple Music images: .../<hash>/<filename>/<WxH>bb.jpg → force square target. The two letters
+    // say how it is cut to size; what Shazam gives ends in `cc`, and stayed at its 400 pixels.
     if (parsed.hostname.includes('mzstatic.com')) {
       parsed.pathname = parsed.pathname.replace(
-        /\/\d{2,5}x\d{2,5}bb\.jpg/i,
-        `/${targetSize}x${targetSize}bb.jpg`,
+        /\/\d{2,5}x\d{2,5}[a-z]{2}\.(jpg|png|webp)$/i,
+        `/${targetSize}x${targetSize}bb.$1`,
       );
       return parsed.toString();
     }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createAppleAlbumLookup } from '@/shared/appleAlbumLookup';
+import { resizeCoverUrl } from '@/shared/coverArt';
 import { test } from './testHarness';
 
 const song = (collectionId: number, trackNumber: number) => ({ wrapperType: 'track', collectionId, trackNumber, trackName: `Song ${trackNumber}`, artistName: 'Band', collectionName: 'Album', trackCount: 2 });
@@ -32,4 +33,10 @@ test('album lookup: one country that does not answer does not stop the other', a
   const songs = await withStores({ US: null, DE: [song(7, 1)] }, () => createAppleAlbumLookup(['US', 'DE']).albumsWith('Song', 'Band'));
   assert.deepEqual(songs.map(({ album }) => album), ['7/1']);
   await assert.rejects(withStores({ US: null, DE: null }, () => createAppleAlbumLookup(['US', 'DE']).albumsWith('Song', 'Band')));
+});
+
+test('a cover of apple is had in any size, however it was cut to the one it came in', () => {
+  const at = (file: string): string => `https://is1-ssl.mzstatic.com/image/thumb/Music/a.rgb.jpg/${file}`;
+  assert.equal(resizeCoverUrl(at('400x400cc.jpg'), 1200), at('1200x1200bb.jpg'));
+  assert.equal(resizeCoverUrl(at('100x100bb.png'), 640), at('640x640bb.png'));
 });

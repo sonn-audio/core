@@ -4,6 +4,7 @@ import { createLogger } from '@/shared/logging/logger';
 import { safeReadText } from '@/shared/bestEffort';
 import { parseLineInInputId } from '@/application/zones/internal/zoneAudioHelpers';
 import type { DiscMemory, DiscTitle } from '@/adapters/inputs/linein/discMemory';
+import { COVER_ART_NOW_PLAYING_SIZE, resizeCoverUrl } from '@/shared/coverArt';
 import { sameTitle } from '@/shared/sameSong';
 import type { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
 import type { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
@@ -544,13 +545,8 @@ export class LineInMetadataService {
 
   private extractShazamCover(track: unknown): string | undefined {
     const images = (track as { images?: { coverarthq?: string; coverart?: string } } | null)?.images;
-    if (images?.coverarthq) {
-      return images.coverarthq;
-    }
-    if (images?.coverart) {
-      return images.coverart;
-    }
-    return undefined;
+    const cover = images?.coverarthq || images?.coverart;
+    return cover ? resizeCoverUrl(cover, COVER_ART_NOW_PLAYING_SIZE) : undefined;
   }
 
   private extractAppleId(track: unknown): string | undefined {

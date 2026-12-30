@@ -1,3 +1,5 @@
+import { COVER_ART_NOW_PLAYING_SIZE, resizeCoverUrl } from '@/shared/coverArt';
+
 /** A song as an album has it. */
 export type AlbumSong = {
   /** The album, and which of its discs. */
@@ -88,7 +90,7 @@ function toSong(entry: Entry): AlbumSong | null {
     title: entry.trackName,
     artist: entry.artistName ?? '',
     albumName: entry.collectionName ?? '',
-    ...(entry.artworkUrl100 ? { coverurl: entry.artworkUrl100.replace(/\/\d+x\d+bb\./, '/600x600bb.') } : {}),
+    ...(entry.artworkUrl100 ? { coverurl: resizeCoverUrl(entry.artworkUrl100, COVER_ART_NOW_PLAYING_SIZE) } : {}),
     ...(entry.collectionArtistName === 'Various Artists' ? { gathered: true } : {}),
     ...(entry.trackTimeMillis ? { duration: Math.round(entry.trackTimeMillis / 1000) } : {}),
   };
