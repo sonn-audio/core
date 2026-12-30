@@ -151,6 +151,8 @@ export type ApiSurfaceDeps = {
   resolveInputSignal?: (inputId: string) => boolean | null;
   resolveRecords?: (inputId: string) => ApiRecord[];
   resolveBalance?: (inputId: string) => ApiInputBalance | null;
+  /** A record of a turntable with the sides its songs are on, as far as they are known. */
+  withSides?: (inputId: string, record: ApiRecord) => ApiRecord;
   /** What a zone is streaming, for `format`; see toApiAudioFormat. */
   resolveStreamFormat: (zoneId: number) => ApiAudioFormat | null;
   /** This run of playback's counters, for `session`; see ZoneSessionStats. */
@@ -641,7 +643,8 @@ export function createApiHandlerDeps(
     getBalance: (inputId) => deps.resolveBalance?.(inputId) ?? null,
     getStation: (zoneId) => deps.zoneManager.stationOf(zoneId),
     getRecords: (inputId) =>
-      (deps.resolveRecords?.(inputId) ?? []).map((record) => {
+      (deps.resolveRecords?.(inputId) ?? []).map((found) => {
+        const record = deps.withSides?.(inputId, found) ?? found;
         const itemId = services.browse.appleAlbumId(record.id);
         return itemId ? { ...record, itemId } : record;
       }),

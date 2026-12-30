@@ -24,19 +24,26 @@ export type AlbumCover = { data: Buffer; extension: '.jpg' | '.png' | '.webp' };
  * when it could not be asked, also not after a few tries: that says nothing about the album.
  */
 export async function fetchAlbumCover(album: string, artist: string, retryAfterMs: number[] = RETRY_AFTER_MS): Promise<AlbumCover | null> {
-  const name = album.replace(EDITION, '').trim() || album.trim();
-  // The artist only ranks: left in as a condition it hides an act that is credited without its "The".
-  const query = `releasegroup:"${escapeMusicBrainzQuery(name)}" artist:"${escapeMusicBrainzQuery(artist.trim())}"`;
-  const found = await patiently(retryAfterMs, () => musicBrainzJson<{ 'release-groups'?: ReleaseGroup[] }>('release-group', { query, limit: '10' }));
-  const same = (found?.['release-groups'] ?? []).filter(
-    (group) =>
-      group.id &&
-      lettersOf(group.title ?? '') === lettersOf(name) &&
-      (group['artist-credit'] ?? []).some((credit) => [credit.name, credit.artist?.name].some((act) => act && sharesArtist(act, artist))),
-  );
+  const same = await releaseGroupsOf(album, artist, retryAfterMs);
   // A single is often named after its album.
   const id = (same.find((group) => group['primary-type'] === 'Album') ?? same[0])?.id;
   return id ? patiently(retryAfterMs, () => frontOf(id)) : null;
+}
+
+/** The albums with that name, by that artist; without an artist, as for a compilation, by anyone. */
+export async function releaseGroupsOf(album: string, artist: string, retryAfterMs: number[]): Promise<ReleaseGroup[]> {
+  // One catalogue has "The Best of" where the other has "Best of".
+  const name = (album.replace(EDITION, '').trim() || album.trim()).replace(/^the\s+(?=\S)/i, '');
+  // The artist only ranks: left in as a condition it hides an act that is credited without its "The".
+  const by = artist.trim() ? ` artist:"${escapeMusicBrainzQuery(artist.trim())}"` : '';
+  const query = `releasegroup:"${escapeMusicBrainzQuery(name)}"${by}`;
+  const found = await patiently(retryAfterMs, () => musicBrainzJson<{ 'release-groups'?: ReleaseGroup[] }>('release-group', { query, limit: '10' }));
+  return (found?.['release-groups'] ?? []).filter(
+    (group) =>
+      group.id &&
+      lettersOf((group.title ?? '').replace(/^the\s+(?=\S)/i, '')) === lettersOf(name) &&
+      (!by || (group['artist-credit'] ?? []).some((credit) => [credit.name, credit.artist?.name].some((act) => act && sharesArtist(act, artist)))),
+  );
 }
 
 /** Asked for the album and not for one release of it: most releases have no picture, and one is enough. */
@@ -55,7 +62,7 @@ async function frontOf(id: string): Promise<AlbumCover | null> {
   }
 }
 
-async function patiently<T>(retryAfterMs: number[], ask: () => Promise<T>): Promise<T> {
+export async function patiently<T>(retryAfterMs: number[], ask: () => Promise<T>): Promise<T> {
   for (const wait of retryAfterMs) {
     try {
       return await ask();

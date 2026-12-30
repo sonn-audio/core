@@ -79,6 +79,8 @@ import { resolveDataDir } from '@/shared/utils/file';
 import { DiscMemory } from '@/adapters/inputs/linein/discMemory';
 import { PlatterSpeedService } from '@/adapters/inputs/linein/platterSpeedService';
 import { RecordSoundService, type Lying } from '@/adapters/inputs/linein/recordSoundService';
+import { fetchPressings } from '@/adapters/content/enrichment/vinylPressings';
+import { RecordSides } from '@/adapters/inputs/linein/recordSides';
 import { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
 import { createAppleAlbumLookup } from '@/shared/appleAlbumLookup';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
@@ -382,6 +384,8 @@ export function createRuntime(): Runtime {
   void discMemory.load();
   const recordMemory = new RecordMemory(resolveDataDir('linein-records.json'), albumLookup);
   void recordMemory.load();
+  const recordSides = new RecordSides(resolveDataDir('linein-sides.json'), fetchPressings);
+  void recordSides.load();
   const lineInMetadataService = new LineInMetadataService(lineInRegistry, discMemory, recordMemory);
   const platterSpeeds = new PlatterSpeedService(lineInRegistry, {
     isTurntable: (inputId) => lineInMetadataService.isTurntable(inputId),
@@ -1131,6 +1135,7 @@ export function createRuntime(): Runtime {
       resolveInputLabel,
       resolveChanger,
       resolveDiscs: (inputId: string) => discMemory.contents(inputId),
+      withSides: (inputId: string, record: ApiRecord) => (lineInMetadataService.isTurntable(inputId) ? recordSides.on(record) : record),
       resolveRecord,
       resolveInputSignal: (inputId: string) => inputSignals.of(inputId),
       resolveRecords,

@@ -199,8 +199,12 @@ export interface ApiRecord {
    * record, 15 and more for an orchestra. Absent until ten minutes of it were heard.
    */
   loudnessRange?: number;
-  /** In order, counted on over its sides. `duration` in seconds, 0 when it is not known. */
-  tracks: Array<{ track: number; title: string; artist: string; duration: number }>;
+  /**
+   * In order, `track` counted on over its sides. `duration` in seconds, 0 when it is not known. Of a record of
+   * which a pressing is known, `side` is the letter of its side, on over the records of a set, and `place` the
+   * number it has there; all of them have one, or none.
+   */
+  tracks: Array<{ track: number; title: string; artist: string; duration: number; side?: string; place?: number }>;
 }
 
 /** From the listening history, over all players. */

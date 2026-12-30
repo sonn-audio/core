@@ -321,6 +321,10 @@ A line-in of the type `turntable` carries `source.record`: `{"id": "293229932/1"
 first two null while it is not known which record lies there. The server recognizes the songs, and two that follow
 each other on an album are that record. `GET /zones/{id}/records` lists the records it knows, the last
 one played first, each with its album, artist, sleeve and tracks. A record it knows is known again after one song.
+Where a vinyl pressing of the album is known (MusicBrainz), every track of it also has its `side` and its `place`
+there: `{"track": 14, "side": "C", "place": 2, …}`. The letters run on over the records of a set, so C is the front of
+the second one, and the tracks come in the order of the record. They are looked up after the record was first listed,
+which can take some minutes, and are absent for an album that is not known on vinyl.
 A line-in of the type `cd-player` that is no changer keeps its CDs the same way, without `source.record`.
 With Apple Music set up, a record and a CD carry an `itemId` as well: the same album there, to browse or to play. For
 any other service search on its artist and album.
