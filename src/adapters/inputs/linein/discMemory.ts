@@ -51,6 +51,8 @@ export class DiscMemory {
   constructor(
     private readonly file: string,
     private readonly lookup: AlbumLookup,
+    /** It became certain what a disc is. */
+    private readonly onKnown?: (inputId: string) => void,
   ) {}
 
   public async load(): Promise<void> {
@@ -83,6 +85,11 @@ export class DiscMemory {
       const artist = tracks.every((song) => song.artist === from.artist) ? from.artist ?? '' : '';
       return [{ disc: Number(disc), album: from.album, artist, coverUrl: from.coverurl ?? null, tracks }];
     });
+  }
+
+  /** What the disc on that place is called; null as long as that is a guess. */
+  public albumOn(inputId: string, disc: number): string | null {
+    return Object.values(this.kept[inputId]?.[disc]?.songs ?? {})[0]?.album ?? null;
   }
 
   /** Every disc that was known once, also those that are no longer in the changer; the last one played first. */
@@ -122,6 +129,7 @@ export class DiscMemory {
         known.songs = Object.fromEntries(songs.map((song) => [song.number, titleOf(song)]));
         for (const [place, { title: name }] of Object.entries(known.heard)) if (sameTitle(known.songs[place]?.title, name)) this.lay(inputId, known, name!);
         this.log.info('disc in the changer known', { inputId, disc, album: songs[0]!.albumName, tracks: songs.length });
+        this.onKnown?.(inputId);
       }
     }
     await this.save();

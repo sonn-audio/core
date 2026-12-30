@@ -26,6 +26,8 @@ export type LineInDeckServiceDeps = {
   onPlaying?: (inputId: string, playing: boolean | null) => void;
   /** It began, paused or stopped. Of a player that was not heard before only that it plays. */
   onChange?: (inputId: string, state: DeckNews['state']) => void;
+  /** After every word of the player, also one that says nothing new. */
+  onHeard?: (inputId: string) => void;
 };
 
 /** The clock of a room runs by itself; it is set right only when it is this far off. */
@@ -59,6 +61,7 @@ export class LineInDeckService {
     const before = this.decks.get(inputId);
     this.show(inputId, news, before);
     if (news && before?.state !== news.state && (before || news.state === 'playing')) this.deps.onChange?.(inputId, news.state);
+    this.deps.onHeard?.(inputId);
   }
 
   private show(inputId: string, news: DeckNews | null, before: DeckNews | undefined): void {

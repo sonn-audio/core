@@ -28,22 +28,25 @@ async function memory() {
     song: async () => [],
     songsOf: async (album: string) => all.filter((entry) => entry.album === album),
   };
-  return { file, state, discs: new DiscMemory(file, lookup), again: () => new DiscMemory(file, lookup) };
+  const known: string[] = [];
+  return { file, state, known, discs: new DiscMemory(file, lookup, (inputId) => void known.push(inputId)), again: () => new DiscMemory(file, lookup) };
 }
 
 test('discs of a changer: two songs on their place give the album, and with it the other tracks', async () => {
-  const { discs, state, again } = await memory();
+  const { discs, state, known: told, again } = await memory();
   assert.equal(discs.recall('cd', 1, 5), null);
   const one = { title: 'One', artist: 'U2', album: 'Achtung Baby', coverurl: 'achtung.jpg', duration: 276 };
   assert.deepEqual(await discs.learn('cd', 1, 5, one), one, 'one song can be on any album, so it stays as it was recognized');
   assert.equal(discs.recall('cd', 1, 1), null);
   assert.deepEqual(discs.contents('cd'), [{ disc: 1, album: 'Achtung Baby', artist: 'U2', coverUrl: 'achtung.jpg', tracks: [] }], 'a guess, and not known what else is on it');
+  assert.deepEqual([discs.albumOn('cd', 1), told], [null, []]);
 
   const storm = await discs.learn('cd', 1, 4, { title: 'Electrical Storm', artist: 'U2', album: 'Hits' });
   assert.deepEqual([storm.album, storm.coverurl, storm.duration], ['Album best/1', 'best/1.jpg', 204], 'the shortest of the albums that have both');
   assert.equal(discs.recall('cd', 1, 5)!.album, 'Album best/1', 'the first one moves to the album too');
   assert.equal(discs.recall('cd', 1, 1)!.title, 'Even Better Than the Real Thing', 'never heard, still known');
   assert.equal(discs.recall('cd', 2, 1), null);
+  assert.deepEqual([discs.albumOn('cd', 1), discs.albumOn('cd', 2), told], ['Album best/1', null, ['cd']]);
 
   const [known] = discs.contents('cd');
   assert.deepEqual([known!.disc, known!.album, known!.artist, known!.coverUrl, known!.tracks.map(({ track }) => track)], [1, 'Album best/1', 'U2', 'best/1.jpg', [1, 4, 5]]);

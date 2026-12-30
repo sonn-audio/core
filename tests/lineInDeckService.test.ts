@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { LineInDeckService, type DeckNews } from '../src/application/inputs/lineInDeckService';
+import { DiscTitleService } from '../src/application/inputs/discTitleService';
 import { SonnClientApiHandler } from '../src/adapters/http/sonnClientApi/sonnClientApiHandler';
 import { Readable } from 'node:stream';
 
@@ -89,4 +90,36 @@ test('line-in player: a device speaks only for its own inputs, and nonsense is n
   await post([{ client_id: 'pi-in', playing: { state: 'dancing' } }]);
   await post([{ client_id: 'pi-in' }]);
   assert.deepEqual(heard, [['cd', { state: 'playing', disc: 3, track: 2, position: 1.5 }], ['cd', { state: 'playing' }], ['cd', null], ['cd', null]]);
+});
+
+test('line-in player: a changer is told once what its disc is called, each time the disc is put on', () => {
+  const { decks } = house();
+  const albums: Record<number, string> = { 4: 'Sacred Love (Bonus Track Version)' };
+  const shown: string[] = [];
+  const titles = new DiscTitleService({
+    stateOf: (id) => decks.stateOf(id),
+    discOf: (id) => decks.discOf(id),
+    trackOf: (id) => decks.trackOf(id),
+    albumOn: (_id, disc) => albums[disc] ?? null,
+    show: (_id, title) => void shown.push(title),
+  });
+  const hear = (news: DeckNews | null): string[] => {
+    decks.hear('cd', news);
+    titles.update('cd');
+    return shown.splice(0);
+  };
+  assert.deepEqual(hear({ state: 'playing', disc: 4 }), [], 'the disc is still being read');
+  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1 }), ['Sacred Love']);
+  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), []);
+  assert.deepEqual(hear({ state: 'paused', disc: 4, track: 2 }), []);
+  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), []);
+
+  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 1 }), [], 'not known what it is');
+  albums[1] = 'Nux Vomica';
+  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 2 }), ['Nux Vomica'], 'as soon as it is');
+  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1 }), ['Sacred Love'], 'back on the first one');
+  hear({ state: 'stopped' });
+  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1 }), ['Sacred Love'], 'switched on again');
+  albums[4] = 'Brand New Day';
+  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), ['Brand New Day'], 'another disc was put in its place');
 });

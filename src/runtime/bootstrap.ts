@@ -86,6 +86,7 @@ import { findEditionCover } from '@/shared/editionCover';
 import { createAppleAlbumLookup } from '@/shared/appleAlbumLookup';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
 import { createLineInSourceAdapter } from '@/adapters/inputs/linein/lineInSourceAdapter';
+import { DiscTitleService } from '@/application/inputs/discTitleService';
 import { LineInDeckService } from '@/application/inputs/lineInDeckService';
 import { createLineInActivationService } from '@/application/inputs/lineInActivationService';
 import { SendspinHookRegistry } from '@/adapters/outputs/sendspin/sendspinHookRegistry';
@@ -381,7 +382,7 @@ export function createRuntime(): Runtime {
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);
   const lineInActivation = new LineInActivationRegistry();
   const albumLookup = createAppleAlbumLookup(['US', 'DE']);
-  const discMemory = new DiscMemory(resolveDataDir('linein-discs.json'), albumLookup);
+  const discMemory = new DiscMemory(resolveDataDir('linein-discs.json'), albumLookup, (inputId) => discTitles.update(inputId));
   void discMemory.load();
   const recordMemory = new RecordMemory(resolveDataDir('linein-records.json'), albumLookup, Date.now, findEditionCover);
   void recordMemory.load();
@@ -423,7 +424,16 @@ export function createRuntime(): Runtime {
     const known = recordMemory.contents(inputId).find((one) => one.id === id);
     return { id, track, speed: platterSpeeds.speedOf(inputId), side: known ? sideOf(recordSides.on(known).tracks, track, began) : null };
   };
-  const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService, onPlaying: (inputId, playing) => inputSignals.tell(inputId, 'player', playing), onChange: (inputId, state) => lineInActivationService.deckChanged(inputId, state) });
+  const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService, onPlaying: (inputId, playing) => inputSignals.tell(inputId, 'player', playing), onChange: (inputId, state) => lineInActivationService.deckChanged(inputId, state), onHeard: (inputId) => discTitles.update(inputId) });
+  const discTitles = new DiscTitleService({
+    stateOf: (inputId) => lineInDecks.stateOf(inputId),
+    discOf: (inputId) => lineInDecks.discOf(inputId),
+    trackOf: (inputId) => lineInDecks.trackOf(inputId),
+    albumOn: (inputId, disc) => discMemory.albumOn(inputId, disc),
+    show: (inputId, title) => {
+      if (lineInActivationService.hasDiscs(inputId)) lineInActivationService.sendCommandIfControllable(inputId, 'text', [title]);
+    },
+  });
   const beolinkNetwork = new BeolinkNetwork(configPort);
   const beolinkLineInService = new BeolinkLineInService({
     configPort,
