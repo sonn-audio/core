@@ -319,6 +319,9 @@ null while it is not known which record lies there. The server recognizes the so
 each other on an album are that record. `GET /zones/{id}/records` lists the records it knows, the last
 one played first, each with its album, artist, sleeve and tracks. A record it knows is known again after one song.
 
+The same can be asked of the input itself, also while no zone listens to it: `GET /inputs/{id}` is the entry
+of `GET /inputs` with `changer`, `record`, `discs` and `records`.
+
 `source.seekable` says whether `PUT /zones/{id}/position` will do anything — false for a
 live stream, which has no position to seek to.
 
@@ -610,6 +613,7 @@ GET /api/v1/search?q=…              →  { "items": { "track": [ … ] }, … 
 GET /api/v1/playlists               →  { "items": [ … ], "total": 1 }
 GET /api/v1/waveform?uri=…          →  { "uri": …, "buckets": [ … ] }   404 no-waveform
 GET /api/v1/inputs                  →  { "inputs": [ … ] }
+GET /api/v1/inputs/{id}             →  one input, with what lies in or on it     404 input-not-found
 GET /api/v1/health                  →  { "status": "ok"|"degraded"|"unhealthy", … }
 GET /api/v1/ready                   →  { "ready": true, "phase": "ready" }   503 when not
 GET /api/v1/zones/{id}/cover        →  the image itself        404 when the zone has none

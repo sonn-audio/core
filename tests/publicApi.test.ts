@@ -2134,6 +2134,16 @@ test('a disc is chosen on a changer only, and only one it has', async () => {
   assert.deepEqual(discsAsked, [[3, 4]]);
 });
 
+test('an input says what lies in or on it, whether a zone listens or not', async () => {
+  const h = harness();
+  const changer = (await call(h, 'GET', `${API_ROOT}/inputs/linein-a`)).json();
+  assert.deepEqual([changer.name, changer.changer.disc, changer.record, changer.discs[0].album], ['BeoSound 9000', 2, null, 'Achtung Baby']);
+  const table = (await call(h, 'GET', `${API_ROOT}/inputs/linein-b`)).json();
+  assert.deepEqual([table.changer, table.record, table.discs, table.records[0].album], [null, { id: 'war/1', track: 2 }, [], 'War']);
+  const none = await call(h, 'GET', `${API_ROOT}/inputs/linein-c`);
+  assert.deepEqual([none.statusCode, none.json().error], [404, 'input-not-found']);
+});
+
 test('a turntable names the record on it, and the records it knows', async () => {
   const h = harness();
   assert.deepEqual((await call(h, 'GET', `${API_ROOT}/zones/3/records`)).json(), { records: [] });

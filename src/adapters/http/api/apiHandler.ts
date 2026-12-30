@@ -45,6 +45,7 @@ import type {
   ApiListening,
   ApiListeningPeriod,
   ApiInput,
+  ApiInputDetail,
   ApiItemAbout,
   ApiSearchResult,
   ApiService,
@@ -819,6 +820,27 @@ export class ApiHandler {
       // Server-level, not per zone: an input is selectable from any zone, so hanging the
       // list off one would imply each has its own.
       this.sendJson(res, 200, { inputs: this.deps.getInputs() });
+      return;
+    }
+
+    const inputMatch = /^\/inputs\/([^/]+)$/.exec(pathname);
+    if (inputMatch && method === 'GET') {
+      const id = decodeURIComponent(inputMatch[1]!);
+      const input = this.deps.getInputs().find((one) => one.id === id);
+      if (!input) {
+        this.sendJson(res, 404, { error: 'input-not-found' });
+        return;
+      }
+      const changer = this.deps.getChanger?.(id) ?? null;
+      const record = this.deps.getRecord?.(id) ?? null;
+      const detail: ApiInputDetail = {
+        ...input,
+        changer,
+        record,
+        discs: changer ? this.deps.getDiscs?.(id) ?? [] : [],
+        records: changer || record ? this.deps.getRecords?.(id) ?? [] : [],
+      };
+      this.sendJson(res, 200, detail);
       return;
     }
 

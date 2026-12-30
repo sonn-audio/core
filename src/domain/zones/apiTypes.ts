@@ -913,6 +913,18 @@ export interface ApiInput {
   reportsMetadata: boolean;
 }
 
+/** One input with what lies in or on it, whether a zone listens to it or not. */
+export interface ApiInputDetail extends ApiInput {
+  /** Null for an input that is no CD changer. */
+  changer: ApiChanger | null;
+  /** Null for an input that is no turntable. */
+  record: ApiRecordPlayer | null;
+  /** What is in the changer, as `GET /zones/{id}/discs`. */
+  discs: ApiDisc[];
+  /** The records or CDs it knows, the last one played first, as `GET /zones/{id}/records`. */
+  records: ApiRecord[];
+}
+
 export type ApiInputIcon =
   | 'line-in'
   | 'cd-player'
