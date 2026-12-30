@@ -54,6 +54,7 @@ import type {
   ApiDisc,
   ApiRecord,
   ApiRecordPlayer,
+  ApiStation,
   ApiGroup,
   ApiGroupChange,
   ApiFavorites,
@@ -202,6 +203,8 @@ export type ApiHandlerDeps = {
   /** What is on the discs of the changer behind an input, as far as it is known. */
   getDiscs?: (inputId: string) => ApiDisc[];
   getRecord?: (inputId: string) => ApiRecordPlayer | null;
+  /** The station a room plays, with its logo. */
+  getStation?: (zoneId: number) => ApiStation | null;
   /** The records that were played on the turntable behind an input, or the CDs in its changer, the last one first. */
   getRecords?: (inputId: string) => ApiRecord[];
   /** What a zone is streaming right now, for `format`. */
@@ -2521,6 +2524,7 @@ export class ApiHandler {
       inputLabel: (inputId) => this.deps.getInputLabel(inputId),
       changer: (inputId) => this.deps.getChanger?.(inputId) ?? null,
       record: (inputId) => this.deps.getRecord?.(inputId) ?? null,
+      station: (zoneId) => this.deps.getStation?.(zoneId) ?? null,
       speakerSource: (zoneId) => this.deps.getSpeakerSource?.(zoneId) ?? null,
       transport: (zoneId) => this.deps.getTransport?.(zoneId) ?? null,
       autoplay: (zoneId) => this.deps.getAutoplay?.(zoneId) ?? null,

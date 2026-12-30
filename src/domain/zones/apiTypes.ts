@@ -98,6 +98,17 @@ export interface ApiSource {
   changer?: ApiChanger;
   /** Only on a line-in that is a turntable: the record on it. */
   record?: ApiRecordPlayer;
+  /**
+   * Only on radio: the station itself. `track` is the song it plays, whose cover then stands in
+   * `coverUrl`; without this nothing said what the station looks like.
+   */
+  station?: ApiStation;
+}
+
+export interface ApiStation {
+  name: string;
+  /** Null for a station without a logo. */
+  logoUrl: string | null;
 }
 
 /** Both null while it is not known which record lies there; `id` is one of `GET /zones/{id}/records`. */

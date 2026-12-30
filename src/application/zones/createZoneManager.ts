@@ -69,7 +69,7 @@ export type ZoneManagerFacade = Pick<
   | 'refreshContentProviders'
   | 'setNotifier'
   | 'removeZone'
-  | 'stationLogoOf'
+  | 'stationOf'
 >;
 
 export type ZoneManagerDeps = {

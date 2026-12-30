@@ -26,6 +26,7 @@ import type {
   ApiPlaybackState,
   ApiRepeatMode,
   ApiSource,
+  ApiStation,
   ApiTransport,
   ApiSourceKind,
   ApiZoneSession,
@@ -209,6 +210,7 @@ function toSource(
   inputLabel?: InputLabelLookup,
   changer?: ChangerLookup,
   record?: RecordLookup,
+  station?: StationLookup,
 ): ApiSource | null {
   const id = (state.audiopath ?? '').trim();
   if (!id) {
@@ -246,7 +248,8 @@ function toSource(
   // A live stream has no length, so there is nowhere to seek to. Same rule the
   // Snapcast metadata bridge already applies.
   const seekable = Number.isFinite(state.duration) && state.duration > 0;
-  return { kind, name, id, seekable };
+  const on = station?.(state.id);
+  return { kind, name, id, seekable, ...(on ? { station: on } : {}) };
 }
 
 /** How a state controller marks AirPlay that reached the speaker directly; it names no item. */
@@ -287,6 +290,9 @@ export type ChangerLookup = (inputId: string) => ApiChanger | null;
 
 /** The record on the turntable behind a line-in, or null for a line-in that is none. */
 export type RecordLookup = (inputId: string) => ApiRecordPlayer | null;
+
+/** The station a zone plays, or null when it plays no radio. */
+export type StationLookup = (zoneId: number) => ApiStation | null;
 
 /** The speaker system whose own source a zone plays, or null when it plays this server's. */
 export type SpeakerSourceLookup = (zoneId: number) => string | null;
@@ -379,6 +385,7 @@ export type ZoneProjectionLookups = {
   inputLabel?: InputLabelLookup;
   changer?: ChangerLookup;
   record?: RecordLookup;
+  station?: StationLookup;
   /** The speaker system whose own source the zone plays, outside this server; see `toSpeakerSource`. */
   speakerSource?: SpeakerSourceLookup;
   /**
@@ -419,7 +426,7 @@ export function toApiZoneState(state: ZoneState, lookups: ZoneProjectionLookups 
     ...(transport ? { transport: { skip: transport.skip, shuffle: transport.shuffle, repeat: transport.repeat } } : {}),
     autoplay: lookups.autoplay?.(state.id) === true,
     track: toTrack(state),
-    source: toSpeakerSource(state, lookups.speakerSource) ?? toSource(state, lookups.serviceLabel, lookups.inputLabel, lookups.changer, lookups.record),
+    source: toSpeakerSource(state, lookups.speakerSource) ?? toSource(state, lookups.serviceLabel, lookups.inputLabel, lookups.changer, lookups.record, lookups.station),
     group: toGroup(state, lookups.group),
     output: toOutput(
       state,

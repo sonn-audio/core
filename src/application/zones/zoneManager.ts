@@ -88,6 +88,7 @@ import {
 } from '@/domain/zones/equalizer';
 import {
   createZoneAudioHelpers,
+  isRadioAudiopath,
   type ZoneAudioHelpers,
 } from '@/application/zones/internal/zoneAudioHelpers';
 import { getMusicAssistantUserId } from '@/application/zones/internal/musicAssistantProvider';
@@ -804,10 +805,14 @@ export class ZoneManager {
     return this.stateStore.getState(zoneId);
   }
 
-  /** The logo of the station a room plays, while it shows the cover of a song in its place. */
-  public stationLogoOf(zoneId: number): string | null {
+  /** The station a room plays, with its own logo also while the cover of a song stands in its place. */
+  public stationOf(zoneId: number): { name: string; logoUrl: string | null } | null {
     const ctx = this.zoneRepo.get(zoneId);
-    return (ctx && songCoverOn(ctx)?.logo) ?? null;
+    const row = ctx?.queueController.current();
+    // The queue keeps its station while something else plays in the room, an input or an alert.
+    if (!ctx || !row || ctx.state.audiopath !== row.audiopath || !isRadioAudiopath(row.audiopath)) return null;
+    const name = ctx.state.station?.trim() || row.station?.trim() || row.title?.trim();
+    return name ? { name, logoUrl: songCoverOn(ctx)?.logo || row.coverurl || null } : null;
   }
 
   public getAllZoneStates(): ZoneState[] {

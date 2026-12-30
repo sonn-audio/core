@@ -2679,3 +2679,11 @@ test('a station that names no song is on with its own name and logo, and a room 
   assert.equal(track?.coverUrl, 'http://logo');
   assert.equal(toApiZoneState(zoneState({ ...bare, audiotype: AudioType.File, station: '' })).track, null);
 });
+
+test('a song on the radio leaves the station and its logo to be seen', () => {
+  const station = { name: 'NPO Radio 2', logoUrl: 'http://logo' };
+  const zone = toApiZoneState(zoneState({ audiotype: AudioType.Radio, station: station.name, coverurl: 'http://cover' }), { station: () => station });
+  assert.deepEqual(zone.source?.station, station);
+  assert.equal(zone.track?.coverUrl, 'http://cover');
+  assert.equal('station' in (toApiZoneState(zoneState(), { station: () => null }).source ?? {}), false);
+});

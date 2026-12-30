@@ -308,6 +308,9 @@ speaker's system, named in `source.system` (`beolink`, `sonos`, `bluos`, `musica
 `source.name` is what the speaker calls the source. No stream of the server's runs to the room,
 so `format` is null, and `state` is the speaker's. Show it as playing, but not as yours.
 
+Radio carries `source.station`: `{"name": "NPO Radio 2", "logoUrl": "http://…"}`, the station itself. While it
+plays a song `track` is that song, and `coverUrl` may be the song's cover; `logoUrl` is null without a logo.
+
 A line-in that is a CD changer carries `source.changer`: `{"discs": 6, "disc": 3, "track": 5}`.
 `disc` without `track` is the machine on its way to that disc, and both are null until it has told.
 `GET /zones/{id}/discs` says what is on the discs: album, artist, sleeve and tracks, for the

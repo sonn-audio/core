@@ -330,7 +330,7 @@ test('a favorite of something else does not borrow what is playing', async () =>
       notifier: { notifyRoomFavoritesChanged: () => {} } as any,
       contentPort: { resolveMetadata: async () => null } as any,
     });
-    favoritesManager.initOnce({ zoneManager: { getState: () => playing, stationLogoOf: () => null } as any });
+    favoritesManager.initOnce({ zoneManager: { getState: () => playing, stationOf: () => null } as any });
 
     // Saving a browse row while a track plays: the row's own name is all we know.
     const other = await favoritesManager.add(28, 'Blue Lines', 'applemusic:album:b64_bluelines');
@@ -355,7 +355,7 @@ test('a station kept while it shows the cover of a song keeps its logo', async (
       notifier: { notifyRoomFavoritesChanged: () => {} } as any,
       contentPort: { resolveMetadata: async () => null } as any,
     });
-    favoritesManager.initOnce({ zoneManager: { getState: () => playing, stationLogoOf: () => 'http://logo' } as any });
+    favoritesManager.initOnce({ zoneManager: { getState: () => playing, stationOf: () => ({ name: 'My station', logoUrl: 'http://logo' }) } as any });
     assert.equal((await favoritesManager.add(28, 'My station', playing.audiopath)).coverurl, 'http://logo');
   });
 });

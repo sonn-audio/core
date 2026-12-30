@@ -230,7 +230,7 @@ export class FavoritesManager {
         name: state?.title ?? '',
         artist: state?.artist ?? '',
         album: state?.album ?? '',
-        coverurl: this.zones.stationLogoOf(zoneId) ?? state?.coverurl ?? '',
+        coverurl: this.zones.stationOf(zoneId)?.logoUrl ?? state?.coverurl ?? '',
       }
       : null;
     const item = {

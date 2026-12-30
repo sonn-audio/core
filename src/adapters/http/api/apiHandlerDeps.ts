@@ -87,6 +87,7 @@ export type ApiZoneOperations = Pick<
   | 'getRawQueue'
   | 'getGroupMembership'
   | 'speakerSourceOf'
+  | 'stationOf'
   | 'getTransportCapabilities'
   | 'getAutoplay'
   | 'setAutoplay'
@@ -634,6 +635,7 @@ export function createApiHandlerDeps(
     getChanger: (inputId) => deps.resolveChanger?.(inputId) ?? null,
     getDiscs: (inputId) => deps.resolveDiscs?.(inputId) ?? [],
     getRecord: (inputId) => deps.resolveRecord?.(inputId) ?? null,
+    getStation: (zoneId) => deps.zoneManager.stationOf(zoneId),
     getRecords: (inputId) =>
       (deps.resolveRecords?.(inputId) ?? []).map((record) => {
         const itemId = services.browse.appleAlbumId(record.id);

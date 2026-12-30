@@ -248,6 +248,7 @@ export function createRuntime(): Runtime {
     inputLabel: resolveInputLabel,
     changer: resolveChanger,
     record: (inputId) => resolveRecord(inputId),
+    station: (zoneId) => zoneManager.stationOf(zoneId),
     streamFormat: resolveStreamFormat,
     volumeLimits: resolveVolumeLimits,
     powerState: resolvePowerState,
