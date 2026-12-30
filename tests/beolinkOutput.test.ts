@@ -451,20 +451,16 @@ test('beolink: the product gets the level of the room before any audio, and agai
   close();
 });
 
-test('beolink: products are searched for and offered only when it is switched on', async () => {
-  let searched = 0;
-  const ask = async (enabled: boolean, path: string): Promise<any> => {
+test('beolink: products are searched for and offered like any other speaker', async () => {
+  const ask = async (path: string): Promise<any> => {
     let answer: unknown;
     const deps = {
       log: { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} },
       discovery: makeOutputDiscoveryFake({
         definitions: [{ id: 'beolink', label: 'BeoLink', fields: [] }],
-        beolink: async () => {
-          searched++;
-          return [{ id: JID, jid: JID, name: 'Shape', host: '192.0.2.5' }];
-        },
+        beolink: async () => [{ id: JID, jid: JID, name: 'Shape', host: '192.0.2.5' }],
       }),
-      configPort: { getConfig: () => ({ zones: [], beolink: { enabled } }) },
+      configPort: { getConfig: () => ({ zones: [] }) },
       mdns: { browse: () => ({ stop: () => undefined }) },
       snapcastCore: { listClients: () => [] },
       squeezeliteCore: { players: [] },
@@ -475,11 +471,8 @@ test('beolink: products are searched for and offered only when it is switched on
     await (route.handler as (...args: unknown[]) => unknown)({ url: path }, {}, []);
     return answer;
   };
-  assert.deepEqual((await ask(false, '/transports')).transports, []);
-  assert.deepEqual((await ask(false, '/transports/speakers')).speakers, []);
-  assert.equal(searched, 0);
-  assert.equal((await ask(true, '/transports')).transports.length, 1);
-  assert.equal((await ask(true, '/transports/speakers')).speakers[0].suggested, 'beolink');
+  assert.equal((await ask('/transports')).transports.length, 1);
+  assert.equal((await ask('/transports/speakers')).speakers[0].suggested, 'beolink');
 });
 
 test('beolink: a room others can play to keeps the network open, and is taken off it when released', async () => {

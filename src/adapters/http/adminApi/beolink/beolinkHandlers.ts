@@ -17,16 +17,15 @@ export type BeolinkHandlerDeps = {
 };
 
 /**
- * `GET /beolink/status` and `POST /beolink/config`, each part by itself:
- * - `enabled`: whether B&O products are offered as speakers. A room that plays on one goes on when it is off.
- * - `sources`: whether the line-ins and the radio are shared with those products.
- * Its answer also has `sourceManager`: the room that is one, or was refused that as the ports for it are taken.
+ * `GET /beolink/status` and `POST /beolink/config`: `sources` is whether the line-ins and the radio are
+ * shared with the B&O products. The answer also has `sourceManager`: the room that is one, or was
+ * refused that as the ports for it are taken.
  * `GET /beolink/sources`: the sources of the products that can be a line-in.
  */
 export function buildBeolinkRoutes(deps: BeolinkHandlerDeps): Route[] {
   const status = (res: ServerResponse): void => {
-    const { enabled, sources } = deps.configPort.getConfig().beolink ?? {};
-    deps.sendJson(res, 200, { enabled: enabled === true, sources: sources === true, sourceManager: deps.beolinkInputService.sourceManager() });
+    const { sources } = deps.configPort.getConfig().beolink ?? {};
+    deps.sendJson(res, 200, { sources: sources === true, sourceManager: deps.beolinkInputService.sourceManager() });
   };
   return [
     { method: 'GET', pattern: /^\/beolink\/status$/, handler: (_req, res) => status(res) },
@@ -46,18 +45,17 @@ export function buildBeolinkRoutes(deps: BeolinkHandlerDeps): Route[] {
       method: 'POST',
       pattern: /^\/beolink\/config$/,
       handler: async (req, res) => {
-        const body = (await deps.readJsonBody(req, res)) as { enabled?: unknown; sources?: unknown } | null;
+        const body = (await deps.readJsonBody(req, res)) as { sources?: unknown } | null;
         if (res.writableEnded) return;
-        const { enabled, sources } = body ?? {};
-        const isFlag = (value: unknown): value is boolean | undefined => value === undefined || typeof value === 'boolean';
-        if (!isFlag(enabled) || !isFlag(sources) || (enabled === undefined && sources === undefined)) {
+        const sources = body?.sources;
+        if (typeof sources !== 'boolean') {
           deps.sendJson(res, 400, { error: 'invalid-beolink-payload' });
           return;
         }
         await deps.configPort.updateConfig((cfg) => {
-          cfg.beolink = { ...cfg.beolink, ...(enabled === undefined ? {} : { enabled }), ...(sources === undefined ? {} : { sources }) };
+          cfg.beolink = { ...cfg.beolink, sources };
         });
-        deps.log.info('beolink updated', { enabled, sources });
+        deps.log.info('beolink updated', { sources });
         deps.beolinkSharedSources.sync();
         status(res);
       },

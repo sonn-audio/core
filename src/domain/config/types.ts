@@ -17,8 +17,6 @@ export interface AudioServerConfig {
     enabled?: boolean;
   };
   beolink?: {
-    /** Offers Bang & Olufsen products as speakers over BeoLink Multiroom. Off when absent. */
-    enabled?: boolean;
     /** Shares the line-ins and the radio with those products, to choose there. Off when absent. */
     sources?: boolean;
   };

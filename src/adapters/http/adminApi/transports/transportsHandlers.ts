@@ -142,13 +142,9 @@ export function buildTransportsRoutes(deps: TransportsHandlerDeps): Route[] {
   ];
 }
 
-/** Whether B&O products are offered over BeoLink; off unless switched on. */
-const beolinkOffered = (deps: TransportsHandlerDeps): boolean => deps.configPort.getConfig?.()?.beolink?.enabled === true;
-
 function handleTransportDefinitions(res: ServerResponse, deps: TransportsHandlerDeps): void {
-  // Every output the build ships is offered, but for BeoLink, which is new and has to be switched on.
   const payload = deps.discovery.definitions.filter(
-    (definition) => !HIDDEN_TRANSPORT_IDS.has(definition.id) && (definition.id !== 'beolink' || beolinkOffered(deps)),
+    (definition) => !HIDDEN_TRANSPORT_IDS.has(definition.id),
   ).map((definition) => ({
     id: definition.id,
     label: definition.label,
@@ -226,7 +222,7 @@ async function handleSpeakerDiscovery(res: ServerResponse, deps: TransportsHandl
     search('dlna', () => deps.discovery.dlna({})),
     search('sonos', () => deps.discovery.sonos({})),
     search('bluos', () => deps.discovery.bluos({})),
-    search('beolink', async () => (beolinkOffered(deps) ? deps.discovery.beolink({}) : [])),
+    search('beolink', () => deps.discovery.beolink({})),
     // The players that come to the server themselves: no search, a look at who is there.
     search('sendspin', () => sendspinPlayers(deps)),
     search('squeezelite', async () =>
