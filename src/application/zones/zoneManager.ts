@@ -210,7 +210,11 @@ const NO_QUEUE_FILES: QueueFiles = {
 };
 
 /** See `ZoneManager.setGroupStepOutHooks`. */
-type GroupStepOutHooks = { stepOut: (zoneId: number) => boolean; bringBack: (zoneId: number) => number[] };
+type GroupStepOutHooks = {
+  stepOut: (zoneId: number) => boolean;
+  bringBack: (zoneId: number, chosen?: boolean) => number[];
+  isAway: (zoneId: number) => boolean;
+};
 
 export class ZoneManager {
   private readonly log = createLogger('Zones', 'Manager');
@@ -914,10 +918,11 @@ export class ZoneManager {
     if (bluOsPreset) {
       return this.playPresetOnBluOsPlayer(zoneId, bluOsPreset);
     }
+    // Rooms that stepped out of this room's group for an input of their own are back as it plays,
+    // this room too: what is chosen in it is for the whole group (#545).
+    this.groupStepOutHooks?.bringBack(zoneId, true);
     const started = this.zoneRepo.get(zoneId);
     if (started) started.queueHeld = false;
-    // Rooms that stepped out of this room's group for an input of their own are back as it plays.
-    this.groupStepOutHooks?.bringBack(zoneId);
     // Music started in a room of a group is the group's music, played through the room that
     // carries it. Started on the room itself it became a session of the room's own, which its
     // speaker never played: the room showed a track the group was not playing (#409). A Loxone
@@ -1073,8 +1078,10 @@ export class ZoneManager {
         ctx.pauseCount = (ctx.pauseCount ?? 0) + 1;
         ctx.pauseStands = true;
       } else if (transport === 'play' || transport === 'resume') {
+        // A room that got music of its own since it stepped out, over AirPlay say, resumes that.
+        const resumesOwn = this.groupStepOutHooks?.isAway(zoneId) && this.audioManager.hasOwnSession(ctx.music.key);
+        if (!resumesOwn) this.groupStepOutHooks?.bringBack(zoneId);
         ctx.pauseStands = false;
-        this.groupStepOutHooks?.bringBack(zoneId);
       }
       if (!GROUP_TRANSPORT_COMMANDS.has(command) && this.routeToMusicCarrier(ctx, command, payload, context?.groupedTargets)) {
         return;

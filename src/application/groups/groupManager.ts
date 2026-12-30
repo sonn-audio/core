@@ -596,18 +596,22 @@ export class GroupManager {
   /**
    * Bring the rooms that stepped out of the fixed group of `zoneId` back into it as it plays: the
    * next play is the group's, in all its rooms. One whose speaker still plays its own input stays
-   * out (a soundbar still on TV). Played in the room that stepped out, the play is that room's
-   * own. A room out of a dynamic group is not brought back. The rooms that came back.
+   * out (a soundbar still on TV), except `zoneId` itself when something was `chosen` to play in it:
+   * that takes its speaker from the TV anyway, and the speaker can go on reporting the TV after it
+   * is off (#545). A room out of a dynamic group is not brought back. The rooms that came back.
    */
-  public bringBack(zoneId: number): number[] {
+  public bringBack(zoneId: number, chosen = false): number[] {
     this.stepOuts.prune((_zoneId, groupId) => this.isFixedId(groupId));
-    if (!this.stepOuts.size || this.stepOuts.has(zoneId)) {
+    if (!this.stepOuts.size) {
+      return [];
+    }
+    if (this.stepOuts.has(zoneId) && !chosen && this.playsOwnInput(zoneId)) {
       return [];
     }
     const back = this.fixedDefinitions
       .filter((definition) => definition.members.includes(zoneId))
       .flatMap((definition) => this.stepOuts.outOf(definition.id))
-      .filter((awayId) => !this.playsOwnInput(awayId));
+      .filter((awayId) => (chosen && awayId === zoneId) || !this.playsOwnInput(awayId));
     if (!back.length) {
       return [];
     }

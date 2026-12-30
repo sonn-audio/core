@@ -632,7 +632,8 @@ async function createZoneHarness(): Promise<ZoneHarness> {
     zoneManager.setGroupLeaveHook((zoneId) => groupManager.removeMember(zoneId));
     zoneManager.setGroupStepOutHooks({
       stepOut: (zoneId) => groupManager.stepOut(zoneId),
-      bringBack: (zoneId) => groupManager.bringBack(zoneId),
+      bringBack: (zoneId, chosen) => groupManager.bringBack(zoneId, chosen),
+      isAway: (zoneId) => groupManager.isAway(zoneId),
     });
     zoneManagerRef = zoneManager;
     outputHandlers = zoneManager.getOutputHandlers();
@@ -2269,6 +2270,54 @@ test("a soundbar in a fixed group that goes to TV steps out of it, and the group
     );
     assert.equal(groupManager.isAway(SOUNDBAR), false);
   } finally {
+    spy.restore();
+    cleanUp();
+  }
+});
+
+test('music chosen in the soundbar room after the TV plays in the whole fixed group (#545)', async () => {
+  // As lars909 has it: the TV goes off, Sonos still reports TV audio, and the radio is started in
+  // the soundbar's room straight away. It played there alone.
+  const LEADER = 86;
+  const SOUNDBAR = 87;
+  const UTILITY = 88;
+  const { zoneManager, manager, groupManager, groupTracker, goToTv, cleanUp, spy } = await setUpTvGroup(LEADER, [
+    SOUNDBAR,
+    UTILITY,
+  ]);
+  const coordinator = manager.playbackCoordinator;
+  const realPlay = coordinator.playContent;
+  const played: number[] = [];
+  coordinator.playContent = async (zoneId: number) => void played.push(zoneId);
+  const realOwn = manager.audioManager.hasOwnSession;
+  try {
+    goToTv(SOUNDBAR);
+    // A bare play is not a choice of music: the TV may still be on.
+    zoneManager.handleCommand(SOUNDBAR, 'play');
+    assert.equal(groupManager.isAway(SOUNDBAR), true);
+
+    await zoneManager.playContent(SOUNDBAR, 'tunein:station:s1', 'favorite');
+    assert.deepEqual([...(groupTracker.getGroupByZone(SOUNDBAR)?.members ?? [])].sort(), [LEADER, SOUNDBAR, UTILITY]);
+    assert.deepEqual(played, [LEADER], 'once, through the room that carries the music of the group');
+
+    // With the TV known to be off, a bare play brings the room back too, unless it resumes music of
+    // its own.
+    goToTv(SOUNDBAR);
+    zoneManager.applyPatch(SOUNDBAR, { mode: 'stop' });
+    manager.audioManager.hasOwnSession = () => true;
+    zoneManager.handleCommand(SOUNDBAR, 'play');
+    assert.equal(groupManager.isAway(SOUNDBAR), true);
+    // Another room of the group does bring it back, whatever session the group has.
+    zoneManager.handleCommand(UTILITY, 'play');
+    assert.equal(groupManager.isAway(SOUNDBAR), false);
+    manager.audioManager.hasOwnSession = realOwn;
+    goToTv(SOUNDBAR);
+    zoneManager.applyPatch(SOUNDBAR, { mode: 'stop' });
+    zoneManager.handleCommand(SOUNDBAR, 'play');
+    assert.equal(groupManager.isAway(SOUNDBAR), false);
+  } finally {
+    manager.audioManager.hasOwnSession = realOwn;
+    coordinator.playContent = realPlay;
     spy.restore();
     cleanUp();
   }

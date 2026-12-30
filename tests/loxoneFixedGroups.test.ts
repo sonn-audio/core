@@ -611,7 +611,7 @@ test('a room whose speaker goes to TV steps out of its fixed group, and is back 
 });
 
 test('the room a fixed group of two plays through steps out, and the other plays on alone (#545)', async () => {
-  const { groupManager, setconfig, commands, cleanUp } = setUp();
+  const { groupManager, setconfig, commands, zones, cleanUp } = setUp();
   try {
     await setconfig(payload([{ uuid: GROUP, players: [14, 15] }]));
     commands.length = 0;
@@ -624,9 +624,13 @@ test('the room a fixed group of two plays through steps out, and the other plays
     // Played in the room that played on: the fixed group is whole again.
     assert.deepEqual(groupManager.bringBack(15), [14]);
     assert.deepEqual([...(getGroupByZone(14)?.members ?? [])].sort(), [14, 15]);
-    // A play in the room that stepped out is its own, not the group's.
+    // Something chosen in the room that stepped out is the group's too, also while its speaker
+    // still reports the TV; a bare play there leaves the TV on.
     assert.equal(groupManager.stepOut(15), true);
+    Object.assign(zones.get(15)!, { audiotype: AudioType.LineIn, mode: 'play' });
     assert.deepEqual(groupManager.bringBack(15), []);
+    assert.deepEqual(groupManager.bringBack(15, true), [15]);
+    assert.deepEqual([...(getGroupByZone(15)?.members ?? [])].sort(), [14, 15]);
   } finally {
     cleanUp();
   }

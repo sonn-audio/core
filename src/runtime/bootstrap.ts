@@ -644,7 +644,8 @@ export function createRuntime(): Runtime {
   zoneManager.setGroupJoinHook((zoneId, targetId) => void groupManager.join(zoneId, targetId));
   zoneManager.setGroupStepOutHooks({
     stepOut: (zoneId) => groupManager.stepOut(zoneId),
-    bringBack: (zoneId) => groupManager.bringBack(zoneId),
+    bringBack: (zoneId, chosen) => groupManager.bringBack(zoneId, chosen),
+    isAway: (zoneId) => groupManager.isAway(zoneId),
   });
   sonosGroupController.setStepOutCheck((zoneId) => groupManager.isAway(zoneId));
   favoritesManager.initOnce({ zoneManager });
