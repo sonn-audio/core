@@ -1106,6 +1106,7 @@ export function createRuntime(): Runtime {
       lineInActivation,
       lineInActivationService,
       bluetoothInput: bluetoothInputService,
+      sendspinConnector,
       lineInDecks,
       sendspinLineInService,
       beolinkLineInService,

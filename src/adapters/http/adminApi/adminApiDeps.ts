@@ -1,3 +1,4 @@
+import type { SendspinClientConnector } from '@/adapters/outputs/sendspin/sendspinClientConnector';
 import type { OutsideListeners } from '@/application/playback/outsideListeners';
 import type { InputSenders } from '@/application/playback/inputSenders';
 import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
@@ -94,6 +95,7 @@ export type AdminSurfaceDeps = {
     beolinkSharedSources: BeolinkSharedSources;
     beolinkInputService: BeolinkInputService;
     dlnaLineInService?: DlnaLineInService;
+    sendspinConnector: SendspinClientConnector;
     snapcastCore: SnapcastCore;
     sonnCorePeers: SonnCorePeerRegistry;
     spotifyInputService: SpotifyInputService;
@@ -159,6 +161,7 @@ export function createAdminApiDeps(
     listeningTabs: deps.listeningTabs,
     inputSenders: deps.inputSenders,
     apiEventHub: deps.apiEventHub,
+    sendspinConnector: deps.sendspinConnector,
     snapcastCore: deps.snapcastCore,
     squeezeliteCore: deps.squeezeliteCore,
     recentsManager: deps.recentsManager,

@@ -217,14 +217,33 @@ export class SendspinClientConnector {
   private unwatchClient(clientId: string): void {
     this.desiredClientIds.delete(clientId);
     this.desiredReasons.delete(clientId);
-    this.resolvedClientIds.delete(clientId);
     this.resolveListeners.delete(clientId);
     this.configuredEndpointUrls.delete(clientId);
+    this.directEndpoints.delete(clientId);
+    // The id the client answered with outlives the watch while its socket is open. A client says
+    // it once, when it is dialled, and an output rebuilt around an open socket dials nothing: it
+    // would look for the session under the configured id and never find it (#520).
     const url = this.clientSocketUrl.get(clientId);
-    if (url) {
+    if (!url || !this.activeSockets.has(url)) {
+      this.resolvedClientIds.delete(clientId);
       this.clientSocketUrl.delete(clientId);
     }
-    this.directEndpoints.delete(clientId);
+  }
+
+  /** The id a room has this client under, when that is another than the one it reports itself. */
+  public configuredIdFor(clientId: string): string | null {
+    for (const [configuredId, resolvedId] of this.resolvedClientIds.entries()) {
+      if (resolvedId === clientId && configuredId !== clientId && this.desiredClientIds.has(configuredId)) {
+        return configuredId;
+      }
+    }
+    return null;
+  }
+
+  /** The client on the open socket to an announced service, by the id it reports itself. */
+  public connectedClientOf(service: MdnsServiceRecord): string | null {
+    const url = this.toEndpoint(service, service.name ?? '')?.url;
+    return (url && this.activeSockets.has(url) && this.socketClientId.get(url)) || null;
   }
 
   public resolveClientId(clientId: string): string {
@@ -510,6 +529,10 @@ export class SendspinClientConnector {
         for (const [configuredId, resolvedId] of this.resolvedClientIds.entries()) {
           if (resolvedId === knownClientId && this.clientSocketUrl.get(configuredId) === endpoint.url) {
             this.clientSocketUrl.delete(configuredId);
+            // Kept past its watch for this socket alone (see unwatchClient).
+            if (!this.desiredClientIds.has(configuredId)) {
+              this.resolvedClientIds.delete(configuredId);
+            }
           }
         }
       }

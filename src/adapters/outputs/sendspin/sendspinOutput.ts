@@ -589,8 +589,11 @@ export class SendspinOutput implements ZoneOutput {
     //
     // On the next tick rather than now: the hook starts a stream when the room is already playing,
     // and construction has satellites and group registration still to do.
-    const existing = sendspinCore.getSessionByClientId(this.clientId);
-    if (existing) {
+    const adopt = (clientId: string): void => {
+      const existing = sendspinCore.getSessionByClientId(clientId);
+      if (!existing) {
+        return;
+      }
       queueMicrotask(() => {
         // Disposed before the tick came round: hooks are unregistered and this output is nobody's
         // speaker any more.
@@ -599,12 +602,13 @@ export class SendspinOutput implements ZoneOutput {
         }
         this.log.info('Sendspin adopting a client that was already connected', {
           zoneId: this.zoneId,
-          clientId: this.clientId,
+          clientId,
         });
         this.takeReportedDelay(config.latencyMs === undefined);
         hooks.onIdentified(existing);
       });
-    }
+    };
+    adopt(this.clientId);
     // A delay the operator changed (this output was rebuilt with it) goes to an
     // already-connected session right away: onIdentified only fires on a fresh handshake.
     this.primary.sendPendingDelay();
@@ -614,6 +618,8 @@ export class SendspinOutput implements ZoneOutput {
         return;
       }
       this.resolvedHooksStop = this.ports.sendspinHooks.register(resolvedClientId, hooks);
+      // A client that reports another id than the configured one has its session under that id.
+      adopt(resolvedClientId);
     });
     this.satellites = (config.satellites ?? []).map((satellite) => {
       const sender = new SendspinClientSender(

@@ -232,8 +232,11 @@ export class SendspinClientSender {
     // never hears it, so the satellite sat there connected and silent until it reconnected on
     // its own, which it has no reason to do. On the next tick, like the primary: the zone's
     // output has not finished building yet.
-    const existing = sendspinCore.getSessionByClientId(this.clientId);
-    if (existing) {
+    const adopt = (clientId: string): void => {
+      const existing = sendspinCore.getSessionByClientId(clientId);
+      if (!existing) {
+        return;
+      }
       queueMicrotask(() => {
         // Disposed before the tick came round: this output no longer feeds the satellite.
         if (this.satelliteDisposers.length === 0) {
@@ -241,12 +244,14 @@ export class SendspinClientSender {
         }
         hooks.onIdentified?.(existing, null);
       });
-    }
+    };
+    adopt(this.clientId);
     this.satelliteDisposers.push(
       ports.sendspinConnector.onClientResolved(this.clientId, (resolvedId) => {
         this.resolvedClientId = resolvedId;
         if (resolvedId !== this.clientId) {
           this.satelliteDisposers.push(ports.sendspinHooks.register(resolvedId, hooks));
+          adopt(resolvedId);
         }
       }),
     );

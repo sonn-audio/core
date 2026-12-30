@@ -12,6 +12,7 @@ import {
   findMusicAssistantBridge,
 } from '@/shared/musicassistant/maBridgeResolver';
 import { sendspinCore } from '@sonn-audio/node-sendspin';
+import type { SendspinClientConnector } from '@/adapters/outputs/sendspin/sendspinClientConnector';
 import type { SendspinPairingRequiredReason } from '@sonn-audio/node-sendspin';
 import { bluetoothClientId } from '@/domain/inputs/bluetoothIdentity';
 import { bluOsOrigin } from '@/shared/bluos/bluosHttp';
@@ -40,6 +41,8 @@ export type TransportsHandlerDeps = {
   discovery: OutputDiscoveryPort;
   configPort: ConfigPort;
   mdns: MdnsPort;
+  /** Knows which announced player a connected one is, and the id a room has it under. */
+  sendspinConnector?: Pick<SendspinClientConnector, 'configuredIdFor' | 'connectedClientOf'>;
   snapcastCore: SnapcastCore;
   squeezeliteCore: SqueezeliteCore;
   musicAssistantStreamService: MusicAssistantStreamService;
@@ -175,6 +178,16 @@ const SPEAKER_CAST_SEARCH_MS = 5000;
 const SPEAKER_SENDSPIN_SEARCH_MS = 1500;
 
 /**
+ * The id a connected player is listed under: the one a room has it under, else its own.
+ *
+ * A player may report another id than it is announced and configured by, its MAC for one. Listed
+ * by that it stood there twice, and not as the speaker its room plays on (#520).
+ */
+function listedSendspinId(deps: TransportsHandlerDeps, clientId: string): string {
+  return deps.sendspinConnector?.configuredIdFor(clientId) ?? clientId;
+}
+
+/**
  * The Sendspin players the server knows of: those connected to it, and those that only announce
  * themselves so far. Only what can play: a device that offers a source alone is no speaker.
  */
@@ -186,9 +199,10 @@ async function sendspinPlayers(deps: TransportsHandlerDeps): Promise<Array<{ cli
       const roles = sendspinClientStatus(client.clientId, client.roles).listedRoles;
       return roles.length === 0 || roles.includes('player@v1');
     })
-    .map((client) => ({ clientId: client.clientId as string, name: client.name || (client.clientId as string), ...(client.remote ? { address: client.remote } : {}) }));
+    .map((client) => ({ clientId: listedSendspinId(deps, client.clientId as string), name: client.name || (client.clientId as string), ...(client.remote ? { address: client.remote } : {}) }));
   const known = new Set(connected.map((client) => client.clientId));
   const announced = (await discoverMdnsServices(deps.mdns, { type: 'sendspin', protocol: 'tcp' }, SPEAKER_SENDSPIN_SEARCH_MS))
+    .filter((service) => !deps.sendspinConnector?.connectedClientOf(service))
     .map((service) => mapSendspinMdnsService(service))
     .flatMap((entry) => {
       if (!entry) return [];
@@ -582,9 +596,10 @@ async function handleSendspinDiscovery(
         const controls = clientId
           ? sendspinCore.getSessionByClientId(clientId)?.getSourceSupport()?.controls ?? null
           : null;
+        const listedId = clientId ? listedSendspinId(deps, clientId) : clientId;
         return {
-          id: client.clientId,
-          clientId: client.clientId,
+          id: listedId,
+          clientId: listedId,
           name: client.name || client.clientId,
           // Legacy fields (kept for backwards compatibility).
           remote: client.remote,
@@ -613,6 +628,7 @@ async function handleSendspinDiscovery(
 
     const discovered = await discoverMdnsServices(deps.mdns, { type: 'sendspin', protocol: 'tcp' }, mdnsTimeoutMs);
     const mdnsClients = discovered
+      .filter((service) => !deps.sendspinConnector?.connectedClientOf(service))
       .map((service) => mapSendspinMdnsService(service))
       .filter((entry) => entry !== null)
       .map((entry) => ({

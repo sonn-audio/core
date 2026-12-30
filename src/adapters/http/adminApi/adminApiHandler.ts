@@ -95,6 +95,7 @@ export type AdminApiOptions = {
   musicAssistantStreamService: MusicAssistantStreamService;
   /** Shared streaming write path for the admin UI's drop zone. */
   webdav?: WebdavServer;
+  sendspinConnector?: SendspinClientConnector;
   snapcastCore: SnapcastCore;
   squeezeliteCore: SqueezeliteCore;
   recentsManager: RecentsManager;
@@ -139,6 +140,7 @@ import { buildMqttRoutes } from '@/adapters/http/adminApi/mqtt/mqttHandlers';
 import { isAdminLoginRequired } from '@/application/auth/localUsers';
 import { buildUsersRoutes } from '@/adapters/http/adminApi/users/usersHandlers';
 import type { AlertFilesPort } from '@/ports/AlertFilesPort';
+import type { SendspinClientConnector } from '@/adapters/outputs/sendspin/sendspinClientConnector';
 import { buildTransportsRoutes } from '@/adapters/http/adminApi/transports/transportsHandlers';
 import { buildContentRoutes } from '@/adapters/http/adminApi/content/contentHandlers';
 import {
@@ -260,6 +262,7 @@ export class AdminApiHandler {
   private readonly mqttPublisher?: MqttPublisher;
   private readonly musicAssistantStreamService: MusicAssistantStreamService;
   private readonly webdav?: WebdavServer;
+  private readonly sendspinConnector?: SendspinClientConnector;
   private readonly snapcastCore: SnapcastCore;
   private readonly squeezeliteCore: SqueezeliteCore;
   private readonly recentsManager: RecentsManager;
@@ -313,6 +316,7 @@ export class AdminApiHandler {
     this.mqttPublisher = options.mqttPublisher;
     this.musicAssistantStreamService = options.musicAssistantStreamService;
     this.webdav = options.webdav;
+    this.sendspinConnector = options.sendspinConnector;
     this.snapcastCore = options.snapcastCore;
     this.squeezeliteCore = options.squeezeliteCore;
     this.recentsManager = options.recentsManager;
@@ -455,6 +459,7 @@ export class AdminApiHandler {
         discovery: this.outputDiscovery,
         configPort: this.configPort,
         mdns: this.mdns,
+        sendspinConnector: this.sendspinConnector,
         snapcastCore: this.snapcastCore,
         squeezeliteCore: this.squeezeliteCore,
         musicAssistantStreamService: this.musicAssistantStreamService,
