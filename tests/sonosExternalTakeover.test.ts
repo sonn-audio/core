@@ -306,6 +306,18 @@ test('a speaker in a group that Sonos takes out of it for TV audio is a takeover
   assert.equal(other.takeovers[0]?.input, true);
 });
 
+test('a soundbar that stands alone and stopped for a moment before TV audio is a takeover (#545)', () => {
+  // As lars909's log has it: out of the group with nothing playing, and on TV audio 61 ms later.
+  const { takeovers, report } = createController();
+  const tv = speaker('PLAYBACK_STATE_PLAYING', '', { type: 'linein.homeTheater.hdmi', name: 'TV Audio' });
+  report(speaker('PLAYBACK_STATE_PLAYING', ''), false);
+  report(speaker('PLAYBACK_STATE_IDLE', ''), true);
+  report(tv, true);
+  report(tv, true);
+  assert.equal(takeovers.length, 1);
+  assert.equal(takeovers[0]?.input, true);
+});
+
 test('a speaker in a group that leads itself with anything but an input is not a takeover (#545)', () => {
   // Taken out of the group, it shows what it played before, stopped; or the group was changed in
   // the Sonos app and it plays something else. Neither is a speaker that went to its own input.

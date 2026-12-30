@@ -796,6 +796,11 @@ export class SonosStateController implements ZoneStateController {
     }
     const ownInput = audiotype === AudioType.LineIn;
     const followed = this.followSeen;
+    // Sonos takes the speaker out of the group first and puts it on its input a moment later; in
+    // between it leads itself with nothing playing (#545).
+    if (followed && !ownInput && mode !== 'play') {
+      return;
+    }
     this.followSeen = false;
     if (followed ? !ownInput : !this.ownStreamSeen) {
       return;
