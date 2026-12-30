@@ -214,7 +214,7 @@ account exists, or a Miniserver has paired whose users sign in, `setup` is gone.
 | `shuffle` | boolean | |
 | `transport` | object | Which transport commands do something right now: `skip` (next and previous), `shuffle`, `repeat`. See below. |
 | `autoplay` | boolean | Whether the room plays on when its queue runs out. See below. |
-| `track` | object \| **null** | `null` when the zone has nothing loaded. |
+| `track` | object \| **null** | `null` when the zone has nothing loaded. A station between two songs (the news, advertising) is its own track: its name and its logo. |
 | `source` | object \| **null** | Where the audio comes from. |
 | `group` | object \| **null** | `null` when the zone plays on its own. `id` is the group's own and stays while rooms come and go; `kind` is `sonn`, `fixed` or `speaker`; `members` are its rooms in ascending order, `origin` the room its music came from, `volume` the group's volume. See [Groups](#groups). |
 | `output` | object \| **null** | `protocol` is e.g. `sendspin`, `snapcast`, `googlecast`, `dlna`, `sonos`, `airplay`. |

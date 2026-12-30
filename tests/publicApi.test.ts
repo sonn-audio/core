@@ -2670,3 +2670,12 @@ test('public api: discover is one page, narrowed by service, and only read', asy
   assert.deepEqual(discoverAsks.at(-1), { services: ['spotify', 'applemusic'] });
   assert.equal((await call(h, 'POST', `${API_ROOT}/discover`)).statusCode, 405);
 });
+
+test('a station that names no song is on with its own name and logo, and a room with nothing has no track', () => {
+  const bare = { title: '', artist: '', album: '', duration: 0 };
+  const track = toApiZoneState(zoneState({ ...bare, audiotype: AudioType.Radio, station: 'NPO Radio 2', coverurl: 'http://logo' })).track;
+  assert.equal(track?.title, 'NPO Radio 2');
+  assert.equal(track?.artist, '');
+  assert.equal(track?.coverUrl, 'http://logo');
+  assert.equal(toApiZoneState(zoneState({ ...bare, audiotype: AudioType.File, station: '' })).track, null);
+});

@@ -115,6 +115,19 @@ function kindFromAudiopath(audiopath: string): ApiSourceKind | null {
   }
 }
 
+function colorsOf(state: ZoneState): ApiTrack['colors'] {
+  return state.artworkColors
+    ? {
+        primary: state.artworkColors.primary,
+        accent: state.artworkColors.accent,
+        backgroundDark: state.artworkColors.background_dark,
+        backgroundLight: state.artworkColors.background_light,
+        onDark: state.artworkColors.on_dark,
+        onLight: state.artworkColors.on_light,
+      }
+    : null;
+}
+
 /**
  * A zone with nothing loaded still carries empty strings in Loxone's state
  * (the native app has no null), so treat "no title and no artist" as no track.
@@ -129,7 +142,9 @@ function toTrack(state: ZoneState): ApiTrack | null {
   const artist = state.artist ?? '';
   const album = state.album ?? '';
   if (!title && !artist && !album) {
-    return null;
+    // A station that names no song still plays: the station is what is on.
+    const station = state.audiotype === AudioType.Radio ? (state.station ?? '').trim() : '';
+    return station ? { title: station, artist, album, coverUrl: state.coverurl ?? '', colors: colorsOf(state) } : null;
   }
   // A failure message is not a track. It is written into `title` because the Loxone app has
   // nowhere else to show it, but reporting it here made `if (zone.track)` true for a zone
@@ -137,16 +152,7 @@ function toTrack(state: ZoneState): ApiTrack | null {
   if (playbackError(state)) {
     return null;
   }
-  const colors = state.artworkColors
-    ? {
-        primary: state.artworkColors.primary,
-        accent: state.artworkColors.accent,
-        backgroundDark: state.artworkColors.background_dark,
-        backgroundLight: state.artworkColors.background_light,
-        onDark: state.artworkColors.on_dark,
-        onLight: state.artworkColors.on_light,
-      }
-    : null;
+  const colors = colorsOf(state);
   return {
     title,
     artist,

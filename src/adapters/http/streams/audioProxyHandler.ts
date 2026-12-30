@@ -958,14 +958,11 @@ export class AudioProxyHandler {
       /StreamTitle='([\s\S]*)'\s*$/i.exec(text) ??
       /StreamTitle="([\s\S]*?)";/i.exec(text) ??
       /StreamTitle="([\s\S]*)"\s*$/i.exec(text);
-    const rawTitle = match?.[1]?.trim() ?? '';
-    if (!rawTitle) {
+    if (!match) {
       return null;
     }
-    const normalized = rawTitle.replace(/\s+/g, ' ').trim();
-    if (!normalized) {
-      return null;
-    }
+    // Empty is said as well: the song is over, and nothing has taken its place.
+    const normalized = (match[1] ?? '').replace(/\s+/g, ' ').trim().replace(/^[-\s]+$/, '');
     let artist = '';
     let title = normalized;
     const separator = ' - ';

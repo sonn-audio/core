@@ -241,6 +241,8 @@ test('audio proxy: double-quoted icy titles keep their apostrophes too', () => {
   });
 });
 
-test('audio proxy: an empty icy title is still ignored', () => {
-  assert.equal(parseIcy("StreamTitle='';StreamUrl='';"), null);
+test('audio proxy: an empty icy title says the song is over, and a block without one says nothing', () => {
+  assert.deepEqual(parseIcy("StreamTitle='';StreamUrl='';"), { title: '', artist: '' });
+  assert.deepEqual(parseIcy("StreamTitle=' - ';"), { title: '', artist: '' });
+  assert.equal(parseIcy("StreamUrl='';"), null);
 });

@@ -2140,6 +2140,33 @@ test('radio metadata updates propagate into audio session metadata (ICY)', () =>
   assert.equal(audioManager.sessionMetadataUpdates[0]?.metadata.artist, 'Artist');
 });
 
+test('the one title a station sends as it connects outlasts the start and the queue that is built after it', () => {
+  const { coordinator, ctx } = createHarness();
+  const station = makeQueueItem({ audiopath: 'tunein:station:s9483', audiotype: 1, station: 'NPO Radio 2', coverurl: 'logo' });
+  ctx.queue.items = [station];
+  ctx.state = applyZonePatch(ctx.state, { mode: 'stop', audiopath: station.audiopath, audiotype: 1, title: '', artist: '' });
+  const blank: PlaybackMetadata = { title: '', artist: '', album: '', audiopath: station.audiopath, station: 'NPO Radio 2' };
+
+  coordinator.updateRadioMetadata(ctx.id, { title: 'Yellow', artist: 'Coldplay' });
+  const player = ctx.player as any;
+  player.emit('started', player.buildSession('tunein', null, blank));
+  assert.equal(ctx.state.title, 'Yellow');
+  assert.equal(ctx.state.artist, 'Coldplay');
+
+  player.emit('metadata', blank);
+  assert.equal(ctx.state.title, 'Yellow');
+  assert.equal(ctx.state.artist, 'Coldplay');
+});
+
+test('a station that empties its title has its own name instead of the last song', () => {
+  const { coordinator, ctx } = createHarness();
+  ctx.state = applyZonePatch(ctx.state, { mode: 'play', audiopath: 'tunein:station:s9483', audiotype: 1, station: 'NPO Radio 2' });
+  coordinator.updateRadioMetadata(ctx.id, { title: 'Yellow', artist: 'Coldplay' });
+  coordinator.updateRadioMetadata(ctx.id, { title: '', artist: '' });
+  assert.equal(ctx.state.title, 'NPO Radio 2');
+  assert.equal(ctx.state.artist, '');
+});
+
 test('playContent does not double-stop external sessions', async () => {
   const { coordinator, ctx, inputsPort } = createHarness();
   ctx.inputMode = 'spotify';

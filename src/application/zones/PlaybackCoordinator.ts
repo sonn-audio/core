@@ -475,9 +475,28 @@ export class PlaybackCoordinator {
     if (this.radioParadise.inbandTitle(zoneId, metadata)) {
       return;
     }
+    const ctx = this.zoneRepo.get(zoneId);
+    // An empty title is the end of a song: the news, or advertising. The station is what is on then.
+    const title = metadata.title.trim() || ctx?.state.station?.trim() || (ctx?.metadata.radioStationFallback as string | undefined) || '';
+    if (!title) return;
+    const said = { ...metadata, title };
+    if (ctx) ctx.metadata.streamTitle = said;
     // Whoever has the cover already needs none looked up.
-    if (metadata.coverurl) this.applyRadioMetadata(zoneId, metadata);
-    else this.radioSongCovers.title(zoneId, metadata);
+    if (said.coverurl) this.applyRadioMetadata(zoneId, said);
+    else this.radioSongCovers.title(zoneId, said);
+  }
+
+  /**
+   * Shows the stream's title again when the station's empty row was put over it. A station says its
+   * title once, as it connects, and the start and the queue built after it come later than that.
+   */
+  private restoreStreamTitle(zoneId: number | null): void {
+    const ctx = zoneId === null ? undefined : this.zoneRepo.get(zoneId);
+    const said = ctx?.metadata.streamTitle as { title: string; artist: string } | undefined;
+    if (!ctx || !said || ctx.alert || ctx.state.mode !== 'play') return;
+    if (!this.audioHelpers.isRadioAudiopath(ctx.state.audiopath, ctx.state.audiotype)) return;
+    if (ctx.state.title === said.title && ctx.state.artist === said.artist) return;
+    this.updateRadioMetadata(ctx.id, said);
   }
 
   private applyRadioMetadata(
@@ -626,6 +645,8 @@ export class PlaybackCoordinator {
       resolvedAudiopath = encodeAudiopath(url, 'station', 'tunein');
       resolvedMetadata = { ...(resolvedMetadata ?? { title: '', artist: '', album: '' }), audiopath };
     }
+    // What starts now says its own title.
+    delete ctx.metadata.streamTitle;
     const radioContextAudiopath = resolvedMetadata?.audiopath ?? audiopath;
     const isRadioAudiopath = this.audioHelpers.isRadioAudiopath(radioContextAudiopath);
     if (isRadioAudiopath) {
@@ -1157,6 +1178,9 @@ export class PlaybackCoordinator {
       player,
       roomOf,
     });
+    for (const event of ['started', 'resumed', 'metadata'] as const) {
+      player.on(event, () => this.restoreStreamTitle(roomOf()));
+    }
   }
 
   public setInputMode(ctx: ZoneContext | undefined, mode: ZoneContext['inputMode']): void {

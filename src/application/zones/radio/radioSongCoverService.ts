@@ -1,4 +1,5 @@
 import type { ZoneContext } from '@/application/zones/internal/zoneTypes';
+import { sameTitle } from '@/shared/sameSong';
 import type { ComponentLogger } from '@/shared/logging/logger';
 import type { SongCovers } from '@/application/zones/radio/songCovers';
 
@@ -30,7 +31,7 @@ export class RadioSongCoverService {
 
   public title(zoneId: number, title: Title): void {
     const { covers } = this.deps;
-    const asks = covers && this.deps.isOn() && title.title.trim() && title.artist.trim();
+    const asks = covers && this.deps.isOn() && title.title.trim() && title.artist.trim() && !this.isStation(zoneId, title);
     const known = asks ? covers.known(title.title, title.artist) : null;
     if (known !== undefined) {
       this.deps.show(zoneId, title, this.change(zoneId, known));
@@ -38,6 +39,12 @@ export class RadioSongCoverService {
     }
     this.deps.show(zoneId, title);
     void this.follow(zoneId, title, covers!);
+  }
+
+  /** Between the songs many a station names itself, as "NPO Radio 2 - Top 2000". */
+  private isStation(zoneId: number, { title, artist }: Title): boolean {
+    const station = this.deps.getZone(zoneId)?.state.station?.trim();
+    return Boolean(station) && (sameTitle(artist, station) || sameTitle(title, station));
   }
 
   private async follow(zoneId: number, title: Title, covers: Pick<SongCovers, 'find'>): Promise<void> {

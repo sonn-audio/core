@@ -135,3 +135,11 @@ test('radio cover: switched off nothing is asked, and the next title brings the 
   assert.equal(ctx.state.coverurl, 'logo');
   assert.deepEqual(asked(), []);
 });
+
+test('radio cover: a station that names itself is no song to look up', () => {
+  const { ctx, play, asked } = room();
+  ctx.state.station = 'NPO Radio 2';
+  play('NPO Radio 2 Top 2000 - NPO', 'NPO Radio 2');
+  assert.equal(ctx.state.coverurl, 'logo');
+  assert.deepEqual(asked(), []);
+});
