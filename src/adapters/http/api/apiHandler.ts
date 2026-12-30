@@ -45,6 +45,7 @@ import type {
   ApiListening,
   ApiListeningPeriod,
   ApiInput,
+  ApiInputBalance,
   ApiInputDetail,
   ApiItemAbout,
   ApiSearchResult,
@@ -203,6 +204,7 @@ export type ApiHandlerDeps = {
   /** What is on the discs of the changer behind an input, as far as it is known. */
   getDiscs?: (inputId: string) => ApiDisc[];
   getRecord?: (inputId: string) => ApiRecordPlayer | null;
+  getBalance?: (inputId: string) => ApiInputBalance | null;
   /** The station a room plays, with its logo. */
   getStation?: (zoneId: number) => ApiStation | null;
   /** The records that were played on the turntable behind an input, or the CDs in its changer, the last one first. */
@@ -840,6 +842,7 @@ export class ApiHandler {
         ...input,
         changer,
         record,
+        balance: this.deps.getBalance?.(id) ?? null,
         discs: changer ? this.deps.getDiscs?.(id) ?? [] : [],
         records: this.deps.getRecords?.(id) ?? [],
       };

@@ -14,7 +14,8 @@
  */
 import type { HeardHour } from '@/application/listening/forNow';
 import type { ZonePlayContext } from '@/domain/zones/playContext';
-import type { ApiListening, ApiListeningPeriod, ApiZoneState } from '@/domain/zones/apiTypes';
+import type { ApiListening, ApiListeningPeriod, ApiRecord, ApiRecordPlays, ApiZoneState } from '@/domain/zones/apiTypes';
+import { sameTitle } from '@/shared/sameSong';
 
 /** Where music came from, in the words the listener has for it. */
 export type ListeningSource = 'record' | 'cd' | 'linein' | 'radio' | 'library' | 'streaming';
@@ -50,8 +51,18 @@ export interface ListeningStore {
   hours: (from: number) => HeardHour[];
   /** The songs of the last time this record was on, in order. */
   lastOf: (album: string) => string[];
+  /** Every song that was heard from a record or a CD, the first one first. */
+  fromDiscs: () => HeardSong[];
   clear: () => void;
   close: () => void;
+}
+
+export interface HeardSong {
+  title: string;
+  album: string;
+  coverUrl: string;
+  startedAt: number;
+  seconds: number;
 }
 
 export type ListeningTotals = Pick<ApiListening, 'seconds' | 'rooms' | 'artists' | 'albums' | 'sources'> & {
@@ -70,6 +81,9 @@ const SETTLING_MS = 10_000;
 
 /** A record or cd that shows no new song for this long is taken to have run out: a side of an LP. */
 const LONGEST_SIDE_MS = 30 * 60_000;
+
+/** A record that was silent for this long was put on another time. */
+const APART_MS = 60 * 60_000;
 
 type Open = ListeningStretch & {
   key: string;
@@ -172,6 +186,28 @@ export class ListeningLog {
 
   public lastHeardOf(album: string): string[] {
     return this.options.store.lastOf(album);
+  }
+
+  /** For each of these records or CDs how often it was put on and when last; undefined for one that was not. */
+  public playsOf(records: Array<Pick<ApiRecord, 'album' | 'coverUrl' | 'tracks'>>): Array<ApiRecordPlays | undefined> {
+    if (!records.length || !this.options.enabled()) return records.map(() => undefined);
+    const heard = new Map<string, HeardSong[]>();
+    for (const song of this.options.store.fromDiscs()) {
+      const album = song.album.toLowerCase();
+      const songs = heard.get(album);
+      if (songs) songs.push(song);
+      else heard.set(album, [song]);
+    }
+    return records.map(({ album, coverUrl, tracks }) => {
+      let plays: ApiRecordPlays | undefined;
+      for (const song of heard.get(album.toLowerCase()) ?? []) {
+        // There is more than one `Greatest Hits`.
+        if (song.coverUrl !== coverUrl && !tracks.some(({ title }) => sameTitle(title, song.title))) continue;
+        const again = plays === undefined || song.startedAt - plays.last > APART_MS;
+        plays = { times: (plays?.times ?? 0) + Number(again), last: song.startedAt + song.seconds * 1000 };
+      }
+      return plays;
+    });
   }
 
   /** Forgets everything. What plays now begins anew. */

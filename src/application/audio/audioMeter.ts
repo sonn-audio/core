@@ -248,7 +248,7 @@ type Biquad = {
   y2: number;
 };
 
-function shelfBiquad(sampleRate: number): Biquad {
+export function shelfBiquad(sampleRate: number): Biquad {
   const k = Math.tan((Math.PI * SHELF_F0) / sampleRate);
   const vh = 10 ** (SHELF_GAIN_DB / 20);
   const vb = vh ** 0.499_666_774_154_6;
@@ -266,7 +266,7 @@ function shelfBiquad(sampleRate: number): Biquad {
   };
 }
 
-function highPassBiquad(sampleRate: number): Biquad {
+export function highPassBiquad(sampleRate: number): Biquad {
   const k = Math.tan((Math.PI * HP_F0) / sampleRate);
   const a0 = 1 + k / HP_Q + k * k;
   return {
@@ -282,7 +282,7 @@ function highPassBiquad(sampleRate: number): Biquad {
   };
 }
 
-function biquad(state: Biquad, x: number): number {
+export function biquad(state: Biquad, x: number): number {
   const y =
     state.b0 * x + state.b1 * state.x1 + state.b2 * state.x2 - state.a1 * state.y1 - state.a2 * state.y2;
   state.x2 = state.x1;

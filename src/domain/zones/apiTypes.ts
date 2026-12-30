@@ -192,8 +192,23 @@ export interface ApiRecord {
   coverUrl: string | null;
   /** The album at Apple Music, for `/browse` and `/play`; absent without that service. */
   itemId?: string;
+  /** Absent when it was not played since the listening history began, or that is switched off. */
+  played?: ApiRecordPlays;
+  /**
+   * How far its quiet and its loud passages are apart, in LU (EBU Tech 3342): some 4 for a loud pop
+   * record, 15 and more for an orchestra. Absent until ten minutes of it were heard.
+   */
+  loudnessRange?: number;
   /** In order, counted on over its sides. `duration` in seconds, 0 when it is not known. */
   tracks: Array<{ track: number; title: string; artist: string; duration: number }>;
+}
+
+/** From the listening history, over all players. */
+export interface ApiRecordPlays {
+  /** How many times it was put on; an hour of silence makes it another time. */
+  times: number;
+  /** When it was last heard, in Unix milliseconds. */
+  last: number;
 }
 
 /**
@@ -960,12 +975,25 @@ export interface ApiInput {
   signal: boolean | null;
 }
 
+/**
+ * How the two sides of a turntable differ. Music leans over by itself, so it is taken over the last
+ * records; what stays is the cartridge or the wiring.
+ */
+export interface ApiInputBalance {
+  /** In dB, above zero when the right side is louder. */
+  difference: number;
+  /** Over how many records, ten at most. */
+  records: number;
+}
+
 /** One input with what lies in or on it, whether a zone listens to it or not. */
 export interface ApiInputDetail extends ApiInput {
   /** Null for an input that is no CD changer. */
   changer: ApiChanger | null;
   /** Null for an input that is no turntable. */
   record: ApiRecordPlayer | null;
+  /** Null for an input that is no turntable, and until three records were heard for five minutes each. */
+  balance: ApiInputBalance | null;
   /** What is in the changer, as `GET /zones/{id}/discs`. */
   discs: ApiDisc[];
   /** The records or CDs it knows, the last one played first, as `GET /zones/{id}/records`. */

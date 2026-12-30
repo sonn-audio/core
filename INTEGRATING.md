@@ -325,13 +325,23 @@ A line-in of the type `cd-player` that is no changer keeps its CDs the same way,
 With Apple Music set up, a record and a CD carry an `itemId` as well: the same album there, to browse or to play. For
 any other service search on its artist and album.
 
+Each of them can carry two more things. `played` is `{"times": 3, "last": 1798643961000}`: how often it was put on
+and when it was last heard, from the listening history; an hour of silence makes it another time. `loudnessRange` is
+how far its quiet and loud passages are apart, in LU: some 4 for a loud pop record, 15 and more for an orchestra. It
+is there once ten minutes of it were heard while a zone listened. Surface noise makes a quiet passage less quiet, so
+do not read a record against a digital copy to the last unit.
+
 `speed` is how fast the platter turns: `{"rpm": 33.35, "nominal": 33.33, "deviation": 0.05}`, `deviation` in
 percent and above zero when it is too fast. It is heard from the record itself, whatever is on it: a warp and the
 rumble come back with every turn. It takes some 40 seconds of a zone listening, covers the last minute and is null
 until then, when nothing plays, and for a record whose turns are not to be heard.
 
 The same can be asked of the input itself, also while no zone listens to it: `GET /inputs/{id}` is the entry
-of `GET /inputs` with `changer`, `record`, `discs` and `records`.
+of `GET /inputs` with `changer`, `record`, `balance`, `discs` and `records`.
+
+`balance` is for a turntable: `{"difference": 0.7, "records": 5}`, in dB and above zero when the right side is louder.
+Music leans over by itself, so it is the middle one of the last ten records, and null until there are three that were
+heard for five minutes. What stays then is the cartridge or the wiring.
 
 `source.seekable` says whether `PUT /zones/{id}/position` will do anything — false for a
 live stream, which has no position to seek to.

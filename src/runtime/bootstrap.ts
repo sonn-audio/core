@@ -60,7 +60,7 @@ import { EngineAnalysisFeed } from '@/application/audio/analysisFeed';
 import { zoneSessionKey } from '@/ports/types/SessionKey';
 import { WaveformService } from '@/application/audio/waveformService';
 import { AudioMeter } from '@/application/audio/audioMeter';
-import type { ApiChanger, ApiOutputCapabilities, ApiRecordPlayer } from '@/domain/zones/apiTypes';
+import type { ApiChanger, ApiOutputCapabilities, ApiRecord, ApiRecordPlayer } from '@/domain/zones/apiTypes';
 import { createZoneManager, type ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import { resolveZoneOutputProtocol } from '@/application/zones/outputProtocol';
 import type { AudioServerConfig } from '@/domain/config/types';
@@ -78,6 +78,7 @@ import { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegis
 import { resolveDataDir } from '@/shared/utils/file';
 import { DiscMemory } from '@/adapters/inputs/linein/discMemory';
 import { PlatterSpeedService } from '@/adapters/inputs/linein/platterSpeedService';
+import { RecordSoundService, type Lying } from '@/adapters/inputs/linein/recordSoundService';
 import { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
 import { createAppleAlbumLookup } from '@/shared/appleAlbumLookup';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
@@ -386,6 +387,30 @@ export function createRuntime(): Runtime {
     isTurntable: (inputId) => lineInMetadataService.isTurntable(inputId),
     formatOf: (inputId) => lineInMetadataService.resolveIngestFormat(inputId),
   });
+  /** The CD in the changer by the number it has in the collection, or the record on the turntable. */
+  const lyingOn = (inputId: string): Lying | null => {
+    const changer = resolveChanger(inputId);
+    if (!changer) return recordMemory.lying(inputId);
+    const disc = discMemory.contents(inputId).find((one) => one.disc === changer.disc && one.tracks.length > 0);
+    const known = disc && discMemory.everHeard(inputId).find(({ album, coverUrl }) => album === disc.album && coverUrl === disc.coverUrl);
+    // The changer says so all the time; once a minute is enough to keep what was heard.
+    return known ? { id: known.id, at: Math.floor(Date.now() / 60_000) } : null;
+  };
+  const recordSounds = new RecordSoundService(lineInRegistry, {
+    file: resolveDataDir('linein-sound.json'),
+    collects: (inputId) => lineInMetadataService.collects(inputId),
+    lying: lyingOn,
+    formatOf: (inputId) => lineInMetadataService.resolveIngestFormat(inputId),
+  });
+  void recordSounds.load();
+  const resolveRecords = (inputId: string): ApiRecord[] => {
+    const records = resolveChanger(inputId) ? discMemory.everHeard(inputId) : lineInMetadataService.collects(inputId) ? recordMemory.contents(inputId) : [];
+    const plays = listeningLog.playsOf(records);
+    return records.map((record, index) => {
+      const [played, loudnessRange] = [plays[index], recordSounds.rangeOf(inputId, record.id)];
+      return { ...record, ...(played ? { played } : {}), ...(loudnessRange !== null ? { loudnessRange } : {}) };
+    });
+  };
   const resolveRecord = (inputId: string): ApiRecordPlayer | null => {
     const record = lineInMetadataService.recordOn(inputId);
     return record && { ...record, speed: platterSpeeds.speedOf(inputId) };
@@ -747,6 +772,7 @@ export function createRuntime(): Runtime {
 
     lineInMetadataService.start();
     platterSpeeds.start();
+    recordSounds.start();
     sendspinLineInService.start();
     beolinkLineInService.start();
     dlnaLineInService.start();
@@ -1107,7 +1133,8 @@ export function createRuntime(): Runtime {
       resolveDiscs: (inputId: string) => discMemory.contents(inputId),
       resolveRecord,
       resolveInputSignal: (inputId: string) => inputSignals.of(inputId),
-      resolveRecords: (inputId: string) => (resolveChanger(inputId) ? discMemory.everHeard(inputId) : lineInMetadataService.collects(inputId) ? recordMemory.contents(inputId) : []),
+      resolveRecords,
+      resolveBalance: (inputId: string) => (lineInMetadataService.isTurntable(inputId) ? recordSounds.balanceOf(inputId) : null),
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),
       serverVersion: readBuildVersion(),
@@ -1237,6 +1264,7 @@ export function createRuntime(): Runtime {
     ];
     services.push({ name: 'listening', stop: async () => listeningLog.stop() });
     services.push({ name: 'platter-speeds', stop: async () => platterSpeeds.stop() });
+    services.push({ name: 'record-sounds', stop: () => recordSounds.stop() });
     services.push({ name: 'linein-metadata', stop: async () => lineInMetadataService.stop() });
     services.push({ name: 'beolink-sources', stop: async () => beolinkSharedSources.stop() });
     services.push({ name: 'beolink-linein', stop: async () => beolinkLineInService.stop() });

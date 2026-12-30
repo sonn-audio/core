@@ -68,6 +68,12 @@ export class RecordMemory {
     return { id: player.on, track: trackOf(player.records[player.on], player.heard.at(-1)) };
   }
 
+  /** The record that lies there with when a song of it was last recognized. */
+  public lying(inputId: string): { id: string; at: number } | null {
+    const { id } = this.playing(inputId);
+    return id === null ? null : { id, at: this.kept[inputId]!.at };
+  }
+
   /** The records that were heard, the last one first. */
   public contents(inputId: string): ApiRecord[] {
     const records = Object.entries(this.kept[inputId]?.records ?? {});

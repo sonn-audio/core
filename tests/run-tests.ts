@@ -106,6 +106,7 @@ import './albumCover.test';
 import './discMemory.test';
 import './recordMemory.test';
 import './platterSpeed.test';
+import './recordSound.test';
 import './coverRevision.test';
 import './libraryUploadFiling.test';
 import './adminApiJsonBody.test';

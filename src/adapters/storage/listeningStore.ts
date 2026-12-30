@@ -8,7 +8,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HeardHour } from '@/application/listening/forNow';
-import type { ListeningSource, ListeningStore, ListeningStretch, ListeningTotals } from '@/application/listening/listeningLog';
+import type { HeardSong, ListeningSource, ListeningStore, ListeningStretch, ListeningTotals } from '@/application/listening/listeningLog';
 import { createLogger } from '@/shared/logging/logger';
 import { resolveDataDir } from '@/shared/utils/file';
 
@@ -134,6 +134,17 @@ export class SqliteListeningStore implements ListeningStore {
       const gap = songs.findIndex((song, index) => index > 0 && songs[index - 1]!.at - (song.at + song.seconds * 1000) > 3_600_000);
       return (gap < 0 ? songs : songs.slice(0, gap)).map((song) => song.title).reverse();
     });
+  }
+
+  public fromDiscs(): HeardSong[] {
+    return this.attempt('read', [], (db) =>
+      db
+        .prepare(
+          `SELECT title, album, cover AS coverUrl, started_at AS startedAt, seconds FROM stretch
+           WHERE source IN ('record', 'cd') AND seconds >= ? AND house_seconds > 0 ORDER BY started_at`,
+        )
+        .all(HEARD_SECONDS) as HeardSong[],
+    );
   }
 
   public clear(): void {

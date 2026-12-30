@@ -150,3 +150,24 @@ test('listening: a CD player that does not say which disc is in counts as a CD',
   assert.match(sources, /"cd"/);
   assert.match(sources, /"linein"/);
 });
+
+test('listening: a record knows how often it was put on, and is not taken for another of its name', () => {
+  const { log, play, clock } = setUp();
+  const on = (title: string, album: string, coverUrl: string) =>
+    zone({ track: { title, artist: 'X', album, coverUrl }, source: { kind: 'linein', id: 'w', name: 'Wheel', seekable: false, record: { id: null, track: null, speed: null } } });
+  play(3, on('One', 'Greatest Hits', 'http://x/1.jpg'));
+  play(3, on('Two', 'Greatest Hits', 'http://x/1.jpg'));
+  play(90, zone({ state: 'paused' }));
+  play(3, on('One', 'greatest hits', 'http://x/other-size.jpg'));
+  const last = clock.at;
+  play(3, on('Else', 'Greatest Hits', 'http://x/2.jpg'));
+  log.observe(zone({ state: 'stopped' }));
+  const tracks = [{ track: 1, title: 'One', artist: 'X', duration: 0 }, { track: 2, title: 'Two', artist: 'X', duration: 0 }];
+  const [mine, never] = log.playsOf([
+    { album: 'Greatest Hits', coverUrl: 'http://x/1.jpg', tracks },
+    { album: 'Unplayed', coverUrl: null, tracks },
+  ]);
+  assert.equal(mine?.times, 2);
+  assert.ok(Math.abs(mine!.last - last) <= MINUTE);
+  assert.equal(never, undefined);
+});
