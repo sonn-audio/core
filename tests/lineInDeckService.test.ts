@@ -92,7 +92,7 @@ test('line-in player: a device speaks only for its own inputs, and nonsense is n
   assert.deepEqual(heard, [['cd', { state: 'playing', disc: 3, track: 2, position: 1.5 }], ['cd', { state: 'playing' }], ['cd', null], ['cd', null]]);
 });
 
-test('line-in player: a changer is told what its disc is called, once at every track', () => {
+test('line-in player: a changer is told the album when a disc is put on, and then every song', () => {
   const { decks, room } = house();
   const albums: Record<number, string> = { 4: 'Sacred Love (Bonus Track Version)' };
   const songs: Record<string, string> = {};
@@ -111,26 +111,31 @@ test('line-in player: a changer is told what its disc is called, once at every t
     titles.update('cd');
     return shown.splice(0);
   };
-  assert.deepEqual(hear({ state: 'playing', disc: 4 }), [], 'the disc is still being read');
-  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1 }), ['Sacred Love']);
-  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1, position: 9 }), []);
-  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), ['Sacred Love'], 'the next track wiped it off');
+  const at = (disc: number, track?: number): string[] => hear({ state: 'playing', disc, ...(track === undefined ? {} : { track }) });
+  Object.assign(songs, { '4/1': 'Inside', '4/2': 'Send Your Love (Remix)' });
+  assert.deepEqual(at(4), [], 'the disc is still being read');
+  assert.deepEqual(at(4, 1), ['Sacred Love']);
+  assert.deepEqual(at(4, 1), [], 'and not the song after it');
+  assert.deepEqual(at(4, 2), ['Send Your Love'], 'the next track wiped the album off');
   assert.deepEqual(hear({ state: 'paused', disc: 4, track: 2 }), []);
-  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), []);
+  assert.deepEqual(at(4, 2), []);
+  assert.deepEqual(at(4, 1), ['Inside'], 'back on a track that had the album');
 
   room.mode = 'stop';
-  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 1 }), [], 'nobody listens, so it is not going to be known either');
+  assert.deepEqual(at(1, 1), [], 'nobody listens, so it is not going to be known either');
   room.mode = 'play';
-  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 1 }), ['Detecting CD']);
-  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 1 }), []);
+  assert.deepEqual(at(1, 1), ['Detecting CD']);
+  assert.deepEqual(at(1, 1), []);
   songs['1/1'] = 'Not for Sale';
-  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 1 }), ['Not for Sale'], 'one song does not say which album');
-  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 2 }), ['Detecting CD'], 'the song before is not what plays now');
+  assert.deepEqual(at(1, 1), ['Not for Sale'], 'one song does not say which album');
+  assert.deepEqual(at(1, 2), ['Detecting CD'], 'the song before is not what plays now');
+  Object.assign(songs, { '1/2': 'Black Leaves', '1/3': 'Better Things' });
   albums[1] = 'Nux Vomica';
-  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 2 }), ['Nux Vomica'], 'as soon as it is known');
-  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1 }), ['Sacred Love'], 'back on the first one');
+  assert.deepEqual(at(1, 2), ['Nux Vomica'], 'as soon as it is known');
+  assert.deepEqual(at(1, 3), ['Better Things']);
+  assert.deepEqual(at(4, 1), ['Sacred Love'], 'back on the first disc');
   hear({ state: 'stopped' });
-  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1 }), ['Sacred Love'], 'switched on again');
+  assert.deepEqual(at(4, 1), ['Sacred Love'], 'switched on again');
   albums[4] = 'Brand New Day';
-  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), ['Brand New Day'], 'another disc was put in its place');
+  assert.deepEqual(at(4, 2), ['Brand New Day'], 'another disc was put in its place');
 });

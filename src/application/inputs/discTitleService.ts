@@ -18,12 +18,15 @@ export type DiscTitleServiceDeps = {
 
 const DETECTING = 'Detecting CD';
 
+/** What was shown at this track, empty when there was nothing to show, and the last album that was. */
+type Shown = { disc: number; track: number; text: string; album: string | null };
+
 /**
- * Tells a changer what its disc is called, at every track, as the display goes back to the number of the track then. Of a
- * disc that is not known yet it says so, and then what the song is called once it is recognized.
+ * Tells a changer what it plays: the album when a disc is put on, and at every next track the song, as the display goes
+ * back to the number of the track then. Of a disc that is not known it says so, until a song or the album is.
  */
 export class DiscTitleService {
-  private readonly shown = new Map<string, { disc: number; track: number; title: string }>();
+  private readonly shown = new Map<string, Shown>();
 
   constructor(private readonly deps: DiscTitleServiceDeps) {}
 
@@ -32,13 +35,16 @@ export class DiscTitleService {
     const state = this.deps.stateOf(inputId);
     const disc = this.deps.discOf(inputId);
     const track = this.deps.trackOf(inputId);
-    const before = this.shown.get(inputId);
-    if (before && (state === 'stopped' || state === null || before.disc !== disc || before.track !== track)) this.shown.delete(inputId);
+    if (state === 'stopped' || state === null || this.shown.get(inputId)?.disc !== disc) this.shown.delete(inputId);
     if (state !== 'playing' || disc === null || track === null) return;
-    const last = this.shown.get(inputId)?.title;
-    const title = this.deps.albumOn(inputId, disc) ?? this.deps.songOn(inputId, disc, track) ?? (!last && this.deps.isHeard(inputId) ? DETECTING : null);
-    if (!title || title === last) return;
-    this.shown.set(inputId, { disc, track, title });
-    this.deps.show(inputId, plain(title));
+    const before = this.shown.get(inputId);
+    const last = before?.track === track ? before.text : '';
+    const album = this.deps.albumOn(inputId, disc);
+    const put = album !== null && album !== before?.album;
+    // The album has this track to itself.
+    if (!put && last && last === before?.album) return;
+    const text = put ? album : this.deps.songOn(inputId, disc, track) ?? (last || (this.deps.isHeard(inputId) ? DETECTING : ''));
+    this.shown.set(inputId, { disc, track, text, album: put ? album : before?.album ?? null });
+    if (text && text !== last) this.deps.show(inputId, plain(text));
   }
 }
