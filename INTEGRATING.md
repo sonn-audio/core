@@ -318,6 +318,8 @@ A line-in with the icon `turntable` carries `source.record`: `{"id": "293229932/
 first two null while it is not known which record lies there. The server recognizes the songs, and two that follow
 each other on an album are that record. `GET /zones/{id}/records` lists the records it knows, the last
 one played first, each with its album, artist, sleeve and tracks. A record it knows is known again after one song.
+With Apple Music set up, a record and a CD carry an `itemId` as well: the same album there, to browse or to play. For
+any other service search on its artist and album.
 
 `speed` is how fast the platter turns: `{"rpm": 33.35, "nominal": 33.33, "deviation": 0.05}`, `deviation` in
 percent and above zero when it is too fast. It is heard from the record itself, whatever is on it: a warp and the

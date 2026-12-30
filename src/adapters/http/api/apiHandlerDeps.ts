@@ -634,7 +634,11 @@ export function createApiHandlerDeps(
     getChanger: (inputId) => deps.resolveChanger?.(inputId) ?? null,
     getDiscs: (inputId) => deps.resolveDiscs?.(inputId) ?? [],
     getRecord: (inputId) => deps.resolveRecord?.(inputId) ?? null,
-    getRecords: (inputId) => deps.resolveRecords?.(inputId) ?? [],
+    getRecords: (inputId) =>
+      (deps.resolveRecords?.(inputId) ?? []).map((record) => {
+        const itemId = services.browse.appleAlbumId(record.id);
+        return itemId ? { ...record, itemId } : record;
+      }),
     getStreamFormat: (zoneId) => deps.resolveStreamFormat(zoneId),
     getZoneSession: (zoneId) => deps.resolveZoneSession(zoneId),
     getEqualizerBands: (zoneId) => {

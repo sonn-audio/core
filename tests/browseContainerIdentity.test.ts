@@ -145,3 +145,11 @@ test('a container that stands in the collection is described as it is listed the
   const broken = new BrowseService(named, async () => { throw new Error('unreadable'); });
   assert.equal((await broken.browse(other, 0, 50))?.container?.name, 'Live at River Plate');
 });
+
+test('a record that was heard is the album with its number at apple music', () => {
+  const id = new BrowseService(contentManager).appleAlbumId('1584918202/2');
+  assert.equal(id, encodeContainerRef({ kind: 'album', service: 'applemusic', folderId: 'applemusic:album:b64_MTU4NDkxODIwMg==' }));
+
+  const without = { listBrowsableServices: () => [] } as unknown as ContentManager;
+  assert.equal(new BrowseService(without).appleAlbumId('1584918202/2'), null);
+});

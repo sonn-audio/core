@@ -179,6 +179,8 @@ export interface ApiRecord {
   /** Empty when none has more than half of its songs. */
   artist: string;
   coverUrl: string | null;
+  /** The album at Apple Music, for `/browse` and `/play`; absent without that service. */
+  itemId?: string;
   /** In order, counted on over its sides. `duration` in seconds, 0 when it is not known. */
   tracks: Array<{ track: number; title: string; artist: string; duration: number }>;
 }

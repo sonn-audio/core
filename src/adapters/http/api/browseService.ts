@@ -8,6 +8,7 @@
  * decoding ids, honouring declared capabilities, and reporting paging honestly.
  */
 import type { ContentManager } from '@/adapters/content/contentManager';
+import { encodeId, makeUri } from '@/adapters/content/providers/applemusic/appleMusicParsers';
 import { toApiBrowseItem, toApiContainer } from '@/adapters/http/api/browseProjection';
 import { decodeBrowseRef, encodeContainerRef, type BrowseRef } from '@/domain/media/browseRef';
 import type { ApiBrowseItem, ApiBrowseResult, ApiItemKind, ApiSearchResult, ApiService } from '@/domain/zones/apiTypes';
@@ -83,6 +84,15 @@ export class BrowseService {
       // asserting a uniform set is what put an empty Albums tab in front of SoundCloud.
       searchableKinds: [...service.capabilities.search] as ApiItemKind[],
     }));
+  }
+
+  /** The album that Apple's open catalogue calls `collection/disc`, at the Apple Music of this house; null without one. */
+  public appleAlbumId(record: string): string | null {
+    const [collection] = record.split('/');
+    if (!collection || !this.serviceByKey('applemusic')) {
+      return null;
+    }
+    return encodeContainerRef({ kind: 'album', service: 'applemusic', folderId: makeUri('applemusic', 'album', encodeId(collection)) });
   }
 
   public async browse(id: string, start: number, limit: number): Promise<ApiBrowseResult | null> {
