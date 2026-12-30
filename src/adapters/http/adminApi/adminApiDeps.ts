@@ -15,6 +15,7 @@ import { SonnClientApiHandler } from '@/adapters/http/sonnClientApi/sonnClientAp
 import { BeoremoteApiHandler } from '@/adapters/http/beoremote/beoremoteApiHandler';
 import type { AdminSessionStore } from '@/adapters/http/adminApi/auth/adminSessionStore';
 import type { NotifierPort } from '@/ports/NotifierPort';
+import type { BrowserZoneRegistry } from '@/application/zones/browserZoneRegistry';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { ListeningLog } from '@/application/listening/listeningLog';
@@ -80,6 +81,8 @@ export type AdminSurfaceDeps = {
     outsideListeners?: OutsideListeners;
     /** The browser tabs that play or were left paused. */
     listeningTabs?: () => ListeningTab[];
+    /** Knows which Sendspin clients are browser tabs. */
+    browserZoneRegistry: BrowserZoneRegistry;
     inputSenders?: InputSenders;
     apiEventHub?: ApiEventHub;
     mqttPublisher?: MqttPublisher;
@@ -159,6 +162,7 @@ export function createAdminApiDeps(
     webdav: deps.webdav,
     outsideListeners: deps.outsideListeners,
     listeningTabs: deps.listeningTabs,
+    isBrowserTab: (clientId) => deps.browserZoneRegistry.isRegistered(clientId),
     inputSenders: deps.inputSenders,
     apiEventHub: deps.apiEventHub,
     sendspinConnector: deps.sendspinConnector,

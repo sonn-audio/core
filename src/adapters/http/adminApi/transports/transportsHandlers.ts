@@ -24,8 +24,9 @@ import { deriveHardwareAddress } from '@/adapters/inputs/airplay/airplayInstance
 import { rendererUdn } from '@/adapters/inputs/dlna/dlnaInputService';
 
 /** Browser tabs are ephemeral local destinations, not physical output devices. */
-const isBrowserClient = (clientId: unknown): boolean =>
-  typeof clientId === 'string' && clientId.trim().startsWith('browser-');
+const isBrowserClient = (deps: TransportsHandlerDeps, clientId: unknown): boolean =>
+  typeof clientId === 'string' &&
+  (clientId.trim().startsWith('browser-') || Boolean(deps.isBrowserTab?.(clientId)));
 
 const HIDDEN_TRANSPORT_IDS = new Set(['spotify', 'sendspin-cast']);
 
@@ -43,6 +44,8 @@ export type TransportsHandlerDeps = {
   mdns: MdnsPort;
   /** Knows which announced player a connected one is, and the id a room has it under. */
   sendspinConnector?: Pick<SendspinClientConnector, 'configuredIdFor' | 'connectedClientOf'>;
+  /** Whether a connected client is a browser tab that registered to play. */
+  isBrowserTab?: (clientId: string) => boolean;
   snapcastCore: SnapcastCore;
   squeezeliteCore: SqueezeliteCore;
   musicAssistantStreamService: MusicAssistantStreamService;
@@ -194,7 +197,7 @@ function listedSendspinId(deps: TransportsHandlerDeps, clientId: string): string
 async function sendspinPlayers(deps: TransportsHandlerDeps): Promise<Array<{ clientId: string; name: string; address?: string }>> {
   const connected = sendspinCore
     .listClients()
-    .filter((client) => typeof client.clientId === 'string' && client.clientId.trim().length > 0 && !isBrowserClient(client.clientId))
+    .filter((client) => typeof client.clientId === 'string' && client.clientId.trim().length > 0 && !isBrowserClient(deps, client.clientId))
     .filter((client) => {
       const roles = sendspinClientStatus(client.clientId, client.roles).listedRoles;
       return roles.length === 0 || roles.includes('player@v1');
@@ -590,7 +593,7 @@ async function handleSendspinDiscovery(
       .map((client) => ({ client, status: sendspinClientStatus(client.clientId, client.roles) }))
       .filter(({ status }) => (roles.length ? roles.some((role) => status.listedRoles.includes(role)) : true))
       .filter(({ client }) => typeof client.clientId === 'string' && client.clientId.trim().length > 0)
-      .filter(({ client }) => !isBrowserClient(client.clientId))
+      .filter(({ client }) => !isBrowserClient(deps, client.clientId))
       .map(({ client, status }) => {
         const clientId = client.clientId;
         const controls = clientId
@@ -706,7 +709,7 @@ async function handleSendspinSourceDiscovery(
       .listClients()
       .map((client) => ({ client, status: sendspinClientStatus(client.clientId, client.roles) }))
       .filter(({ status }) => status.listedRoles.includes('source@v1'))
-      .filter(({ client }) => !isBrowserClient(client.clientId))
+      .filter(({ client }) => !isBrowserClient(deps, client.clientId))
       .filter(({ client }) => !(client.clientId && bluetoothClients.has(client.clientId)))
       .map(({ client, status }) => {
         const clientId = client.clientId;

@@ -86,6 +86,8 @@ export type AdminApiOptions = {
   outsideListeners?: OutsideListeners;
   /** The browser tabs that play or were left paused, for /listeners. */
   listeningTabs?: () => ListeningTab[];
+  /** Whether a Sendspin client is a browser tab, which is no speaker to offer. */
+  isBrowserTab?: (clientId: string) => boolean;
   /** Who plays into a zone through an input, for /listeners. */
   inputSenders?: InputSenders;
   /** Who follows the public API's event stream, for /listeners. */
@@ -263,6 +265,7 @@ export class AdminApiHandler {
   private readonly musicAssistantStreamService: MusicAssistantStreamService;
   private readonly webdav?: WebdavServer;
   private readonly sendspinConnector?: SendspinClientConnector;
+  private readonly isBrowserTab?: (clientId: string) => boolean;
   private readonly snapcastCore: SnapcastCore;
   private readonly squeezeliteCore: SqueezeliteCore;
   private readonly recentsManager: RecentsManager;
@@ -311,6 +314,7 @@ export class AdminApiHandler {
     this.syncMediaServer = options.syncMediaServer;
     this.outsideListeners = options.outsideListeners;
     this.listeningTabs = options.listeningTabs;
+    this.isBrowserTab = options.isBrowserTab;
     this.inputSenders = options.inputSenders;
     this.apiEventHub = options.apiEventHub;
     this.mqttPublisher = options.mqttPublisher;
@@ -460,6 +464,7 @@ export class AdminApiHandler {
         configPort: this.configPort,
         mdns: this.mdns,
         sendspinConnector: this.sendspinConnector,
+        isBrowserTab: this.isBrowserTab,
         snapcastCore: this.snapcastCore,
         squeezeliteCore: this.squeezeliteCore,
         musicAssistantStreamService: this.musicAssistantStreamService,

@@ -79,6 +79,8 @@ export type RegisterOptions = {
 export class BrowserZoneRegistry {
   private readonly log = createLogger('Zones', 'BrowserRegistry');
   private readonly zones = new Map<number, BrowserZoneRecord>();
+  /** The id each browser had, so one whose zone was let go gets the same one back. */
+  private readonly lastIds = new Map<string, number>();
   private nextId = BROWSER_ZONE_ID_BASE;
 
   constructor(private readonly zoneManager: ZoneManagerFacade) {}
@@ -97,7 +99,7 @@ export class BrowserZoneRegistry {
         }
       }
     }
-    const zoneId = this.allocateId();
+    const zoneId = this.idFor(serial);
     const name = this.uniqueName(
       options.name?.trim() || `Browser ${zoneId - BROWSER_ZONE_ID_BASE + 1}`,
     );
@@ -123,6 +125,7 @@ export class BrowserZoneRegistry {
       this.zones.delete(zoneId);
       throw error;
     }
+    this.lastIds.set(finalSerial, zoneId);
     this.log.info('browser zone registered', { zoneId, name, serial: finalSerial });
     return record;
   }
@@ -150,6 +153,11 @@ export class BrowserZoneRegistry {
    */
   public ownerOf(zoneId: number): string | null {
     return this.zones.get(zoneId)?.serial ?? null;
+  }
+
+  /** Whether a Sendspin client is a browser tab: its id says nothing, its registration does. */
+  public isRegistered(clientId: string): boolean {
+    return this.list().some((record) => record.serial === clientId);
   }
 
   public list(): BrowserZoneRecord[] {
@@ -200,6 +208,11 @@ export class BrowserZoneRegistry {
     }
     // Beyond that something is registering in a loop; a duplicate name is the lesser problem.
     return desired;
+  }
+
+  private idFor(serial: string): number {
+    const last = this.lastIds.get(serial);
+    return last !== undefined && !this.zones.has(last) ? last : this.allocateId();
   }
 
   private allocateId(): number {

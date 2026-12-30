@@ -1,4 +1,5 @@
 import { Jimp, JimpMime } from 'jimp';
+import { isBrowserZoneId } from '@/application/zones/browserZoneRegistry';
 import { createLogger } from '@/shared/logging/logger';
 import { isTimed, type PlaybackSession } from '@/ports/types/playback';
 import { placeOf, type MusicPlace } from '@/ports/types/musicClock';
@@ -100,16 +101,18 @@ const SENDSPIN_MAX_STATIC_DELAY_MS = 5000;
 const BROWSER_ANCHOR_LEAD_MS = 1000;
 
 /** The send lead in milliseconds for a client; see SendspinOutput.resolveAnchorLeadUs. */
-export function resolveAnchorLeadMs(clientId: string): number {
-  const defaultMs = isBrowserClientId(clientId) ? BROWSER_ANCHOR_LEAD_MS : 250;
+export function resolveAnchorLeadMs(clientId: string, zoneId?: number): number {
+  const isBrowser = isBrowserClientId(clientId) || (zoneId !== undefined && isBrowserZoneId(zoneId));
+  const defaultMs = isBrowser ? BROWSER_ANCHOR_LEAD_MS : 250;
   return Math.max(250, Math.min(8000, Math.round(defaultMs)));
 }
 
 /**
- * Whether a client id belongs to a browser tab.
+ * Whether a client id says it belongs to a browser tab.
  *
- * The registry mints these as `browser-<zoneId>`, so the prefix is the signal. A dedicated
- * receiver never carries it.
+ * The registry mints these as `browser-<zoneId>` for a tab that brings no id of its own. One that
+ * announces its public key is known by its zone instead (`isBrowserZoneId`). A dedicated receiver
+ * never carries the prefix.
  */
 export function isBrowserClientId(clientId: string): boolean {
   return clientId.trim().toLowerCase().startsWith('browser-');
@@ -398,7 +401,7 @@ export class SendspinOutput implements ZoneOutput {
     options: SendspinOutputOptions = {},
     private readonly ports: OutputPorts,
   ) {
-    this.anchorLeadUs = SendspinOutput.resolveAnchorLeadUs(config.clientId ?? '');
+    this.anchorLeadUs = SendspinOutput.resolveAnchorLeadUs(config.clientId ?? '', zoneId);
     this.primary = new SendspinClientSender(
       config.clientId,
       normalizeSendspinLatencyMs(config.latencyMs),
@@ -3369,7 +3372,7 @@ export class SendspinOutput implements ZoneOutput {
    * about giving the player a head start — but a client-side delay does nothing for a frame
    * the server sent too late to begin with.
    */
-  private static resolveAnchorLeadUs(clientId: string): number {
-    return resolveAnchorLeadMs(clientId) * 1000;
+  private static resolveAnchorLeadUs(clientId: string, zoneId: number): number {
+    return resolveAnchorLeadMs(clientId, zoneId) * 1000;
   }
 }

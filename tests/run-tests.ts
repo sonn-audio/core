@@ -365,6 +365,7 @@ import './playbackSourceMapping.test';
 import './audioAnalysisService.test';
 import './audioMeter.metering.test';
 import './sendspinBrowserLead.test';
+import './sendspinBrowserZoneLife.test';
 import './browserZoneNaming.test';
 import './mqttCommands.test';
 import './squeezeliteReconnect.test';

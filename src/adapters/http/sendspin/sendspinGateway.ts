@@ -27,9 +27,9 @@ const IMMEDIATE_TEARDOWN_REASONS = new Set<GoodbyeReason>([
 /**
  * WebSocket gateway for the Sendspin protocol.
  *
- * The player webapp connects here as an ordinary Sendspin client; its arrival
- * (clientId `browser-…`) auto-registers an ephemeral browser zone and its
- * departure tears it down — so local playback needs no separate (auth'd) call.
+ * A browser that plays registers over the API first and connects here under the id it registered;
+ * one of an older player (clientId `browser-…`) gets its zone on arrival. Either way the zone
+ * stays for as long as the client is connected, and its departure tears it down.
  */
 export class SendspinGateway {
   private readonly log = createLogger('Http', 'Sendspin');
@@ -103,13 +103,13 @@ export class SendspinGateway {
         this.knownClients.delete(clientId);
       }
     }
-    this.reconcileBrowserZones(browserNames);
+    this.reconcileBrowserZones(browserNames, activeClients);
   }
 
   /** Create a zone for each connected browser client, remove zones whose client
    *  has gone. Register/unregister are async; guard with `pendingBrowser` so a
    *  slow call isn't started twice across polls. */
-  private reconcileBrowserZones(active: Map<string, string>): void {
+  private reconcileBrowserZones(active: Map<string, string>, connected: ReadonlySet<string>): void {
     const registry = this.browserZoneRegistry;
     if (!registry) return;
 
@@ -144,7 +144,14 @@ export class SendspinGateway {
       registry.list().map((record) => [record.serial, record.zoneId]),
     );
     for (const [serial, zoneId] of known) {
-      if (active.has(serial) || this.pendingBrowser.has(serial)) continue;
+      if (this.pendingBrowser.has(serial)) continue;
+      // A registration is held by whichever client has its id, prefixed or not: since Sendspin
+      // 1.0.0-rc1 a browser announces its public key, and only the registry knows it is a tab.
+      if (connected.has(serial)) {
+        this.teardownDeadlines.delete(serial);
+        sendspinCore.takeGoodbyeReason(serial);
+        continue;
+      }
       const deadline = this.teardownDeadlines.get(serial);
       if (deadline === undefined) {
         // First poll that sees this client gone. An intentional leave
