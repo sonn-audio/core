@@ -191,7 +191,7 @@ export class LineInMetadataService {
   }
 
   /** The record on a turntable; null for a line-in that is none. */
-  public recordOn(inputId: string): ApiRecordPlayer | null {
+  public recordOn(inputId: string): Omit<ApiRecordPlayer, 'speed'> | null {
     return this.records && this.isTurntable(inputId) ? this.records.playing(inputId) : null;
   }
 
@@ -206,7 +206,7 @@ export class LineInMetadataService {
     }
   }
 
-  private isTurntable(inputId: string): boolean {
+  public isTurntable(inputId: string): boolean {
     return this.inputOf(inputId)?.iconType === LineInIconType.TurnTable;
   }
 
@@ -754,7 +754,8 @@ export class LineInMetadataService {
     return inputs.length ? resolveLineInInputConfig(inputId, inputs, macId) ?? undefined : undefined;
   }
 
-  private resolveIngestFormat(inputId: string): CaptureFormat {
+  /** The format of the sound that comes in on it. */
+  public resolveIngestFormat(inputId: string): CaptureFormat {
     const session = this.registry.getSession(inputId);
     const sampleRate =
       session?.format?.sampleRate && session.format.sampleRate > 0

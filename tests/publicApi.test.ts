@@ -345,7 +345,7 @@ function harness(): Harness {
     },
     getChanger: (inputId) => (inputId === 'linein-a' ? { discs: 6, disc: 2, track: 5 } : null),
     getDiscs: () => [{ disc: 2, album: 'Achtung Baby', artist: 'U2', coverUrl: null, tracks: [{ track: 1, title: 'Zoo Station', artist: 'U2', duration: 276 }] }],
-    getRecord: (inputId) => (inputId === 'linein-b' ? { id: 'war/1', track: 2 } : null),
+    getRecord: (inputId) => (inputId === 'linein-b' ? { id: 'war/1', track: 2, speed: { rpm: 33.35, nominal: 33.33, deviation: 0.05 } } : null),
     getRecords: () => [{ id: 'war/1', album: 'War', artist: 'U2', coverUrl: null, tracks: [{ track: 2, title: 'Seconds', artist: 'U2', duration: 190 }] }],
     getInputLabel: (inputId) => (inputId === 'linein-a' ? 'BeoSound 9000' : null),
     getStreamFormat: () => null,
@@ -2135,7 +2135,7 @@ test('an input says what lies in or on it, whether a zone listens or not', async
   const changer = (await call(h, 'GET', `${API_ROOT}/inputs/linein-a`)).json();
   assert.deepEqual([changer.name, changer.changer.disc, changer.record, changer.discs[0].album], ['BeoSound 9000', 2, null, 'Achtung Baby']);
   const table = (await call(h, 'GET', `${API_ROOT}/inputs/linein-b`)).json();
-  assert.deepEqual([table.changer, table.record, table.discs, table.records[0].album], [null, { id: 'war/1', track: 2 }, [], 'War']);
+  assert.deepEqual([table.changer, table.record, table.discs, table.records[0].album], [null, { id: 'war/1', track: 2, speed: { rpm: 33.35, nominal: 33.33, deviation: 0.05 } }, [], 'War']);
   const none = await call(h, 'GET', `${API_ROOT}/inputs/linein-c`);
   assert.deepEqual([none.statusCode, none.json().error], [404, 'input-not-found']);
 });
@@ -2145,7 +2145,7 @@ test('a turntable names the record on it, and the records it knows', async () =>
   assert.deepEqual((await call(h, 'GET', `${API_ROOT}/zones/3/records`)).json(), { records: [] });
   h.states.set(3, { ...h.states.get(3)!, audiotype: AudioType.LineIn, audiopath: 'linein://linein-b' });
   const { source } = (await call(h, 'GET', `${API_ROOT}/zones/3`)).json();
-  assert.deepEqual([source.record, source.changer], [{ id: 'war/1', track: 2 }, undefined]);
+  assert.deepEqual([source.record, source.changer], [{ id: 'war/1', track: 2, speed: { rpm: 33.35, nominal: 33.33, deviation: 0.05 } }, undefined]);
   assert.equal((await call(h, 'GET', `${API_ROOT}/zones/3/records`)).json().records[0].tracks[0].title, 'Seconds');
 });
 

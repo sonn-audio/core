@@ -314,10 +314,15 @@ A line-in that is a CD changer carries `source.changer`: `{"discs": 6, "disc": 3
 ones it has heard. After one song the album is a guess and `tracks` is empty; a second song settles it.
 `GET /zones/{id}/records` lists every CD that was known once, also those taken out since, the last one played first.
 
-A line-in with the icon `turntable` carries `source.record`: `{"id": "293229932/1", "track": 3}`, both
-null while it is not known which record lies there. The server recognizes the songs, and two that follow
+A line-in with the icon `turntable` carries `source.record`: `{"id": "293229932/1", "track": 3, "speed": …}`, the
+first two null while it is not known which record lies there. The server recognizes the songs, and two that follow
 each other on an album are that record. `GET /zones/{id}/records` lists the records it knows, the last
 one played first, each with its album, artist, sleeve and tracks. A record it knows is known again after one song.
+
+`speed` is how fast the platter turns: `{"rpm": 33.35, "nominal": 33.33, "deviation": 0.05}`, `deviation` in
+percent and above zero when it is too fast. It is heard from the record itself, whatever is on it: a warp and the
+rumble come back with every turn. It takes some 40 seconds of a zone listening, covers the last minute and is null
+until then, when nothing plays, and for a record whose turns are not to be heard.
 
 The same can be asked of the input itself, also while no zone listens to it: `GET /inputs/{id}` is the entry
 of `GET /inputs` with `changer`, `record`, `discs` and `records`.

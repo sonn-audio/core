@@ -102,6 +102,8 @@ import './lineInActivationService.test';
 import './lineInDeckService.test';
 import './appleAlbumLookup.test';
 import './discMemory.test';
+import './recordMemory.test';
+import './platterSpeed.test';
 import './coverRevision.test';
 import './libraryUploadFiling.test';
 import './adminApiJsonBody.test';

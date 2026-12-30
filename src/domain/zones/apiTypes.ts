@@ -104,6 +104,18 @@ export interface ApiSource {
 export interface ApiRecordPlayer {
   id: string | null;
   track: number | null;
+  /** Null until a zone has listened for some 40 seconds, and for a record whose turns cannot be heard. */
+  speed: ApiPlatterSpeed | null;
+}
+
+/** How fast the platter turns, measured from the sound of the record over the last minute. */
+export interface ApiPlatterSpeed {
+  /** In turns per minute, to two decimals. */
+  rpm: number;
+  /** The speed it is meant to have. */
+  nominal: 33.33 | 45 | 78;
+  /** How far it is off that, in percent; above zero is too fast. */
+  deviation: number;
 }
 
 /** The week from Monday, the month or the year that is now. */

@@ -60,7 +60,7 @@ import { EngineAnalysisFeed } from '@/application/audio/analysisFeed';
 import { zoneSessionKey } from '@/ports/types/SessionKey';
 import { WaveformService } from '@/application/audio/waveformService';
 import { AudioMeter } from '@/application/audio/audioMeter';
-import type { ApiChanger, ApiOutputCapabilities } from '@/domain/zones/apiTypes';
+import type { ApiChanger, ApiOutputCapabilities, ApiRecordPlayer } from '@/domain/zones/apiTypes';
 import { createZoneManager, type ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import { resolveZoneOutputProtocol } from '@/application/zones/outputProtocol';
 import type { AudioServerConfig } from '@/domain/config/types';
@@ -77,6 +77,7 @@ import { SpotifyInputService } from '@/adapters/inputs/spotify/spotifyInputServi
 import { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
 import { resolveDataDir } from '@/shared/utils/file';
 import { DiscMemory } from '@/adapters/inputs/linein/discMemory';
+import { PlatterSpeedService } from '@/adapters/inputs/linein/platterSpeedService';
 import { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
 import { createAppleAlbumLookup } from '@/adapters/inputs/linein/appleAlbumLookup';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
@@ -246,7 +247,7 @@ export function createRuntime(): Runtime {
     serviceLabel: resolveServiceLabel,
     inputLabel: resolveInputLabel,
     changer: resolveChanger,
-    record: (inputId) => lineInMetadataService.recordOn(inputId),
+    record: (inputId) => resolveRecord(inputId),
     streamFormat: resolveStreamFormat,
     volumeLimits: resolveVolumeLimits,
     powerState: resolvePowerState,
@@ -379,6 +380,14 @@ export function createRuntime(): Runtime {
   const recordMemory = new RecordMemory(resolveDataDir('linein-records.json'), albumLookup);
   void recordMemory.load();
   const lineInMetadataService = new LineInMetadataService(lineInRegistry, discMemory, recordMemory);
+  const platterSpeeds = new PlatterSpeedService(lineInRegistry, {
+    isTurntable: (inputId) => lineInMetadataService.isTurntable(inputId),
+    formatOf: (inputId) => lineInMetadataService.resolveIngestFormat(inputId),
+  });
+  const resolveRecord = (inputId: string): ApiRecordPlayer | null => {
+    const record = lineInMetadataService.recordOn(inputId);
+    return record && { ...record, speed: platterSpeeds.speedOf(inputId) };
+  };
   const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService, onPlaying: (inputId, playing) => inputSignals.tell(inputId, 'player', playing) });
   const beolinkNetwork = new BeolinkNetwork(configPort);
   const beolinkLineInService = new BeolinkLineInService({
@@ -733,6 +742,7 @@ export function createRuntime(): Runtime {
     }
 
     lineInMetadataService.start();
+    platterSpeeds.start();
     sendspinLineInService.start();
     beolinkLineInService.start();
     dlnaLineInService.start();
@@ -1091,7 +1101,7 @@ export function createRuntime(): Runtime {
       resolveInputLabel,
       resolveChanger,
       resolveDiscs: (inputId: string) => discMemory.contents(inputId),
-      resolveRecord: (inputId: string) => lineInMetadataService.recordOn(inputId),
+      resolveRecord,
       resolveInputSignal: (inputId: string) => inputSignals.of(inputId),
       resolveRecords: (inputId: string) => (resolveChanger(inputId) ? discMemory.everHeard(inputId) : recordMemory.contents(inputId)),
       resolveStreamFormat,
@@ -1222,6 +1232,7 @@ export function createRuntime(): Runtime {
       { name: 'zones', stop: () => zoneManager.shutdown() },
     ];
     services.push({ name: 'listening', stop: async () => listeningLog.stop() });
+    services.push({ name: 'platter-speeds', stop: async () => platterSpeeds.stop() });
     services.push({ name: 'linein-metadata', stop: async () => lineInMetadataService.stop() });
     services.push({ name: 'beolink-sources', stop: async () => beolinkSharedSources.stop() });
     services.push({ name: 'beolink-linein', stop: async () => beolinkLineInService.stop() });
