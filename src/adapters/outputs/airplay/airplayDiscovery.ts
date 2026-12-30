@@ -4,7 +4,7 @@ import type { AirplayDeviceDescriptor, DeviceDiscoveryOptions } from '@/ports/Ou
 import Bonjour from 'bonjour-service';
 import { parseBinaryPlist } from '@sonn-audio/node-airplay';
 import { createLogger } from '@/shared/logging/logger';
-import { AIRPLAY_PORT, isAirplayHost } from '@/shared/airplay/airplayEndpoint';
+import { AIRPLAY_PORT, airplayDeviceId, isAirplayHost } from '@/shared/airplay/airplayEndpoint';
 
 const log = createLogger('Transport', 'AirPlayDiscovery');
 
@@ -151,59 +151,15 @@ export async function discoverAirplayDevices(timeoutMs = 5000): Promise<AirplayD
       resolve(entries);
     };
 
-    const handleService = (service: any, advertisedProtocol: 'airplay' | 'raop'): void => {
-      const txt = service.txt as Record<string, unknown> | undefined;
-      const model = typeof txt?.model === 'string' ? txt.model.toLowerCase() : '';
-      if (model === 'sonncoreairplay') {
-        return;
-      }
-      const protocol =
-        advertisedProtocol === 'airplay' && !airplayTxtSuggestsAirPlay2(txt)
-          ? 'raop'
-          : advertisedProtocol;
-      const addresses = Array.isArray(service.addresses)
-        ? (service.addresses as string[])
-        : [];
-      const ipv4 = addresses.find((addr) => addr && addr.includes('.')) ?? addresses[0];
-      const hostFromName = typeof service.host === 'string' && service.host ? service.host : service.name;
-      const host = hostFromName || ipv4 || service.fqdn || '';
-      const port =
-        typeof service.port === 'number' && service.port > 0
-          ? service.port
-          : advertisedProtocol === 'airplay'
-            ? 7000
-            : 5000;
-      const keyBase = (ipv4 || host || service.name || '').toLowerCase();
-      const key = keyBase ? `${protocol}:${keyBase}` : '';
-      const descriptor: AirplayDeviceDescriptor = {
-        id: `${protocol}-${host ?? 'unknown'}-${port}`,
-        name: service.name || host || `AirPlay (${protocol})`,
-        host: host || 'unknown',
-        address: ipv4,
-        port,
-        protocol,
-        txt,
-      };
-      const existing = key ? services.get(key) : undefined;
-      if (!existing) {
-        if (key) {
-          services.set(key, descriptor);
-        } else {
-          services.set(descriptor.id, descriptor);
-        }
-        return;
-      }
-    };
-
     try {
       browsers.push(
         bonjour.find({ type: 'airplay', protocol: 'tcp' }, (service) =>
-          handleService(service, 'airplay'),
+          addAirplayService(services, service, 'airplay'),
         ),
       );
       browsers.push(
         bonjour.find({ type: 'raop', protocol: 'tcp' }, (service) =>
-          handleService(service, 'raop'),
+          addAirplayService(services, service, 'raop'),
         ),
       );
       browsers.forEach((browser) => browser.start());
@@ -215,6 +171,56 @@ export async function discoverAirplayDevices(timeoutMs = 5000): Promise<AirplayD
 
     const timer = setTimeout(finish, Math.max(2000, timeoutMs));
   });
+}
+
+/**
+ * Takes one mDNS answer into `services`, the devices found so far, unless it is one of this
+ * server's own receivers or a device that is in the list already.
+ */
+export function addAirplayService(
+  services: Map<string, AirplayDeviceDescriptor>,
+  service: any,
+  advertisedProtocol: 'airplay' | 'raop',
+): void {
+  const txt = service.txt as Record<string, unknown> | undefined;
+  const model = typeof txt?.model === 'string' ? txt.model.toLowerCase() : '';
+  if (model === 'sonncoreairplay') {
+    return;
+  }
+  const protocol =
+    advertisedProtocol === 'airplay' && !airplayTxtSuggestsAirPlay2(txt)
+      ? 'raop'
+      : advertisedProtocol;
+  const addresses = Array.isArray(service.addresses)
+    ? (service.addresses as string[])
+    : [];
+  const ipv4 = addresses.find((addr) => addr && addr.includes('.')) ?? addresses[0];
+  const hostFromName = typeof service.host === 'string' && service.host ? service.host : service.name;
+  const host = hostFromName || ipv4 || service.fqdn || '';
+  const port =
+    typeof service.port === 'number' && service.port > 0
+      ? service.port
+      : advertisedProtocol === 'airplay'
+        ? 7000
+        : 5000;
+  // One machine can run several receivers, each on a port of its own, so an address alone is not
+  // one device. The device id tells them apart wherever it is announced; without it, the port does.
+  const where = (ipv4 || host || '').toLowerCase();
+  const keyBase = airplayDeviceId(service.name, txt) || (where ? `${where}:${port}` : String(service.name || '').toLowerCase());
+  const key = keyBase ? `${protocol}:${keyBase}` : '';
+  const descriptor: AirplayDeviceDescriptor = {
+    id: `${protocol}-${host ?? 'unknown'}-${port}`,
+    name: service.name || host || `AirPlay (${protocol})`,
+    host: host || 'unknown',
+    address: ipv4,
+    port,
+    protocol,
+    txt,
+  };
+  const at = key || descriptor.id;
+  if (!services.has(at)) {
+    services.set(at, descriptor);
+  }
 }
 
 export function airplayTxtSuggestsAirPlay2(txt: Record<string, unknown> | undefined): boolean {

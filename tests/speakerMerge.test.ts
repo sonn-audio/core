@@ -110,6 +110,23 @@ test('several players of one kind on one machine are each a speaker of their own
   ]);
 });
 
+test('several airplay receivers on one machine are each a speaker, each with both its advertisements', () => {
+  const speakers = mergeSpeakers({
+    airplay: [
+      { id: 'a1', name: 'Kitchen', host: 'pi.local', address: '192.168.1.60', port: 7000, protocol: 'airplay', txt: { deviceid: 'AA:BB:CC:DD:EE:01' } },
+      { id: 'r1', name: 'AABBCCDDEE01@Kitchen', host: 'pi.local', address: '192.168.1.60', port: 7000, protocol: 'raop' },
+      { id: 'a2', name: 'Bathroom', host: 'pi.local', address: '192.168.1.60', port: 7001, protocol: 'airplay', txt: { deviceid: 'AA:BB:CC:DD:EE:02' } },
+      { id: 'r2', name: 'AABBCCDDEE02@Bathroom', host: 'pi.local', address: '192.168.1.60', port: 7001, protocol: 'raop' },
+    ],
+  });
+
+  // The AirPlay way of each is the older advertisement, the one the output speaks.
+  assert.deepEqual(speakers.map((speaker) => [speaker.address, speaker.ways.map((way) => way.device.id)]).sort(), [
+    ['192.168.1.60', ['r1']],
+    ['192.168.1.60', ['r2']],
+  ]);
+});
+
 test('a Snapcast client is listed by its id, and a Sonn Client is not listed as a player', () => {
   const speakers = mergeSpeakers(
     {

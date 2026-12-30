@@ -143,6 +143,7 @@ import './airplayVolumeAssert.test';
 import './airplayReceiverVolume.test';
 import './airplayCover.test';
 import './airplayByAddress.test';
+import './airplayDiscovery.test';
 import './airplayPauseFlush.test';
 import './airplayStreamSession.test';
 import './airplayHardwareAddress.test';

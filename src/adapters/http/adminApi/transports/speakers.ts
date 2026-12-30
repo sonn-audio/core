@@ -22,6 +22,7 @@ import type {
   GoogleCastDeviceDescriptor,
   SonosDiscoveredDevice,
 } from '@/ports/OutputDiscoveryPort';
+import { airplayDeviceId } from '@/shared/airplay/airplayEndpoint';
 
 /** The transports a speaker can be found by, by the id a zone's output carries. */
 export type SpeakerProtocol = 'sendspin' | 'sonos' | 'bluos' | 'squeezelite' | 'snapcast' | 'airplay' | 'googleCast' | 'dlna' | 'beolink';
@@ -97,14 +98,8 @@ export interface OwnReceivers {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
-/**
- * The hardware address an AirPlay device announces: before the `@` of its name in the older
- * advertisement, as `deviceid` in the newer one.
- */
-function airplayHardwareId(device: AirplayDeviceDescriptor): string {
-  const named = /^([0-9a-f]{12})@/i.exec(text(device.name))?.[1];
-  return (named ?? text(device.txt?.deviceid)).replace(/[^0-9a-f]/gi, '').toLowerCase();
-}
+/** The hardware address an AirPlay device announces, as twelve lower-case hex digits. */
+const airplayHardwareId = (device: AirplayDeviceDescriptor): string => airplayDeviceId(device.name, device.txt);
 
 /** An address as the searches write it: a connection reports IPv4 inside IPv6, a search does not. */
 const plainAddress = (value: unknown): string => text(value).replace(/^::ffff:/i, '').toLowerCase();
@@ -154,11 +149,23 @@ export function mergeSpeakers(found: FoundDevices, own?: OwnReceivers): FoundSpe
   for (const device of found.bluos ?? []) {
     add('bluos', device.host, text(device.name), [text(device.brand), text(device.model)].filter(Boolean).join(' '), device);
   }
-  for (const device of found.airplay ?? []) {
-    if (own?.airplay.has(airplayHardwareId(device))) continue;
+  // One machine can run several AirPlay receivers, such as a Shairport Sync for each of its
+  // outputs. Each is a speaker of its own then, told apart by its device id, or by its port when
+  // it names none; the two advertisements of one receiver still go together.
+  const airplay = (found.airplay ?? []).filter((device) => !own?.airplay.has(airplayHardwareId(device)));
+  const airplayAt = (device: AirplayDeviceDescriptor): string => (text(device.address) || device.host).trim().toLowerCase();
+  const receiver = (device: AirplayDeviceDescriptor): string => airplayHardwareId(device) || String(device.port);
+  const receiversAt = new Map<string, Set<string>>();
+  for (const device of airplay) {
+    const receivers = receiversAt.get(airplayAt(device)) ?? new Set<string>();
+    receivers.add(receiver(device));
+    receiversAt.set(airplayAt(device), receivers);
+  }
+  for (const device of airplay) {
+    const several = (receiversAt.get(airplayAt(device))?.size ?? 0) > 1;
     // The output speaks the older of the two AirPlay advertisements, so that one is kept when a
     // device sends both.
-    add('airplay', text(device.address) || device.host, text(device.name), text(device.txt?.am) || text(device.txt?.model), device, device.protocol === 'raop');
+    add('airplay', airplayAt(device), text(device.name), text(device.txt?.am) || text(device.txt?.model), device, device.protocol === 'raop', several ? receiver(device) : '');
   }
   for (const device of found.googleCast ?? []) {
     add('googleCast', text(device.address) || device.host, text(device.name), text(device.model), device);
