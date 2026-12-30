@@ -1423,6 +1423,10 @@ with the input's `id` and its `signal`, says when it changes.
 `icon` is a hint for choosing an artwork: `line-in`, `cd-player`, `computer`, `imac`,
 `ipod`, `mobile`, `radio`, `screen`, `turntable`. **Treat the list as open.**
 
+A CD changer (`source.changer`) that stands still is not started by selecting it: the zone is `paused` on it until
+a disc is chosen with `PUT /zones/{id}/disc`, or `POST /zones/{id}/play` starts the one it was on. Stopped later, it
+leaves the zone the same way.
+
 There is no verb for leaving an input — selecting something else is how you leave, and the
 server releases the old source as part of that.
 

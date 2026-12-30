@@ -6,6 +6,7 @@ import type { LineInSourcePort } from '@/ports/LineInSourcePort';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { LineInInputConfig } from '@/domain/config/types';
 import type { ZoneState } from '@/domain/zones/zoneState';
+import type { DeckNews } from '@/application/inputs/lineInDeckService';
 
 export type ResolvedLineInInput = {
   id: string;
@@ -37,9 +38,16 @@ export class LineInActivationService {
   private readonly source: LineInSourcePort;
   private readonly activeLineInByZone = new Map<number, { inputId: string; stop: () => void }>();
   private readonly lineInWatchByZone = new Map<number, { inputId: string; stop: () => void }>();
+  /** The changers a room is on that stand still: nothing is asked of them until a disc is chosen, or play is pressed. */
+  private readonly waiting = new Set<string>();
   private zoneManager: ZoneManagerFacade | null = null;
 
-  constructor(configPort: ConfigPort, source: LineInSourcePort) {
+  constructor(
+    configPort: ConfigPort,
+    source: LineInSourcePort,
+    /** What the player behind an input does; null when it does not tell. */
+    private readonly deckState: (inputId: string) => DeckNews['state'] | null = () => null,
+  ) {
     this.configPort = configPort;
     this.source = source;
   }
@@ -87,6 +95,7 @@ export class LineInActivationService {
    */
   public sendCommand(inputId: string, command: string, args: string[] = []): void {
     this.log.info('line-in command', { inputId, command, args });
+    if (command === 'start' || command === 'disc' || command === 'play') this.wake(inputId);
     this.source.sendCommand(inputId, command, args);
   }
 
@@ -113,15 +122,28 @@ export class LineInActivationService {
    * Without it the service looks them up, falling back to the no-signal title —
    * which is the right answer for an unknown id from an HTTP caller, but not for
    * the Loxone client, which has its own fallbacks.
+   *
+   * With `start` false a changer that stands still is left so: the room is on it, and a disc is
+   * chosen first. Anything else begins, as there is nothing to choose.
    */
   public activateLineIn(
     zoneId: number,
     inputId: string,
     meta?: { title: string; iconType: number },
+    { start = true }: { start?: boolean } = {},
   ): void {
     this.log.info('line-in selected', { zoneId, inputId });
     // Its sound is there already. The room shows it as it does any source its speaker plays by itself.
     if (this.source.playOnSpeaker(zoneId, inputId)) return;
+    const deck = this.deckState(inputId);
+    if (!start && this.hasDiscs(inputId) && (deck === 'stopped' || deck === 'paused')) {
+      this.waiting.add(inputId);
+      this.ensureLineInWatch(zoneId, inputId);
+      this.clearActiveLineIn(zoneId);
+      this.overwriteLineInState(zoneId, inputId, NO_SIGNAL_TITLE, (meta ?? this.resolveLineInMeta(inputId)).iconType, 'pause');
+      return;
+    }
+    this.waiting.delete(inputId);
     // Selecting the input is what makes the source wanted. A sendspin source is told
     // directly (via requestStart below); a polling device reads this on its next
     // status post and runs its own hook, which is what switches on gear that does
@@ -142,6 +164,7 @@ export class LineInActivationService {
    * steps apply to this particular source.
    */
   public releaseLineIn(inputId: string): void {
+    this.waiting.delete(inputId);
     this.source.requestStop(inputId);
     // Withdraw the want BEFORE queueing the stop: clearing it also drops any
     // pending commands for this input (deliberately — a command meant for a source
@@ -173,8 +196,45 @@ export class LineInActivationService {
     if (!this.isControllable(inputId)) {
       return false;
     }
-    this.sendCommand(inputId, command, args);
+    // Standing still it has nothing to go on with: it is switched on.
+    this.sendCommand(inputId, command === 'play' && this.waiting.has(inputId) ? 'start' : command, args);
     return true;
+  }
+
+  /**
+   * The player behind an input began or stopped, by us or by a hand on the machine. The rooms on it get its
+   * sound when it plays, and have no signal once it was stopped.
+   */
+  public deckChanged(inputId: string, state: DeckNews['state']): void {
+    if (!this.hasDiscs(inputId)) return;
+    const rooms = [...this.lineInWatchByZone].filter(([zoneId, watch]) => watch.inputId === inputId && this.isWaitingRoom(zoneId, inputId)).map(([zoneId]) => zoneId);
+    if (state === 'stopped') {
+      if (!rooms.some((zoneId) => this.activeLineInByZone.get(zoneId)?.inputId === inputId)) return;
+      this.waiting.add(inputId);
+      this.source.requestStop(inputId);
+      return;
+    }
+    if (state !== 'playing') return;
+    const silent = rooms.filter((zoneId) => this.activeLineInByZone.get(zoneId)?.inputId !== inputId);
+    if (!silent.length) return;
+    this.wake(inputId);
+    if (!this.source.getSession(inputId)) {
+      // The watch of the rooms begins when it is there.
+      this.source.requestStart(inputId);
+      return;
+    }
+    const { title, iconType } = this.resolveLineInMeta(inputId);
+    for (const zoneId of silent) this.startLineInPlayback(zoneId, inputId, title, iconType);
+  }
+
+  private wake(inputId: string): void {
+    if (this.waiting.delete(inputId)) this.source.markWanted(inputId);
+  }
+
+  /** The room is on this input and was not stopped. */
+  private isWaitingRoom(zoneId: number, inputId: string): boolean {
+    const room = this.zones.getZoneState(zoneId);
+    return room !== null && room !== undefined && room.mode !== 'stop' && (room.audiopath === `linein:${inputId}` || room.audiopath === `linein://${inputId}`);
   }
 
   /**
@@ -350,6 +410,7 @@ export class LineInActivationService {
       // The zone is pointing elsewhere for good, so this is where a controllable
       // device gets told to stop — not in clearActiveLineIn, which also runs when
       // the same input is merely being restarted.
+      this.waiting.delete(existing.inputId);
       this.source.requestStop(existing.inputId);
       // Order matters: clearWanted drops queued commands for this input, so the
       // stop has to be queued after it rather than before.
@@ -359,16 +420,8 @@ export class LineInActivationService {
       this.lineInWatchByZone.delete(zoneId);
     }
     const stop = this.source.onStart(inputId, () => {
-      const zoneState = this.zones.getZoneState(zoneId);
-      if (!zoneState) {
-        return;
-      }
-      const currentPath = zoneState.audiopath ?? '';
-      const matches = currentPath === `linein:${inputId}` || currentPath === `linein://${inputId}`;
-      // A room that was stopped is not waiting for a sound.
-      if (!matches || zoneState.mode === 'stop') {
-        return;
-      }
+      // A room that was stopped is not waiting for a sound, nor is one on a changer that stands still.
+      if (this.waiting.has(inputId) || !this.isWaitingRoom(zoneId, inputId)) return;
       const { title, iconType } = this.resolveLineInMeta(inputId);
       this.startLineInPlayback(zoneId, inputId, title, iconType);
     });
@@ -436,10 +489,11 @@ export class LineInActivationService {
 export type LineInActivationServiceDeps = {
   configPort: ConfigPort;
   source: LineInSourcePort;
+  deckState?: (inputId: string) => DeckNews['state'] | null;
 };
 
 export function createLineInActivationService(
   deps: LineInActivationServiceDeps,
 ): LineInActivationService {
-  return new LineInActivationService(deps.configPort, deps.source);
+  return new LineInActivationService(deps.configPort, deps.source, deps.deckState);
 }

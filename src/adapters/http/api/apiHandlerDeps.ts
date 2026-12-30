@@ -183,7 +183,8 @@ export function createApiHandlerDeps(
     }
     return changed;
   };
-  const selectInput = (zoneId: number, inputId: string): boolean => {
+  /** With `start` false a changer that stands still waits for a disc to be chosen. */
+  const selectInput = (zoneId: number, inputId: string, start = true): boolean => {
     const input = deps.lineInActivationService.findLineInInput(inputId);
     if (!input) {
       return false;
@@ -193,7 +194,7 @@ export function createApiHandlerDeps(
     deps.lineInActivationService.activateLineIn(zoneId, inputId, {
       title: input.name,
       iconType: input.iconType,
-    });
+    }, { start });
     return true;
   };
   const playDisc = (zoneId: number, disc: number): boolean => {
@@ -412,7 +413,7 @@ export function createApiHandlerDeps(
         });
       });
     },
-    selectInput,
+    selectInput: (zoneId, inputId) => selectInput(zoneId, inputId, false),
     playDisc,
     playAlert: async (request) => {
       if (!deps.zoneManager.getZoneState(request.zoneId)) {

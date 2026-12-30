@@ -388,7 +388,7 @@ export function createRuntime(): Runtime {
     const record = lineInMetadataService.recordOn(inputId);
     return record && { ...record, speed: platterSpeeds.speedOf(inputId) };
   };
-  const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService, onPlaying: (inputId, playing) => inputSignals.tell(inputId, 'player', playing) });
+  const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService, onPlaying: (inputId, playing) => inputSignals.tell(inputId, 'player', playing), onChange: (inputId, state) => lineInActivationService.deckChanged(inputId, state) });
   const beolinkNetwork = new BeolinkNetwork(configPort);
   const beolinkLineInService = new BeolinkLineInService({
     configPort,
@@ -405,6 +405,7 @@ export function createRuntime(): Runtime {
   // connect and would otherwise orphan its ingest listeners.
   const lineInActivationService = createLineInActivationService({
     configPort,
+    deckState: (inputId) => lineInDecks.stateOf(inputId),
     source: createLineInSourceAdapter({
       ingest: lineInRegistry,
       sendspin: sendspinLineInService,

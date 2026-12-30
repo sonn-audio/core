@@ -432,3 +432,77 @@ test('a line-in that is chosen again while it plays is not stopped first', () =>
   assert.equal(source.calls.filter((c) => c.fn === 'requestStop').length, 0);
   assert.equal(zones.played.length, 2);
 });
+
+function changer(state: 'playing' | 'paused' | 'stopped' | null) {
+  const source = createSource();
+  const zones = createZones();
+  const deck = { state };
+  const service = new LineInActivationService(
+    createConfig([{ id: 'cd', name: 'BeoSound 9000', controllable: true, discs: true }]),
+    source,
+    () => deck.state,
+  );
+  service.initOnce({ zoneManager: zones });
+  const news = (next: 'playing' | 'paused' | 'stopped') => {
+    deck.state = next;
+    service.deckChanged('cd', next);
+  };
+  const appear = () => {
+    source.sessions.set('cd', { stream: new PassThrough() } as never);
+    source.fireStart('cd');
+  };
+  const sent = () => source.calls.filter(({ fn }) => fn === 'sendCommand').map(({ args }) => args[1]);
+  const asked = (fn: string) => source.calls.filter((call) => call.fn === fn).length;
+  return { source, zones, service, news, appear, sent, asked };
+}
+
+test('a changer that stands still waits for a disc, and plays once it does', () => {
+  const { zones, service, news, appear, sent, asked } = changer('stopped');
+  service.activateLineIn(12, 'cd', undefined, { start: false });
+  assert.deepEqual([sent(), asked('markWanted'), asked('requestStart')], [[], 0, 0]);
+  assert.deepEqual([zones.getZoneState(12)!.title, zones.getZoneState(12)!.mode], ['No Signal detected', 'pause']);
+  appear();
+  assert.equal(zones.played.length, 0, 'its silence is no music');
+
+  service.sendCommandIfControllable('cd', 'disc', ['3']);
+  assert.deepEqual([sent(), asked('markWanted')], [['disc'], 1]);
+  news('playing');
+  assert.equal(zones.played.length, 1);
+});
+
+test('play on a changer that stands still switches it on, and a hand on the machine does as well', () => {
+  const pressed = changer('stopped');
+  pressed.service.activateLineIn(12, 'cd', undefined, { start: false });
+  pressed.service.sendCommandIfControllable('cd', 'play');
+  pressed.service.sendCommandIfControllable('cd', 'play');
+  assert.deepEqual(pressed.sent(), ['start', 'play']);
+
+  const byHand = changer('stopped');
+  byHand.service.activateLineIn(12, 'cd', undefined, { start: false });
+  byHand.news('playing');
+  assert.deepEqual([byHand.sent(), byHand.asked('requestStart'), byHand.zones.played.length], [[], 1, 0]);
+  byHand.appear();
+  assert.equal(byHand.zones.played.length, 1);
+});
+
+test('a changer that stops leaves its room waiting', () => {
+  const { source, zones, service, news, appear, asked } = changer('playing');
+  service.activateLineIn(12, 'cd', undefined, { start: false });
+  appear();
+  assert.equal(zones.played.length, 1, 'it played already');
+  zones.applyPatch(12, { mode: 'play' }, true);
+  news('stopped');
+  assert.equal(asked('requestStop'), 1);
+  source.sessions.delete('cd');
+  source.fireStop('cd');
+  assert.deepEqual([zones.getZoneState(12)!.title, zones.getZoneState(12)!.mode], ['No Signal detected', 'pause']);
+  news('playing');
+  appear();
+  assert.equal(zones.played.length, 2);
+});
+
+test('a changer that does not tell what it does is started as before', () => {
+  const { service, sent } = changer(null);
+  service.activateLineIn(12, 'cd', undefined, { start: false });
+  assert.deepEqual(sent(), ['start']);
+});
