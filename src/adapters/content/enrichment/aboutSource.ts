@@ -26,6 +26,7 @@ import {
   musicBrainzJson,
   MUSICBRAINZ_USER_AGENT,
 } from '@/adapters/content/enrichment/musicBrainz';
+import { findAlbumArticle, findArtistArticle, yearOf, type Article } from '@/adapters/content/enrichment/wikipediaSearch';
 import { createLogger } from '@/shared/logging/logger';
 
 const log = createLogger('Content', 'About');
@@ -56,6 +57,8 @@ export type AboutStory = {
   source: { name: string; url: string | null } | null;
   /** Related acts by name, still to be resolved against the configured providers. */
   relatedNames: string[];
+  /** When an album came out. */
+  year?: number;
 };
 
 type MbRelation = {
@@ -136,6 +139,14 @@ export async function fetchAlbumStory(
     return null;
   }
 
+  // By its name first: one request, and not to MusicBrainz, which refuses many. What is not found that way, or
+  // when Wikipedia does not answer, goes the long way round.
+  const article = await findAlbumArticle(trimmed, artist, getJson).catch(() => null);
+  if (article) {
+    const year = yearOf(article);
+    return { ...proseOf(article), relatedNames: [], ...(year ? { year } : {}) };
+  }
+
   // The artist is a hint, not a filter. Anded in, it *removed* the right answer: MusicBrainz
   // credits The Prodigy's own album to "Prodigy", so `AND artist:"The Prodigy"` left only a
   // remix edition released under the other spelling — a perfect-scoring match for the wrong
@@ -175,6 +186,12 @@ export async function fetchAlbumStory(
     return null;
   }
   return { description: prose.text, source: prose.source, relatedNames: [] };
+}
+
+/** What Wikipedia says about an artist, without who is related to them. */
+export async function fetchArtistArticle(artist: string): Promise<AboutStory | null> {
+  const article = await findArtistArticle(artist, getJson);
+  return article && { ...proseOf(article), relatedNames: [] };
 }
 
 /**
@@ -316,23 +333,27 @@ async function wikipediaIntro(
     query?: { pages?: Record<string, { title?: string; extract?: string; missing?: unknown }> };
   }>(url);
   const page = Object.values(payload?.query?.pages ?? {})[0];
+  if (page?.missing !== undefined) {
+    return null;
+  }
+  const { description, source } = proseOf({ title: page?.title ?? title, extract: page?.extract ?? '' });
+  return description ? { text: description, source } : null;
+}
+
+function proseOf({ title, extract }: Pick<Article, 'title' | 'extract'>): { description: string; source: { name: string; url: string } } {
   // Wikipedia's plain-text extract leaves the holes where the markup was — a pronunciation
   // block or a birth-name template becomes a run of spaces mid-sentence. Paragraph breaks are
   // load-bearing (the client splits on them), so only runs *within* a line are collapsed.
-  const text = (page?.extract ?? '')
+  const text = extract
     .replace(/[^\S\n]{2,}/g, ' ')
     .replace(/[^\S\n]+([,.;:])/g, '$1')
     .trim();
-  if (!text || page?.missing !== undefined) {
-    return null;
-  }
-  const canonical = page?.title ?? title;
   return {
-    text: text.slice(0, MAX_DESCRIPTION),
+    description: text.slice(0, MAX_DESCRIPTION),
     source: {
       // The licence requires attribution, and the article is where a reader goes to check it.
       name: 'Wikipedia',
-      url: `https://en.wikipedia.org/wiki/${encodeURIComponent(canonical.replace(/ /g, '_'))}`,
+      url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
     },
   };
 }

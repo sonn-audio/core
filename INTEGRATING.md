@@ -330,6 +330,10 @@ A record can be another edition than the album it is recognized as: a mix or a p
 cannot be told from them. `PATCH /inputs/{id}/records/{recordId}` with `{"edition": "The Nick Launay Mixes"}` (80
 characters at most) keeps which one it is, and the record has it as `edition` from then on; null or an empty text
 takes it away. When the sleeve of that edition is found by its name, `coverUrl` is that one. The `recordId` has a slash in it, so encode it. The `itemId` stays that of the album.
+`GET /inputs/{id}/records/{recordId}/about` tells the story of a record or a CD: `{"description": "…", "source":
+{"name": "Wikipedia", "url": "…"}, "year": 2006, "of": "album"}`. When nobody wrote about the album it is about who made
+it, and `of` is `artist`. Show the source with it. A 404 is [the ordinary answer](#the-story-around-an-item).
+
 A line-in of the type `cd-player` that is no changer keeps its CDs the same way, without `source.record`.
 With Apple Music set up, a record and a CD carry an `itemId` as well: the same album there, to browse or to play. For
 any other service search on its artist and album.
@@ -652,6 +656,7 @@ GET /api/v1/playlists               →  { "items": [ … ], "total": 1 }
 GET /api/v1/waveform?uri=…          →  { "uri": …, "buckets": [ … ] }   404 no-waveform
 GET /api/v1/inputs                  →  { "inputs": [ … ] }
 GET /api/v1/inputs/{id}             →  one input, with what lies in or on it     404 input-not-found
+GET /api/v1/inputs/{id}/records/{recordId}/about  →  the story of that record    404 when there is none
 PATCH /api/v1/inputs/{id}/records/{recordId}  { "edition": "…" | null }  →  204     404 record-not-found
 GET /api/v1/health                  →  { "status": "ok"|"degraded"|"unhealthy", … }
 GET /api/v1/ready                   →  { "ready": true, "phase": "ready" }   503 when not
@@ -1141,6 +1146,8 @@ curl -s http://server:7090/api/v1/items/<id>/about
 by nature (a playlist is somebody's collection; nobody writes about it), and a story that has
 not been assembled yet has nothing to show. Render nothing and move on — a client that treats
 this 404 as a failure will report an outage on the common case.
+
+Of an album it can also say the `year` it came out.
 
 Three things worth knowing:
 

@@ -349,6 +349,7 @@ function harness(): Harness {
     getDiscs: () => [{ disc: 2, album: 'Achtung Baby', artist: 'U2', coverUrl: null, tracks: [{ track: 1, title: 'Zoo Station', artist: 'U2', duration: 276 }] }],
     getRecord: (inputId) => (inputId === 'linein-b' ? { id: 'war/1', track: 2, speed: { rpm: 33.35, nominal: 33.33, deviation: 0.05 }, side: null } : null),
     getRecords: () => [{ id: 'war/1', album: 'War', artist: 'U2', coverUrl: null, tracks: [{ track: 2, title: 'Seconds', artist: 'U2', duration: 190 }] }],
+    describeRecordAbout: async (album, artist) => (artist === 'U2' ? { description: `${album} is their third.`, source: null, year: 1983, of: 'album' } : null),
     setRecordEdition: async (inputId, recordId, edition) => {
       editions.push([inputId, recordId, edition]);
       return recordId === 'war/1';
@@ -2163,6 +2164,13 @@ test('a turntable names the record on it, and the records it knows', async () =>
   const { source } = (await call(h, 'GET', `${API_ROOT}/zones/3`)).json();
   assert.deepEqual([source.record, source.changer], [{ id: 'war/1', track: 2, speed: { rpm: 33.35, nominal: 33.33, deviation: 0.05 }, side: null }, undefined]);
   assert.equal((await call(h, 'GET', `${API_ROOT}/zones/3/records`)).json().records[0].tracks[0].title, 'Seconds');
+});
+
+test('a record tells its story, and one nobody knows has none', async () => {
+  const h = harness();
+  const about = async (id: string) => await call(h, 'GET', `${API_ROOT}/inputs/linein-b/records/${encodeURIComponent(id)}/about`);
+  assert.deepEqual((await about('war/1')).json(), { description: 'War is their third.', source: null, year: 1983, of: 'album' });
+  assert.equal((await about('nope')).statusCode, 404);
 });
 
 test('an unknown input is a different failure from an unknown zone', async () => {

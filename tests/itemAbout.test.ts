@@ -336,3 +336,44 @@ test('about: a source that could not be reached is not remembered as a miss', as
   assert.equal(second?.description, 'A band.', 'the next visit asks again');
   assert.equal(asked, 2);
 });
+
+test('about: a record without an article is told by who made it, once', async () => {
+  const { store, rows } = fakeStore();
+  let asked = 0;
+  const service = new AboutService({
+    describeItem: async () => null,
+    search: async () => emptySearch,
+    store,
+    source: {
+      fetchArtistStory: async () => null,
+      fetchAlbumStory: async (album) => {
+        asked += 1;
+        return album === 'Nux Vomica' ? { description: 'Their second.', source: null, relatedNames: [], year: 2006 } : null;
+      },
+      fetchArtistArticle: async () => ({ description: 'A Dutch band.', source: null, relatedNames: [] }),
+    },
+  });
+  assert.deepEqual(await service.describeRecord('Nux Vomica', 'The Veils'), { description: 'Their second.', source: null, year: 2006, of: 'album' });
+  assert.deepEqual(await service.describeRecord('Naked Truth III', 'Golden Earring'), { description: 'A Dutch band.', source: null, of: 'artist' });
+  await service.describeRecord('Naked Truth III', 'Golden Earring');
+  assert.equal(asked, 2);
+  assert.equal(rows.size, 2);
+});
+
+test('about: a record is asked about again when a source did not answer', async () => {
+  const { store, rows } = fakeStore();
+  const service = new AboutService({
+    describeItem: async () => null,
+    search: async () => emptySearch,
+    store,
+    source: {
+      fetchArtistStory: async () => null,
+      fetchAlbumStory: async () => {
+        throw new EnrichmentUnavailable('musicbrainz 503');
+      },
+      fetchArtistArticle: async () => ({ description: 'A Dutch band.', source: null, relatedNames: [] }),
+    },
+  });
+  assert.equal((await service.describeRecord('Naked Truth III', 'Golden Earring'))?.of, 'artist');
+  assert.equal(rows.size, 0, 'the album may have a story yet');
+});

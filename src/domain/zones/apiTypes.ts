@@ -1234,6 +1234,15 @@ export interface ApiItemAbout {
   similar: ApiBrowseItem[];
   /** Where the prose came from. Free sources require the credit, so it travels with the text. */
   source: { name: string; url: string | null } | null;
+  /** When an album came out, where that is known. */
+  year?: number;
+}
+
+/** The story of a record or a CD that was on a player of the house, or of who it is by when the album has none. */
+export interface ApiRecordAbout extends Pick<ApiItemAbout, 'source' | 'year'> {
+  /** Plain text, paragraphs separated by blank lines. */
+  description: string;
+  of: 'album' | 'artist';
 }
 
 /** A content service, with what it can actually do. */

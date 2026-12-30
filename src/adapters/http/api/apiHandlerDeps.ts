@@ -343,6 +343,7 @@ export function createApiHandlerDeps(
     browse: (id, start, limit) => services.browse.browse(id, start, limit),
     describeItem: (id) => services.browse.describeItem(id),
     describeAbout: (id) => services.about.describeAbout(id),
+    describeRecordAbout: (album, artist) => services.about.describeRecord(album, artist),
     search: (request) => services.browse.search(request),
     collection: {
       describe: () => deps.collection.describe(),

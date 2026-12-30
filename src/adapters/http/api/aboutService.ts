@@ -24,10 +24,10 @@
  * which the contract already documents as the ordinary answer and every client already renders as
  * "nothing here". The next visit finds it cached.
  */
-import { fetchAlbumStory, fetchArtistStory, type AboutStory } from '@/adapters/content/enrichment/aboutSource';
+import { fetchAlbumStory, fetchArtistArticle, fetchArtistStory, type AboutStory } from '@/adapters/content/enrichment/aboutSource';
 import type { AboutStore } from '@/adapters/content/enrichment/aboutStore';
 import { decodeBrowseRef } from '@/domain/media/browseRef';
-import type { ApiBrowseItem, ApiItemAbout, ApiSearchResult } from '@/domain/zones/apiTypes';
+import type { ApiBrowseItem, ApiItemAbout, ApiRecordAbout, ApiSearchResult } from '@/domain/zones/apiTypes';
 import { createLogger } from '@/shared/logging/logger';
 
 /**
@@ -51,6 +51,8 @@ const TELLABLE = new Set(['artist', 'album']);
 export type AboutSourcePort = {
   fetchArtistStory(artist: string): Promise<AboutStory | null>;
   fetchAlbumStory(album: string, artist: string | null): Promise<AboutStory | null>;
+  /** What there is to say about an artist when nobody wrote about the album. */
+  fetchArtistArticle?(artist: string): Promise<AboutStory | null>;
 };
 
 export type AboutServiceDeps = {
@@ -76,9 +78,10 @@ export class AboutService {
   private readonly source: AboutSourcePort;
   /** In-flight fills, so twenty panels asking at once cost one upstream round. */
   private readonly filling = new Map<string, Promise<ApiItemAbout | null>>();
+  private readonly fillingRecords = new Map<string, Promise<ApiRecordAbout | null>>();
 
   public constructor(private readonly deps: AboutServiceDeps) {
-    this.source = deps.source ?? { fetchArtistStory, fetchAlbumStory };
+    this.source = deps.source ?? { fetchArtistStory, fetchAlbumStory, fetchArtistArticle };
   }
 
   /** The about panel for an id, or null when there is nothing to tell — which is a 404. */
@@ -119,6 +122,42 @@ export class AboutService {
   }
 
   /**
+   * The story of a record that lies in no catalogue: it has a name and an artist, and no id to describe. Null while
+   * there is nothing to tell.
+   */
+  public async describeRecord(album: string, artist: string): Promise<ApiRecordAbout | null> {
+    const key = ['record', album.toLowerCase(), artist.toLowerCase()].join('|');
+    const cached = this.deps.store.get<ApiRecordAbout>(key);
+    if (cached?.fresh) {
+      return cached.value;
+    }
+    let fill = this.fillingRecords.get(key);
+    if (!fill) {
+      fill = this.tellRecord(key, album, artist).finally(() => this.fillingRecords.delete(key));
+      this.fillingRecords.set(key, fill);
+    }
+    return cached ? cached.value : await this.within(fill);
+  }
+
+  private async tellRecord(key: string, album: string, artist: string): Promise<ApiRecordAbout | null> {
+    /* A source that did not answer has not said there is nothing, so nothing is kept of it. */
+    let certain = true;
+    const ask = async (of: ApiRecordAbout['of'], story: Promise<AboutStory | null> | undefined): Promise<ApiRecordAbout | null> => {
+      const told = await story?.catch(() => {
+        certain = false;
+        return null;
+      });
+      return told?.description ? { description: told.description, source: told.source, ...(told.year ? { year: told.year } : {}), of } : null;
+    };
+    const about = (await ask('album', this.source.fetchAlbumStory(album, artist || null)))
+      ?? (artist ? await ask('artist', this.source.fetchArtistArticle?.(artist)) : null);
+    if (certain) {
+      this.deps.store.put(key, about);
+    }
+    return about;
+  }
+
+  /**
    * Assembles and stores a story, once per key at a time.
    *
    * Deduplicated because the shape of the traffic is a wall of panels opening the same artist
@@ -149,6 +188,7 @@ export class AboutService {
           description: story.description,
           similar,
           source: story.source,
+          ...(story.year ? { year: story.year } : {}),
         };
         if (!about.description && similar.length === 0) {
           this.deps.store.put(key, null);
@@ -261,7 +301,7 @@ export class AboutService {
   }
 
   /** The story if it arrives in time, otherwise nothing — the work continues either way. */
-  private async within(fill: Promise<ApiItemAbout | null>): Promise<ApiItemAbout | null> {
+  private async within<T>(fill: Promise<T | null>): Promise<T | null> {
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), DEADLINE_MS);

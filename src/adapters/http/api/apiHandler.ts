@@ -48,6 +48,7 @@ import type {
   ApiInputBalance,
   ApiInputDetail,
   ApiItemAbout,
+  ApiRecordAbout,
   ApiSearchResult,
   ApiService,
   ApiFavorite,
@@ -288,6 +289,8 @@ export type ApiHandlerDeps = {
    * contract already accounts for: the client reads 404 as "this server cannot tell that story".
    */
   describeAbout?: (id: string) => Promise<ApiItemAbout | null>;
+  /** The story of a record by its album and its artist; null when there is none, which is a 404. */
+  describeRecordAbout?: (album: string, artist: string) => Promise<ApiRecordAbout | null>;
   /**
    * Signing in to listen: `GET /auth/session`, `POST /auth/login`, `POST /auth/logout`. Optional:
    * a server without it has no such routes, and a client reads the 404 as "nothing to sign in to".
@@ -869,6 +872,19 @@ export class ApiHandler {
         return;
       }
       res.writeHead(204).end();
+      return;
+    }
+
+    const recordAboutMatch = /^\/inputs\/([^/]+)\/records\/([^/]+)\/about$/.exec(pathname);
+    if (recordAboutMatch && method === 'GET') {
+      const recordId = decodeURIComponent(recordAboutMatch[2]!);
+      const record = this.deps.getRecords?.(decodeURIComponent(recordAboutMatch[1]!)).find(({ id }) => id === recordId);
+      const about = record && (await this.deps.describeRecordAbout?.(record.album, record.artist));
+      if (!about) {
+        this.sendJson(res, 404, { error: record ? 'about-not-found' : 'record-not-found' });
+        return;
+      }
+      this.sendJson(res, 200, about);
       return;
     }
 
