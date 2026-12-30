@@ -51,8 +51,8 @@ export class DiscMemory {
   constructor(
     private readonly file: string,
     private readonly lookup: AlbumLookup,
-    /** It became certain what a disc is. */
-    private readonly onKnown?: (inputId: string) => void,
+    /** More is known of a disc than before. */
+    private readonly onLearned?: (inputId: string) => void,
   ) {}
 
   public async load(): Promise<void> {
@@ -129,9 +129,9 @@ export class DiscMemory {
         known.songs = Object.fromEntries(songs.map((song) => [song.number, titleOf(song)]));
         for (const [place, { title: name }] of Object.entries(known.heard)) if (sameTitle(known.songs[place]?.title, name)) this.lay(inputId, known, name!);
         this.log.info('disc in the changer known', { inputId, disc, album: songs[0]!.albumName, tracks: songs.length });
-        this.onKnown?.(inputId);
       }
     }
+    this.onLearned?.(inputId);
     await this.save();
     return this.recall(inputId, disc, track) ?? heard;
   }

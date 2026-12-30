@@ -39,14 +39,14 @@ test('discs of a changer: two songs on their place give the album, and with it t
   assert.deepEqual(await discs.learn('cd', 1, 5, one), one, 'one song can be on any album, so it stays as it was recognized');
   assert.equal(discs.recall('cd', 1, 1), null);
   assert.deepEqual(discs.contents('cd'), [{ disc: 1, album: 'Achtung Baby', artist: 'U2', coverUrl: 'achtung.jpg', tracks: [] }], 'a guess, and not known what else is on it');
-  assert.deepEqual([discs.albumOn('cd', 1), told], [null, []]);
+  assert.deepEqual([discs.albumOn('cd', 1), told], [null, ['cd']]);
 
   const storm = await discs.learn('cd', 1, 4, { title: 'Electrical Storm', artist: 'U2', album: 'Hits' });
   assert.deepEqual([storm.album, storm.coverurl, storm.duration], ['Album best/1', 'best/1.jpg', 204], 'the shortest of the albums that have both');
   assert.equal(discs.recall('cd', 1, 5)!.album, 'Album best/1', 'the first one moves to the album too');
   assert.equal(discs.recall('cd', 1, 1)!.title, 'Even Better Than the Real Thing', 'never heard, still known');
   assert.equal(discs.recall('cd', 2, 1), null);
-  assert.deepEqual([discs.albumOn('cd', 1), discs.albumOn('cd', 2), told], ['Album best/1', null, ['cd']]);
+  assert.deepEqual([discs.albumOn('cd', 1), discs.albumOn('cd', 2), told], ['Album best/1', null, ['cd', 'cd']]);
 
   const [known] = discs.contents('cd');
   assert.deepEqual([known!.disc, known!.album, known!.artist, known!.coverUrl, known!.tracks.map(({ track }) => track)], [1, 'Album best/1', 'U2', 'best/1.jpg', [1, 4, 5]]);

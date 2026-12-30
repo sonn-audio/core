@@ -430,6 +430,8 @@ export function createRuntime(): Runtime {
     discOf: (inputId) => lineInDecks.discOf(inputId),
     trackOf: (inputId) => lineInDecks.trackOf(inputId),
     albumOn: (inputId, disc) => discMemory.albumOn(inputId, disc),
+    songOn: (inputId, disc, track) => discMemory.recall(inputId, disc, track)?.title ?? null,
+    isHeard: (inputId) => lineInMetadataService.isMetadataEnabledForInput(inputId) && requireZoneManager().getAllZoneStates().some(({ mode, audiopath }) => mode === 'play' && parseLineInInputId(audiopath) === inputId),
     show: (inputId, title) => {
       if (lineInActivationService.hasDiscs(inputId)) lineInActivationService.sendCommandIfControllable(inputId, 'text', [title]);
     },

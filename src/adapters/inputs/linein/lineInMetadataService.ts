@@ -764,7 +764,8 @@ export class LineInMetadataService {
     });
   }
 
-  private isMetadataEnabledForInput(inputId: string): boolean {
+  /** Whether what plays on it is to be recognized. */
+  public isMetadataEnabledForInput(inputId: string): boolean {
     return this.inputOf(inputId)?.metadataEnabled !== false;
   }
 

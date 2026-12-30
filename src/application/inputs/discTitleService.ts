@@ -8,13 +8,22 @@ export type DiscTitleServiceDeps = {
   trackOf: (inputId: string) => number | null;
   /** What the disc on that place is called; null as long as that is not certain. */
   albumOn: (inputId: string, disc: number) => string | null;
+  /** What the song on that place is called, once it was recognized. */
+  songOn: (inputId: string, disc: number, track: number) => string | null;
+  /** Whether a room listens to it, so that its songs are being recognized. */
+  isHeard: (inputId: string) => boolean;
   /** Puts it on the display of the player. */
   show: (inputId: string, title: string) => void;
 };
 
-/** Tells a changer what its disc is called, once for every time that disc is put on. */
+const DETECTING = 'Detecting CD';
+
+/**
+ * Tells a changer what its disc is called, once for every time that disc is put on. Of a disc that is not known yet it
+ * says so, and then what its songs are called as they are recognized.
+ */
 export class DiscTitleService {
-  private readonly shown = new Map<string, { disc: number; album: string }>();
+  private readonly shown = new Map<string, { disc: number; title: string }>();
 
   constructor(private readonly deps: DiscTitleServiceDeps) {}
 
@@ -24,10 +33,12 @@ export class DiscTitleService {
     const disc = this.deps.discOf(inputId);
     const before = this.shown.get(inputId);
     if (before && (state === 'stopped' || state === null || before.disc !== disc)) this.shown.delete(inputId);
-    if (state !== 'playing' || disc === null || this.deps.trackOf(inputId) === null) return;
-    const album = this.deps.albumOn(inputId, disc);
-    if (!album || this.shown.get(inputId)?.album === album) return;
-    this.shown.set(inputId, { disc, album });
-    this.deps.show(inputId, plain(album));
+    const track = this.deps.trackOf(inputId);
+    if (state !== 'playing' || disc === null || track === null) return;
+    const last = this.shown.get(inputId)?.title;
+    const title = this.deps.albumOn(inputId, disc) ?? this.deps.songOn(inputId, disc, track) ?? (!last && this.deps.isHeard(inputId) ? DETECTING : null);
+    if (!title || title === last) return;
+    this.shown.set(inputId, { disc, title });
+    this.deps.show(inputId, plain(title));
   }
 }
