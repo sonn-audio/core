@@ -2,7 +2,7 @@ import type { QueueItem, ZoneContext } from '@/application/zones/internal/zoneTy
 import { AudioEventType, AudioType, FileType } from '@/domain/zones/enums';
 import { decodeAudiopath, detectServiceFromAudiopath, encodeAudiopath, isBridgeQueueService } from '@/domain/zones/audiopath';
 import { RADIO_PARADISE_LABELS as RADIO_PARADISE_ID_LABELS, RADIO_PARADISE_PATH_LABELS } from '@/domain/radioparadise/stations';
-import { getMusicAssistantProviderId, getMusicAssistantUserId } from '@/application/zones/internal/musicAssistantProvider';
+import { getMusicAssistantUserId, namesMusicAssistantServer } from '@/application/zones/internal/musicAssistantProvider';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { ConfigPort } from '@/ports/ConfigPort';
 
@@ -72,8 +72,6 @@ export function isSpotifyAudiopath(
 }
 
 export function isMusicAssistantAudiopath(audiopath: string | null | undefined): boolean {
-  const providerLower = getMusicAssistantProviderId().toLowerCase();
-  const userLower = getMusicAssistantUserId().toLowerCase();
   const matches = (value: string | null | undefined): boolean => {
     if (!value) {
       return false;
@@ -82,13 +80,7 @@ export function isMusicAssistantAudiopath(audiopath: string | null | undefined):
     if (lower.startsWith('musicassistant://') || lower.startsWith('musicassistant:') || lower.startsWith('musicassistant@')) {
       return true;
     }
-    if (providerLower && (lower.startsWith(providerLower) || lower.startsWith(`${providerLower}:`))) {
-      return true;
-    }
-    if (userLower && (lower.startsWith(`spotify@${userLower}`) || lower.startsWith(`musicassistant@${userLower}`))) {
-      return true;
-    }
-    return lower.includes('musicassistant');
+    return namesMusicAssistantServer(lower) || lower.includes('musicassistant');
   };
 
   if (matches(audiopath)) {
@@ -131,8 +123,6 @@ export function getInputAudioType(ctx: ZoneContext, audiopathOverride?: string):
   const current = ctx.queueController.current();
   const audiopath = audiopathOverride ?? current?.audiopath ?? ctx.state.audiopath ?? '';
   const lowerAudiopath = audiopath.toLowerCase();
-  const maProvider = getMusicAssistantProviderId().toLowerCase();
-  const maUser = getMusicAssistantUserId().toLowerCase();
   // Detect the real streaming service regardless of audiopath shape: the core is
   // now service-native (`applemusic:track:...`) but legacy Loxone-boundary and
   // stored favourites still carry `spotify@bridge-...`. detectServiceFromAudiopath
@@ -153,9 +143,7 @@ export function getInputAudioType(ctx: ZoneContext, audiopathOverride?: string):
     detectedService === 'musicassistant' ||
     lowerAudiopath.startsWith('musicassistant://') ||
     lowerAudiopath.startsWith('musicassistant:') ||
-    (maProvider && lowerAudiopath.startsWith(maProvider)) ||
-    (maUser && lowerAudiopath.startsWith(`spotify@${maUser}`)) ||
-    (maUser && lowerAudiopath.startsWith(`musicassistant@${maUser}`))
+    namesMusicAssistantServer(lowerAudiopath)
   ) {
     return AudioType.Playlist;
   }
@@ -323,7 +311,7 @@ export function isLikelyHostLabel(value: string): boolean {
 export function resolveSourceName(
   audiotype: number | null | undefined,
   ctx: ZoneContext,
-  _current?: QueueItem | null,
+  current?: QueueItem | null,
 ): string | undefined {
   if (audiotype === null) {
     return undefined;
@@ -333,7 +321,7 @@ export function resolveSourceName(
   }
   if (audiotype === 5) {
     if (ctx.inputMode === 'musicassistant') {
-      return stripSpotifyPrefix(getMusicAssistantProviderId()) || 'musicassistant';
+      return getMusicAssistantUserId(current?.audiopath ?? ctx.state.audiopath);
     }
     // Spotify reports simply as "Spotify" (direct playback and Connect alike),
     // matching the stock Loxone audioserver — not "Spotify Connect" or the bare

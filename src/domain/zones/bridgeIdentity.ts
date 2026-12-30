@@ -131,3 +131,32 @@ export function toLoxoneAudiopath(serviceNative: string, registry: BridgeRegistr
   const kindSegment = isLibrary ? `library-${kind}` : kind;
   return `spotify@${bridge.id}:${kindSegment}:${id}`;
 }
+
+/** `<service>:<slug>:<rest>` without the slug, when that is the slug of this bridge. */
+export function withoutBridgeSlug(audiopath: string, service: string, bridgeId: string): string {
+  const prefix = `${service}:${slugFromBridgeId(bridgeId, service)}:`;
+  return audiopath.toLowerCase().startsWith(prefix.toLowerCase())
+    ? `${service}:${audiopath.slice(prefix.length)}`
+    : audiopath;
+}
+
+/**
+ * Which of a service's accounts an audiopath names, in either of its forms, or null when it names
+ * none of them — as a path does that was made while the service had a single account.
+ */
+export function bridgeIdForAudiopath(
+  audiopath: string | null | undefined,
+  service: string,
+  bridgeIds: readonly string[],
+): string | null {
+  const raw = (audiopath ?? '').trim();
+  const loxone = /^[a-z]+@([^:/]+)/i.exec(raw)?.[1]?.toLowerCase();
+  if (loxone) {
+    return bridgeIds.find((id) => id.toLowerCase() === loxone) ?? null;
+  }
+  const [prefix, slug] = raw.split(':');
+  if (!slug || prefix?.toLowerCase() !== service) {
+    return null;
+  }
+  return bridgeIds.find((id) => slugFromBridgeId(id, service) === slug) ?? null;
+}

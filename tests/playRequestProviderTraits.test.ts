@@ -91,7 +91,7 @@ function makeDeps(provider: string | null): ResolvePlayRequestDeps {
     normalizeSpotifyAudiopath,
     sanitizeStation,
     providerForAudiopath: () => provider,
-    getMusicAssistantProviderId: () => 'musicassistant',
+    getMusicAssistantPrefix: () => 'musicassistant',
   };
 }
 

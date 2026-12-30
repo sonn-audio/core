@@ -324,6 +324,7 @@ import './browseContainerIdentity.test';
 import './outputDelay.test';
 import './outputStreamFormat.test';
 import './musicAssistantAnnouncement.test';
+import './musicAssistantBridges.test';
 import './musicAssistantStreamClear.test';
 import './musicAssistantPodcasts.test';
 import './dlnaPlaybackReadiness.test';

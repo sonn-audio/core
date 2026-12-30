@@ -449,7 +449,9 @@ async function handleMusicAssistantPlayerDiscovery(
     } else {
       raw = (await deps.musicAssistantStreamService.listPlayers()) as unknown[];
       const bridges = deps.configPort.getConfig().content?.streamingServices ?? [];
-      const maBridge = bridges.find((b) => (b?.provider || '').toLowerCase() === 'musicassistant');
+      const maBridge = bridges.find(
+        (b) => (b?.provider || '').toLowerCase() === 'musicassistant' && b.enabled !== false,
+      );
       bridgeId = maBridge?.id ?? null;
       bridgeMode = maBridge?.mode === 'sink' ? 'sink' : 'source';
     }

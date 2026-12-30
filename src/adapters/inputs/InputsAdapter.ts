@@ -111,9 +111,8 @@ export class InputsAdapter implements InputsPort {
 
   public configureMusicAssistant(
     handlers?: Parameters<InputsPort['configureMusicAssistant']>[0],
-    switchAwayHandlers?: Parameters<InputsPort['configureMusicAssistant']>[1],
   ): void {
-    this.deps.musicAssistant.configure(handlers, switchAwayHandlers);
+    this.deps.musicAssistant.configure(handlers);
   }
 
   public syncMusicAssistantZones(...args: Parameters<InputsPort['syncMusicAssistantZones']>): Promise<void> {
@@ -124,8 +123,8 @@ export class InputsAdapter implements InputsPort {
     this.deps.musicAssistant.shutdown();
   }
 
-  public getMusicAssistantProviderId(): string {
-    return this.deps.musicAssistant.getProviderId();
+  public getMusicAssistantProviderIds(): string[] {
+    return this.deps.musicAssistant.getProviderIds();
   }
 
   public startStreamForAudiopath(...args: Parameters<InputsPort['startStreamForAudiopath']>): ReturnType<InputsPort['startStreamForAudiopath']> {

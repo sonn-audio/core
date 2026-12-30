@@ -18,7 +18,8 @@ export type ResolvePlayRequestDeps = {
   normalizeSpotifyAudiopath: (path: string) => string;
   sanitizeStation: (station: string, target: string) => string;
   providerForAudiopath: (audiopath: string) => string | null;
-  getMusicAssistantProviderId: () => string;
+  /** The `<service>` or `<service>:<account>` that opens a Music Assistant path. */
+  getMusicAssistantPrefix: (audiopath: string) => string;
 };
 
 export function resolvePlayRequest(args: {
@@ -49,7 +50,7 @@ export function resolvePlayRequest(args: {
     audioHelpers.isMusicAssistantAudiopath(resolvedTarget);
   let queueAudiopath = isMusicAssistantInitial ? normalizeSpotifyAudiopath(uri) : normalizedTarget;
   if (isMusicAssistantInitial && parentContext?.parent) {
-    const providerPrefix = queueAudiopath.split(':')[0] || deps.getMusicAssistantProviderId();
+    const providerPrefix = deps.getMusicAssistantPrefix(queueAudiopath);
     const parentType = /playlist/i.test(parentContext.parent)
       ? 'playlist'
       : /album/i.test(parentContext.parent)

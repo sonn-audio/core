@@ -2,7 +2,7 @@ import { createLogger } from '@/shared/logging/logger';
 import type { ZoneConfig } from '@/domain/config/types';
 import type { PlaybackSource } from '@/ports/EngineTypes';
 import type { PlaybackMetadata } from '@/ports/types/playback';
-import type { MusicAssistantInputHandlers, MusicAssistantSwitchAwayHandlers } from '@/ports/InputsPort';
+import type { MusicAssistantInputHandlers } from '@/ports/InputsPort';
 import type { MusicAssistantStreamService } from '@/adapters/inputs/musicassistant/musicAssistantStreamService';
 
 /**
@@ -19,9 +19,8 @@ export class MusicAssistantInputService {
     this.streamService = streamService;
   }
 
-  public configure(handlers?: MusicAssistantInputHandlers, switchAwayHandlers?: MusicAssistantSwitchAwayHandlers): void {
+  public configure(handlers?: MusicAssistantInputHandlers): void {
     this.streamService.setInputHandlers(handlers ?? null);
-    this.streamService.setSwitchAwayHandlers(switchAwayHandlers ?? {});
     this.streamService.configureFromConfig();
   }
 
@@ -38,8 +37,8 @@ export class MusicAssistantInputService {
     return this.streamService.getPlaybackSource(zoneId);
   }
 
-  public getProviderId(): string {
-    return this.streamService.getProviderId();
+  public getProviderIds(): string[] {
+    return this.streamService.getProviderIds();
   }
 
   public async startStreamForAudiopath(

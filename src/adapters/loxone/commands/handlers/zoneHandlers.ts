@@ -11,6 +11,7 @@ import {
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
 import type { FavoritesManager } from '@/application/zones/favorites/favoritesManager';
 import { decodeAudiopath } from '@/domain/zones/audiopath';
+import { withoutBridgeSlug } from '@/domain/zones/bridgeIdentity';
 import { isMusicAssistantAudiopath } from '@/application/zones/internal/zoneAudioHelpers';
 import type { PlaybackMetadata } from '@/ports/types/playback';
 import { BASE_LIBRARY, BASE_PLAYLIST, decodeLoxoneId } from '@/adapters/loxone/commands/utils/loxoneIdCodec';
@@ -246,7 +247,9 @@ async function audioServicePlay(
       ) {
         // Strip the service prefix from the native rest so the envelope carries
         // the kind:id tail, matching the legacy `spotify@<account>:kind:id` shape.
-        const tail = rest.slice(rest.indexOf(':') + 1);
+        // The account can be in there as well (`musicassistant:<slug>:track:…`), and is named once.
+        const service = rest.slice(0, rest.indexOf(':'));
+        const tail = withoutBridgeSlug(rest, service, maybeUser).slice(service.length + 1);
         return `spotify@${maybeUser}:${tail}`;
       }
       return `${maybeUser}/${rest}`;

@@ -214,8 +214,8 @@ class FakeInputsPort implements InputsPort {
     /* noop */
   }
 
-  public getMusicAssistantProviderId(): string {
-    return 'musicassistant';
+  public getMusicAssistantProviderIds(): string[] {
+    return ['musicassistant'];
   }
 
   public async startStreamForAudiopath(): Promise<InputStreamResult> {

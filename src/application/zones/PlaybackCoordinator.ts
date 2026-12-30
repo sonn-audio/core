@@ -26,10 +26,7 @@ import type { ProviderKind } from '@/application/playback/types/PlaybackPlan';
 import { OutputRouter } from '@/application/zones/OutputRouter';
 import { QueueController as ZoneQueueController } from '@/application/zones/QueueController';
 import { type ZoneAudioHelpers } from '@/application/zones/internal/zoneAudioHelpers';
-import {
-  setMusicAssistantProviderId,
-  MUSIC_ASSISTANT_PROVIDER_DEFAULT,
-} from '@/application/zones/internal/musicAssistantProvider';
+import { setMusicAssistantProviderIds } from '@/application/zones/internal/musicAssistantProvider';
 import { ZoneRepository } from '@/application/zones/ZoneRepository';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { CoverArtPayload, PlaybackErrorOrigin, PlaybackMetadata, PlaybackSession } from '@/ports/types/playback';
@@ -361,13 +358,12 @@ export class PlaybackCoordinator {
     return this.musicAssistantInputHandlers;
   }
 
-  /** Keep Music Assistant provider detection in sync with the configured bridge. */
-  public refreshMusicAssistantProviderId(): void {
+  /** Keep Music Assistant provider detection in sync with the configured bridges. */
+  public refreshMusicAssistantProviderIds(): void {
     try {
-      const providerId = this.inputsPort.getMusicAssistantProviderId();
-      setMusicAssistantProviderId(providerId);
+      setMusicAssistantProviderIds(this.inputsPort.getMusicAssistantProviderIds());
     } catch {
-      setMusicAssistantProviderId(MUSIC_ASSISTANT_PROVIDER_DEFAULT);
+      setMusicAssistantProviderIds([]);
     }
   }
 

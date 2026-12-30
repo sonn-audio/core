@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { PassThrough } from 'node:stream';
 import { test } from './testHarness';
 import { SendspinClient, type StreamFormat } from '../src/adapters/inputs/musicassistant/sendspinClient';
-import { MusicAssistantStreamService } from '../src/adapters/inputs/musicassistant/musicAssistantStreamService';
+import { MusicAssistantBridgeSession } from '../src/adapters/inputs/musicassistant/musicAssistantBridgeSession';
 import type { ConfigPort } from '../src/ports/ConfigPort';
 import { createLogger } from '../src/shared/logging/logger';
 
@@ -67,7 +67,7 @@ test('a track picked while MA plays gets the new stream, not the running one (#5
     getConfig: () => ({ zones: [], content: {} }),
     getZones: () => [],
   } as unknown as ConfigPort;
-  const service = new MusicAssistantStreamService({ onOutputError: () => undefined } as never, configPort);
+  const service = new MusicAssistantBridgeSession({ onOutputError: () => undefined } as never, configPort);
   const ma = makeClient();
   ma.start();
   ma.audio('old!');

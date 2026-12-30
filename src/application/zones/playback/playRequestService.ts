@@ -19,7 +19,7 @@ import { parseParentContext } from '@/application/zones/policies/ParentContextPo
 import { classifyIsRadio } from '@/application/zones/policies/RadioClassificationPolicy';
 import { enrichMetadata } from '@/application/zones/metadata/MetadataEnricher';
 import { buildQueueForRequest, type QueueBuildResult } from '@/application/zones/queue/QueueBuilder';
-import { getMusicAssistantProviderId } from '@/application/zones/internal/musicAssistantProvider';
+import { getMusicAssistantPrefix } from '@/application/zones/internal/musicAssistantProvider';
 import { isActiveInputMode } from '@/application/zones/playback/guards';
 import { resolveQueueAuthority } from '@/application/zones/playback/queueOps';
 import { resolvePlayRequest } from '@/application/zones/playback/playRequestResolution';
@@ -146,7 +146,7 @@ export class PlayRequestService {
         normalizeSpotifyAudiopath,
         sanitizeStation,
         providerForAudiopath: (audiopath: string) => this.deps.contentPort.providerForAudiopath(audiopath),
-        getMusicAssistantProviderId,
+        getMusicAssistantPrefix,
       },
     });
 

@@ -22,7 +22,7 @@ import {
   parseServiceNativeAudiopath,
   parseTuneInStationId,
 } from '@/domain/zones/audiopath';
-import { buildBridgeRegistry, type BridgeRegistry } from '@/domain/zones/bridgeIdentity';
+import { bridgeIdForAudiopath, buildBridgeRegistry, type BridgeRegistry } from '@/domain/zones/bridgeIdentity';
 import {
   LocalLibraryProvider,
   type LibraryCoverSample,
@@ -1066,11 +1066,16 @@ export class ContentManager {
       const providerSegment = (audiopath.split(':')[0] ?? '').trim();
       const spotify = this.requireSpotify();
       const accounts = spotify.listAccounts();
+      const bridgeIds = accounts
+        .filter((acc) => acc.provider === 'musicassistant')
+        .map((acc) => acc.id.replace(/^spotify@/i, ''));
+      const namedBridgeId = bridgeIdForAudiopath(audiopath, 'musicassistant', bridgeIds);
       const bridgeAccount =
         accounts.find((acc) => acc.provider === 'musicassistant' && acc.id === providerSegment) ??
         accounts.find((acc) => acc.provider === 'musicassistant');
       const providerId =
-        ((providerSegment && spotify.hasProvider(providerSegment) ? providerSegment : null) ??
+        ((namedBridgeId ? `spotify@${namedBridgeId}` : null) ??
+          (providerSegment && spotify.hasProvider(providerSegment) ? providerSegment : null) ??
           bridgeAccount?.id ??
           providerSegment) ||
         'musicassistant';

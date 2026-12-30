@@ -17,6 +17,7 @@ import {
   resolveDisplayAudiotype,
   sanitizeTitle,
 } from '@/application/zones/helpers/stateHelpers';
+import { withoutBridgeSlug } from '@/domain/zones/bridgeIdentity';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import type { QueueAuthority, QueueItem, ZoneContext } from '@/application/zones/internal/zoneTypes';
 import { ZoneRepository } from '@/application/zones/ZoneRepository';
@@ -30,7 +31,8 @@ type QueueControllerDeps = {
   isMusicAssistantAudiopath: (audiopath: string | null | undefined) => boolean;
   providerForAudiopath: (audiopath: string | null | undefined) => string | null;
   resolveBridgeProvider: (rawAudiopath: string | undefined | null) => string | null;
-  getMusicAssistantUserId: () => string;
+  /** The server the audiopath belongs to. */
+  getMusicAssistantUserId: (audiopath?: string) => string;
   getStateAudiotype: (ctx: ZoneContext, item?: QueueItem | null) => number | null;
   getStateFileType: () => number;
   resolveSourceName: (
@@ -625,7 +627,7 @@ export class QueueController {
 
     // Music Assistant bridge content
     if (!forceSpotify && (isMusicAssistant || service === 'musicassistant' || /musicassistant/i.test(rawPath))) {
-      const user = this.deps.getMusicAssistantUserId();
+      const user = this.deps.getMusicAssistantUserId(rawPath);
       // MA's folder resolver decodes the b64 payload itself and keys off the
       // `:<type>:` segment, so it needs the prefixed Loxone audiopath
       // (`spotify@bridge-…:album:b64_…`) — NOT a decoded bare MA URI like
@@ -635,7 +637,7 @@ export class QueueController {
       // pick whichever is still in prefixed form, falling back to pickSourcePath.
       const sourcePath =
         [uri, rawClean].find((p) => p && p.includes(':') && !p.includes('://')) ?? pickSourcePath();
-      const folderId = sourcePath
+      const folderId = withoutBridgeSlug(sourcePath, 'musicassistant', user)
         .replace(/^spotify@[^:]+:/i, '')
         .replace(/^musicassistant@[^:]+:/i, '')
         .replace(/^spotify:/i, '')

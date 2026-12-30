@@ -148,10 +148,6 @@ export type MusicAssistantInputHandlers = {
   updateTiming?: (zoneId: number, elapsed: number, duration: number) => void;
 };
 
-export type MusicAssistantSwitchAwayHandlers = {
-  onSwitchAway?: (zoneId: number) => void;
-};
-
 export interface InputsPort {
   configureAirplay(controller: AirplayController): void;
   setAirplayPlayerResolver(resolver: (zoneId: number) => ZonePlayer | null): void;
@@ -174,13 +170,11 @@ export interface InputsPort {
   syncSpotifyZones(zones: ZoneConfig[], spotifyConfig?: GlobalSpotifyConfig | null): void;
   renameSpotifyZone(zoneId: number, name: string): Promise<void>;
   shutdownSpotify(): Promise<void>;
-  configureMusicAssistant(
-    handlers?: MusicAssistantInputHandlers,
-    switchAwayHandlers?: MusicAssistantSwitchAwayHandlers,
-  ): void;
+  configureMusicAssistant(handlers?: MusicAssistantInputHandlers): void;
   syncMusicAssistantZones(zones: ZoneConfig[]): Promise<void>;
   shutdownMusicAssistant(): void;
-  getMusicAssistantProviderId(): string;
+  /** `spotify@<bridge id>` of every enabled Music Assistant server, in config order. */
+  getMusicAssistantProviderIds(): string[];
   startStreamForAudiopath(
     zoneId: number,
     zoneName: string,

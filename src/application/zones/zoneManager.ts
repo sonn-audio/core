@@ -565,7 +565,7 @@ export class ZoneManager {
    */
   public refreshContentProviders(): void {
     this.contentPort.configureProviders();
-    this.playbackCoordinator.refreshMusicAssistantProviderId();
+    this.playbackCoordinator.refreshMusicAssistantProviderIds();
   }
 
   public async initialize(): Promise<void> {
