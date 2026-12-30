@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { createConfigHandlers } from '../src/adapters/loxone/commands/handlers/configHandlers';
+import { excerptAtJsonError } from '../src/adapters/loxone/commands/utils/payload';
 import { serializeResult } from '../src/adapters/loxone/commands/responses';
 import { LoxoneConfigService } from '../src/adapters/loxone/services/loxoneConfigService';
 import {
@@ -208,6 +209,35 @@ test('a config that is not JSON is turned down and nothing is stored (#477)', as
   assert.equal(keyOf(answer), 'setconfig_result');
   assert.deepEqual((answer as { payload: unknown }).payload, { success: false, error: 'invalid-config' });
   assert.equal(stored, 0);
+});
+
+test('the log shows the text where the config breaks, without serials, uuids or passwords (#550)', () => {
+  const reasonOf = (raw: string): string => {
+    try {
+      JSON.parse(raw);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error('expected broken JSON');
+  };
+  const whole =
+    `[{"${OUR_MAC}":{"master":"504F9411157A","ip":"miniserver","port":80,"pwHash":"s3cr3t",` +
+    '"uuid":"1a2b3c4d-0011-2233-445566778899aabb","players":[]}}]';
+
+  // The start of the config, a port, and then the whole config again (#477).
+  const doubled = `[{"${OUR_MAC}":{"master":"504F9411157A","ip":80${whole}`;
+  const twice = excerptAtJsonError(doubled, reasonOf(doubled));
+  assert.equal(
+    twice,
+    '[{"************":{"master":"************","ip":80[{"************":{"master":"************","ip":"miniserver",',
+  );
+
+  const cut = whole.slice(0, whole.indexOf(',"players"'));
+  const tail = excerptAtJsonError(cut, reasonOf(cut)) ?? '';
+  assert.ok(tail.endsWith(`"uuid":"${'*'.repeat(35)}"`), tail);
+  assert.ok(!tail.includes('s3cr3t'), tail);
+
+  assert.equal(excerptAtJsonError('nonsense', 'no place named'), null);
 });
 
 test('an extension the project now has is no longer one added here, so deleting it in Loxone removes it (#515)', async () => {

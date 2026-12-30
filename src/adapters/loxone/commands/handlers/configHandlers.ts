@@ -8,7 +8,7 @@ import type { KeyObject } from 'node:crypto';
 import type { LoxoneHttpConfig } from '@/config/loxone';
 import { buildEmptyResponse, buildResponse } from '@/adapters/loxone/commands/responses';
 import type { CommandResult, HandlerFn } from '@/adapters/loxone/commands/types';
-import { decodeBase64Segment, safeJsonParse } from '@/adapters/loxone/commands/utils/payload';
+import { decodeBase64Segment, excerptAtJsonError, safeJsonParse } from '@/adapters/loxone/commands/utils/payload';
 import type { LoxoneConfigService } from '@/adapters/loxone/services/loxoneConfigService';
 import { createLogger } from '@/shared/logging/logger';
 import { standingConditions } from '@/shared/conditions/standingConditions';
@@ -204,6 +204,8 @@ export function createConfigHandlers(config: LoxoneHttpConfig, options: ConfigHa
         log.warn('config from the Miniserver rejected; it is not valid JSON', {
           length: decoded.length,
           reason,
+          // The position alone does not say what is wrong there (#550).
+          around: excerptAtJsonError(decoded, reason),
         });
         // It keeps sending the same config, so this stands until one is taken.
         recordMiniserverConfig('rejected', reason ?? '');
