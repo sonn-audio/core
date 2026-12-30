@@ -45,6 +45,8 @@ const SHAZAM_BIT_DEPTH = 16;
 const SHAZAM_BASE_URL = 'https://amp.shazam.com/discovery/v5';
 const LINEIN_ID_START = 1000001;
 const DEFAULT_CAPTURE_SECONDS = 5;
+/** As much as one signature holds. Shazam knows many a less played song by that, and not yet by ten seconds. */
+const LONGER_CAPTURE_SECONDS = 12;
 const DEFAULT_COOLDOWN_MS = 25000;
 const DEFAULT_POLL_INTERVAL_MS = 25000;
 const DEFAULT_SHAZAM_LOCALE = 'en-US';
@@ -334,12 +336,12 @@ export class LineInMetadataService {
           }
         } else {
           this.log.info('line-in metadata lookup returned no match', { inputId });
-          if (allowRetry && targetSeconds <= 5) {
+          if (allowRetry) {
             this.log.info('line-in metadata retrying with longer capture', {
               inputId,
-              seconds: 10,
+              seconds: LONGER_CAPTURE_SECONDS,
             });
-            const retry = this.captureSnippet(inputId, stream, 10, false);
+            const retry = this.captureSnippet(inputId, stream, LONGER_CAPTURE_SECONDS, false);
             this.activeCaptures.set(inputId, retry);
             return;
           }
