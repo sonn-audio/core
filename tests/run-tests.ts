@@ -105,6 +105,7 @@ import './radioSongCovers.test';
 import './albumCover.test';
 import './discMemory.test';
 import './recordMemory.test';
+import './editionCover.test';
 import './recordSides.test';
 import './platterSpeed.test';
 import './recordSound.test';

@@ -207,6 +207,14 @@ export class LineInMetadataService {
     }
   }
 
+  /** Says which edition a record is; the one that plays shows its sleeve at once. False for a record that is not known. */
+  public async setEdition(inputId: string, recordId: string, edition: string | null): Promise<boolean> {
+    if (!(await this.records?.setEdition(inputId, recordId, edition))) return false;
+    const song = this.records!.playing(inputId).id === recordId ? this.records!.song(inputId) : null;
+    if (song) this.applyMetadata(inputId, song);
+    return true;
+  }
+
   public isTurntable(inputId: string): boolean {
     return this.typeOf(inputId) === 'turntable';
   }

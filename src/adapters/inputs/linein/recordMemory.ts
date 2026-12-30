@@ -17,6 +17,8 @@ type Known = {
   at: number;
   /** Which edition of the album it is, as told by its owner. */
   edition?: string;
+  /** The sleeve of that edition; null when it is not to be found, absent while nobody answered. */
+  editionCover?: string | null;
 };
 type Player = {
   records: Record<string, Known>;
@@ -48,19 +50,30 @@ export class RecordMemory {
     private readonly file: string,
     private readonly lookup: AlbumLookup,
     private readonly now: () => number = Date.now,
+    private readonly coverOf: (album: string, artist: string, edition: string) => Promise<string | null> = async () => null,
   ) {}
 
   public async load(): Promise<void> {
     const stored = await readJson<Kept>(this.file);
     if (stored && typeof stored === 'object') this.kept = stored;
+    for (const { records } of Object.values(this.kept)) {
+      for (const [id, record] of Object.entries(records)) void this.findCover(id, record);
+    }
   }
 
   /** The song by the name it has on a record that is known: the one that lies there, or else the last one that has it. */
   public recall(inputId: string, heard: DiscTitle): DiscTitle | null {
     const found = this.find(inputId, heard);
     if (!found) return null;
-    const song = this.kept[inputId]!.records[found.id]!.songs[found.track]!;
-    return song.artist === ANYBODY ? { ...song, artist: heard.artist } : song;
+    const { songs, editionCover } = this.kept[inputId]!.records[found.id]!;
+    const song = songs[found.track]!;
+    return { ...song, ...(song.artist === ANYBODY ? { artist: heard.artist } : {}), ...(editionCover ? { coverurl: editionCover } : {}) };
+  }
+
+  /** The song that is on now, by the name and with the sleeve it has on its record. */
+  public song(inputId: string): DiscTitle | null {
+    const { track } = this.playing(inputId);
+    return track === null ? null : this.recall(inputId, this.kept[inputId]!.heard.at(-1)!);
   }
 
   /** The record that lies there and the song it is at, as far as that is known. */
@@ -79,18 +92,40 @@ export class RecordMemory {
   /** The records that were heard, the last one first. */
   public contents(inputId: string): ApiRecord[] {
     const records = Object.entries(this.kept[inputId]?.records ?? {});
-    return records.sort(([, a], [, b]) => b.at - a.at).map(([id, { songs, edition }]) => ({ ...recordOf(id, songs), ...(edition ? { edition } : {}) }));
+    return records.sort(([, a], [, b]) => b.at - a.at).map(([id, { songs, edition, editionCover }]) => ({
+      ...recordOf(id, songs),
+      ...(edition ? { edition } : {}),
+      ...(editionCover ? { coverUrl: editionCover } : {}),
+    }));
   }
 
-  /** Keeps which edition a record is, or that it is the album as anyone knows it. False for a record that is not known. */
+  /** Keeps which edition a record is, with its sleeve, or that it is the album as anyone knows it. False for a record that is not known. */
   public async setEdition(inputId: string, recordId: string, edition: string | null): Promise<boolean> {
     const records = this.kept[inputId]?.records;
     const record = records && Object.hasOwn(records, recordId) ? records[recordId] : undefined;
     if (!record) return false;
     if (edition) record.edition = edition;
     else delete record.edition;
+    delete record.editionCover;
     await this.keep();
+    await this.findCover(recordId, record);
     return true;
+  }
+
+  private async findCover(id: string, record: Known): Promise<void> {
+    const { edition } = record;
+    if (!edition || record.editionCover !== undefined) return;
+    const { album, artist } = recordOf(id, record.songs);
+    try {
+      const cover = await this.coverOf(album, artist, edition);
+      // It can have been called otherwise in the meantime.
+      if (record.edition !== edition) return;
+      record.editionCover = cover;
+      this.log.info(cover ? 'sleeve of the edition found' : 'no sleeve of the edition', { album, edition });
+      await this.keep();
+    } catch (error) {
+      this.log.debug('sleeve of the edition not found', { album, edition, message: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   /** Takes in what was recognized, and answers with what the song is called from now on. */
@@ -118,6 +153,7 @@ export class RecordMemory {
         record.at = player.at;
         return this.recall(inputId, heard)!;
       }
+      if (player.on !== known.id) void this.findCover(known.id, record);
       player.on = known.id;
       record.at = player.at;
       if (!record.heard.includes(title)) record.heard.push(title);
@@ -148,7 +184,7 @@ export class RecordMemory {
     // What was taken for another record on the strength of the same songs was this one.
     for (const [id, other] of Object.entries(player.records)) {
       if (other.heard.every((title) => record.heard.some((mine) => sameTitle(mine, title)))) {
-        if (other.edition) record.edition = other.edition;
+        if (other.edition) Object.assign(record, { edition: other.edition, editionCover: other.editionCover });
         delete player.records[id];
       }
     }

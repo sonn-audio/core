@@ -82,6 +82,7 @@ import { RecordSoundService, type Lying } from '@/adapters/inputs/linein/recordS
 import { fetchPressings } from '@/adapters/content/enrichment/vinylPressings';
 import { RecordSides } from '@/adapters/inputs/linein/recordSides';
 import { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
+import { findEditionCover } from '@/shared/editionCover';
 import { createAppleAlbumLookup } from '@/shared/appleAlbumLookup';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
 import { createLineInSourceAdapter } from '@/adapters/inputs/linein/lineInSourceAdapter';
@@ -382,7 +383,7 @@ export function createRuntime(): Runtime {
   const albumLookup = createAppleAlbumLookup(['US', 'DE']);
   const discMemory = new DiscMemory(resolveDataDir('linein-discs.json'), albumLookup);
   void discMemory.load();
-  const recordMemory = new RecordMemory(resolveDataDir('linein-records.json'), albumLookup);
+  const recordMemory = new RecordMemory(resolveDataDir('linein-records.json'), albumLookup, Date.now, findEditionCover);
   void recordMemory.load();
   const recordSides = new RecordSides(resolveDataDir('linein-sides.json'), fetchPressings);
   void recordSides.load();
@@ -1139,7 +1140,7 @@ export function createRuntime(): Runtime {
       resolveRecord,
       resolveInputSignal: (inputId: string) => inputSignals.of(inputId),
       resolveRecords,
-      setRecordEdition: (inputId: string, recordId: string, edition: string | null) => recordMemory.setEdition(inputId, recordId, edition),
+      setRecordEdition: (inputId: string, recordId: string, edition: string | null) => lineInMetadataService.setEdition(inputId, recordId, edition),
       resolveBalance: (inputId: string) => (lineInMetadataService.isTurntable(inputId) ? recordSounds.balanceOf(inputId) : null),
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),

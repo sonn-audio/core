@@ -329,7 +329,7 @@ which can take some minutes, and are absent for an album that is not known on vi
 A record can be another edition than the album it is recognized as: a mix or a pressing with the same songs, which
 cannot be told from them. `PATCH /inputs/{id}/records/{recordId}` with `{"edition": "The Nick Launay Mixes"}` (80
 characters at most) keeps which one it is, and the record has it as `edition` from then on; null or an empty text
-takes it away. The `recordId` has a slash in it, so encode it. The `itemId` stays that of the album.
+takes it away. When the sleeve of that edition is found by its name, `coverUrl` is that one. The `recordId` has a slash in it, so encode it. The `itemId` stays that of the album.
 A line-in of the type `cd-player` that is no changer keeps its CDs the same way, without `source.record`.
 With Apple Music set up, a record and a CD carry an `itemId` as well: the same album there, to browse or to play. For
 any other service search on its artist and album.

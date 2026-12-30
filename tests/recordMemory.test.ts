@@ -29,7 +29,7 @@ async function turntable() {
   };
   const make = () => new RecordMemory(file, lookup, () => (state.now += 1_000));
   const records = make();
-  return { records, state, make, play: (title: string, artist = 'U2', name?: string) => records.learn('lp', { title, artist, album: name }) };
+  return { records, state, make, file, lookup, play: (title: string, artist = 'U2', name?: string) => records.learn('lp', { title, artist, album: name }) };
 }
 
 test('records of a turntable: two songs in their order give the record, and one is enough the next time', async () => {
@@ -74,6 +74,31 @@ test('records of a turntable: the edition its owner names is kept, also when the
   assert.deepEqual(records.contents('lp').map(({ id, edition }) => [id, edition]), [['deluxe', 'Mono']]);
   await records.setEdition('lp', 'deluxe', null);
   assert.equal('edition' in records.contents('lp')[0]!, false);
+});
+
+test('records of a turntable: an edition brings its own sleeve, once somebody has answered', async () => {
+  const { records, play, state, file, lookup } = await turntable();
+  await play('Sunday Bloody Sunday');
+  await play('Seconds');
+  await records.setEdition('lp', 'war', 'Mono');
+  assert.equal(records.contents('lp')[0]!.coverUrl, 'war.jpg');
+
+  const answers: Array<string | null | Error> = [new Error('down'), 'mono.jpg', null];
+  const asked: string[] = [];
+  const later = new RecordMemory(file, lookup, () => (state.now += 1_000), async (...what) => {
+    asked.push(what.join('/'));
+    const answer = answers.shift()!;
+    if (answer instanceof Error) throw answer;
+    return answer;
+  });
+  await later.load();
+  await later.setEdition('lp', 'war', 'Mono');
+  assert.deepEqual([later.contents('lp')[0]!.coverUrl, later.song('lp')!.coverurl], ['war.jpg', 'war.jpg']);
+  await later.setEdition('lp', 'war', 'Mono Mix');
+  assert.deepEqual([later.contents('lp')[0]!.coverUrl, later.song('lp')!.coverurl], ['mono.jpg', 'mono.jpg']);
+  await later.setEdition('lp', 'war', null);
+  assert.equal(later.contents('lp')[0]!.coverUrl, 'war.jpg');
+  assert.deepEqual(asked.slice(-1), ['Album war/U2/Mono Mix']);
 });
 
 test('records of a turntable: a record that has all of it takes the place of one that was guessed', async () => {
