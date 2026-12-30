@@ -117,6 +117,23 @@ export interface ApiRecordPlayer {
   track: number | null;
   /** Null until a zone has listened for some 40 seconds, and for a record whose turns cannot be heard. */
   speed: ApiPlatterSpeed | null;
+  /** The side that is up; null while no pressing of the record is known. */
+  side: ApiRecordSide | null;
+}
+
+/** The side of a record that plays, and when it has to be turned. */
+export interface ApiRecordSide {
+  /** Its letter, on over the records of a set. */
+  name: string;
+  /** Which record of the set it is on, from 1; null for a single record. */
+  disc: number | null;
+  /** The last song of the side plays. */
+  last: boolean;
+  /**
+   * When its last song ends, in Unix milliseconds. By the lengths the songs have on the album, so good for minutes
+   * and not for seconds; null while it is not known how far the song is.
+   */
+  ends: number | null;
 }
 
 /** How fast the platter turns, measured from the sound of the record over the last minute. */

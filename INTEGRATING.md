@@ -345,6 +345,11 @@ percent and above zero when it is too fast. It is heard from the record itself, 
 rumble come back with every turn. It takes some 40 seconds of a zone listening, covers the last minute and is null
 until then, when nothing plays, and for a record whose turns are not to be heard.
 
+`side` is the side that is up, for a record of which a pressing is known: `{"name": "C", "disc": 2, "last": false,
+"ends": 1798650000000}`. `disc` is which record of a set, null for a single one; `last` that its last song plays, and
+`ends` when that is over, in Unix milliseconds. It is counted from the lengths of the songs on the album, so show
+minutes. It is null until a song told how far it was.
+
 The same can be asked of the input itself, also while no zone listens to it: `GET /inputs/{id}` is the entry
 of `GET /inputs` with `changer`, `record`, `balance`, `discs` and `records`.
 

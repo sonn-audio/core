@@ -1,5 +1,5 @@
 import type { PressedSong } from '@/adapters/content/enrichment/vinylPressings';
-import type { ApiRecord } from '@/domain/zones/apiTypes';
+import type { ApiRecord, ApiRecordSide } from '@/domain/zones/apiTypes';
 import { createLogger } from '@/shared/logging/logger';
 import { sameTitle } from '@/shared/sameSong';
 import { readJson, writeJson } from '@/shared/utils/file';
@@ -70,6 +70,21 @@ export class RecordSides {
       this.log.debug('sides not found', { album: record.album, message: error instanceof Error ? error.message : String(error) });
     }
   }
+}
+
+/** The side the song is on, and when it is over, for a song that began at `began`. */
+export function sideOf(tracks: ApiRecord['tracks'], track: number | null, began: number | null): ApiRecordSide | null {
+  const song = tracks.find((one) => one.track === track);
+  if (!song?.side) return null;
+  const sides = [...new Set(tracks.map(({ side }) => side))];
+  const rest = tracks.filter(({ side, place = 0 }) => side === song.side && place >= (song.place ?? 0));
+  const known = began !== null && rest.every(({ duration }) => duration > 0);
+  return {
+    name: song.side,
+    disc: sides.length > 2 ? Math.floor(sides.indexOf(song.side) / 2) + 1 : null,
+    last: rest.length === 1,
+    ends: known ? began + rest.reduce((sum, { duration }) => sum + duration, 0) * 1000 : null,
+  };
 }
 
 /** Of the pressings with exactly these songs, the division most of them have; the first one of those that are as common. */

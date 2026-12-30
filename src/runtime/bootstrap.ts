@@ -80,7 +80,7 @@ import { DiscMemory } from '@/adapters/inputs/linein/discMemory';
 import { PlatterSpeedService } from '@/adapters/inputs/linein/platterSpeedService';
 import { RecordSoundService, type Lying } from '@/adapters/inputs/linein/recordSoundService';
 import { fetchPressings } from '@/adapters/content/enrichment/vinylPressings';
-import { RecordSides } from '@/adapters/inputs/linein/recordSides';
+import { RecordSides, sideOf } from '@/adapters/inputs/linein/recordSides';
 import { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
 import { findEditionCover } from '@/shared/editionCover';
 import { createAppleAlbumLookup } from '@/shared/appleAlbumLookup';
@@ -418,7 +418,10 @@ export function createRuntime(): Runtime {
   };
   const resolveRecord = (inputId: string): ApiRecordPlayer | null => {
     const record = lineInMetadataService.recordOn(inputId);
-    return record && { ...record, speed: platterSpeeds.speedOf(inputId) };
+    if (!record) return null;
+    const { id, track, began } = record;
+    const known = recordMemory.contents(inputId).find((one) => one.id === id);
+    return { id, track, speed: platterSpeeds.speedOf(inputId), side: known ? sideOf(recordSides.on(known).tracks, track, began) : null };
   };
   const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService, onPlaying: (inputId, playing) => inputSignals.tell(inputId, 'player', playing), onChange: (inputId, state) => lineInActivationService.deckChanged(inputId, state) });
   const beolinkNetwork = new BeolinkNetwork(configPort);

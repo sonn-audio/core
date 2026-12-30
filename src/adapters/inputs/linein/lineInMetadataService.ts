@@ -65,6 +65,8 @@ export class LineInMetadataService {
   private readonly followed = new Map<string, LineInMetadata | null>();
   /** Those that were on their way when their player was first heard, so that nobody knows how far they are. */
   private readonly placeless = new Set<string>();
+  /** When the song on a record began, for one that told how far it was when it was recognized. */
+  private readonly began = new Map<string, { id: string | null; track: number | null; at: number }>();
   /** The place in the changer that plays, for a player that tells. */
   private readonly places = new Map<string, { disc: number; track: number }>();
   /** Raised with every other track, so that what was recorded of the one before is not taken for it. */
@@ -149,6 +151,7 @@ export class LineInMetadataService {
     this.placeless.clear();
     this.places.clear();
     this.spinning.clear();
+    this.began.clear();
   }
 
   /** The player behind the line-in went to another track: it is listened to again, and then not until the next. */
@@ -192,14 +195,18 @@ export class LineInMetadataService {
   }
 
   /** The record on a turntable; null for a line-in that is none. */
-  public recordOn(inputId: string): Omit<ApiRecordPlayer, 'speed'> | null {
-    return this.records && this.isTurntable(inputId) ? this.records.playing(inputId) : null;
+  public recordOn(inputId: string): (Pick<ApiRecordPlayer, 'id' | 'track'> & { began: number | null }) | null {
+    if (!this.records || !this.isTurntable(inputId)) return null;
+    const on = this.records.playing(inputId);
+    const began = this.began.get(inputId);
+    return { ...on, began: began && began.id === on.id && began.track === on.track ? began.at : null };
   }
 
   /** What was recognized on a turntable, under the name it has on its record. */
-  private async spin(inputId: string, meta: LineInMetadata): Promise<void> {
+  private async spin(inputId: string, meta: LineInMetadata, heardFrom: number): Promise<void> {
     const title = await this.records!.learn(inputId, meta);
     if (this.spinning.get(inputId) !== meta) return;
+    if (meta.offset !== undefined) this.began.set(inputId, { ...this.records!.playing(inputId), at: Math.round(heardFrom - meta.offset * 1000) });
     this.applyMetadata(inputId, title);
     // Which record it is can have changed without the song being called otherwise.
     for (const { id, audiopath } of this.zones.getAllZoneStates()) {
@@ -349,7 +356,7 @@ export class LineInMetadataService {
           }
           if (turns) {
             this.spinning.set(inputId, meta);
-            void this.spin(inputId, meta).catch((error: unknown) => {
+            void this.spin(inputId, meta, startedAt).catch((error: unknown) => {
               this.log.warn('line-in record not learned', { inputId, message: error instanceof Error ? error.message : String(error) });
             });
           }

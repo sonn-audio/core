@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from './testHarness';
 import { fetchPressings, type PressedSong } from '../src/adapters/content/enrichment/vinylPressings';
-import { RecordSides, sidesOf } from '../src/adapters/inputs/linein/recordSides';
+import { RecordSides, sideOf, sidesOf } from '../src/adapters/inputs/linein/recordSides';
 import type { ApiRecord } from '../src/domain/zones/apiTypes';
 
 const TITLES = ['Born to Die', 'Off to the Races', 'Blue Jeans', 'Video Games'];
@@ -74,4 +74,14 @@ test('sides of a record: read from the vinyl among the releases of an album', as
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('sides of a record: which one is up, and when it has to be turned', () => {
+  const onSides = (places: string) => record().tracks.map((song, index) => ({ ...song, ...pressed(places)[index]! }));
+  assert.deepEqual(sideOf(onSides('A1 A2 A3 B1'), 2, 1_000), { name: 'A', disc: null, last: false, ends: 401_000 });
+  assert.deepEqual(sideOf(onSides('A1 A2 A3 B1'), 3, null), { name: 'A', disc: null, last: true, ends: null });
+  assert.deepEqual(sideOf(onSides('A1 B1 C1 C2'), 3, 0), { name: 'C', disc: 2, last: false, ends: 400_000 });
+  assert.equal(sideOf(onSides('A1 A2 B1 B2').map((song) => ({ ...song, duration: song.track === 2 ? 0 : 200 })), 1, 0)!.ends, null);
+  assert.equal(sideOf(record().tracks, 1, 0), null, 'no pressing');
+  assert.equal(sideOf(onSides('A1 A2 B1 B2'), null, 0), null);
 });
