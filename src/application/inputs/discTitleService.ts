@@ -19,11 +19,11 @@ export type DiscTitleServiceDeps = {
 const DETECTING = 'Detecting CD';
 
 /**
- * Tells a changer what its disc is called, once for every time that disc is put on. Of a disc that is not known yet it
- * says so, and then what its songs are called as they are recognized.
+ * Tells a changer what its disc is called, at every track, as the display goes back to the number of the track then. Of a
+ * disc that is not known yet it says so, and then what the song is called once it is recognized.
  */
 export class DiscTitleService {
-  private readonly shown = new Map<string, { disc: number; title: string }>();
+  private readonly shown = new Map<string, { disc: number; track: number; title: string }>();
 
   constructor(private readonly deps: DiscTitleServiceDeps) {}
 
@@ -31,14 +31,14 @@ export class DiscTitleService {
   public update(inputId: string): void {
     const state = this.deps.stateOf(inputId);
     const disc = this.deps.discOf(inputId);
-    const before = this.shown.get(inputId);
-    if (before && (state === 'stopped' || state === null || before.disc !== disc)) this.shown.delete(inputId);
     const track = this.deps.trackOf(inputId);
+    const before = this.shown.get(inputId);
+    if (before && (state === 'stopped' || state === null || before.disc !== disc || before.track !== track)) this.shown.delete(inputId);
     if (state !== 'playing' || disc === null || track === null) return;
     const last = this.shown.get(inputId)?.title;
     const title = this.deps.albumOn(inputId, disc) ?? this.deps.songOn(inputId, disc, track) ?? (!last && this.deps.isHeard(inputId) ? DETECTING : null);
     if (!title || title === last) return;
-    this.shown.set(inputId, { disc, title });
+    this.shown.set(inputId, { disc, track, title });
     this.deps.show(inputId, plain(title));
   }
 }

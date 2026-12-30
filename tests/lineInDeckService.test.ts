@@ -92,7 +92,7 @@ test('line-in player: a device speaks only for its own inputs, and nonsense is n
   assert.deepEqual(heard, [['cd', { state: 'playing', disc: 3, track: 2, position: 1.5 }], ['cd', { state: 'playing' }], ['cd', null], ['cd', null]]);
 });
 
-test('line-in player: a changer is told once what its disc is called, each time the disc is put on', () => {
+test('line-in player: a changer is told what its disc is called, once at every track', () => {
   const { decks, room } = house();
   const albums: Record<number, string> = { 4: 'Sacred Love (Bonus Track Version)' };
   const songs: Record<string, string> = {};
@@ -113,7 +113,8 @@ test('line-in player: a changer is told once what its disc is called, each time 
   };
   assert.deepEqual(hear({ state: 'playing', disc: 4 }), [], 'the disc is still being read');
   assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1 }), ['Sacred Love']);
-  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), []);
+  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1, position: 9 }), []);
+  assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), ['Sacred Love'], 'the next track wiped it off');
   assert.deepEqual(hear({ state: 'paused', disc: 4, track: 2 }), []);
   assert.deepEqual(hear({ state: 'playing', disc: 4, track: 2 }), []);
 
@@ -124,7 +125,7 @@ test('line-in player: a changer is told once what its disc is called, each time 
   assert.deepEqual(hear({ state: 'playing', disc: 1, track: 1 }), []);
   songs['1/1'] = 'Not for Sale';
   assert.deepEqual(hear({ state: 'playing', disc: 1, track: 1 }), ['Not for Sale'], 'one song does not say which album');
-  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 2 }), [], 'it says so only once');
+  assert.deepEqual(hear({ state: 'playing', disc: 1, track: 2 }), ['Detecting CD'], 'the song before is not what plays now');
   albums[1] = 'Nux Vomica';
   assert.deepEqual(hear({ state: 'playing', disc: 1, track: 2 }), ['Nux Vomica'], 'as soon as it is known');
   assert.deepEqual(hear({ state: 'playing', disc: 4, track: 1 }), ['Sacred Love'], 'back on the first one');
