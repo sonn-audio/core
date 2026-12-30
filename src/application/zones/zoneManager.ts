@@ -153,6 +153,7 @@ export type EqualizerUpdateResult = {
 export type ZoneInputController = Pick<
   PlaybackCoordinator,
   | 'playInputSource'
+  | 'clearForLineIn'
   | 'stopInputSource'
   | 'pauseInputSource'
   | 'resumeInputSource'

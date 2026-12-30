@@ -1188,6 +1188,25 @@ test('a line-in that takes no commands is stopped by a pause, and started by a p
   assert.deepEqual(inputsPort.requestLineInStartCalls, [[ctx.id, 'turntable']]);
 });
 
+test('a room that goes to a line-in without a sound plays its old music no more, and a play does not bring it back', () => {
+  const { coordinator, ctx, inputsPort, outputRouter, playbackQueue } = createHarness();
+  inputsPort.lineInTakesCommands = false;
+  playbackQueue.setItems([makeQueueItem({ title: 'One', audiopath: 'applemusic:track:1', unique_id: 'id-1' })], 0);
+  ctx.inputMode = 'queue';
+  ctx.activeInput = 'queue';
+  (ctx.player as unknown as FakePlayer).playUri('applemusic:track:1', { title: 'One' } as never);
+  outputRouter.outputCalls.length = 0;
+
+  coordinator.clearForLineIn(ctx.id);
+  assert.deepEqual([outputRouter.outputCalls.map(({ action }) => action), ctx.inputMode], [['stop'], null]);
+
+  ctx.state.audiopath = 'linein:turntable';
+  ctx.state.mode = 'pause';
+  outputRouter.outputCalls.length = 0;
+  coordinator.handleCommand(ctx.id, 'play');
+  assert.deepEqual([outputRouter.outputCalls, inputsPort.requestLineInStartCalls], [[], [[ctx.id, 'turntable']]]);
+});
+
 test('a room that waits for a sound of its line-in no longer does after a pause', () => {
   const { coordinator, ctx, inputsPort } = createHarness();
   inputsPort.lineInTakesCommands = false;

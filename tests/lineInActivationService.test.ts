@@ -64,28 +64,31 @@ function createSource(): LineInSourcePort & {
   };
 }
 
-function createZones(): ZoneManagerFacade & { patches: Array<Record<string, unknown>>; played: unknown[] } {
+function createZones(): ZoneManagerFacade & { patches: Array<Record<string, unknown>>; played: unknown[]; cleared: unknown[] } {
   const state: Record<number, Record<string, unknown>> = {
     12: { id: 12, name: 'Living', volume: 30, audiopath: '' },
   };
   const patches: Array<Record<string, unknown>> = [];
   const played: unknown[] = [];
+  const cleared: unknown[] = [];
   return {
     patches,
     played,
+    cleared,
     getZoneState: (zoneId: number) => (state[zoneId] ?? null) as never,
     applyPatch: (zoneId: number, patch: Record<string, unknown>) => {
       patches.push({ zoneId, ...patch });
       Object.assign(state[zoneId] ?? {}, patch);
     },
     inputs: {
+      clearForLineIn: (zoneId: number) => void cleared.push([zoneId, state[zoneId]?.audiopath]),
       playInputSource: (zoneId: number, kind: string, source: unknown, metadata: Record<string, unknown>) => {
         played.push({ zoneId, kind, source, metadata });
         // Mirror the real path: a started input leaves the `//` form in the state.
         Object.assign(state[zoneId] ?? {}, { audiopath: metadata.audiopath });
       },
     },
-  } as unknown as ZoneManagerFacade & { patches: Array<Record<string, unknown>>; played: unknown[] };
+  } as unknown as ZoneManagerFacade & { patches: Array<Record<string, unknown>>; played: unknown[]; cleared: unknown[] };
 }
 
 function createConfig(inputs: Array<Record<string, unknown>> = [{ id: 'in-1', name: 'Turntable', iconType: 7 }]) {
@@ -531,4 +534,15 @@ test('an input names the commands its device takes', () => {
   assert.deepEqual(service.commandsOf('jack'), []);
   assert.deepEqual(service.commandsOf('silent'), ['play', 'pause', 'next', 'previous']);
   assert.deepEqual(service.commandsOf('changer'), ['play', 'next', 'disc']);
+});
+
+test('what a room played ends when it goes to a line-in that has no sound yet, and only then', () => {
+  const { service, zones } = createService({ inputs: [{ id: 'in-1' }, { id: 'in-2' }] });
+  zones.applyPatch(12, { audiopath: 'applemusic:track:1', mode: 'play' });
+  service.activateLineIn(12, 'in-1');
+  assert.deepEqual(zones.cleared, [[12, 'applemusic:track:1']]);
+  service.activateLineIn(12, 'in-1');
+  assert.equal(zones.cleared.length, 1, 'it waits already');
+  service.activateLineIn(12, 'in-2');
+  assert.equal(zones.cleared.length, 2);
 });

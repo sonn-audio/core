@@ -446,6 +446,17 @@ export class PlaybackCoordinator {
     handleStopInputSource({ coordinator: this.buildInputCoordinator(), zoneId });
   }
 
+  /** The room goes over to a line-in that has no sound yet: what it played ends here, as nothing takes its place. */
+  public clearForLineIn(zoneId: number): void {
+    const ctx = this.zoneRepo.get(zoneId);
+    if (!ctx) return;
+    this.stopExternalInputSessions(zoneId, ctx.inputMode, 'linein');
+    this.stopSpotifyOutputs(ctx.outputs);
+    const session = ctx.player.stop();
+    this.dispatchOutputs(ctx, ctx.outputs, 'stop', session ?? ctx.player.getSession());
+    this.setInputMode(ctx, null);
+  }
+
   public pauseInputSource(zoneId: number): void {
     handlePauseInputSource({ coordinator: this.buildInputCoordinator(), zoneId });
   }

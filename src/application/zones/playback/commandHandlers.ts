@@ -703,9 +703,9 @@ function releaseLineInOnStop(coordinator: CommandCoordinator, ctx: ZoneContext):
   coordinator.requestLineInStop(inputId);
 }
 
-/** The line-in the zone is on. */
+/** The line-in the zone is on. One that waits for its sound still has what it played before in its queue. */
 function lineInOf(ctx: ZoneContext): string | null {
-  return parseLineInInputId(ctx.queueController.current()?.audiopath ?? ctx.state.audiopath ?? '') || null;
+  return parseLineInInputId(ctx.state.audiopath ?? '') || parseLineInInputId(ctx.queueController.current()?.audiopath ?? '') || null;
 }
 
 /**

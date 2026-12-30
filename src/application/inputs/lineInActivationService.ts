@@ -141,7 +141,7 @@ export class LineInActivationService {
       this.waiting.add(inputId);
       this.ensureLineInWatch(zoneId, inputId);
       this.clearActiveLineIn(zoneId);
-      this.overwriteLineInState(zoneId, inputId, NO_SIGNAL_TITLE, (meta ?? this.resolveLineInMeta(inputId)).iconType, 'pause');
+      this.waitForSound(zoneId, inputId, (meta ?? this.resolveLineInMeta(inputId)).iconType);
       return;
     }
     this.waiting.delete(inputId);
@@ -286,7 +286,7 @@ export class LineInActivationService {
     const stream = session?.stream ?? null;
     if (!stream) {
       this.log.info('line-in ingest pending; waiting for stream', { zoneId, inputId });
-      this.overwriteLineInState(zoneId, inputId, NO_SIGNAL_TITLE, iconType, 'pause');
+      this.waitForSound(zoneId, inputId, iconType);
       return;
     }
 
@@ -440,6 +440,13 @@ export class LineInActivationService {
       this.startLineInPlayback(zoneId, inputId, title, iconType);
     });
     this.lineInWatchByZone.set(zoneId, { inputId, stop });
+  }
+
+  /** The room is on the input and has nothing to play yet, so what it did play has to end. */
+  private waitForSound(zoneId: number, inputId: string, iconType: number): void {
+    const audiopath = this.zones.getZoneState(zoneId)?.audiopath;
+    if (audiopath !== `linein:${inputId}` && audiopath !== `linein://${inputId}`) this.zones.inputs.clearForLineIn(zoneId);
+    this.overwriteLineInState(zoneId, inputId, NO_SIGNAL_TITLE, iconType, 'pause');
   }
 
   private overwriteLineInState(
