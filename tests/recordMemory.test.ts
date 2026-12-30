@@ -61,6 +61,21 @@ test('records of a turntable: two songs in their order give the record, and one 
   assert.deepEqual(later.playing('lp'), { id: null, track: null }, 'nobody knows what lies there after a while');
 });
 
+test('records of a turntable: the edition its owner names is kept, also when the record turns out to be a longer album', async () => {
+  const { records, play, make } = await turntable();
+  await play('The Refugee');
+  await play('Two Hearts Beat as One');
+  assert.equal(await records.setEdition('lp', 'nope', 'Mono'), false);
+  assert.equal(await records.setEdition('lp', 'war', 'Mono'), true);
+  const later = make();
+  await later.load();
+  assert.equal(later.contents('lp')[0]!.edition, 'Mono');
+  await play('Endless Deep');
+  assert.deepEqual(records.contents('lp').map(({ id, edition }) => [id, edition]), [['deluxe', 'Mono']]);
+  await records.setEdition('lp', 'deluxe', null);
+  assert.equal('edition' in records.contents('lp')[0]!, false);
+});
+
 test('records of a turntable: a record that has all of it takes the place of one that was guessed', async () => {
   const { records, play } = await turntable();
   await play('Drowning Man', 'U2', 'Album deluxe');

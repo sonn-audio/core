@@ -150,6 +150,7 @@ export type ApiSurfaceDeps = {
   resolveRecord?: (inputId: string) => ApiRecordPlayer | null;
   resolveInputSignal?: (inputId: string) => boolean | null;
   resolveRecords?: (inputId: string) => ApiRecord[];
+  setRecordEdition?: (inputId: string, recordId: string, edition: string | null) => Promise<boolean>;
   resolveBalance?: (inputId: string) => ApiInputBalance | null;
   /** A record of a turntable with the sides its songs are on, as far as they are known. */
   withSides?: (inputId: string, record: ApiRecord) => ApiRecord;
@@ -641,6 +642,7 @@ export function createApiHandlerDeps(
     getDiscs: (inputId) => deps.resolveDiscs?.(inputId) ?? [],
     getRecord: (inputId) => deps.resolveRecord?.(inputId) ?? null,
     getBalance: (inputId) => deps.resolveBalance?.(inputId) ?? null,
+    setRecordEdition: async (inputId, recordId, edition) => (await deps.setRecordEdition?.(inputId, recordId, edition)) ?? false,
     getStation: (zoneId) => deps.zoneManager.stationOf(zoneId),
     getRecords: (inputId) =>
       (deps.resolveRecords?.(inputId) ?? []).map((found) => {

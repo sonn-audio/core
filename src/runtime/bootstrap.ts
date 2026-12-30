@@ -1139,6 +1139,7 @@ export function createRuntime(): Runtime {
       resolveRecord,
       resolveInputSignal: (inputId: string) => inputSignals.of(inputId),
       resolveRecords,
+      setRecordEdition: (inputId: string, recordId: string, edition: string | null) => recordMemory.setEdition(inputId, recordId, edition),
       resolveBalance: (inputId: string) => (lineInMetadataService.isTurntable(inputId) ? recordSounds.balanceOf(inputId) : null),
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),

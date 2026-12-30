@@ -192,6 +192,8 @@ export interface ApiRecord {
   coverUrl: string | null;
   /** The album at Apple Music, for `/browse` and `/play`; absent without that service. */
   itemId?: string;
+  /** Which edition of the album it is, when somebody said so: a mix or a pressing that cannot be recognized. */
+  edition?: string;
   /** Absent when it was not played since the listening history began, or that is switched off. */
   played?: ApiRecordPlays;
   /**

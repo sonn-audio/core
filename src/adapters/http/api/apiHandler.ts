@@ -209,6 +209,8 @@ export type ApiHandlerDeps = {
   getStation?: (zoneId: number) => ApiStation | null;
   /** The records that were played on the turntable behind an input, or the CDs in its changer, the last one first. */
   getRecords?: (inputId: string) => ApiRecord[];
+  /** False for a record this input does not know. */
+  setRecordEdition?: (inputId: string, recordId: string, edition: string | null) => Promise<boolean>;
   /** What a zone is streaming right now, for `format`. */
   getStreamFormat: (zoneId: number) => ApiAudioFormat | null;
   /** This run of playback's counters; null when the room is not playing. */
@@ -400,6 +402,9 @@ function serializeAnalysisEvent(event: AudioAnalysisEvent): Record<string, unkno
  * caller from that period gets told where things went, never served.
  */
 const LEGACY_ROOT = '/api';
+
+/** An edition stands in one line under a sleeve. */
+const MAX_EDITION = 80;
 
 /** How long an idle SSE stream waits before emitting a comment to keep proxies from closing it. */
 const SSE_KEEPALIVE_MS = 25_000;
@@ -847,6 +852,23 @@ export class ApiHandler {
         records: this.deps.getRecords?.(id) ?? [],
       };
       this.sendJson(res, 200, detail);
+      return;
+    }
+
+    const recordMatch = /^\/inputs\/([^/]+)\/records\/([^/]+)$/.exec(pathname);
+    if (recordMatch && method === 'PATCH') {
+      const body = await this.readJsonBodyOrFail(req, res);
+      if (!body) return;
+      const edition = typeof body.edition === 'string' ? body.edition.trim() : body.edition;
+      if (edition !== null && (typeof edition !== 'string' || edition.length > MAX_EDITION)) {
+        this.sendJson(res, 400, { error: 'invalid-edition' });
+        return;
+      }
+      if (!(await this.deps.setRecordEdition?.(decodeURIComponent(recordMatch[1]!), decodeURIComponent(recordMatch[2]!), edition || null))) {
+        this.sendJson(res, 404, { error: 'record-not-found' });
+        return;
+      }
+      res.writeHead(204).end();
       return;
     }
 

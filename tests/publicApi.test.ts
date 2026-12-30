@@ -111,6 +111,7 @@ let coverAsks: Array<{ zoneId: number; targetSize: number }> = [];
 let zoneCover: { data: Buffer; mime?: string } | string | null = null;
 let inputSelections: Array<{ zoneId: number; inputId: string }> = [];
 let discsAsked: Array<[zoneId: number, disc: number]> = [];
+let editions: Array<[inputId: string, recordId: string, edition: string | null]> = [];
 let alertCalls: Array<Record<string, unknown>> = [];
 let alertResult: { success: boolean; action: 'on' | 'off'; reason?: string } | null = null;
 let analysisListener: ((event: AudioAnalysisEvent) => void) | null = null;
@@ -147,6 +148,7 @@ function harness(): Harness {
   zoneCover = { data: Buffer.from('jpegbytes'), mime: 'image/png' };
   inputSelections = [];
   discsAsked = [];
+  editions = [];
   alertCalls = [];
   alertResult = { success: true, action: 'on' };
   analysisListener = null;
@@ -347,6 +349,10 @@ function harness(): Harness {
     getDiscs: () => [{ disc: 2, album: 'Achtung Baby', artist: 'U2', coverUrl: null, tracks: [{ track: 1, title: 'Zoo Station', artist: 'U2', duration: 276 }] }],
     getRecord: (inputId) => (inputId === 'linein-b' ? { id: 'war/1', track: 2, speed: { rpm: 33.35, nominal: 33.33, deviation: 0.05 } } : null),
     getRecords: () => [{ id: 'war/1', album: 'War', artist: 'U2', coverUrl: null, tracks: [{ track: 2, title: 'Seconds', artist: 'U2', duration: 190 }] }],
+    setRecordEdition: async (inputId, recordId, edition) => {
+      editions.push([inputId, recordId, edition]);
+      return recordId === 'war/1';
+    },
     getInputLabel: (inputId) => (inputId === 'linein-a' ? 'BeoSound 9000' : null),
     getStreamFormat: () => null,
     getAudioAnalysisFormat: () => ({ sampleRate: 44100, channels: 2, bitDepth: 16 }),
@@ -2140,6 +2146,14 @@ test('an input says what lies in or on it, whether a zone listens or not', async
   assert.deepEqual([table.changer, table.record, table.discs, table.records[0].album], [null, { id: 'war/1', track: 2, speed: { rpm: 33.35, nominal: 33.33, deviation: 0.05 } }, [], 'War']);
   const none = await call(h, 'GET', `${API_ROOT}/inputs/linein-c`);
   assert.deepEqual([none.statusCode, none.json().error], [404, 'input-not-found']);
+});
+
+test('a record is told which edition it is', async () => {
+  const h = harness();
+  const tell = async (id: string, body: unknown) => (await call(h, 'PATCH', `${API_ROOT}/inputs/linein-b/records/${encodeURIComponent(id)}`, body)).statusCode;
+  assert.deepEqual([await tell('war/1', { edition: ' Mono ' }), await tell('war/1', { edition: '' }), await tell('nope', { edition: null })], [204, 204, 404]);
+  assert.deepEqual([await tell('war/1', {}), await tell('war/1', { edition: 'x'.repeat(81) })], [400, 400]);
+  assert.deepEqual(editions, [['linein-b', 'war/1', 'Mono'], ['linein-b', 'war/1', null], ['linein-b', 'nope', null]]);
 });
 
 test('a turntable names the record on it, and the records it knows', async () => {

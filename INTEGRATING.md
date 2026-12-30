@@ -325,6 +325,11 @@ Where a vinyl pressing of the album is known (MusicBrainz), every track of it al
 there: `{"track": 14, "side": "C", "place": 2, …}`. The letters run on over the records of a set, so C is the front of
 the second one, and the tracks come in the order of the record. They are looked up after the record was first listed,
 which can take some minutes, and are absent for an album that is not known on vinyl.
+
+A record can be another edition than the album it is recognized as: a mix or a pressing with the same songs, which
+cannot be told from them. `PATCH /inputs/{id}/records/{recordId}` with `{"edition": "The Nick Launay Mixes"}` (80
+characters at most) keeps which one it is, and the record has it as `edition` from then on; null or an empty text
+takes it away. The `recordId` has a slash in it, so encode it. The `itemId` stays that of the album.
 A line-in of the type `cd-player` that is no changer keeps its CDs the same way, without `source.record`.
 With Apple Music set up, a record and a CD carry an `itemId` as well: the same album there, to browse or to play. For
 any other service search on its artist and album.
@@ -642,6 +647,7 @@ GET /api/v1/playlists               →  { "items": [ … ], "total": 1 }
 GET /api/v1/waveform?uri=…          →  { "uri": …, "buckets": [ … ] }   404 no-waveform
 GET /api/v1/inputs                  →  { "inputs": [ … ] }
 GET /api/v1/inputs/{id}             →  one input, with what lies in or on it     404 input-not-found
+PATCH /api/v1/inputs/{id}/records/{recordId}  { "edition": "…" | null }  →  204     404 record-not-found
 GET /api/v1/health                  →  { "status": "ok"|"degraded"|"unhealthy", … }
 GET /api/v1/ready                   →  { "ready": true, "phase": "ready" }   503 when not
 GET /api/v1/zones/{id}/cover        →  the image itself        404 when the zone has none

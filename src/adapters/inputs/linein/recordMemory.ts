@@ -15,6 +15,8 @@ type Known = {
   heard: string[];
   /** When it was last heard. */
   at: number;
+  /** Which edition of the album it is, as told by its owner. */
+  edition?: string;
 };
 type Player = {
   records: Record<string, Known>;
@@ -77,7 +79,18 @@ export class RecordMemory {
   /** The records that were heard, the last one first. */
   public contents(inputId: string): ApiRecord[] {
     const records = Object.entries(this.kept[inputId]?.records ?? {});
-    return records.sort(([, a], [, b]) => b.at - a.at).map(([id, { songs }]) => recordOf(id, songs));
+    return records.sort(([, a], [, b]) => b.at - a.at).map(([id, { songs, edition }]) => ({ ...recordOf(id, songs), ...(edition ? { edition } : {}) }));
+  }
+
+  /** Keeps which edition a record is, or that it is the album as anyone knows it. False for a record that is not known. */
+  public async setEdition(inputId: string, recordId: string, edition: string | null): Promise<boolean> {
+    const records = this.kept[inputId]?.records;
+    const record = records && Object.hasOwn(records, recordId) ? records[recordId] : undefined;
+    if (!record) return false;
+    if (edition) record.edition = edition;
+    else delete record.edition;
+    await this.keep();
+    return true;
   }
 
   /** Takes in what was recognized, and answers with what the song is called from now on. */
@@ -115,10 +128,14 @@ export class RecordMemory {
       for (const song of player.heard) song.albums ??= await this.albumsWith(song);
       await this.settle(inputId, player);
     }
+    await this.keep();
+    return this.recall(inputId, heard) ?? heard;
+  }
+
+  private async keep(): Promise<void> {
     await writeJson(this.file, this.kept).catch((error: unknown) => {
       this.log.warn('records not kept', { message: error instanceof Error ? error.message : String(error) });
     });
-    return this.recall(inputId, heard) ?? heard;
   }
 
   private async settle(inputId: string, player: Player): Promise<void> {
@@ -130,7 +147,10 @@ export class RecordMemory {
     record.heard = player.heard.filter((song) => trackOf(record, song) !== null).map(({ title }) => title!);
     // What was taken for another record on the strength of the same songs was this one.
     for (const [id, other] of Object.entries(player.records)) {
-      if (other.heard.every((title) => record.heard.some((mine) => sameTitle(mine, title)))) delete player.records[id];
+      if (other.heard.every((title) => record.heard.some((mine) => sameTitle(mine, title)))) {
+        if (other.edition) record.edition = other.edition;
+        delete player.records[id];
+      }
     }
     player.records[album] = record;
     player.on = album;
