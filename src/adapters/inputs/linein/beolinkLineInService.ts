@@ -10,6 +10,8 @@ import { createLogger } from '@/shared/logging/logger';
 /** A room that starts the line-in anew stops it first. */
 const LET_GO_MS = 1_500;
 const RETRY_MS = 10_000;
+/** The other side of a record is on well within this; a product goes to sleep after a quarter of an hour or so. */
+const REST_MS = 10 * 60_000;
 /** On the line input of a Core a groove without music is at -35 to -50 dB, and a needle that is up at -90. */
 const SIGNAL: Signal = { thresholdDb: -60, holdMs: 2_000 };
 
@@ -31,9 +33,13 @@ export type BeolinkLineInDeps = {
   isChosen: (inputId: string) => boolean;
   /** What is on, for the rooms that play the line-in. */
   show: (inputId: string, track: { title?: string; artist?: string; album?: string; coverurl?: string }) => void;
+  /** Whether something sounds on it, also while no room is on the line-in; null while that is not known. */
+  onSignal?: (inputId: string, signal: boolean | null) => void;
+  /** How long a silent product is listened to without a room. */
+  restMs?: number;
   /** A search on the network, for when BeoLink is not in use yet. */
   findProducts: () => Promise<{ jid: string; host: string; name: string }[]>;
-  openProduct?: (address: string) => BeolinkLineInProduct;
+  openProduct?: (address: string | (() => string)) => BeolinkLineInProduct;
 };
 
 type LineIn = {
@@ -48,6 +54,14 @@ type LineIn = {
   /** Listened to, and nothing sounds. */
   quiet: boolean;
   product: BeolinkLineInProduct | null;
+  /** Tells what the product is on, for as long as the line-in is there. */
+  doorman: BeolinkLineInProduct | null;
+  /** The product is on this source, for whoever; null while it has not told. */
+  isOn: boolean | null;
+  /** It was silent for so long that it is left alone until the product goes to it anew. */
+  rests: boolean;
+  /** Ends listening for a signal only; there while no room is on the line-in and the product is on it. */
+  watch: Promise<(() => Promise<void>) | null> | null;
   starting: boolean;
   since: number;
   letGo: NodeJS.Timeout | null;
@@ -64,7 +78,7 @@ const COMMANDS: ReadonlySet<string> = new Set<ProductCommand>(['play', 'pause', 
 export class BeolinkLineInService {
   private readonly log = createLogger('Audio', 'BeolinkLineIn');
   private readonly lineIns = new Map<string, LineIn>();
-  private readonly openProduct: (address: string) => BeolinkLineInProduct;
+  private readonly openProduct: (address: string | (() => string)) => BeolinkLineInProduct;
   private started = false;
 
   constructor(private readonly deps: BeolinkLineInDeps) {
@@ -95,7 +109,8 @@ export class BeolinkLineInService {
     }
     for (const [inputId, { leader, place, signal }] of wanted) {
       if (this.lineIns.has(inputId)) continue;
-      this.lineIns.set(inputId, { inputId, place, leader, lease: this.deps.network.open(place), wanted: false, leave: null, signal, quiet: false, product: null, starting: false, since: 0, letGo: null, retry: null });
+      this.lineIns.set(inputId, { inputId, place, leader, lease: this.deps.network.open(place), wanted: false, leave: null, signal, quiet: false, product: null, doorman: null, isOn: null, rests: false, watch: null, starting: false, since: 0, letGo: null, retry: null });
+      if (signal) this.attend(this.lineIns.get(inputId)!);
     }
   }
 
@@ -117,6 +132,7 @@ export class BeolinkLineInService {
     const lineIn = this.lineIns.get(inputId);
     if (!lineIn) return;
     lineIn.wanted = true;
+    lineIn.rests = false;
     if (lineIn.letGo) clearTimeout(lineIn.letGo);
     lineIn.letGo = null;
     void this.listen(lineIn);
@@ -171,6 +187,7 @@ export class BeolinkLineInService {
     lineIn.starting = true;
     lineIn.quiet = true;
     try {
+      await this.endWatch(lineIn);
       let over = false;
       const leave = await this.deps.network.listenForSignal(
         place,
@@ -192,6 +209,7 @@ export class BeolinkLineInService {
       }
       lineIn.leave = leave;
       lineIn.since = Date.now();
+      if (lineIn.quiet) this.tell(lineIn, false);
       this.follow(lineIn);
       this.log.info('listening to a source of a product', { inputId, product: leader.name, source: leader.source.name, quiet: lineIn.quiet });
     } catch (err) {
@@ -208,6 +226,7 @@ export class BeolinkLineInService {
     if (!this.isWanted(lineIn)) return;
     const { inputId } = lineIn;
     lineIn.quiet = !sound;
+    this.tell(lineIn, Boolean(sound));
     if (sound?.kind === 'pipe' && sound.stream) {
       this.deps.registry.start(inputId, sound.stream, {
         format: { sampleRate: sound.sampleRate ?? 48_000, channels: 2, bitDepth: 16, pcmFormat: 's16le' },
@@ -217,7 +236,7 @@ export class BeolinkLineInService {
   }
 
   private isWanted(lineIn: LineIn): boolean {
-    return lineIn.wanted && this.lineIns.get(lineIn.inputId) === lineIn;
+    return lineIn.wanted && this.isThere(lineIn);
   }
 
   /** A line input has nothing to tell; a radio has its station and what is on. */
@@ -265,6 +284,7 @@ export class BeolinkLineInService {
     lineIn.quiet = false;
     lineIn.product?.stop();
     lineIn.product = null;
+    this.tell(lineIn, lineIn.isOn === false ? false : null);
     this.deps.registry.stop(lineIn.inputId, 'beolink-ended');
   }
 
@@ -276,11 +296,112 @@ export class BeolinkLineInService {
     const { leave } = lineIn;
     if (!leave) return;
     this.silence(lineIn);
-    void leave().catch((err: unknown) => this.log.debug('session not left cleanly', { inputId: lineIn.inputId, message: message(err) }));
+    void leave()
+      .catch((err: unknown) => this.log.debug('session not left cleanly', { inputId: lineIn.inputId, message: message(err) }))
+      .then(() => this.watch(lineIn));
+  }
+
+  /**
+   * A turntable is put on by hand, whether a room is on it or not. The product goes to its line input by itself then,
+   * and stays there long after the last sound, so what it says it plays is no signal. For as long as it is on this
+   * source, and only then, it is listened to: asked for a source it is not on, it would leave what it plays. After a
+   * long silence it is let go, for with a listener it would not go to sleep.
+   */
+  private attend(lineIn: LineIn): void {
+    const address = this.deps.network.addressOf(lineIn.leader.jid);
+    if (!address) {
+      setTimeout(() => this.isThere(lineIn) && this.attend(lineIn), RETRY_MS).unref();
+      return;
+    }
+    lineIn.doorman = this.openProduct(() => this.deps.network.addressOf(lineIn.leader.jid) ?? address);
+    lineIn.doorman.on('news', (news) => {
+      if (news.type !== 'source' || !this.isThere(lineIn)) return;
+      lineIn.isOn = news.source.id === sourceIdOf(lineIn.leader) && news.state !== 'stop';
+      if (!lineIn.isOn) lineIn.rests = false;
+      if (lineIn.isOn) this.watch(lineIn);
+      else if (lineIn.watch) void this.endWatch(lineIn).then(() => this.tell(lineIn, false));
+      else if (!lineIn.leave) this.tell(lineIn, false);
+    });
+    lineIn.doorman.start();
+  }
+
+  private watch(lineIn: LineIn): void {
+    if (!lineIn.signal || !lineIn.isOn || lineIn.rests || !this.isThere(lineIn) || lineIn.wanted || lineIn.watch || lineIn.leave || lineIn.starting) return;
+    const { inputId, leader, place } = lineIn;
+    let sounds = false;
+    let over = false;
+    let silence: NodeJS.Timeout | undefined;
+    const heard = (sound: boolean): void => {
+      sounds = sound;
+      clearTimeout(silence);
+      if (!sound) {
+        silence = setTimeout(() => {
+          if (over || lineIn.watch !== watch) return;
+          lineIn.rests = true;
+          void this.endWatch(lineIn).then(() => lineIn.rests && lineIn.isOn && this.tell(lineIn, null));
+        }, this.deps.restMs ?? REST_MS);
+        silence.unref();
+      }
+      this.tell(lineIn, sound);
+    };
+    const watch: LineIn['watch'] = this.deps.network
+      .listenForSignal(
+        place,
+        leader,
+        lineIn.signal,
+        (sound) => {
+          if (over || lineIn.watch !== watch) return;
+          // Only whether there is any matters.
+          if (sound?.kind === 'pipe') sound.stream?.resume();
+          heard(sound !== null);
+        },
+        (dismissed) => {
+          over = true;
+          clearTimeout(silence);
+          if (lineIn.watch !== watch) return;
+          lineIn.watch = null;
+          this.tell(lineIn, null);
+          // Taken out there: not again until the product goes to it anew.
+          if (dismissed) lineIn.rests = true;
+          else setTimeout(() => this.watch(lineIn), RETRY_MS).unref();
+        },
+      )
+      .then((leave) => {
+        if (!over && lineIn.watch === watch && !sounds) heard(false);
+        this.log.info('waiting for a sound on a source of a product', { inputId, product: leader.name, source: leader.source.name });
+        return leave;
+      })
+      .catch((err: unknown) => {
+        this.log.debug('no word on whether a source of a product sounds', { inputId, message: message(err) });
+        if (lineIn.watch === watch) {
+          lineIn.watch = null;
+          setTimeout(() => this.watch(lineIn), RETRY_MS).unref();
+        }
+        return null;
+      });
+    lineIn.watch = watch;
+  }
+
+  private async endWatch(lineIn: LineIn): Promise<void> {
+    const { watch } = lineIn;
+    lineIn.watch = null;
+    const leave = await watch;
+    await leave?.().catch((err: unknown) => this.log.debug('session not left cleanly', { inputId: lineIn.inputId, message: message(err) }));
+  }
+
+  private isThere(lineIn: LineIn): boolean {
+    return this.lineIns.get(lineIn.inputId) === lineIn;
+  }
+
+  private tell(lineIn: LineIn, signal: boolean | null): void {
+    if (this.isThere(lineIn)) this.deps.onSignal?.(lineIn.inputId, signal);
   }
 
   private remove(lineIn: LineIn): void {
+    this.tell(lineIn, null);
     this.lineIns.delete(lineIn.inputId);
+    lineIn.doorman?.stop();
+    void this.endWatch(lineIn);
     this.end(lineIn);
     lineIn.lease.release();
   }

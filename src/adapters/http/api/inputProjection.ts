@@ -27,6 +27,7 @@ export type LineInForApi = {
   iconType: number;
   controllable?: boolean;
   metadataEnabled?: boolean;
+  signal?: boolean | null;
 };
 
 export function toApiInput(input: LineInForApi): ApiInput {
@@ -38,5 +39,6 @@ export function toApiInput(input: LineInForApi): ApiInput {
     icon: ICONS[input.iconType] ?? 'line-in',
     controllable: input.controllable === true,
     reportsMetadata: input.metadataEnabled === true,
+    signal: input.signal ?? null,
   };
 }

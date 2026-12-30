@@ -451,6 +451,8 @@ data: {"type":"favorites.changed","id":3,"count":4}
 data: {"type":"recents.changed","id":3}
 
 data: {"type":"collection.changed","state":"ready","updatedAt":"2026-12-26T12:00:00.000Z"}
+
+data: {"type":"inputs.changed","id":"linein-ms3h9f42","signal":true}
 ```
 
 `zone.changed` always carries the **complete zone**, never a patch — you never need to
@@ -1387,7 +1389,7 @@ admin UI. What is configured is listed here, and there may be none:
 {
   "inputs": [
     { "id": "linein-ms3h9f42", "name": "BeoSound 9000", "icon": "cd-player",
-      "controllable": true, "reportsMetadata": true }
+      "controllable": true, "reportsMetadata": true, "signal": false }
   ]
 }
 ```
@@ -1407,6 +1409,11 @@ MasterLink bus, say — the ordinary `POST /zones/{id}/pause`, `/next` and so on
 device. For a turntable or a bare jack it is `false`: selecting it is the whole
 interaction, and transport commands change nothing audible. `reportsMetadata` says whether
 `track` will ever be more than blank.
+
+`signal` says whether something sounds on the input, also when no zone listens: a turntable plays
+on by itself, and is put on by hand. It is `null` while the server cannot tell, which is so for a
+source that only measures its input while a zone plays it. `inputs.changed` on the event stream,
+with the input's `id` and its `signal`, says when it changes.
 
 `icon` is a hint for choosing an artwork: `line-in`, `cd-player`, `computer`, `imac`,
 `ipod`, `mobile`, `radio`, `screen`, `turntable`. **Treat the list as open.**

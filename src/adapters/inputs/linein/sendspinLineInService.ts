@@ -120,6 +120,8 @@ export class SendspinLineInService {
     hookRegistry: SendspinHookRegistryPort,
     configPort: ConfigPort,
     deps: SendspinLineInDeps = {},
+    /** Whether something sounds on an input; null when its source does not say. */
+    private readonly onSignal: (inputId: string, signal: boolean | null) => void = () => undefined,
   ) {
     this.registry = registry;
     this.hookRegistry = hookRegistry;
@@ -276,6 +278,8 @@ export class SendspinLineInService {
       onSourceSignalChanged: (_session, signal) => {
         const inputId = this.mappings.get(clientId)?.inputId;
         this.log.info('sendspin line-in signal changed', { clientId, inputId, signal });
+        // `absent` from a source that does not stream can mean that it does not measure.
+        if (inputId) this.onSignal(inputId, signal === 'present' ? true : this.activeSources.has(clientId) ? false : null);
         if (signal === 'present') this.startAgain(clientId);
       },
       /*
@@ -307,6 +311,7 @@ export class SendspinLineInService {
       },
       onSourceStreamEnd: () => {
         this.stopActiveSource(clientId, 'sendspin-stream-ended');
+        this.forgetSignal(clientId);
       },
       /*
        * roles/source/v1.md (1.0.0-rc2): a server MUST accept flac and pcm at 16 or 24 bits, 1 or 2
@@ -330,9 +335,15 @@ export class SendspinLineInService {
       },
       onDisconnected: () => {
         this.stopActiveSource(clientId, 'sendspin-disconnected');
+        this.forgetSignal(clientId);
       },
     });
     this.hookStops.set(clientId, stop);
+  }
+
+  private forgetSignal(clientId: string): void {
+    const inputId = this.mappings.get(clientId)?.inputId;
+    if (inputId) this.onSignal(inputId, null);
   }
 
   /** Start a wanted input that is not streaming: its new session never heard the `start`. */

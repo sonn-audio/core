@@ -31,6 +31,7 @@ class FakeProduct extends EventEmitter {
 
 function house() {
   const events: string[] = [];
+  const signals: (boolean | null)[] = [];
   const shown: object[] = [];
   const products: FakeProduct[] = [];
   const registry = new LineInIngestRegistry();
@@ -55,6 +56,8 @@ function house() {
       },
     },
     registry,
+    onSignal: (_id, signal) => void signals.push(signal),
+    restMs: 40,
     isPlaying: () => world.playing,
     isChosen: () => world.chosen,
     show: (_id, track) => void shown.push(track),
@@ -65,7 +68,7 @@ function house() {
       return product as unknown as BeolinkLineInProduct;
     },
   });
-  return { service, registry, world, events, shown, products };
+  return { service, registry, world, events, signals, shown, products };
 }
 
 test('BeoLink line-in: a source of a product is heard for as long as a room plays it, with its moments', async () => {
@@ -165,4 +168,39 @@ test('BeoLink line-in: without a sound there is no signal, and it is back with t
   await wait(1600);
   assert.equal(events.at(-1), 'leave');
   service.stop();
+});
+
+test('BeoLink line-in: a turntable that is put on is noticed without a room, and left alone after a long silence', async () => {
+  const { service, registry, world, events, signals, products } = house();
+  world.inputs = [{ id: 'turntable', name: 'Turntable', source: { type: 'beolink', jid: CORE, source: 'linein', sourceType: 'LINE IN' } }];
+  service.start();
+  service.refresh();
+  const [product] = products;
+  const on = (source: string, state: string) => product!.emit('news', { type: 'source', source: { id: `${source}:${CORE}`, name: source }, state });
+  // On something else it is not asked for its line input.
+  on('spotify', 'play');
+  await wait(5);
+  assert.deepEqual([events, signals.at(-1)], [['place'], false]);
+  on('linein', 'play');
+  await wait(5);
+  assert.deepEqual([events.at(-1), signals.at(-1)], ['listen linein true', false]);
+  world.sound(true);
+  await wait(60);
+  assert.deepEqual([events.at(-1), signals.at(-1), registry.getSession('turntable')], ['listen linein true', true, null]);
+  world.sound(false);
+  assert.equal(signals.at(-1), false);
+  await wait(60);
+  assert.deepEqual([events.at(-1), signals.at(-1)], ['leave', null]);
+  // That it is still on it is no reason to begin again; that it goes to it anew is.
+  on('linein', 'play');
+  await wait(5);
+  assert.equal(events.at(-1), 'leave');
+  on('linein', 'stop');
+  assert.equal(signals.at(-1), false);
+  on('linein', 'play');
+  await wait(5);
+  assert.equal(events.at(-1), 'listen linein true');
+  service.stop();
+  await wait(5);
+  assert.deepEqual([events.includes('no place'), events.at(-1), product!.running], [true, 'leave', false]);
 });

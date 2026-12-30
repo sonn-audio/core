@@ -66,6 +66,7 @@ import { resolveZoneOutputProtocol } from '@/application/zones/outputProtocol';
 import type { AudioServerConfig } from '@/domain/config/types';
 import { PlaybackService } from '@/application/playback/PlaybackService';
 import { AirplayInputService } from '@/adapters/inputs/airplay/airplayInputService';
+import { InputSignals } from '@/application/inputs/inputSignals';
 import { LineInMetadataService } from '@/adapters/inputs/linein/lineInMetadataService';
 import { BeolinkLineInService } from '@/adapters/inputs/linein/beolinkLineInService';
 import { SendspinLineInService } from '@/adapters/inputs/linein/sendspinLineInService';
@@ -368,7 +369,8 @@ export function createRuntime(): Runtime {
   const serverHeartbeat = new ServerHeartbeat(miniserverConnections);
   const miniserverAlertEvents = new MiniserverAlertEvents(miniserverConnections);
   const sendspinHookRegistry = new SendspinHookRegistry();
-  const sendspinLineInService = new SendspinLineInService(lineInRegistry, sendspinHookRegistry, configPort);
+  const inputSignals = new InputSignals((id, signal) => apiEventHub.publishCollectionChanged({ type: 'inputs.changed', id, signal }));
+  const sendspinLineInService = new SendspinLineInService(lineInRegistry, sendspinHookRegistry, configPort, undefined, (inputId, signal) => inputSignals.tell(inputId, 'sound', signal));
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);
   const lineInActivation = new LineInActivationRegistry();
   const albumLookup = createAppleAlbumLookup(['US', 'DE']);
@@ -377,7 +379,7 @@ export function createRuntime(): Runtime {
   const recordMemory = new RecordMemory(resolveDataDir('linein-records.json'), albumLookup);
   void recordMemory.load();
   const lineInMetadataService = new LineInMetadataService(lineInRegistry, discMemory, recordMemory);
-  const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService });
+  const lineInDecks = new LineInDeckService({ zones: () => requireZoneManager(), titles: lineInMetadataService, onPlaying: (inputId, playing) => inputSignals.tell(inputId, 'player', playing) });
   const beolinkNetwork = new BeolinkNetwork(configPort);
   const beolinkLineInService = new BeolinkLineInService({
     configPort,
@@ -386,6 +388,7 @@ export function createRuntime(): Runtime {
     isPlaying: (inputId) => requireZoneManager().getAllZoneStates().some(({ mode, audiopath }) => mode === 'play' && parseLineInInputId(audiopath) === inputId),
     isChosen: (inputId) => requireZoneManager().getAllZoneStates().some(({ mode, audiopath }) => mode !== 'stop' && parseLineInInputId(audiopath) === inputId),
     show: (inputId, track) => lineInMetadataService.applyMetadata(inputId, track),
+    onSignal: (inputId, signal) => inputSignals.tell(inputId, 'sound', signal),
     findProducts: () => outputDiscovery.beolink({}),
   });
   // One long-lived owner of zone→line-in state, shared by every adapter that can
@@ -1089,6 +1092,7 @@ export function createRuntime(): Runtime {
       resolveChanger,
       resolveDiscs: (inputId: string) => discMemory.contents(inputId),
       resolveRecord: (inputId: string) => lineInMetadataService.recordOn(inputId),
+      resolveInputSignal: (inputId: string) => inputSignals.of(inputId),
       resolveRecords: (inputId: string) => (resolveChanger(inputId) ? discMemory.everHeard(inputId) : recordMemory.contents(inputId)),
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),

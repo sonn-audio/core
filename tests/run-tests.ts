@@ -207,6 +207,7 @@ import './beolinkOutput.test';
 import './beolinkAppRooms.test';
 import './beolinkInputService.test';
 import './beolinkLineInService.test';
+import './inputSignals.test';
 import './mixedGroup.test';
 import './sendspinCastDelay.test';
 import './beolinkSharedSources.test';

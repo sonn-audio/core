@@ -331,8 +331,8 @@ function harness(): Harness {
     },
     listAudioServers: () => ({ selfId: 'SELF', servers: [] }),
     getInputs: () => [
-      { id: 'linein-a', name: 'BeoSound 9000', icon: 'cd-player', controllable: true, reportsMetadata: true },
-      { id: 'linein-b', name: 'Turntable', icon: 'turntable', controllable: false, reportsMetadata: false },
+      { id: 'linein-a', name: 'BeoSound 9000', icon: 'cd-player', controllable: true, reportsMetadata: true, signal: true },
+      { id: 'linein-b', name: 'Turntable', icon: 'turntable', controllable: false, reportsMetadata: false, signal: null },
     ],
     selectInput: (zoneId, inputId) => {
       if (inputId !== 'linein-a' && inputId !== 'linein-b') return false;

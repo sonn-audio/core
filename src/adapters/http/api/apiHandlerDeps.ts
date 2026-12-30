@@ -147,6 +147,7 @@ export type ApiSurfaceDeps = {
   resolveChanger?: (inputId: string) => ApiChanger | null;
   resolveDiscs?: (inputId: string) => ApiDisc[];
   resolveRecord?: (inputId: string) => ApiRecordPlayer | null;
+  resolveInputSignal?: (inputId: string) => boolean | null;
   resolveRecords?: (inputId: string) => ApiRecord[];
   /** What a zone is streaming, for `format`; see toApiAudioFormat. */
   resolveStreamFormat: (zoneId: number) => ApiAudioFormat | null;
@@ -407,6 +408,7 @@ export function createApiHandlerDeps(
           iconType: input.iconType,
           controllable: record?.controllable,
           metadataEnabled: record?.metadataEnabled,
+          signal: deps.resolveInputSignal?.(input.id) ?? null,
         });
       });
     },

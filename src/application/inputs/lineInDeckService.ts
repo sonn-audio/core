@@ -22,6 +22,8 @@ export type LineInDeckServiceDeps = {
     /** The player no longer tells what it plays, so the sound has to be listened to again. */
     unfollow(inputId: string): void;
   };
+  /** Whether the player plays, for whoever wants to know without listening; null when it no longer tells. */
+  onPlaying?: (inputId: string, playing: boolean | null) => void;
 };
 
 /** The clock of a room runs by itself; it is set right only when it is this far off. */
@@ -49,6 +51,7 @@ export class LineInDeckService {
   /** `null` for a player that does not tell what it does. */
   public hear(inputId: string, news: DeckNews | null): void {
     const before = this.decks.get(inputId);
+    this.deps.onPlaying?.(inputId, news ? news.state === 'playing' : null);
     if (!news) {
       if (this.decks.delete(inputId)) this.deps.titles.unfollow(inputId);
       return;

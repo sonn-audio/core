@@ -618,6 +618,13 @@ export interface ApiCollectionChangedEvent {
   updatedAt: string | null;
 }
 
+/** Something began to sound on an input, or it went quiet, whether a zone listens to it or not. */
+export interface ApiInputsChangedEvent {
+  type: 'inputs.changed';
+  id: string;
+  signal: boolean | null;
+}
+
 /** A group came up or changed: rooms joined or left, or another room leads it. */
 export interface ApiGroupChangedEvent {
   type: 'group.changed';
@@ -639,7 +646,8 @@ export type ApiEvent =
   | ApiQueueChangedEvent
   | ApiFavoritesChangedEvent
   | ApiRecentsChangedEvent
-  | ApiCollectionChangedEvent;
+  | ApiCollectionChangedEvent
+  | ApiInputsChangedEvent;
 
 /**
  * A zone's 10-band equalizer, in dB per ISO band.
@@ -909,6 +917,11 @@ export interface ApiInput {
   controllable: boolean;
   /** Whether the input reports what is playing, so `track` can be more than blank. */
   reportsMetadata: boolean;
+  /**
+   * Whether something sounds on it, also when no zone listens: a turntable plays on by itself. Null while the
+   * server cannot tell. `inputs.changed` says when it changes.
+   */
+  signal: boolean | null;
 }
 
 /** One input with what lies in or on it, whether a zone listens to it or not. */
