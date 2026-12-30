@@ -29,8 +29,7 @@ const EXCERPT_REACH = 60;
  * mask is as long as what it hides, so the parser's position still points at the right character.
  */
 export function excerptAtJsonError(raw: string, reason: string | null): string | null {
-  const position = /at position (\d+)/.exec(reason ?? '')?.[1];
-  const at = position ? Number(position) : /Unexpected end/.test(reason ?? '') ? raw.length : null;
+  const at = jsonErrorPosition(reason) ?? (/Unexpected end/.test(reason ?? '') ? raw.length : null);
   if (at === null) {
     return null;
   }
@@ -43,4 +42,28 @@ export function excerptAtJsonError(raw: string, reason: string | null): string |
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-(?:[0-9a-f]{4}-)?[0-9a-f]{12,16}/gi, stars)
     .replace(/(?<![0-9a-z])(?:[0-9a-f]{2}[:-]?){5}[0-9a-f]{2}(?![0-9a-z])/gi, stars);
   return masked.slice(Math.max(0, at - EXCERPT_REACH), at + EXCERPT_REACH);
+}
+
+/**
+ * The whole config out of one the Miniserver wrote double, or null when `raw` is anything else.
+ *
+ * Filling in its own address, a Miniserver can write the config up to that address, the port, and
+ * then the whole config from the start: `[{"…":{"master":"…","ip":80[{"…":{"master":"…","ip":…`
+ * (#477, #550). Only that is taken: what follows the break has to be JSON by itself, and what
+ * comes before it has to be the beginning of that same text and a number.
+ */
+export function wholeOfDoubledConfig(raw: string, reason: string | null): unknown {
+  const at = jsonErrorPosition(reason);
+  if (at === null) {
+    return null;
+  }
+  const whole = raw.slice(at);
+  const beginning = /^(.*"ip":)\d+$/s.exec(raw.slice(0, at))?.[1];
+  return beginning && whole.startsWith(beginning) ? safeJsonParse<unknown>(whole) : null;
+}
+
+/** The position the parser's message names, or null when it names none. */
+function jsonErrorPosition(reason: string | null): number | null {
+  const position = /at position (\d+)/.exec(reason ?? '')?.[1];
+  return position ? Number(position) : null;
 }

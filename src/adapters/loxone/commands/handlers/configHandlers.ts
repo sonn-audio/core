@@ -8,7 +8,12 @@ import type { KeyObject } from 'node:crypto';
 import type { LoxoneHttpConfig } from '@/config/loxone';
 import { buildEmptyResponse, buildResponse } from '@/adapters/loxone/commands/responses';
 import type { CommandResult, HandlerFn } from '@/adapters/loxone/commands/types';
-import { decodeBase64Segment, excerptAtJsonError, safeJsonParse } from '@/adapters/loxone/commands/utils/payload';
+import {
+  decodeBase64Segment,
+  excerptAtJsonError,
+  safeJsonParse,
+  wholeOfDoubledConfig,
+} from '@/adapters/loxone/commands/utils/payload';
 import type { LoxoneConfigService } from '@/adapters/loxone/services/loxoneConfigService';
 import { createLogger } from '@/shared/logging/logger';
 import { standingConditions } from '@/shared/conditions/standingConditions';
@@ -196,29 +201,38 @@ export function createConfigHandlers(config: LoxoneHttpConfig, options: ConfigHa
       }
 
       const decoded = decodeBase64Segment(decodeURIComponent(encoded));
-      const parsed = safeJsonParse<unknown>(decoded);
+      let parsed = safeJsonParse<unknown>(decoded);
       if (!parsed) {
         // Said, and at warn: the answer alone told nobody. A Miniserver sent the same broken config
         // every 20 seconds for hours, and the server looked as if no config had come at all (#477).
         const reason = jsonParseError(decoded);
-        log.warn('config from the Miniserver rejected; it is not valid JSON', {
-          length: decoded.length,
-          reason,
-          // The position alone does not say what is wrong there (#550).
-          around: excerptAtJsonError(decoded, reason),
-        });
-        // It keeps sending the same config, so this stands until one is taken.
-        recordMiniserverConfig('rejected', reason ?? '');
-        standingConditions.raise('miniserver-config', 'config', '', reason ?? 'not valid JSON');
-        return buildResponse(command, 'setconfig', {
-          success: false,
-          error: 'invalid-config',
-        });
+        parsed = wholeOfDoubledConfig(decoded, reason);
+        log.warn(
+          parsed
+            ? 'config from the Miniserver is corrupt JSON; the complete config inside it is used'
+            : 'config from the Miniserver rejected; it is not valid JSON',
+          {
+            length: decoded.length,
+            reason,
+            // The position alone does not say what is wrong there (#550).
+            around: excerptAtJsonError(decoded, reason),
+          },
+        );
+        if (!parsed) {
+          // It keeps sending the same config, so this stands until one is taken.
+          recordMiniserverConfig('rejected', reason ?? '');
+          standingConditions.raise('miniserver-config', 'config', '', reason ?? 'not valid JSON');
+          return buildResponse(command, 'setconfig', {
+            success: false,
+            error: 'invalid-config',
+          });
+        }
       }
 
       const before = configService.getCurrentConfigInfo().crc32 ?? null;
       const crc32 = await configService.setRawAudioConfig({
         raw: parsed,
+        // As received, corrupt or not: the Miniserver compares its checksum with the one of this.
         rawString: decoded,
       });
       recordMiniserverConfig(crc32 !== null && crc32 === before ? 'unchanged' : 'applied');

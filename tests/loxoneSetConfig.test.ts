@@ -211,6 +211,39 @@ test('a config that is not JSON is turned down and nothing is stored (#477)', as
   assert.equal(stored, 0);
 });
 
+test('a config the Miniserver wrote double is taken from its complete part, and nothing else is (#550)', async () => {
+  const taken: Array<{ raw: unknown; rawString: string }> = [];
+  const handlers = createConfigHandlers({} as never, {
+    notifier: {} as never,
+    configService: {
+      getCurrentConfigInfo: () => ({ crc32: null, extensions: [] }),
+      setRawAudioConfig: async (payload: { raw: unknown; rawString: string }) => {
+        taken.push(payload);
+        return 'abcd1234';
+      },
+    } as never,
+    configPort: {} as never,
+    contentManager: {} as never,
+    spotifyInputService: {} as never,
+  });
+  const push = async (text: string): Promise<unknown> => {
+    const answer = await handlers.setConfig(`audio/cfg/setconfig/${Buffer.from(text).toString('base64')}`);
+    return (answer as { payload: unknown }).payload;
+  };
+  // A Miniserver Compact: its own Audioserver comes first, and the entry of this one is cut.
+  const own = '{"504F9411157A":{"master":"504F9411157A","ip":"localhost","port":80,"name":"Říčany","players":[]}}';
+  const cut = `[${own},{"${OUR_MAC}":{"master":"504F9411157A","ip":`;
+  const whole = `${cut}"miniserver","port":80,"players":[{"playerid":3}]}}]`;
+
+  assert.deepEqual(await push(`${cut}80${whole}`), { crc32: 'abcd1234', extensions: [] });
+  assert.deepEqual(taken, [{ raw: JSON.parse(whole), rawString: `${cut}80${whole}` }], 'the text stays as received');
+
+  const refused = { success: false, error: 'invalid-config' };
+  assert.deepEqual(await push(`${cut}80${whole.replace('localhost', 'elsewhere')}`), refused, 'another beginning');
+  assert.deepEqual(await push(`${cut}80${whole.slice(0, -2)}`), refused, 'the second part is not whole either');
+  assert.equal(taken.length, 1);
+});
+
 test('the log shows the text where the config breaks, without serials, uuids or passwords (#550)', () => {
   const reasonOf = (raw: string): string => {
     try {
