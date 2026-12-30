@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
-import { zoneTransportCapabilities } from '../src/application/zones/playback/transportCapabilities';
+import { zoneTransportCapabilities, type TransportSource } from '../src/application/zones/playback/transportCapabilities';
 import { toLoxoneZoneState, type LoxoneTransport } from '../src/adapters/loxone/ws/zoneStateProjection';
 import { AudioType, FileType } from '../src/domain/zones/enums';
 import type { ZoneState } from '../src/domain/zones/zoneState';
@@ -11,8 +11,8 @@ import type { ZoneState } from '../src/domain/zones/zoneState';
 /** The rule `QueueController.isLocalQueueAuthority` applies, for the authorities used here. */
 const isLocal = (authority: unknown) => !authority || authority === 'local' || authority === 'applemusic';
 
-const capabilities = (inputMode: string, authority?: string) =>
-  zoneTransportCapabilities({ inputMode: inputMode as any, queue: { authority: authority as any } }, isLocal);
+const capabilities = (inputMode: string | null, authority?: string, source?: TransportSource) =>
+  zoneTransportCapabilities({ inputMode: inputMode as any, queue: { authority: authority as any } }, isLocal, source);
 
 test('a zone playing from its own queue can do everything', () => {
   const all = { skip: true, seek: true, shuffle: true, repeat: true };
@@ -36,6 +36,24 @@ test('an input with nobody to pass a command to can do none of it', () => {
   const none = { skip: false, seek: false, shuffle: false, repeat: false };
   assert.deepEqual(capabilities('bluetooth'), none);
   assert.deepEqual(capabilities('dlna'), none);
+});
+
+test('a radio station has no next, no order and no end', () => {
+  const station = capabilities('queue', 'local', { loneStation: { tracks: false } });
+  assert.deepEqual([station.skip, station.shuffle, station.repeat], [false, false, false]);
+  // Radio Paradise from its block files is a run of tracks: those can be stepped through.
+  const paradise = capabilities('queue', 'local', { loneStation: { tracks: true } });
+  assert.deepEqual([paradise.skip, paradise.shuffle, paradise.repeat], [true, false, false]);
+  // A phone that took the room over says for itself what it takes.
+  assert.equal(capabilities('airplay', 'local', { loneStation: { tracks: false } }).skip, true);
+});
+
+test('a line-in is stepped only when its device takes commands, playing or not', () => {
+  const none = { skip: false, seek: false, shuffle: false, repeat: false };
+  for (const mode of ['linein', 'queue', null]) {
+    assert.deepEqual(capabilities(mode, 'local', { lineIn: { controllable: false } }), none, `turntable ${mode}`);
+    assert.deepEqual(capabilities(mode, 'local', { lineIn: { controllable: true } }), { ...none, skip: true }, `changer ${mode}`);
+  }
 });
 
 // --- what the app is told ---------------------------------------------------------

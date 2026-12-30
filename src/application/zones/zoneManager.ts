@@ -89,8 +89,10 @@ import {
 import {
   createZoneAudioHelpers,
   isRadioAudiopath,
+  parseLineInInputId,
   type ZoneAudioHelpers,
 } from '@/application/zones/internal/zoneAudioHelpers';
+import { isQueueDrivenInput } from '@/application/zones/playback/guards';
 import { getMusicAssistantUserId } from '@/application/zones/internal/musicAssistantProvider';
 import { QueuePersistence, type QueueFiles } from '@/application/zones/queue/queuePersistence';
 import { buildQueueItemPlaybackPatch } from '@/application/zones/playback/patchBuilder';
@@ -1657,7 +1659,17 @@ export class ZoneManager {
       const external = this.stateControllers.getTransportCapabilities(zoneId);
       if (external) return external;
     }
-    return zoneTransportCapabilities(ctx, (authority) => this.queueController.isLocalQueueAuthority(authority));
+    const row = ctx.queueController.current();
+    const audiopath = row?.audiopath ?? ctx.state.audiopath ?? '';
+    // The queue keeps its row while a phone or another input plays in the room.
+    const lineInId = ctx.inputMode === 'linein' || isQueueDrivenInput(ctx.inputMode) ? parseLineInInputId(audiopath) : null;
+    return zoneTransportCapabilities(ctx, (authority) => this.queueController.isLocalQueueAuthority(authority), {
+      lineIn: lineInId ? { controllable: this.inputsPort.isLineInControllable(lineInId) } : null,
+      loneStation:
+        ctx.queue.items.length <= 1 && isRadioAudiopath(audiopath)
+          ? { tracks: ctx.metadata.radioControllable === true }
+          : null,
+    });
   }
 
   /** The alert a zone is playing right now; null when it plays none or is unknown. */

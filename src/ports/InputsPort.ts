@@ -238,4 +238,6 @@ export interface InputsPort {
   requestLineInStop(inputId: string): void;
   /** Whether the command went to something that can act on it; a plain jack takes none. */
   requestLineInControl(inputId: string, command: LineInControlCommand): boolean;
+  /** Whether a line-in is set up as a device that takes commands; a turntable is not. */
+  isLineInControllable(inputId: string): boolean;
 }

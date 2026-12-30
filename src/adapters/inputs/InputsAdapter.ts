@@ -246,6 +246,11 @@ export class InputsAdapter implements InputsPort {
     return true;
   }
 
+  public isLineInControllable(inputId: string): boolean {
+    // Without the service every command is passed on (`requestLineInControl`).
+    return this.deps.lineInActivationService?.()?.isControllable(inputId) ?? true;
+  }
+
 }
 
 export function createInputsAdapter(deps: InputsAdapterDeps): InputsAdapter {

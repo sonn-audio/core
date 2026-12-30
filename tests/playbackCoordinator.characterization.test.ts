@@ -296,6 +296,10 @@ class FakeInputsPort implements InputsPort {
   /** False plays a plain jack: nothing on the other end to take a command. */
   public lineInTakesCommands = true;
 
+  public isLineInControllable(): boolean {
+    return true;
+  }
+
   public requestLineInControl(inputId: string, command: LineInControlCommand): boolean {
     this.requestLineInControlCalls.push({ inputId, command });
     return this.lineInTakesCommands;

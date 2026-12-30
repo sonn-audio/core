@@ -339,7 +339,8 @@ live stream, which has no position to seek to.
 them on any zone and passes it to whoever decides what plays next: its own queue, the phone that
 casts, the speaker's own system. Where there is nobody to pass it to the command does nothing, and
 the flag is false: a television on one of its inputs has no next, a queue that someone else holds
-cannot be shuffled here. Take a control away on false instead of offering one that is ignored.
+cannot be shuffled here, a radio station has no next and nothing to shuffle or repeat, and a
+turntable takes no command at all. Take a control away on false instead of offering one that is ignored.
 Pause and the volume are not in it; they go to whatever plays.
 
 `autoplay` is what a room does when its queue runs out. Off, the queue ends with its last track
