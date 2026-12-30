@@ -154,6 +154,17 @@ interface UpstreamFetchOptions {
   restStart: number;
 }
 
+const WINDOWS_1252 = new TextDecoder('windows-1252');
+
+/**
+ * ICY names no encoding. Most stations send UTF-8, the others the one of old, whose accents are no valid UTF-8.
+ * Where some accents are, it is UTF-8 that was cut off halfway a character.
+ */
+function decodeIcy(payload: Buffer): string {
+  const text = payload.toString('utf8');
+  return text.includes('\ufffd') && !/[^\p{ASCII}\ufffd]/u.test(text) ? WINDOWS_1252.decode(payload) : text;
+}
+
 export class AudioProxyHandler {
   private readonly log = createLogger('Http', 'AudioProxy');
 
@@ -945,7 +956,7 @@ export class AudioProxyHandler {
   }
 
   private parseIcyMetadata(payload: Buffer): { title: string; artist: string } | null {
-    const text = payload.toString('utf8').replace(/\0/g, '').trim();
+    const text = decodeIcy(payload).replace(/\0/g, '').trim();
     if (!text) {
       return null;
     }

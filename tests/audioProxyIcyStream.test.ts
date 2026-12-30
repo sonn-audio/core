@@ -201,9 +201,9 @@ test('audio proxy: a host that only serves bounded ranges is still stitched byte
 // apostrophe of its own. Capturing up to the first quote handed "Yazoo - Don't Go" to the
 // zone as artist "Yazoo", title "Don" — the split runs after the parse, so only the tail
 // went missing and the truncation looked like a display bug.
-function parseIcy(text: string): { title: string; artist: string } | null {
+function parseIcy(text: string | Buffer): { title: string; artist: string } | null {
   const handler = new AudioProxyHandler({} as any);
-  return (handler as any).parseIcyMetadata(Buffer.from(text, 'utf8'));
+  return (handler as any).parseIcyMetadata(Buffer.from(text as string, 'utf8'));
 }
 
 test('audio proxy: an apostrophe in the stream title survives the icy parse', () => {
@@ -245,4 +245,16 @@ test('audio proxy: an empty icy title says the song is over, and a block without
   assert.deepEqual(parseIcy("StreamTitle='';StreamUrl='';"), { title: '', artist: '' });
   assert.deepEqual(parseIcy("StreamTitle=' - ';"), { title: '', artist: '' });
   assert.equal(parseIcy("StreamUrl='';"), null);
+});
+
+test('audio proxy: accents survive, whichever encoding the station sends', () => {
+  const said = "StreamTitle='Freddie Mercury & Montserrat Caballé - Barcelona';";
+  const heard = { artist: 'Freddie Mercury & Montserrat Caballé', title: 'Barcelona' };
+  assert.deepEqual(parseIcy(said), heard);
+  assert.deepEqual(parseIcy(Buffer.from(said, 'latin1')), heard);
+  // Curly quotes are where it differs from latin1.
+  assert.equal(parseIcy(Buffer.from("StreamTitle='Yazoo - Don\x92t Go';", 'latin1'))?.title, 'Don’t Go');
+  // Cut off halfway its last character.
+  const cut = Buffer.concat([Buffer.from("StreamTitle='Beyoncé - Déj"), Buffer.from([0xc3]), Buffer.from("';")]);
+  assert.equal(parseIcy(cut)?.artist, 'Beyoncé');
 });
