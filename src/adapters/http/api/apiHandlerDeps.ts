@@ -20,6 +20,7 @@ import type { AudioAnalysisService } from '@/application/audio/audioAnalysisServ
 import type { AudioAnalysisEvent, AudioAnalysisSubscription } from '@/application/audio/audioAnalysisService';
 import type { ApiOutputCapabilities } from '@/domain/zones/apiTypes';
 import type { ConfigPort } from '@/ports/ConfigPort';
+import type { ListeningLog } from '@/application/listening/listeningLog';
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
 import type { FavoritesManager } from '@/application/zones/favorites/favoritesManager';
 import type { GroupManagerReadPort, GroupManagerWritePort, GroupMembershipResult } from '@/application/groups/groupManager';
@@ -121,6 +122,8 @@ export type ApiSurfaceDeps = {
   audioManager: AudioManager;
   lineInActivationService: LineInActivationService;
   recentsManager: RecentsManager;
+  /** What the house listened to; see `ListeningLog`. */
+  listeningLog?: ListeningLog;
   favoritesManager: FavoritesManager;
   groupManager: GroupManagerReadPort & GroupManagerWritePort;
   sonnCorePeers: SonnCorePeerRegistry;
@@ -629,6 +632,7 @@ export function createApiHandlerDeps(
       }
       return toGroupChange(zoneId, deps.groupManager.leave(zoneId));
     },
+    ...(deps.listeningLog ? { listening: (period) => deps.listeningLog!.describe(period) } : {}),
     clearRecents: async (zoneId) => {
       await deps.recentsManager.clear(zoneId);
     },

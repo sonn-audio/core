@@ -24,6 +24,7 @@ import type {
   ApiVolumeLimits,
 } from '@/domain/zones/apiTypes';
 import type { ZoneSessionStats } from '@/application/zones/zoneSessionStats';
+import type { ListeningLog } from '@/application/listening/listeningLog';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import {
   toApiZoneState,
@@ -67,6 +68,8 @@ export type ApiZoneLookups = {
    * played its tracks uncounted, and the numbers would then depend on who had a browser open.
    */
   sessions?: ZoneSessionStats;
+  /** What the house listens to; observed here for the same reason the counters are. */
+  listening?: ListeningLog;
 };
 
 /** The public zone object for `state`, from the shared lookups. */
@@ -145,6 +148,11 @@ export function withApiEvents(
         }
       } catch {
         /* A counter that cannot be kept is a counter that goes unkept. */
+      }
+      try {
+        lookups.listening?.observe(projectZone(state, lookups));
+      } catch {
+        /* As above: what cannot be kept goes unkept. */
       }
       // The public API must never be able to break Loxone delivery, so failures
       // here are contained rather than propagated to the caller.

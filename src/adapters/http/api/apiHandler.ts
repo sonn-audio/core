@@ -41,6 +41,8 @@ import type {
   ApiCollectionKind,
   ApiCollectionPage,
   ApiDiscover,
+  ApiListening,
+  ApiListeningPeriod,
   ApiInput,
   ApiItemAbout,
   ApiSearchResult,
@@ -292,6 +294,8 @@ export type ApiHandlerDeps = {
    * Optional for the same reason the collection is: a 404 reads as "this server has no such
    * page".
    */
+  /** What the house listened to, added up. Optional, as `discover` is. */
+  listening?: (period: ApiListeningPeriod) => ApiListening;
   discover?: {
     describe: (request: { services: string[] }) => Promise<ApiDiscover>;
   };
@@ -724,6 +728,16 @@ export class ApiHandler {
     const authMatch = /^\/auth\/(session|login|logout)$/.exec(pathname);
     if (authMatch) {
       await this.handleSignIn(req, res, method, authMatch[1] as 'session' | 'login' | 'logout');
+      return;
+    }
+
+    if (pathname === '/listening' && method === 'GET' && this.deps.listening) {
+      const period = url.searchParams.get('period') ?? 'week';
+      if (period !== 'week' && period !== 'month' && period !== 'year') {
+        this.sendJson(res, 400, { error: 'invalid-period' });
+        return;
+      }
+      this.sendJson(res, 200, this.deps.listening(period));
       return;
     }
 

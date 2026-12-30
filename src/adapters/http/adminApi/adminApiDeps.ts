@@ -16,6 +16,7 @@ import type { AdminSessionStore } from '@/adapters/http/adminApi/auth/adminSessi
 import type { NotifierPort } from '@/ports/NotifierPort';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type { ConfigPort } from '@/ports/ConfigPort';
+import type { ListeningLog } from '@/application/listening/listeningLog';
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
 import type { FavoritesManager } from '@/application/zones/favorites/favoritesManager';
 import type { GroupManagerReadPort, GroupManagerWritePort } from '@/application/groups/groupManager';
@@ -87,6 +88,7 @@ export type AdminSurfaceDeps = {
     onReinitialize?: () => Promise<boolean>;
     onSoftRestart?: () => Promise<boolean>;
     recentsManager: RecentsManager;
+    listeningLog?: ListeningLog;
     sendspinLineInService: SendspinLineInService;
     beolinkLineInService: BeolinkLineInService;
     beolinkSharedSources: BeolinkSharedSources;
@@ -160,6 +162,7 @@ export function createAdminApiDeps(
     snapcastCore: deps.snapcastCore,
     squeezeliteCore: deps.squeezeliteCore,
     recentsManager: deps.recentsManager,
+    listeningLog: deps.listeningLog,
     favoritesManager: deps.favoritesManager,
     groupManager: deps.groupManager,
     contentManager: deps.contentManager,

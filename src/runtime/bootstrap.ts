@@ -38,7 +38,7 @@ import { createApiZoneResolvers } from '@/runtime/apiZoneResolvers';
 import { HttpService } from '@/adapters/http';
 import { LoxoneHttpService } from '@/adapters/loxone/http';
 import { LoxoneCommandProcessor } from '@/adapters/loxone/http/commandProcessor';
-import { BrowserZoneRegistry } from '@/application/zones/browserZoneRegistry';
+import { BrowserZoneRegistry, isBrowserZoneId } from '@/application/zones/browserZoneRegistry';
 import { createInputsAdapter } from '@/adapters/inputs/InputsAdapter';
 import { BeolinkNetwork } from '@/adapters/outputs/beolink/beolinkNetwork';
 import { BeolinkQueueRoute } from '@/adapters/outputs/beolink/beolinkQueueRoute';
@@ -114,6 +114,8 @@ import { createFadeControllerPort } from '@/application/zones/fadeControllerPort
 import { createAlertsPort } from '@/application/alerts/alertsPort';
 import { createAlertFilesPort } from '@/application/alerts/alertFilesPort';
 import { createFavoritesManager } from '@/application/zones/favorites/favoritesManager';
+import { SqliteListeningStore } from '@/adapters/storage/listeningStore';
+import { ListeningLog } from '@/application/listening/listeningLog';
 import { createRecentsManager } from '@/application/zones/recents/recentsManager';
 import { createRuntimePorts, createZoneManagerProxy } from '@/runtime/ports';
 import { alertsManager } from '@/application/alerts/alertsManager';
@@ -215,6 +217,12 @@ export function createRuntime(): Runtime {
    * what the room has been doing.
    */
   const zoneSessions = new ZoneSessionStats();
+  const listeningLog = new ListeningLog({
+    store: new SqliteListeningStore(),
+    enabled: () => configPort.getConfig()?.listening?.enabled !== false,
+    alertPlays: (zoneId) => zoneManager.getActiveAlertEvent(zoneId) !== null,
+    isGuest: isBrowserZoneId,
+  });
   /*
    * How a zone becomes the public zone object outside a request: the event tap below and the MQTT
    * snapshot both project through this one set, so a retained MQTT zone and an SSE event carry the
@@ -241,6 +249,7 @@ export function createRuntime(): Runtime {
     volumeLimits: resolveVolumeLimits,
     powerState: resolvePowerState,
     sessions: zoneSessions,
+    listening: listeningLog,
   };
   const ports = createRuntimePorts({
     // Two taps on the one zone-change signal: the public API's event stream, and the
@@ -1064,6 +1073,7 @@ export function createRuntime(): Runtime {
       squeezeliteCore,
       squeezeliteCli,
       recentsManager,
+      listeningLog,
       favoritesManager,
       groupManager,
       contentManager,
@@ -1213,6 +1223,7 @@ export function createRuntime(): Runtime {
       { name: 'browser-zones', stop: async () => browserZoneRegistry?.shutdown() },
       { name: 'zones', stop: () => zoneManager.shutdown() },
     ];
+    services.push({ name: 'listening', stop: async () => listeningLog.stop() });
     services.push({ name: 'linein-metadata', stop: async () => lineInMetadataService.stop() });
     services.push({ name: 'beolink-sources', stop: async () => beolinkSharedSources.stop() });
     services.push({ name: 'beolink-linein', stop: async () => beolinkLineInService.stop() });

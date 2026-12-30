@@ -106,6 +106,29 @@ export interface ApiRecordPlayer {
   track: number | null;
 }
 
+/** The week from Monday, the month or the year that is now. */
+export type ApiListeningPeriod = 'week' | 'month' | 'year';
+
+/** What the house listened to. Only music that sounded; rooms that played together count once for the house. */
+export interface ApiListening {
+  /** False when it is not being kept. What was kept before still stands, until it is cleared. */
+  enabled: boolean;
+  period: ApiListeningPeriod;
+  /** Unix milliseconds of the first thing ever kept; null while nothing is. */
+  since: number | null;
+  /** The days of the period so far, from `since` when that is later. */
+  days: number;
+  seconds: number;
+  secondsPerDay: number;
+  /** Longest first, as the lists below. */
+  rooms: Array<{ zoneId: number; name: string; seconds: number }>;
+  artists: Array<{ name: string; coverUrl: string | null; seconds: number }>;
+  /** `artist` is empty for a record that is nobody's in particular. */
+  albums: Array<{ title: string; artist: string; coverUrl: string | null; seconds: number }>;
+  /** `name` is the service, the station or the input. */
+  sources: Array<{ kind: 'record' | 'cd' | 'linein' | 'radio' | 'library' | 'streaming'; name: string; seconds: number }>;
+}
+
 /** A record that was played on a turntable, or a CD that was in a changer. */
 export interface ApiRecord {
   id: string;

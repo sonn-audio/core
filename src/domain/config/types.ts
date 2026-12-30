@@ -11,6 +11,11 @@ export interface AudioServerConfig {
    * reach this server's music.
    */
   mqtt?: MqttConfig;
+  /** What the house listens to, kept on this server for `GET /api/v1/listening`. */
+  listening?: {
+    /** On when absent. */
+    enabled?: boolean;
+  };
   beolink?: {
     /** Offers Bang & Olufsen products as speakers over BeoLink Multiroom. Off when absent. */
     enabled?: boolean;

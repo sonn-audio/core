@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, tests, type TestFn } from './testHarness';
 import './sessionKey.test';
+import './listeningLog.test';
 import './buildChannel.test';
 import './installAndDataDirs.test';
 import './coreUpdate.test';

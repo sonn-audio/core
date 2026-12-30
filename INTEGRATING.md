@@ -602,6 +602,7 @@ GET /api/v1/browse/{id}             →  { "container": …, "items": [ … ], "
 GET /api/v1/collection              →  what is yours across every service, counted per kind
 GET /api/v1/collection/{kind}       →  { "kind": "album", "items": [ … ], "start": 0, "total": 412 }
 GET /api/v1/discover                →  what the services put forward, as one page of shelves
+GET /api/v1/listening?period=week   →  what the house listened to          400 invalid-period
 GET /api/v1/items/{id}              →  one item                404 not-found
 GET /api/v1/items/{id}/about        →  a biography, related items       404 when there is none
 GET /api/v1/search?q=…              →  { "items": { "track": [ … ] }, … }
@@ -1270,6 +1271,35 @@ The first read after a start waits for the services, which is a few seconds. Aft
 answer comes from what was read, and a front older than half an hour is read again behind it.
 A service that would not answer keeps the front it had and carries `"failed": true`; one that
 never answered has `"updatedAt": null` and no shelves.
+
+### Listening
+
+What the house listened to, added up. `period` is `week` (the default, from Monday), `month` or
+`year`, each up to now and in the server's own time zone.
+
+```json
+{
+  "enabled": true, "period": "week", "since": 1767052800000, "days": 4,
+  "seconds": 39600, "secondsPerDay": 9900,
+  "rooms":   [ { "zoneId": 3, "name": "Living room", "seconds": 28800 } ],
+  "artists": [ { "name": "Shirley Bassey", "coverUrl": "https://…", "seconds": 5400 } ],
+  "albums":  [ { "title": "The Best Of Bond", "artist": "", "coverUrl": "https://…", "seconds": 4100 } ],
+  "sources": [ { "kind": "record", "name": "Turntable", "seconds": 4100 } ]
+}
+```
+
+- Only music that sounds is counted: no pauses, no announcements, and nothing a speaker plays of its
+  own accord, such as a television.
+- Rooms that play together count one each under `rooms` and once between them everywhere else, so the
+  rooms can add up to more than `seconds`.
+- An artist or album counts from songs heard for half a minute or more. `artist` is empty for an
+  album that is nobody's in particular.
+- `kind` is `record`, `cd`, `linein`, `radio`, `library` or `streaming`; `name` is the input, the
+  station or the service.
+- `days` is how many days `secondsPerDay` is taken over: the period so far, or since `since`, when the
+  first of it was kept.
+- `enabled` is false when an administrator switched it off. It says nothing about who listened, and
+  it stays on the server.
 
 ### Playlists
 

@@ -23,6 +23,7 @@ import type { ContentManager } from '@/adapters/content/contentManager';
 import type { MusicAssistantStreamService } from '@/adapters/inputs/musicassistant/musicAssistantStreamService';
 import type { WebdavServer } from '@/adapters/webdav/webdavServer';
 import type { FavoritesManager } from '@/application/zones/favorites/favoritesManager';
+import type { ListeningLog } from '@/application/listening/listeningLog';
 import type { RecentsManager } from '@/application/zones/recents/recentsManager';
 import type { CustomRadioStore } from '@/adapters/content/providers/customRadioStore';
 import type { GroupManagerReadPort } from '@/application/groups/groupManager';
@@ -97,6 +98,8 @@ export type AdminApiOptions = {
   snapcastCore: SnapcastCore;
   squeezeliteCore: SqueezeliteCore;
   recentsManager: RecentsManager;
+  /** What the house listened to, to switch off and to clear. */
+  listeningLog?: ListeningLog;
   favoritesManager: FavoritesManager;
   groupManager: GroupManagerReadPort;
   contentManager: ContentManager;
@@ -131,6 +134,7 @@ import type { ApiEventHub } from '@/adapters/http/api/apiEventHub';
 import { buildJellyfinAccessRoutes } from '@/adapters/http/adminApi/jellyfin/jellyfinAccessHandlers';
 import { buildBeolinkRoutes } from '@/adapters/http/adminApi/beolink/beolinkHandlers';
 import { buildSubsonicRoutes } from '@/adapters/http/adminApi/subsonic/subsonicHandlers';
+import { buildListeningRoutes } from '@/adapters/http/adminApi/listening/listeningHandlers';
 import { buildMqttRoutes } from '@/adapters/http/adminApi/mqtt/mqttHandlers';
 import { isAdminLoginRequired } from '@/application/auth/localUsers';
 import { buildUsersRoutes } from '@/adapters/http/adminApi/users/usersHandlers';
@@ -259,6 +263,7 @@ export class AdminApiHandler {
   private readonly snapcastCore: SnapcastCore;
   private readonly squeezeliteCore: SqueezeliteCore;
   private readonly recentsManager: RecentsManager;
+  private readonly listeningLog?: ListeningLog;
   private readonly favoritesManager: FavoritesManager;
   private readonly groupManager: GroupManagerReadPort;
   private readonly contentManager: ContentManager;
@@ -311,6 +316,7 @@ export class AdminApiHandler {
     this.snapcastCore = options.snapcastCore;
     this.squeezeliteCore = options.squeezeliteCore;
     this.recentsManager = options.recentsManager;
+    this.listeningLog = options.listeningLog;
     this.favoritesManager = options.favoritesManager;
     this.groupManager = options.groupManager;
     this.contentManager = options.contentManager;
@@ -480,6 +486,11 @@ export class AdminApiHandler {
         onLoxoneToggle: this.onLoxoneToggle,
         endSessions: () => this.sessionStore.clearAll(),
         forgetRooms: async () => {
+          try {
+            this.listeningLog?.clear();
+          } catch (err) {
+            this.log.warn('what was listened to could not be cleared', { err });
+          }
           await Promise.all([this.recentsManager.clearAll(), this.favoritesManager.clearAll(), clearAllQueueFiles()]);
         },
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
@@ -541,6 +552,12 @@ export class AdminApiHandler {
         log: this.log,
         configPort: this.configPort,
         publisher: this.mqttPublisher,
+        readJsonBody: (req, res, max) => readJsonBody(req, res, max),
+        sendJson: (res, status, payload) => sendJson(res, status, payload),
+      }),
+      ...buildListeningRoutes({
+        configPort: this.configPort,
+        listeningLog: this.listeningLog,
         readJsonBody: (req, res, max) => readJsonBody(req, res, max),
         sendJson: (res, status, payload) => sendJson(res, status, payload),
       }),
