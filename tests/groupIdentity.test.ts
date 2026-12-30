@@ -44,7 +44,7 @@ function setUp() {
     handleCommand: (id: number, command: string) => commands.push(`${id}:${command}`),
     showOwnQueueAfterGroup: () => {},
   } as unknown as ZoneManagerFacade;
-  const cfg = { groups: { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] } } as unknown as AudioServerConfig;
+  const cfg = { groups: { powerGroups: [], audioGroups: [] } } as unknown as AudioServerConfig;
   const configPort = {
     getConfig: () => cfg,
     updateConfig: async (fn: (c: AudioServerConfig) => unknown) => {
@@ -58,7 +58,7 @@ function setUp() {
     configPort,
   });
   groupManager.initOnce({ zoneManager });
-  const handlers = createGroupHandlers(zoneManager, groupManager, configPort, createGroupTrackerPort());
+  const handlers = createGroupHandlers(zoneManager, groupManager, createGroupTrackerPort());
   const cleanUp = () => {
     groupManager.reconcileFixedGroups([]);
     clearGroups();

@@ -752,15 +752,14 @@ export interface ApiRecents {
 /**
  * The result of changing a zone's group.
  *
- * `members` is what the group ended up as, which is not always what was asked for:
- * grouping needs matching output protocols unless the server allows mixed groups, so a
- * member on a different protocol is reported in `rejected` rather than silently dropped.
+ * `members` is what the group ended up as, which is not always what was asked for: a room that
+ * could not join is reported in `rejected` rather than silently dropped.
  */
 export interface ApiGroupResult {
   /** The room's group afterwards, or null when it plays alone. */
   group: ApiGroup | null;
   /** Zones that were asked for but could not join, with why. */
-  rejected: Array<{ id: number; reason: 'protocol-mismatch' | 'zone-not-found' | 'speaker-group' }>;
+  rejected: Array<{ id: number; reason: 'zone-not-found' | 'speaker-group' }>;
 }
 
 /**
@@ -776,7 +775,6 @@ export type ApiGroupChangeError =
   | 'group-not-found'
   | 'invalid-members'
   | 'nothing-playing'
-  | 'protocol-mismatch'
   | 'fixed-group'
   | 'speaker-group'
   | 'group-failed';

@@ -243,12 +243,12 @@ function harness(): Harness {
     createGroup: (members, requested) => {
       const origin = requested ?? members[0]!;
       if (origin === 99) return { ok: false, error: 'zone-not-found' };
-      const rejected: Array<{ id: number; reason: 'protocol-mismatch' | 'zone-not-found' }> = [];
+      const rejected: Array<{ id: number; reason: 'speaker-group' | 'zone-not-found' }> = [];
       const ok: number[] = [];
       for (const id of members) {
         if (id === origin) continue;
         if (id === 99) rejected.push({ id, reason: 'zone-not-found' });
-        else if (id === 9) rejected.push({ id, reason: 'protocol-mismatch' });
+        else if (id === 9) rejected.push({ id, reason: 'speaker-group' });
         else ok.push(id);
       }
       libOps.push(`createGroup:${origin}:${ok.join(',')}`);
@@ -280,7 +280,6 @@ function harness(): Harness {
     joinGroup: (zoneId, targetId) => {
       if (zoneId === 99) return { ok: false, error: 'zone-not-found' };
       if (targetId === 98) return { ok: false, error: 'target-not-found' };
-      if (targetId === 9) return { ok: false, error: 'protocol-mismatch' };
       if (targetId === 20) return { ok: false, error: 'speaker-group' };
       const origin = targetId ?? 5;
       return {
@@ -1601,7 +1600,7 @@ test('the groups are a resource: listed, read, made, dissolved and turned up (#5
   assert.equal(made.statusCode, 200, 'the result is worth reading');
   assert.deepEqual(made.json(), {
     group: { id: 'grp-new', kind: 'sonn', members: [3, 7], origin: 3, volume: 30 },
-    rejected: [{ id: 9, reason: 'protocol-mismatch' }],
+    rejected: [{ id: 9, reason: 'speaker-group' }],
   });
 
   assert.equal((await call(h, 'DELETE', `${API_ROOT}/groups/grp-a1`)).statusCode, 204);
@@ -1666,7 +1665,6 @@ test('join and leave say why a room did not move (#538)', async () => {
   };
   assert.deepEqual(await status('/zones/99/join/2'), [404, 'zone-not-found']);
   assert.deepEqual(await status('/zones/4/join/98'), [404, 'target-not-found']);
-  assert.deepEqual(await status('/zones/4/join/9'), [409, 'protocol-mismatch']);
   assert.deepEqual(await status('/zones/4/join/20'), [409, 'speaker-group']);
   assert.deepEqual(await status('/zones/15/leave'), [409, 'fixed-group']);
   assert.deepEqual(await status('/zones/4/join/4'), [400, 'invalid-target-zone']);
@@ -1707,7 +1705,6 @@ test('a join without a room goes to the music that last started elsewhere (#538)
         },
         leave: () => ({ ok: false, reason: 'fixed-group' }),
       },
-      configPort: { getConfig: () => ({ groups: { mixedGroupEnabled: false } }) },
       resolveOutputProtocol: (id: number) => (id === 8 ? 'airplay' : 'sendspin'),
       resolveZoneSession: (id: number) => (startedAt[id] ? { startedAt: startedAt[id] } : null),
     } as unknown as ApiSurfaceDeps,
@@ -1718,21 +1715,20 @@ test('a join without a room goes to the music that last started elsewhere (#538)
     result: { group: { id: `grp-${origin}`, kind: 'sonn', members, origin, volume: 0 }, rejected: [] },
   });
 
-  // 10 started last but is the speakers' own group, and 8 plays over a protocol 4 cannot follow,
-  // so the latest after them is the one.
-  assert.deepEqual(deps.joinGroup(4, null), joined(6, [6, 4]));
-  // Named, a room on another protocol or in the speakers' own group is refused rather than passed over.
+  // 10 started last but is the speakers' own group, so the latest after it is the one: 8, whose
+  // protocol is another than 4's, which is no reason to pass it over.
+  assert.deepEqual(deps.joinGroup(4, null), joined(8, [8, 4]));
+  // Named, a room in the speakers' own group is refused rather than passed over.
   mode[5] = 'stop';
-  assert.deepEqual(deps.joinGroup(5, 8), { ok: false, error: 'protocol-mismatch' });
   assert.deepEqual(deps.joinGroup(5, 11), { ok: false, error: 'speaker-group' });
   assert.deepEqual(deps.joinGroup(11, 2), { ok: false, error: 'speaker-group' });
   // A group is named by naming any room of it.
   assert.deepEqual(deps.joinGroup(5, 3), joined(2, [2, 3, 5]));
-  assert.deepEqual(joins, ['4->6', '5->3']);
+  assert.deepEqual(joins, ['4->8', '5->3']);
 
   // A room already in the only music there is has nothing to join, and that is not an error.
   for (const id of [6, 8, 10, 11]) delete mode[id];
-  groups.delete(6);
+  groups.delete(8);
   assert.deepEqual(deps.joinGroup(3, null), joined(2, [2, 3, 5]));
   mode[2] = 'pause';
   mode[3] = 'pause';

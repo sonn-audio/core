@@ -573,13 +573,9 @@ export function createRuntime(): Runtime {
       .filter((entry) => typeof entry.id === 'string' && typeof entry.user === 'string')
       .map((entry) => ({ id: entry.id as string, user: entry.user as string, fake: entry.fake === true })),
   );
-  // Surface each zone's output protocol in audio_event so our player can hint
-  // grouping compatibility (grouping requires matching protocols).
+  // Surface each zone's output protocol in audio_event, for a client that shows it.
   loxoneNotifier.setOutputProtocolLookup((zoneId) =>
     resolveZoneOutputProtocol(zoneManager.getTechnicalSnapshot(zoneId)),
-  );
-  loxoneNotifier.setMixedGroupLookup(
-    () => configPort.getConfig().groups?.mixedGroupEnabled === true,
   );
   // Loxone-boundary: translate the core's service-native audiopath back to the
   // `spotify@bridge-...` disguise so the native client's now-playing keeps its
@@ -898,11 +894,9 @@ export function createRuntime(): Runtime {
 
     // The rooms that take BeoLink in, in the B&O app. A choice there starts like one on a B&O remote, from the same lists.
     const choiceDeps = { configPort, favorites: favoritesManager, contentManager, lineIn: lineInActivationService };
-    const playTogether = (zoneId: number, targetId: number): boolean =>
-      configPort.getConfig().groups?.mixedGroupEnabled === true || resolveOutputProtocol(zoneId) === resolveOutputProtocol(targetId);
     beolinkInputService.setGroups({
       roomOf: (jid) => configPort.getConfig().zones.find((zone) => beolinkOutputOf(zone)?.jid === jid)?.id ?? null,
-      join: (zoneId, targetId) => playTogether(zoneId, targetId) && groupManager.join(zoneId, targetId).ok,
+      join: (zoneId, targetId) => groupManager.join(zoneId, targetId).ok,
       leave: (zoneId) => void groupManager.leave(zoneId),
     });
     beolinkSharedSources.configure({
@@ -941,7 +935,6 @@ export function createRuntime(): Runtime {
         return (zone && beolinkOutputOf(zone)?.jid) ?? null;
       },
       groups: {
-        canJoin: playTogether,
         join: (zoneId, targetId) => void groupManager.join(zoneId, targetId),
         leave: (zoneId) => void groupManager.leave(zoneId),
       },

@@ -213,14 +213,6 @@ export function createApiHandlerDeps(
     }
   };
   /**
-   * Whether `memberId` can play in a group with `otherId`. The rule the Loxone path applies too:
-   * grouping mirrors frames between outputs of one protocol, so a room on another cannot join
-   * unless mixed groups are on.
-   */
-  const canGroup = (otherId: number, memberId: number): boolean =>
-    deps.configPort.getConfig().groups?.mixedGroupEnabled === true ||
-    deps.resolveOutputProtocol(memberId) === deps.resolveOutputProtocol(otherId);
-  /**
    * The music a join without a room goes to, as the join button of a B&O speaker does: the group
    * that plays, is not this room's own and can take it, and of several the one whose run of
    * playback began last. Null when there is no such music.
@@ -233,8 +225,8 @@ export function createApiHandlerDeps(
       if (state.id === zoneId || state.mode !== 'play') continue;
       const group = membership(state.id);
       if (group && group.id === own) continue;
-      // The speakers' own groups are theirs to join, and a room on another protocol cannot.
-      if (group?.kind === 'speaker' || !canGroup(state.id, zoneId)) continue;
+      // The speakers' own groups are theirs to join.
+      if (group?.kind === 'speaker') continue;
       const startedAt = startedAtOf(group?.origin ?? state.id);
       if (!best || startedAt > best.startedAt) {
         best = { zoneId: state.id, startedAt };
@@ -557,8 +549,6 @@ export function createApiHandlerDeps(
           rejected.push({ id, reason: 'zone-not-found' });
         } else if (membership(id)?.kind === 'speaker') {
           rejected.push({ id, reason: 'speaker-group' });
-        } else if (!canGroup(origin, id)) {
-          rejected.push({ id, reason: 'protocol-mismatch' });
         } else {
           accepted.push(id);
         }
@@ -619,9 +609,6 @@ export function createApiHandlerDeps(
       const theirs = membership(target);
       if (theirs?.kind === 'speaker') {
         return { ok: false, error: 'speaker-group' };
-      }
-      if (target !== zoneId && !canGroup(target, zoneId)) {
-        return { ok: false, error: 'protocol-mismatch' };
       }
       return toGroupChange(zoneId, deps.groupManager.join(zoneId, target));
     },

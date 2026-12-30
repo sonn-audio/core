@@ -83,7 +83,6 @@ function house(on = true) {
       getZones: () => state.zones,
       speakerOf: (id) => (id === 20 ? 'shape' : null),
       groups: {
-        canJoin: (id) => id !== 21,
         join: (id, target) => void asked.push([id, 'join', target]),
         leave: (id) => void asked.push([id, 'leave group']),
       },

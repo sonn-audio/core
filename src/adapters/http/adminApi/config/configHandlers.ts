@@ -91,7 +91,6 @@ export function defaultConfig(): AudioServerConfig {
       lineIn: { inputs: [] },
     },
     groups: {
-      mixedGroupEnabled: false,
       powerGroups: [],
     },
     zones: [],
@@ -611,7 +610,6 @@ async function handleGroupsUpdate(
 ): Promise<void> {
   const body = (await deps.readJsonBody(req, res)) as
     | {
-        mixedGroupEnabled?: boolean;
         powerGroups?: AudioServerConfig['groups'] extends infer G
           ? G extends { powerGroups?: infer P }
             ? P
@@ -626,18 +624,13 @@ async function handleGroupsUpdate(
     deps.sendJson(res, 400, { error: 'invalid-groups-payload' });
     return;
   }
-  if (!('mixedGroupEnabled' in body) && !('powerGroups' in body)) {
+  if (!('powerGroups' in body)) {
     deps.sendJson(res, 400, { error: 'invalid-groups-payload' });
     return;
   }
   await deps.configPort.updateConfig((cfg) => {
     if (!cfg.groups) cfg.groups = {};
-    if ('mixedGroupEnabled' in body) {
-      cfg.groups.mixedGroupEnabled = Boolean(body.mixedGroupEnabled);
-    }
-    if ('powerGroups' in body) {
-      cfg.groups.powerGroups = Array.isArray(body.powerGroups) ? body.powerGroups : [];
-    }
+    cfg.groups.powerGroups = Array.isArray(body.powerGroups) ? body.powerGroups : [];
   });
   deps.sendJson(res, 204, {});
 }

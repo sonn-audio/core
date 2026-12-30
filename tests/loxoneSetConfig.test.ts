@@ -87,7 +87,7 @@ test('the same config pushed again leaves the zones alone (#441)', async () => {
     system: { audioserver: { macId: OUR_MAC, extensions: [] }, miniserver: {} },
     rawAudioConfig: { raw: null, rawString: null, crc32: null },
     zones: [],
-    groups: { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] },
+    groups: { powerGroups: [], audioGroups: [] },
   } as unknown as AudioServerConfig;
   const configPort = {
     getConfig: () => cfg,
@@ -140,7 +140,7 @@ test('a Miniserver that pairs ends the first run', async () => {
     system: { audioserver: { macId: OUR_MAC, extensions: [], paired: false, loxoneEnabled: true }, miniserver: {} },
     rawAudioConfig: { raw: null, rawString: null, crc32: null },
     zones: [],
-    groups: { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] },
+    groups: { powerGroups: [], audioGroups: [] },
   } as unknown as AudioServerConfig;
   const configPort = {
     getConfig: () => cfg,
@@ -250,7 +250,7 @@ test('an extension the project now has is no longer one added here, so deleting 
     },
     rawAudioConfig: { raw: null, rawString: null, crc32: null },
     zones: [],
-    groups: { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] },
+    groups: { powerGroups: [], audioGroups: [] },
   } as unknown as AudioServerConfig;
   const configPort = {
     getConfig: () => cfg,

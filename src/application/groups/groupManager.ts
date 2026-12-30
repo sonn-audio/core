@@ -828,7 +828,7 @@ export class GroupManager {
 
   private persistGroups(): Promise<AudioServerConfig> {
     return this.configPort.updateConfig((cfg) => {
-      if (!cfg.groups) cfg.groups = { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] };
+      if (!cfg.groups) cfg.groups = { powerGroups: [], audioGroups: [] };
       cfg.groups.audioGroups = getAllGroups()
         .filter((record) => record.source === 'manual')
         .map((record) => ({ id: record.id, origin: record.leader, members: [...record.members] }));

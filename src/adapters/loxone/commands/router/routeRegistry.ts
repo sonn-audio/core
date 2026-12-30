@@ -82,7 +82,6 @@ export function registerRoutes(
   const groupHandlers = createGroupHandlers(
     dependencies.zoneManager,
     dependencies.groupManager,
-    dependencies.configPort,
     dependencies.groupTracker,
   );
   const inputHandlers = createInputHandlers(dependencies.configPort, {

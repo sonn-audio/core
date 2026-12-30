@@ -870,8 +870,6 @@ export interface InputConfig {
 }
 
 export interface GroupConfig {
-  /** Allow grouping zones across different output protocols (best effort). */
-  mixedGroupEnabled?: boolean;
   /** Optional shared power groups driven by aggregate zone activity. */
   powerGroups?: PowerGroupConfig[];
   /** Persisted user-created audio sync groups (restored on startup). */

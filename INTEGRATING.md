@@ -1484,7 +1484,7 @@ dissolved. When that room leaves, the music goes on in another room of the group
 **One room moving** goes through the room, which needs no group in hand — the way a speaker's
 join button works. `POST /zones/9/join/2` puts room 9 in the group room 2 is in, or starts a
 group with room 2's music when 2 plays alone. Without a room, `join` goes to the music that
-plays elsewhere and that this room can play with, and of several the one that started last.
+plays elsewhere, and of several the one that started last.
 `POST /zones/9/leave` takes room 9 out, whichever room it is, and the others play on. A room in
 another group leaves that one first. Asking twice changes nothing the second time, so a wall switch can send them
 blindly.
@@ -1502,11 +1502,10 @@ rooms stood is remembered, so a group turned down to nothing and up again sounds
 Sendspin controller shows and sets this same volume, and so does the Loxone app as `mastervolume`.
 
 `join`, `leave` and `POST /groups` answer **200 with the room's group as it is now**
-(`{"group": …, "rejected": […]}`, `group` `null` when the room plays alone). Frame mirroring works
-between outputs of one protocol, so unless the server allows mixed groups a room on another
-protocol cannot join; in `POST /groups` it comes back under `rejected` with a reason instead of
-being left out quietly. A `409` says why nothing moved: `nothing-playing`, `protocol-mismatch`,
-`fixed-group` or `speaker-group`. `target-not-found` and `group-not-found`
+(`{"group": …, "rejected": […]}`, `group` `null` when the room plays alone). Rooms on
+different protocols can share a group. A room that cannot join, such as one in the speakers' own
+group, comes back from `POST /groups` under `rejected` with a reason instead of being left out
+quietly. A `409` says why nothing moved: `nothing-playing`, `fixed-group` or `speaker-group`. `target-not-found` and `group-not-found`
 are a `404`.
 
 ### Output delay
@@ -1595,7 +1594,7 @@ Errors are `4xx` with `{"error":"…"}`: `zone-not-found`, `not-found`, `invalid
 `invalid-target-zone`, `handoff-not-possible`,
 `invalid-favorite-patch`, `invalid-favorite-delete`, `invalid-favorite-order`,
 `favorite-not-found`, `invalid-members`, `target-not-found`, `group-not-found`, and as a `409`
-`nothing-playing`, `protocol-mismatch`, `fixed-group` and `speaker-group`,
+`nothing-playing`, `fixed-group` and `speaker-group`,
 `invalid-alert-kind`, `invalid-text`, `invalid-url`, `invalid-zones`, `alert-failed` (422),
 `invalid-input`, `input-not-found`, `invalid-query`, `destination-not-found`, `no-waveform`,
 `method-not-allowed`. Three are not the caller's fault: `handoff-failed` and `group-failed`

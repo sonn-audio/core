@@ -1900,7 +1900,7 @@ export class ZoneManager {
    * Most of a group's rooms hear its music through the protocol of the room carrying it: their
    * players join its stream on the devices. A room that no protocol of that room reaches plays it
    * on its own outputs instead, each of them reading the music's session from the engine: a room
-   * on another protocol, in a mixed group, which is the setup's choice; and a room on a protocol
+   * on another protocol; and a room on a protocol
    * that cannot group at all (DLNA, Cast, Music Assistant), which has no other way to hear it.
    */
   public roomsPlayingOnOwnOutputs(ctx: ZoneContext): ZoneContext[] {
@@ -1926,10 +1926,7 @@ export class ZoneManager {
     if (carrierProtocol === 'unknown' || roomProtocol === 'unknown') {
       return false;
     }
-    if (carrierProtocol !== roomProtocol) {
-      return this.configPort.getConfig()?.groups?.mixedGroupEnabled === true;
-    }
-    return !this.supportsNativeGrouping(carrierId);
+    return carrierProtocol !== roomProtocol || !this.supportsNativeGrouping(carrierId);
   }
 
   /** The room that carries the music `zoneId` plays: itself, or the room its group plays through. */

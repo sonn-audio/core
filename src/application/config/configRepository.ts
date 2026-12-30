@@ -183,7 +183,6 @@ function defaultConfig(): AudioServerConfig {
       },
     },
     groups: {
-      mixedGroupEnabled: false,
       powerGroups: [],
     },
     zones: [],
@@ -530,12 +529,11 @@ function normalizeInputs(config: AudioServerConfig): void {
 
 function normalizeGroups(config: AudioServerConfig): void {
   if (!config.groups) {
-    config.groups = { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] };
+    config.groups = { powerGroups: [], audioGroups: [] };
     return;
   }
-  if (config.groups.mixedGroupEnabled !== true) {
-    config.groups.mixedGroupEnabled = false;
-  }
+  // Whether rooms on different protocols may share a group was a setting once; they always may.
+  delete (config.groups as { mixedGroupEnabled?: unknown }).mixedGroupEnabled;
   if (!Array.isArray(config.groups.powerGroups)) {
     config.groups.powerGroups = [];
   }

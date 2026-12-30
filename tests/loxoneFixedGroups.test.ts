@@ -82,7 +82,7 @@ function setUp() {
     system: { audioserver: { macId: OUR_MAC, extensions: [] }, miniserver: {} },
     rawAudioConfig: { raw: null, rawString: null, crc32: null },
     zones: [],
-    groups: { mixedGroupEnabled: false, powerGroups: [], audioGroups: [] },
+    groups: { powerGroups: [], audioGroups: [] },
   } as unknown as AudioServerConfig;
   const configPort = {
     getConfig: () => cfg,
@@ -112,7 +112,7 @@ function setUp() {
   );
   const setconfig = (raw: unknown) =>
     configService.setRawAudioConfig({ raw, rawString: JSON.stringify(raw) });
-  const handlers = createGroupHandlers(zoneManager, groupManager, configPort, createGroupTrackerPort());
+  const handlers = createGroupHandlers(zoneManager, groupManager, createGroupTrackerPort());
   const cleanUp = () => {
     groupManager.reconcileFixedGroups([]);
     for (const group of getAllGroups()) groupManager.removeGroup(group.leader);

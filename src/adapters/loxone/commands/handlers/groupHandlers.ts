@@ -4,8 +4,6 @@ import type { GroupTrackerPort } from '@/ports/GroupTrackerPort';
 import { newGroupId } from '@/application/groups/groupTracker';
 
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
-import type { ConfigPort } from '@/ports/ConfigPort';
-import { normalizeOutputProtocol } from '@/application/zones/outputProtocol';
 import { createLogger } from '@/shared/logging/logger';
 
 function clampVolume(value: unknown): number {
@@ -24,30 +22,17 @@ const GROUP_PLAYBACK_RE = /^audio\/grouped\/(pause|play|resume|stop)\/([^/]+)(?:
 export function createGroupHandlers(
   zoneManager: ZoneManagerFacade,
   groupManager: GroupManager,
-  configPort: ConfigPort,
   groupTracker: GroupTrackerPort,
 ) {
   return {
     audioCfgDynamicGroup: (command: string) =>
-      audioCfgDynamicGroup(groupManager, zoneManager, configPort, groupTracker, command),
+      audioCfgDynamicGroup(groupManager, zoneManager, groupTracker, command),
     audioMasterVolume: (command: string) =>
       audioMasterVolume(groupManager, zoneManager, groupTracker, command),
     audioGroupedVolume: (command: string) =>
       audioGroupedVolume(groupManager, zoneManager, command),
     audioGroupedPlayback: (command: string) => audioGroupedPlayback(zoneManager, command),
   };
-}
-
-function resolveOutputProtocol(zoneManager: ZoneManagerFacade, zoneId: number): string {
-  const snapshot = zoneManager.getTechnicalSnapshot(zoneId);
-  if (!snapshot) {
-    return 'unknown';
-  }
-  const fallback = snapshot.transports[0] ?? null;
-  // Normalize to the protocol family (sendspin-cast/-dlna/-sonos → sendspin) so
-  // the grouping match agrees with what the player shows; otherwise a Cast/DLNA
-  // member is wrongly dropped from a sendspin group.
-  return normalizeOutputProtocol(snapshot.activeOutput ?? fallback) ?? 'unknown';
 }
 
 /** Whether the app names a Loxone fixed group, as it does when that group is edited. */
@@ -58,7 +43,6 @@ function isFixedId(groupManager: GroupManager, id: string): boolean {
 async function audioCfgDynamicGroup(
   groupManager: GroupManager,
   zoneManager: ZoneManagerFacade,
-  configPort: ConfigPort,
   groupTracker: GroupTrackerPort,
   command: string,
 ) {
@@ -104,24 +88,6 @@ async function audioCfgDynamicGroup(
   if (!leaderState) {
     return buildResponse(command, 'dgroup_update', { success: false, error: 'leader-missing' });
   }
-  const allowMixedGroup = configPort.getConfig()?.groups?.mixedGroupEnabled === true;
-  const leaderProtocol = resolveOutputProtocol(zoneManager, leader);
-  const memberProtocols = members.map((memberId) => ({
-    id: memberId,
-    protocol: resolveOutputProtocol(zoneManager, memberId),
-  }));
-  const filteredMembers = allowMixedGroup
-    ? members
-    : memberProtocols.filter((member) => member.protocol === leaderProtocol).map((member) => member.id);
-  const droppedMembers = allowMixedGroup
-    ? []
-    : members.filter((memberId) => !filteredMembers.includes(memberId));
-  if (droppedMembers.length) {
-    createLogger('Groups', 'Handlers').debug('dropped group members (protocol mismatch)', {
-      leader,
-      droppedMembers,
-    });
-  }
 
   // An edit of a group the app has is a change of that group, which keeps its id; its rooms that
   // stay play on. `new` is a group of its own: rooms it takes
@@ -131,7 +97,7 @@ async function audioCfgDynamicGroup(
   // the group manager regroups around it (#430).
   // One room is no group: the Audioserver takes a group the app leaves one room in down, and does
   // not make one of a single room. sonn kept it, listed as "+0" (#538).
-  if (!kept && !filteredMembers.length) {
+  if (!kept && !members.length) {
     return buildResponse(command, 'dgroup_update', { id: groupIdRaw });
   }
 
@@ -147,7 +113,7 @@ async function audioCfgDynamicGroup(
   const formed = groupManager.upsert({
     id,
     leader,
-    members: filteredMembers,
+    members,
     source: 'manual',
   });
 

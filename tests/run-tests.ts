@@ -1490,7 +1490,7 @@ test('a grouped pause that reaches a member before its leader does not hold it (
   const stub = stubSqueezeliteMemberPause();
   const { zoneManager, groupTracker } = await setUpSqueezeliteGroup(LEADER, MEMBER, 'group-409c');
   const { createGroupHandlers } = require('../src/adapters/loxone/commands/handlers/groupHandlers') as typeof import('../src/adapters/loxone/commands/handlers/groupHandlers');
-  const handlers = createGroupHandlers(zoneManager, {} as never, {} as never, {} as never);
+  const handlers = createGroupHandlers(zoneManager, {} as never, {} as never);
   try {
     zoneManager.applyPatch(LEADER, { mode: 'play', title: 'One' });
 
@@ -2874,7 +2874,6 @@ test("a room that no protocol of the group reaches plays the group's music on it
   const zm = zoneManager as unknown as ZoneRepoView & {
     getTechnicalSnapshot: (id: number) => unknown;
     supportsNativeGrouping: (id: number) => boolean;
-    configPort: { getConfig: () => unknown };
     playbackCoordinator: {
       dispatchOutputs: (ctx: unknown, outputs: unknown[], action: string, payload: unknown) => void;
     };
@@ -2882,14 +2881,11 @@ test("a room that no protocol of the group reaches plays the group's music on it
   const real = {
     snapshot: zm.getTechnicalSnapshot,
     native: zm.supportsNativeGrouping,
-    config: zm.configPort,
   };
   const protocol: Record<number, string> = { [CARRIER]: 'dlna', [ROOM]: 'dlna' };
   let native = false;
-  let mixed = false;
   zm.getTechnicalSnapshot = (id: number) => ({ activeOutput: null, transports: [protocol[id]] });
   zm.supportsNativeGrouping = () => native;
-  zm.configPort = { getConfig: () => ({ groups: { mixedGroupEnabled: mixed } }) };
   const heard: string[] = [];
   const probe = (type: string) =>
     ({
@@ -2917,16 +2913,13 @@ test("a room that no protocol of the group reaches plays the group's music on it
     native = true;
     assert.deepEqual(fed(), []);
 
-    // Another protocol is a mixed group, and only when the setup allows it.
+    // A room on another protocol plays along too, whatever the protocols can do themselves.
     protocol[ROOM] = 'airplay';
-    assert.deepEqual(fed(), []);
-    mixed = true;
     assert.deepEqual(fed(), [ROOM]);
     assert.deepEqual(zoneManager.roomsPlayingOnOwnOutputs(room), [], 'only for the room carrying the music');
   } finally {
     zm.getTechnicalSnapshot = real.snapshot;
     zm.supportsNativeGrouping = real.native;
-    zm.configPort = real.config;
     groupTracker.removeGroupByLeader(CARRIER);
   }
 });

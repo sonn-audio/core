@@ -141,7 +141,6 @@ test('the connect snapshot and the steady-state broadcast send the same shape', 
   );
   notifier.setZoneStateLookup(() => zoneState({ volume: 55 }));
   notifier.setOutputProtocolLookup(() => 'sendspin');
-  notifier.setMixedGroupLookup(() => true);
   notifier.setAudiopathToLoxone((p) => `spotify@bridge-${p}`);
 
   const state = zoneState({ id: 9, volume: 20, station: 'applemusic:playlist:pl.1' });
@@ -152,7 +151,6 @@ test('the connect snapshot and the steady-state broadcast send the same shape', 
   assert.equal(projected.station, '', 'and blanks a raw id the client would render');
   assert.equal(projected.audiopath, 'spotify@bridge-library://track/9');
   assert.equal(projected.outputProtocol, 'sendspin');
-  assert.equal(projected.mixedGroupEnabled, true);
 });
 
 test('loxone projection passes an alert event type through the shared type field', () => {

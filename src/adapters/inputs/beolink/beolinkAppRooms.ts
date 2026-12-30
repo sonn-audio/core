@@ -58,7 +58,6 @@ export type BeolinkAppDeps = {
   speakerOf: (zoneId: number) => string | null;
   /** Rooms the app takes along with another are a group here. */
   groups: {
-    canJoin(zoneId: number, targetId: number): boolean;
     join(zoneId: number, targetId: number): void;
     leave(zoneId: number): void;
   };
@@ -192,7 +191,7 @@ export class BeolinkAppRooms {
         return jid ? [{ id: zone.id, jid }] : [];
       });
       product.setListeners({
-        available: others.filter((other) => this.deps.groups.canJoin(other.id, id)).map(({ jid }) => jid),
+        available: others.map(({ jid }) => jid),
         playing: others.filter((other) => members.includes(other.id)).map(({ jid }) => jid),
       });
     }

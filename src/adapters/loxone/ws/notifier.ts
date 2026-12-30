@@ -32,7 +32,6 @@ export class LoxoneWsNotifier {
   private readonly log = createLogger('LoxoneHttp', 'Notifier');
   private zoneStateLookup: ZoneStateLookup | null = null;
   private outputProtocolLookup: OutputProtocolLookup | null = null;
-  private mixedGroupLookup: (() => boolean) | null = null;
   private audiopathToLoxone: ((audiopath: string) => string) | null = null;
   private alertEventLookup: ((zoneId: number) => AudioEventType | null) | null = null;
   private alertEventSink: ((zoneId: number, alert: AudioEventType | null) => void) | null = null;
@@ -62,16 +61,10 @@ export class LoxoneWsNotifier {
     this.zoneStateLookup = lookup;
   }
 
-  /** Read access to each zone's output protocol, surfaced in audio_event as a
-   *  grouping hint for our own player (the native client ignores the field). */
+  /** Read access to each zone's output protocol, surfaced in audio_event (the native
+   *  client ignores the field). */
   public setOutputProtocolLookup(lookup: OutputProtocolLookup | null): void {
     this.outputProtocolLookup = lookup;
-  }
-
-  /** Whether this server allows mixed-protocol grouping — surfaced so the player
-   *  can relax its protocol-match grouping hint. */
-  public setMixedGroupLookup(lookup: (() => boolean) | null): void {
-    this.mixedGroupLookup = lookup;
   }
 
   /**
@@ -223,7 +216,6 @@ export class LoxoneWsNotifier {
           )
         : state.volume,
       outputProtocol: this.outputProtocolLookup?.(state.id) ?? state.outputProtocol,
-      mixedGroupEnabled: this.mixedGroupLookup?.() ?? state.mixedGroupEnabled,
       // No-op when the translator is unset or the path isn't a bridged
       // service-native id.
       audiopathToLoxone: (audiopath) => this.audiopathToLoxone?.(audiopath) ?? audiopath,

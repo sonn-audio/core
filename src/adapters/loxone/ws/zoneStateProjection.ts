@@ -75,13 +75,9 @@ export interface LoxoneZoneState {
   /** The sync group's volume; 0 when the zone is not grouped. */
   mastervolume: number;
   /**
-   * Ours, not Loxone's: the zone's output protocol. The native client ignores it;
-   * our own player uses it as a grouping hint, since grouping requires matching
-   * output protocols — a concept the native app has no notion of.
+   * Ours, not Loxone's: the zone's output protocol. The native client ignores it.
    */
   outputProtocol?: string;
-  /** Ours, not Loxone's: whether this server allows mixed-protocol grouping. */
-  mixedGroupEnabled?: boolean;
 }
 
 export type ZoneStateProjectionContext = {
@@ -90,7 +86,6 @@ export type ZoneStateProjectionContext = {
   /** The group's volume, the average of its rooms, used for `mastervolume`. */
   groupVolume: number;
   outputProtocol?: string;
-  mixedGroupEnabled?: boolean;
   /**
    * Rewrites a service-native audiopath into the disguise the native client
    * expects (`spotify@bridge-…`). Identity when there is nothing to translate.
@@ -296,6 +291,5 @@ export function toLoxoneZoneState(
     // payload needs.
     mastervolume: ctx.group ? clamp01to100(ctx.groupVolume) : 0,
     outputProtocol: ctx.outputProtocol,
-    mixedGroupEnabled: ctx.mixedGroupEnabled,
   };
 }
