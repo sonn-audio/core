@@ -33,7 +33,7 @@ const BACK = 4;
 const LEFT_MS = 15 * 60_000;
 
 /**
- * The records that were played on a turntable. It tells nothing itself, so all there is to go by are the songs that
+ * The records that were played on a turntable, or the CDs in a player that says as little. It tells nothing itself, so all there is to go by are the songs that
  * are recognized. One song is on many albums, but a record is played in its order: two songs that follow each other on
  * an album, heard after each other, are that album. It is kept, and from then on one song is enough to know it again.
  */
@@ -128,7 +128,7 @@ export class RecordMemory {
     }
     player.records[album] = record;
     player.on = album;
-    this.log.info('record on the turntable known', { inputId, album: songs[0]!.albumName, tracks: songs.length });
+    this.log.info('record known', { inputId, album: songs[0]!.albumName, tracks: songs.length });
   }
 
   private find(inputId: string, heard: DiscTitle): { id: string; track: number } | null {

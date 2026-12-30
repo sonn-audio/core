@@ -222,6 +222,7 @@ export function createRuntime(): Runtime {
   const listeningLog = new ListeningLog({
     store: new SqliteListeningStore(),
     enabled: () => configPort.getConfig()?.listening?.enabled !== false,
+    isCdPlayer: (inputId) => lineInActivationService.typeOf(inputId) === 'cd-player',
     alertPlays: (zoneId) => zoneManager.getActiveAlertEvent(zoneId) !== null,
     isGuest: isBrowserZoneId,
     contextOf: (zoneId) => zoneManager.getPlayContext(zoneId),
@@ -1106,7 +1107,7 @@ export function createRuntime(): Runtime {
       resolveDiscs: (inputId: string) => discMemory.contents(inputId),
       resolveRecord,
       resolveInputSignal: (inputId: string) => inputSignals.of(inputId),
-      resolveRecords: (inputId: string) => (resolveChanger(inputId) ? discMemory.everHeard(inputId) : recordMemory.contents(inputId)),
+      resolveRecords: (inputId: string) => (resolveChanger(inputId) ? discMemory.everHeard(inputId) : lineInMetadataService.collects(inputId) ? recordMemory.contents(inputId) : []),
       resolveStreamFormat,
       resolveZoneSession: (zoneId: number) => zoneSessions.get(zoneId),
       serverVersion: readBuildVersion(),

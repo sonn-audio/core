@@ -141,3 +141,12 @@ test('listening: switched off it keeps nothing new, cleared it has nothing left'
   log.clear();
   assert.deepEqual([log.describe('year').seconds, log.describe('year').since], [0, null]);
 });
+
+test('listening: a CD player that does not say which disc is in counts as a CD', () => {
+  const { log, play } = setUp({ isCdPlayer: (inputId) => inputId === 'cd' });
+  play(10, zone({ source: { kind: 'linein', id: 'cd', name: 'CD', seekable: false } }));
+  play(5, zone({ source: { kind: 'linein', id: 'jack', name: 'Jack', seekable: false } }));
+  const sources = JSON.stringify(log.describe('week'));
+  assert.match(sources, /"cd"/);
+  assert.match(sources, /"linein"/);
+});

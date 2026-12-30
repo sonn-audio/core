@@ -925,7 +925,13 @@ export interface ApiInput {
   id: string;
   name: string;
   /**
-   * What is plugged in, as a hint for choosing an icon — `line-in` when nothing was set.
+   * What is connected to it, as the owner said. A turntable and a CD player have a collection, `records`.
+   *
+   * **Treat the list as open**, as with `icon`.
+   */
+  type: ApiInputType;
+  /**
+   * The picture that was chosen for it — `line-in` when nothing was set. Not what it is: that is `type`.
    *
    * **Treat the list as open**: new values may be added, and a client must not fail on
    * one it does not recognise.
@@ -940,6 +946,11 @@ export interface ApiInput {
    * ordinary `POST /zones/{id}/pause` and friends reach the device.
    */
   controllable: boolean;
+  /**
+   * What it can be told once a zone is on it; empty when `controllable` is false. `disc` is
+   * `PUT /zones/{id}/disc`. An open list too.
+   */
+  commands: ApiInputCommand[];
   /** Whether the input reports what is playing, so `track` can be more than blank. */
   reportsMetadata: boolean;
   /**
@@ -960,6 +971,10 @@ export interface ApiInputDetail extends ApiInput {
   /** The records or CDs it knows, the last one played first, as `GET /zones/{id}/records`. */
   records: ApiRecord[];
 }
+
+export type ApiInputType = 'turntable' | 'cd-player' | 'cassette' | 'radio' | 'tv' | 'computer' | 'phone' | 'other';
+
+export type ApiInputCommand = 'play' | 'pause' | 'next' | 'previous' | 'disc';
 
 export type ApiInputIcon =
   | 'line-in'

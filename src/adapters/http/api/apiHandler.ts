@@ -841,7 +841,7 @@ export class ApiHandler {
         changer,
         record,
         discs: changer ? this.deps.getDiscs?.(id) ?? [] : [],
-        records: changer || record ? this.deps.getRecords?.(id) ?? [] : [],
+        records: this.deps.getRecords?.(id) ?? [],
       };
       this.sendJson(res, 200, detail);
       return;
@@ -965,7 +965,7 @@ export class ApiHandler {
         return;
       }
       const { source } = this.project(state);
-      this.sendJson(res, 200, { records: (source?.record || source?.changer) && source.id ? this.deps.getRecords?.(source.id) ?? [] : [] });
+      this.sendJson(res, 200, { records: source?.kind === 'linein' && source.id ? this.deps.getRecords?.(source.id) ?? [] : [] });
       return;
     }
 

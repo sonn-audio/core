@@ -1,4 +1,5 @@
-import type { AudioServerConfig, LineInInputConfig } from '@/domain/config/types';
+import type { AudioServerConfig, LineInInputConfig, LineInType } from '@/domain/config/types';
+import { LineInIconType } from '@/domain/zones/enums';
 
 /**
  * Line-in facts that are pure config reads, kept in the domain so both the
@@ -10,6 +11,26 @@ export const LINEIN_SAMPLE_RATE = 44100;
 
 /** First id handed to a line-in that has none of its own: `<macId>#1000001`, `#1000002`, … */
 export const LINEIN_ID_START = 1000001;
+
+const TYPES: ReadonlySet<unknown> = new Set<LineInType>(['turntable', 'cd-player', 'cassette', 'radio', 'tv', 'computer', 'phone', 'other']);
+
+const TYPE_OF_ICON: Partial<Record<number, LineInType>> = {
+  [LineInIconType.CdPlayer]: 'cd-player',
+  [LineInIconType.Computer]: 'computer',
+  [LineInIconType.IMac]: 'computer',
+  [LineInIconType.IPod]: 'phone',
+  [LineInIconType.Mobile]: 'phone',
+  [LineInIconType.Radio]: 'radio',
+  [LineInIconType.Screen]: 'tv',
+  [LineInIconType.TurnTable]: 'turntable',
+};
+
+/** What is connected to a line-in. One that never said so, from before it could, is what its icon shows. */
+export function lineInType(entry: LineInInputConfig | null | undefined): LineInType {
+  if (TYPES.has(entry?.type)) return entry!.type!;
+  if (entry?.controllable === true && entry.discs === true) return 'cd-player';
+  return TYPE_OF_ICON[Number(entry?.iconType)] ?? 'other';
+}
 
 export type LineInEntry = { id: string; name: string; record: LineInInputConfig };
 

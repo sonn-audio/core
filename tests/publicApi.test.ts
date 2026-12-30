@@ -331,8 +331,8 @@ function harness(): Harness {
     },
     listAudioServers: () => ({ selfId: 'SELF', servers: [] }),
     getInputs: () => [
-      { id: 'linein-a', name: 'BeoSound 9000', icon: 'cd-player', controllable: true, reportsMetadata: true, signal: true },
-      { id: 'linein-b', name: 'Turntable', icon: 'turntable', controllable: false, reportsMetadata: false, signal: null },
+      { id: 'linein-a', name: 'BeoSound 9000', type: 'cd-player', icon: 'cd-player', controllable: true, commands: ['play', 'pause', 'next', 'previous', 'disc'], reportsMetadata: true, signal: true },
+      { id: 'linein-b', name: 'Turntable', type: 'turntable', icon: 'turntable', controllable: false, commands: [], reportsMetadata: false, signal: null },
     ],
     selectInput: (zoneId, inputId) => {
       if (inputId !== 'linein-a' && inputId !== 'linein-b') return false;
@@ -2099,6 +2099,8 @@ test('the configured inputs are listed, with what a client needs to render them'
   // carry that table to render anything.
   assert.equal(inputs[0].icon, 'cd-player');
   assert.equal(inputs[1].icon, 'turntable');
+  assert.deepEqual(inputs.map((input: { type: string }) => input.type), ['cd-player', 'turntable']);
+  assert.deepEqual(inputs[1].commands, []);
   // controllable says whether transport commands reach the device at all — false for a
   // turntable, where selecting it is the whole interaction.
   assert.equal(inputs[0].controllable, true);

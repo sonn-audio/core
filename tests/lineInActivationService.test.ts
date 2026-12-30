@@ -506,3 +506,29 @@ test('a changer that does not tell what it does is started as before', () => {
   service.activateLineIn(12, 'cd', undefined, { start: false });
   assert.deepEqual(sent(), ['start']);
 });
+
+test('what is connected to an input is its type, whatever its icon shows', () => {
+  const { service } = createService({
+    inputs: [
+      { id: 'said', iconType: 1, type: 'turntable' },
+      { id: 'from-icon', iconType: 8 },
+      { id: 'changer', iconType: 0, controllable: true, discs: true },
+      { id: 'plain', iconType: 0 },
+      { id: 'nonsense', iconType: 7, type: 'toaster' },
+    ],
+  });
+  assert.deepEqual(['said', 'from-icon', 'changer', 'plain', 'nonsense', 'unknown'].map((id) => service.typeOf(id)), [
+    'turntable', 'turntable', 'cd-player', 'other', 'tv', 'other',
+  ]);
+});
+
+test('an input names the commands its device takes', () => {
+  const { service, source } = createService({
+    inputs: [{ id: 'jack' }, { id: 'silent', controllable: true }, { id: 'changer', controllable: true, discs: true }],
+  });
+  source.controls.set('jack', ['play']);
+  source.controls.set('changer', ['next', 'play', 'activate']);
+  assert.deepEqual(service.commandsOf('jack'), []);
+  assert.deepEqual(service.commandsOf('silent'), ['play', 'pause', 'next', 'previous']);
+  assert.deepEqual(service.commandsOf('changer'), ['play', 'next', 'disc']);
+});

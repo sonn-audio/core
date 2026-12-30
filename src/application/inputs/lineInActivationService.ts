@@ -1,11 +1,12 @@
 import { createLogger } from '@/shared/logging/logger';
 import { AudioType, FileType } from '@/domain/zones/enums';
-import { resolveLineInSampleRate } from '@/domain/config/lineIn';
+import { lineInType, resolveLineInSampleRate } from '@/domain/config/lineIn';
 import type { ConfigPort } from '@/ports/ConfigPort';
 import type { LineInSourcePort } from '@/ports/LineInSourcePort';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
-import type { LineInInputConfig } from '@/domain/config/types';
+import type { LineInInputConfig, LineInType } from '@/domain/config/types';
 import type { ZoneState } from '@/domain/zones/zoneState';
+import type { ApiInputCommand } from '@/domain/zones/apiTypes';
 import type { DeckNews } from '@/application/inputs/lineInDeckService';
 
 export type ResolvedLineInInput = {
@@ -183,6 +184,19 @@ export class LineInActivationService {
   public hasDiscs(inputId: string): boolean {
     const input = this.resolveLineInInputConfig(inputId);
     return input?.controllable === true && input.discs === true;
+  }
+
+  /** What is connected to this input. */
+  public typeOf(inputId: string): LineInType {
+    return lineInType(this.resolveLineInInputConfig(inputId));
+  }
+
+  /** What this input can be told. A source that does not say is taken to know every key there is. */
+  public commandsOf(inputId: string): ApiInputCommand[] {
+    if (!this.isControllable(inputId)) return [];
+    const known: string[] | null = this.source.getControlSupport(inputId);
+    const keys = (['play', 'pause', 'next', 'previous'] as const).filter((key) => !known || known.includes(key));
+    return this.hasDiscs(inputId) ? [...keys, 'disc'] : keys;
   }
 
   /**

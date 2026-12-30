@@ -90,6 +90,8 @@ export type ListeningLogOptions = {
   enabled: () => boolean;
   /** What a room plays from: the playlist it was put on with. */
   contextOf?: (zoneId: number) => ZonePlayContext | null;
+  /** Whether a line-in is a CD player, also one that does not say which disc is in. */
+  isCdPlayer?: (inputId: string) => boolean;
   /** Whether a room plays an announcement now. */
   alertPlays?: (zoneId: number) => boolean;
   /** Whether a zone is a browser's own and no room. */
@@ -195,7 +197,10 @@ export class ListeningLog {
     if (this.options.isGuest?.(zone.id) || this.options.alertPlays?.(zone.id)) {
       return null;
     }
-    const kind = sourceOf(source.kind, source.id ?? '', { changer: Boolean(source.changer), record: Boolean(source.record) });
+    const kind = sourceOf(source.kind, source.id ?? '', {
+      cd: Boolean(source.changer) || this.options.isCdPlayer?.(source.id ?? '') === true,
+      record: Boolean(source.record),
+    });
     const title = zone.track?.title?.trim() ?? '';
     /* A station that does not say what plays puts its own name where the artist stands. */
     const named = zone.track?.artist?.trim() ?? '';
@@ -272,9 +277,9 @@ export class ListeningLog {
   }
 }
 
-function sourceOf(kind: string, id: string, machine: { changer: boolean; record: boolean }): ListeningSource {
+function sourceOf(kind: string, id: string, machine: { cd: boolean; record: boolean }): ListeningSource {
   if (kind === 'linein') {
-    return machine.changer ? 'cd' : machine.record ? 'record' : 'linein';
+    return machine.cd ? 'cd' : machine.record ? 'record' : 'linein';
   }
   if (kind === 'radio') {
     return 'radio';

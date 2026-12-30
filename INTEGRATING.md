@@ -317,10 +317,11 @@ A line-in that is a CD changer carries `source.changer`: `{"discs": 6, "disc": 3
 ones it has heard. After one song the album is a guess and `tracks` is empty; a second song settles it.
 `GET /zones/{id}/records` lists every CD that was known once, also those taken out since, the last one played first.
 
-A line-in with the icon `turntable` carries `source.record`: `{"id": "293229932/1", "track": 3, "speed": …}`, the
+A line-in of the type `turntable` carries `source.record`: `{"id": "293229932/1", "track": 3, "speed": …}`, the
 first two null while it is not known which record lies there. The server recognizes the songs, and two that follow
 each other on an album are that record. `GET /zones/{id}/records` lists the records it knows, the last
 one played first, each with its album, artist, sleeve and tracks. A record it knows is known again after one song.
+A line-in of the type `cd-player` that is no changer keeps its CDs the same way, without `source.record`.
 With Apple Music set up, a record and a CD carry an `itemId` as well: the same album there, to browse or to play. For
 any other service search on its artist and album.
 
@@ -1399,8 +1400,8 @@ admin UI. What is configured is listed here, and there may be none:
 ```json
 {
   "inputs": [
-    { "id": "linein-ms3h9f42", "name": "BeoSound 9000", "icon": "cd-player",
-      "controllable": true, "reportsMetadata": true, "signal": false }
+    { "id": "linein-ms3h9f42", "name": "BeoSound 9000", "type": "cd-player", "icon": "cd-player",
+      "controllable": true, "commands": ["play", "pause", "next", "previous", "disc"], "reportsMetadata": true, "signal": false }
   ]
 }
 ```
@@ -1415,10 +1416,16 @@ curl -X PUT http://server:7090/api/v1/zones/3/input -d '{"input":"linein-ms3h9f4
 `source.id` reports that same id back once the zone is on it, so what you read is what you
 can write. `source.name` is the input's configured name.
 
+`type` is what is connected: `turntable`, `cd-player`, `cassette`, `radio`, `tv`, `computer`, `phone` or
+`other`. The owner says it, and what the server does with the sound hangs on it: a turntable and a CD
+player each have a collection, in `records` of `GET /inputs/{id}`. `icon` is only the picture, which the
+Loxone app can change. Treat both lists as open.
+
 `controllable` is worth branching on. For an input that answers commands — something on a
 MasterLink bus, say — the ordinary `POST /zones/{id}/pause`, `/next` and so on reach the
 device. For a turntable or a bare jack it is `false`: selecting it is the whole
-interaction, and transport commands change nothing audible. `reportsMetadata` says whether
+interaction, and transport commands change nothing audible. `commands` names what it takes, so that a
+client shows the keys that do something; `disc` is `PUT /zones/{id}/disc`. `reportsMetadata` says whether
 `track` will ever be more than blank.
 
 `signal` says whether something sounds on the input, also when no zone listens: a turntable plays

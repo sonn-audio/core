@@ -1,3 +1,4 @@
+import { lineInType } from '@/domain/config/lineIn';
 import { dataDir } from '@/shared/paths';
 import { hostMiniserverUrl } from '@/shared/hostMiniserver';
 import type { StoragePort } from '@/ports/StoragePort';
@@ -524,6 +525,10 @@ function normalizeInputs(config: AudioServerConfig): void {
     if (!Array.isArray(config.inputs.lineIn.inputs)) {
       config.inputs.lineIn.inputs = [];
     }
+  }
+  // Kept from here on, so that another icon chosen in the Loxone app does not make it another player.
+  for (const input of config.inputs.lineIn.inputs!) {
+    if (input && typeof input === 'object') input.type = lineInType(input);
   }
 }
 

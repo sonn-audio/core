@@ -8,12 +8,11 @@ import { COVER_ART_NOW_PLAYING_SIZE, resizeCoverUrl } from '@/shared/coverArt';
 import { sameTitle } from '@/shared/sameSong';
 import type { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
 import type { LineInIngestRegistry } from '@/adapters/inputs/linein/lineInIngestRegistry';
-import { resolveLineInSampleRate } from '@/domain/config/lineIn';
+import { lineInType, resolveLineInSampleRate } from '@/domain/config/lineIn';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import { buildWavHeader } from '@/ports/types/audioFormat';
-import type { LineInInputConfig } from '@/domain/config/types';
+import type { LineInInputConfig, LineInType } from '@/domain/config/types';
 import type { ApiRecordPlayer } from '@/domain/zones/apiTypes';
-import { LineInIconType } from '@/domain/zones/enums';
 import type { ConfigPort } from '@/ports/ConfigPort';
 
 type LineInMetadata = {
@@ -209,7 +208,17 @@ export class LineInMetadataService {
   }
 
   public isTurntable(inputId: string): boolean {
-    return this.inputOf(inputId)?.iconType === LineInIconType.TurnTable;
+    return this.typeOf(inputId) === 'turntable';
+  }
+
+  /** Whether what is played on it makes a collection: records, or the CDs of a player that names none itself. */
+  public collects(inputId: string): boolean {
+    const type = this.typeOf(inputId);
+    return type === 'turntable' || type === 'cd-player';
+  }
+
+  private typeOf(inputId: string): LineInType {
+    return lineInType(this.inputOf(inputId));
   }
 
   /** The player does not tell what it plays any more. */
@@ -322,7 +331,7 @@ export class LineInMetadataService {
               this.showPlace(inputId, meta.offset + (Date.now() - startedAt) / 1000);
             }
           }
-          const turns = this.records !== undefined && !this.followed.has(inputId) && this.isTurntable(inputId);
+          const turns = this.records !== undefined && !this.followed.has(inputId) && this.collects(inputId);
           const kept = this.keptOf(inputId);
           // The same song by the name it has on its disc; for another one, nothing of the kept one may stay.
           if (!kept) this.applyMetadata(inputId, (turns && this.records!.recall(inputId, meta)) || meta);

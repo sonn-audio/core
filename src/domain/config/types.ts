@@ -1043,9 +1043,14 @@ export interface ZoneLineInConfig {
   format?: string;
 }
 
+export type LineInType = 'turntable' | 'cd-player' | 'cassette' | 'radio' | 'tv' | 'computer' | 'phone' | 'other';
+
 export interface LineInInputConfig {
   id?: string;
   name?: string;
+  /** What is connected to it: what the server does with its sound hangs on this, never on the icon. */
+  type?: LineInType;
+  /** The picture, by its number at Loxone. Its app can choose another one. */
   iconType?: number;
   source?: Record<string, unknown> | null;
   metadataEnabled?: boolean;

@@ -409,6 +409,8 @@ export function createApiHandlerDeps(
           name: input.name,
           iconType: input.iconType,
           controllable: record?.controllable,
+          type: deps.lineInActivationService.typeOf(input.id),
+          commands: deps.lineInActivationService.commandsOf(input.id),
           metadataEnabled: record?.metadataEnabled,
           signal: deps.resolveInputSignal?.(input.id) ?? null,
         });
