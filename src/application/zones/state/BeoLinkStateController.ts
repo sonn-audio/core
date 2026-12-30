@@ -78,6 +78,8 @@ export class BeoLinkStateController implements ZoneStateController {
   private listeners: string[] | undefined;
   private readonly cover = new CoverRevision();
   private sourceName = '';
+  /** The source whose name the room shows. */
+  private shown: string | null = null;
   private audiotype: number | null = null;
   /** What the product said since something was chosen on it. */
   private kept: ProductNews[] | null = null;
@@ -178,7 +180,16 @@ export class BeoLinkStateController implements ZoneStateController {
     const patch = this.toPatch(news);
     // While it played along the room showed what the other plays, and that goes on.
     if (followed && this.plays === 'nothing') patch.mode = 'stop';
-    if (news.type === 'source') this.audiotype = patch.audiotype ?? null;
+    if (news.type === 'source') {
+      // Its name is all there is to show, so nothing of what played before may stay. Bluetooth and radio still tell
+      // more after it, which their source said again must not take away; an input never does.
+      if (patch.title !== undefined && (patch.audiotype === AudioType.LineIn || news.source.id !== this.shown)) {
+        Object.assign(patch, NOTHING_KNOWN);
+        this.cover.clear();
+      }
+      this.shown = news.source.id;
+      this.audiotype = patch.audiotype ?? null;
+    }
     else this.audiotype = patch.audiotype ?? this.audiotype;
     if (patch.sourceName?.trim()) this.sourceName = patch.sourceName.trim();
     else if ((news.type === 'progress' || news.type === 'track') && this.sourceName) patch.sourceName = this.sourceName;
@@ -187,6 +198,8 @@ export class BeoLinkStateController implements ZoneStateController {
       patch.title = this.sourceName;
       patch.station = '';
     }
+    // How long an input has been on, which can be months, is no place in a track.
+    if (news.type === 'progress' && patch.audiotype === AudioType.LineIn) delete patch.time;
     // Its level was not the room's until now.
     if (this.jid && this.plays === 'other' && news.type === 'source' && this.product?.level != null) patch.volume = this.product.level;
     this.cover.apply(patch, news.type === 'track');
@@ -373,6 +386,8 @@ function sourcePatch(source: ProductSource): Partial<ZoneState> {
   return patch;
 }
 
+/** For a source that has no track. */
+const NOTHING_KNOWN: Partial<ZoneState> = { artist: '', album: '', coverurl: '', duration: 0, time: 0 };
 /** Marked as from outside, so the rest of the server treats it as an AirPlay input. */
 const AIRPLAY = { audiotype: AudioType.AirPlay, audiopath: 'airplay://external' };
 /** What is wired to the product is a line-in to Loxone. */
@@ -410,6 +425,12 @@ class CoverRevision {
 
   public forget(): void {
     this.track = { title: '', artist: '', album: '' };
+  }
+
+  /** Another source: its songs do not have this cover, also when they come without one. */
+  public clear(): void {
+    this.forget();
+    this.url = '';
   }
 
   public apply(patch: Partial<ZoneState>, isTrack: boolean): void {

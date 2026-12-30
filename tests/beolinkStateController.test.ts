@@ -87,6 +87,26 @@ test('beolink controller: what is wired to the product plays on after its track 
   close();
 });
 
+test('beolink controller: an input shows nothing of what played before it, and no time', async () => {
+  const { say, close } = await room({});
+  const bare = (patch?: Partial<ZoneState>) => [patch?.title, patch?.artist, patch?.album, patch?.coverurl, patch?.duration, patch?.time];
+  const track = { name: 'Gimme', artist: 'David Guetta', album: 'Gimme', duration: 160, trackImage: [{ url: '/cover.jpg' }] };
+  await say('SOURCE', source(PRODUCT, 'Spotify', 'SPOTIFY', 'MUSIC'));
+  await say('NOW_PLAYING_STORED_MUSIC', track);
+  const tv = source(PRODUCT, 'Apple TV', 'HDMI', 'MEDIA');
+  assert.deepEqual(bare((await say('SOURCE', tv))[0]), ['Apple TV', '', '', '', 0, 0]);
+  const [patch] = await say('PROGRESS_INFORMATION', { state: 'play', position: 8411966, playQueueItemId: 'AUX' });
+  assert.deepEqual([patch!.title, patch!.mode, patch!.time], ['Apple TV', 'play', undefined]);
+  assert.deepEqual(bare((await say('SOURCE', tv))[0]), ['Apple TV', '', '', '', 0, 0], 'also when we come in the middle of it');
+
+  const phone = source(PRODUCT, 'Bluetooth', 'BLUETOOTH', 'MUSIC');
+  phone.primary = `bluetooth:${PRODUCT}`;
+  assert.equal((await say('SOURCE', phone))[0]!.artist, '');
+  assert.equal((await say('NOW_PLAYING_STORED_MUSIC', { name: 'So What', artist: 'Miles Davis' }))[0]!.coverurl, undefined, 'not the cover from before the television');
+  assert.equal((await say('SOURCE', phone))[0]!.artist, undefined, 'the same source again leaves its song');
+  close();
+});
+
 test('beolink controller: a cover on a fixed address is fetched again for another track, a station has its name', async () => {
   const { say, origin, close } = await room({});
   const track = (name: string) => say('NOW_PLAYING_STORED_MUSIC', { name, artist: 'Miles Davis', album: 'Kind of Blue', trackImage: [{ url: '/cover.jpg' }] });
