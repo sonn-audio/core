@@ -3,7 +3,8 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from './testHarness';
-import { DiscMemory, type AlbumSong } from '../src/adapters/inputs/linein/discMemory';
+import { DiscMemory } from '../src/adapters/inputs/linein/discMemory';
+import type { AlbumSong } from '../src/shared/appleAlbumLookup';
 
 const song = (album: string, number: number, count: number, title: string, artist = 'U2'): AlbumSong => ({ album, number, count, title, artist, albumName: `Album ${album}`, coverurl: `${album}.jpg`, duration: 200 + number });
 const BEST = [song('best/1', 1, 16, 'Even Better Than the Real Thing'), song('best/1', 4, 16, 'Electrical Storm (William Orbit Mix)'), song('best/1', 5, 16, 'One')];

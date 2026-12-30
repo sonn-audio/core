@@ -2,6 +2,8 @@ import type { ComponentLogger } from '@/shared/logging/logger';
 import type { AudioManager } from '@/application/playback/audioManager';
 import type { OutputProfile, PlaybackSource } from '@/ports/EngineTypes';
 import type { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPreferences';
+import { RadioSongCoverService } from '@/application/zones/radio/radioSongCoverService';
+import type { SongCovers } from '@/application/zones/radio/songCovers';
 import type { ZoneState } from '@/domain/zones/zoneState';
 import { toServiceNative } from '@/domain/zones/bridgeIdentity';
 import { encodeAudiopath, hasSlowStreamResolution, parseTuneInStationId } from '@/domain/zones/audiopath';
@@ -79,6 +81,8 @@ type PlaybackCoordinatorDeps = {
    * protocol of the room carrying it feeds them; see `ZoneManager.roomsPlayingOnOwnOutputs`.
    */
   roomsPlayingOnOwnOutputs?: (ctx: ZoneContext) => ZoneContext[];
+  /** The covers of songs on the radio; without it a station keeps its logo. */
+  songCovers?: SongCovers;
 };
 
 /**
@@ -168,6 +172,7 @@ export class PlaybackCoordinator {
   private readonly zoneAudioPrefs: ZoneAudioPreferences;
   private readonly roomsPlayingOnOwnOutputs?: (ctx: ZoneContext) => ZoneContext[];
   private readonly radioParadise: RadioParadiseBlockService;
+  private readonly radioSongCovers: RadioSongCoverService;
   private readonly queueStepDispatcher: QueueStepDispatcher;
   private readonly zonesMissingOutput = new Set<number>();
   private readonly crossfade: CrossfadeController;
@@ -229,6 +234,17 @@ export class PlaybackCoordinator {
     this.audioManager = deps.audioManager;
     this.zoneAudioPrefs = deps.zoneAudioPrefs;
     this.roomsPlayingOnOwnOutputs = deps.roomsPlayingOnOwnOutputs;
+    this.radioSongCovers = new RadioSongCoverService({
+      covers: deps.songCovers ?? null,
+      isOn: () => this.configPort.getConfig().content?.radio?.songCovers?.enabled === true,
+      getZone: (zoneId) => this.zoneRepo.get(zoneId),
+      show: (zoneId, title, cover) => {
+        // An empty cover says nothing to what takes a title, so it is taken away by itself.
+        if (cover === '') this.applyPatch(zoneId, { coverurl: '' });
+        this.applyRadioMetadata(zoneId, { ...title, ...(cover ? { coverurl: cover } : {}) });
+      },
+      log: this.log,
+    });
     this.radioParadise = new RadioParadiseBlockService({
       getZone: (zoneId) => this.zoneRepo.get(zoneId),
       updateRadioMetadata: (zoneId, metadata) => this.applyRadioMetadata(zoneId, metadata),
@@ -459,7 +475,9 @@ export class PlaybackCoordinator {
     if (this.radioParadise.inbandTitle(zoneId, metadata)) {
       return;
     }
-    this.applyRadioMetadata(zoneId, metadata);
+    // Whoever has the cover already needs none looked up.
+    if (metadata.coverurl) this.applyRadioMetadata(zoneId, metadata);
+    else this.radioSongCovers.title(zoneId, metadata);
   }
 
   private applyRadioMetadata(

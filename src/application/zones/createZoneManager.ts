@@ -1,3 +1,4 @@
+import type { AlbumLookup } from '@/shared/appleAlbumLookup';
 import type { BeolinkProducts } from '@/application/zones/state/BeoLinkStateController';
 import type { NotifierPort } from '@/ports/NotifierPort';
 import type { InputsPort } from '@/ports/InputsPort';
@@ -68,6 +69,7 @@ export type ZoneManagerFacade = Pick<
   | 'refreshContentProviders'
   | 'setNotifier'
   | 'removeZone'
+  | 'stationLogoOf'
 >;
 
 export type ZoneManagerDeps = {
@@ -84,6 +86,8 @@ export type ZoneManagerDeps = {
   /** The BluOS controllers that follow a player, shared with the `bluos` output and the presets. */
   bluOsPlaybacks?: BluOsZonePlaybacks;
   beolinkProducts?: BeolinkProducts;
+  /** Where the cover of a song on the radio is found. Leave out and stations keep their logo. */
+  songLookup?: Pick<AlbumLookup, 'albumsWith'>;
 };
 
 export function createZoneManager(deps: ZoneManagerDeps): ZoneManagerFacade {
@@ -99,5 +103,6 @@ export function createZoneManager(deps: ZoneManagerDeps): ZoneManagerFacade {
     deps.queueFiles ?? null,
     deps.bluOsPlaybacks ?? null,
     deps.beolinkProducts,
+    deps.songLookup,
   );
 }

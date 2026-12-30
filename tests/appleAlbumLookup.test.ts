@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createAppleAlbumLookup } from '@/adapters/inputs/linein/appleAlbumLookup';
+import { createAppleAlbumLookup } from '@/shared/appleAlbumLookup';
 import { test } from './testHarness';
 
 const song = (collectionId: number, trackNumber: number) => ({ wrapperType: 'track', collectionId, trackNumber, trackName: `Song ${trackNumber}`, artistName: 'Band', collectionName: 'Album', trackCount: 2 });

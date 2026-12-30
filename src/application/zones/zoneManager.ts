@@ -50,6 +50,9 @@ import { ZoneRepository } from '@/application/zones/ZoneRepository';
 import { StateControllerManager } from '@/application/zones/state/StateControllerManager';
 import { ExternalStateRouter } from '@/application/zones/state/ExternalStateRouter';
 import { playBluOsPreset } from '@/application/zones/state/bluos/bluosPresetPlay';
+import type { AlbumLookup } from '@/shared/appleAlbumLookup';
+import { SongCovers } from '@/application/zones/radio/songCovers';
+import { songCoverOn } from '@/application/zones/radio/radioSongCoverService';
 import { parseBluOsPresetAudiopath, type BluOsZonePlaybacks } from '@/shared/bluos/bluosOwnStream';
 import {
   resolveZoneStateControllerId,
@@ -278,6 +281,7 @@ export class ZoneManager {
     queueFiles: QueueFiles | null = null,
     bluOsPlaybacks: BluOsZonePlaybacks | null = null,
     beolinkProducts?: BeolinkProducts,
+    songLookup?: Pick<AlbumLookup, 'albumsWith'>,
   ) {
     this.bluOsPlaybacks = bluOsPlaybacks;
     this.notifier = notifier;
@@ -488,6 +492,7 @@ export class ZoneManager {
       audioManager: this.audioManager,
       zoneAudioPrefs: this.zoneAudioPrefs,
       roomsPlayingOnOwnOutputs: (ctx) => this.roomsPlayingOnOwnOutputs(ctx),
+      songCovers: songLookup ? new SongCovers(songLookup) : undefined,
     });
     this.alertsCoordinator = new AlertsCoordinator({
       zones: this.zoneRepo,
@@ -797,6 +802,12 @@ export class ZoneManager {
 
   public getState(zoneId: number): ZoneState | undefined {
     return this.stateStore.getState(zoneId);
+  }
+
+  /** The logo of the station a room plays, while it shows the cover of a song in its place. */
+  public stationLogoOf(zoneId: number): string | null {
+    const ctx = this.zoneRepo.get(zoneId);
+    return (ctx && songCoverOn(ctx)?.logo) ?? null;
   }
 
   public getAllZoneStates(): ZoneState[] {

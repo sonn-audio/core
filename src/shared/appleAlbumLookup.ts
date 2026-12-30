@@ -1,9 +1,32 @@
-import type { AlbumLookup, AlbumSong } from '@/adapters/inputs/linein/discMemory';
+/** A song as an album has it. */
+export type AlbumSong = {
+  /** The album, and which of its discs. */
+  album: string;
+  number: number;
+  /** How many songs that disc has. */
+  count: number;
+  title: string;
+  artist: string;
+  albumName: string;
+  coverurl?: string;
+  /** The album is by several acts, as a compilation is. */
+  gathered?: boolean;
+  duration?: number;
+};
+
+export type AlbumLookup = {
+  /** Every album that has the song. */
+  albumsWith(title: string, artist: string): Promise<AlbumSong[]>;
+  songsOf(album: string): Promise<AlbumSong[]>;
+  /** The song with this number at Apple Music, on the album that number belongs to. */
+  song(appleId: string): Promise<AlbumSong[]>;
+};
 
 type Entry = {
   wrapperType?: string;
   collectionId?: number;
   collectionName?: string;
+  collectionArtistName?: string;
   discNumber?: number;
   trackNumber?: number;
   trackCount?: number;
@@ -66,6 +89,7 @@ function toSong(entry: Entry): AlbumSong | null {
     artist: entry.artistName ?? '',
     albumName: entry.collectionName ?? '',
     ...(entry.artworkUrl100 ? { coverurl: entry.artworkUrl100.replace(/\/\d+x\d+bb\./, '/600x600bb.') } : {}),
+    ...(entry.collectionArtistName === 'Various Artists' ? { gathered: true } : {}),
     ...(entry.trackTimeMillis ? { duration: Math.round(entry.trackTimeMillis / 1000) } : {}),
   };
 }

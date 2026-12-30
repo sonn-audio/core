@@ -317,6 +317,11 @@ export interface RadioContentConfig {
    * forty-six channels to everybody's on an upgrade is not ours to decide.
    */
   somaFm?: { enabled?: boolean };
+  /**
+   * The cover of the song a station plays, in the place of the station's logo. Off unless switched
+   * on: every song a room hears on the radio is then looked up in Apple's open catalogue.
+   */
+  songCovers?: { enabled?: boolean };
 }
 
 export interface SpotifyContentConfig {

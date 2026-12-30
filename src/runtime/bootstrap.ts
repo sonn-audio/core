@@ -79,7 +79,7 @@ import { resolveDataDir } from '@/shared/utils/file';
 import { DiscMemory } from '@/adapters/inputs/linein/discMemory';
 import { PlatterSpeedService } from '@/adapters/inputs/linein/platterSpeedService';
 import { RecordMemory } from '@/adapters/inputs/linein/recordMemory';
-import { createAppleAlbumLookup } from '@/adapters/inputs/linein/appleAlbumLookup';
+import { createAppleAlbumLookup } from '@/shared/appleAlbumLookup';
 import { LineInActivationRegistry } from '@/adapters/inputs/linein/lineInActivationRegistry';
 import { createLineInSourceAdapter } from '@/adapters/inputs/linein/lineInSourceAdapter';
 import { LineInDeckService } from '@/application/inputs/lineInDeckService';
@@ -565,6 +565,7 @@ export function createRuntime(): Runtime {
     queueFiles: createQueueFiles(),
     bluOsPlaybacks,
     beolinkProducts: beolinkNetwork,
+    songLookup: albumLookup,
   });
   zoneManagerRef = zoneManager;
   loxoneNotifier.setZoneStateLookup((zoneId) => zoneManager.getState(zoneId));

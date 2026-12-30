@@ -1,5 +1,7 @@
 import { createLogger } from '@/shared/logging/logger';
 import { readJson, writeJson } from '@/shared/utils/file';
+import type { AlbumLookup, AlbumSong } from '@/shared/appleAlbumLookup';
+import { plain, sameArtist, sameTitle } from '@/shared/sameSong';
 import type { ApiDisc, ApiRecord } from '@/domain/zones/apiTypes';
 
 export type DiscTitle = {
@@ -9,28 +11,6 @@ export type DiscTitle = {
   coverurl?: string;
   /** In seconds. */
   duration?: number;
-};
-
-/** A song as an album has it. */
-export type AlbumSong = {
-  /** The album, and which of its discs. */
-  album: string;
-  number: number;
-  /** How many songs that disc has. */
-  count: number;
-  title: string;
-  artist: string;
-  albumName: string;
-  coverurl?: string;
-  duration?: number;
-};
-
-export type AlbumLookup = {
-  /** Every album that has the song. */
-  albumsWith(title: string, artist: string): Promise<AlbumSong[]>;
-  songsOf(album: string): Promise<AlbumSong[]>;
-  /** The song with this number at Apple Music, on the album that number belongs to. */
-  song(appleId: string): Promise<AlbumSong[]>;
 };
 
 type Heard = DiscTitle & { albums: Array<{ album: string; count: number }> };
@@ -213,25 +193,4 @@ function albumOf(tracks: Heard[]): string | null {
 
 export function titleOf({ title, artist, albumName, coverurl, duration }: AlbumSong): DiscTitle {
   return { title, artist, album: albumName, ...(coverurl ? { coverurl } : {}), ...(duration ? { duration } : {}) };
-}
-
-/** Without what differs between releases: "(Remastered 2024)", "[feat. ...]", " - Single Version". */
-export function plain(text: string): string {
-  const short = text.replace(/\s*[([].*?[)\]]/g, '').replace(/\s+-\s.*$/, '').trim();
-  return short || text.trim();
-}
-
-function key(text: string): string {
-  const letters = plain(text).normalize('NFKD').toLowerCase().replace(/&/g, 'and').replace(/[^\p{L}\p{N}]/gu, '');
-  return letters || text.trim().toLowerCase();
-}
-
-export function sameTitle(a: string | undefined, b: string | undefined): boolean {
-  return a !== undefined && b !== undefined && key(a) === key(b);
-}
-
-/** One of them can name the guests as well. */
-export function sameArtist(a: string, b: string): boolean {
-  const [one, two] = [key(a), key(b)];
-  return one.includes(two) || two.includes(one);
 }

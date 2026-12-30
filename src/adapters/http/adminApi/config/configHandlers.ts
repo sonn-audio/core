@@ -646,6 +646,7 @@ async function handleContentUpdate(
           tuneInUsername?: string | null;
           radioParadise?: { enabled?: boolean };
           somaFm?: { enabled?: boolean };
+          songCovers?: { enabled?: boolean };
         };
         spotify?: { clientId?: string | null };
         library?: { enabled?: boolean; autoScan?: boolean };
@@ -678,6 +679,9 @@ async function handleContentUpdate(
       }
       if (body.radio.somaFm && typeof body.radio.somaFm.enabled === 'boolean') {
         radio.somaFm = { enabled: body.radio.somaFm.enabled };
+      }
+      if (body.radio.songCovers && typeof body.radio.songCovers.enabled === 'boolean') {
+        radio.songCovers = { enabled: body.radio.songCovers.enabled };
       }
       cfg.content.radio = radio;
     }

@@ -1,7 +1,9 @@
 import { createLogger } from '@/shared/logging/logger';
 import { readJson, writeJson } from '@/shared/utils/file';
 import type { ApiRecord } from '@/domain/zones/apiTypes';
-import { ANYBODY, plain, recordOf, sameArtist, sameTitle, titleOf, type AlbumLookup, type AlbumSong, type DiscTitle } from '@/adapters/inputs/linein/discMemory';
+import { ANYBODY, recordOf, titleOf, type DiscTitle } from '@/adapters/inputs/linein/discMemory';
+import type { AlbumLookup, AlbumSong } from '@/shared/appleAlbumLookup';
+import { plain, sameArtist, sameTitle } from '@/shared/sameSong';
 
 /** What was recognized; `appleId` is its number at Apple Music. */
 type Recognized = DiscTitle & { appleId?: string };

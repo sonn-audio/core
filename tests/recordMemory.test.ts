@@ -3,7 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from './testHarness';
-import type { AlbumSong } from '../src/adapters/inputs/linein/discMemory';
+import type { AlbumSong } from '../src/shared/appleAlbumLookup';
 import { RecordMemory } from '../src/adapters/inputs/linein/recordMemory';
 
 const album = (id: string, artist: string, titles: string[]): AlbumSong[] =>
