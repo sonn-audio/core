@@ -27,6 +27,9 @@ export const MUSICBRAINZ_USER_AGENT = 'sonn-core/1.0 (+https://github.com/sonn-a
 /** A little over a second, because their limiter counts arrival time and ours counts departure. */
 const MIN_INTERVAL_MS = 1100;
 
+/** Without a limit one request that hangs holds whoever waits for it, for as long as it likes. */
+const TIMEOUT_MS = 10_000;
+
 let nextAllowedAt = 0;
 
 /**
@@ -79,6 +82,7 @@ export async function musicBrainzJson<T>(
   try {
     const response = await fetch(url.toString(), {
       headers: { 'User-Agent': MUSICBRAINZ_USER_AGENT, Accept: 'application/json' },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status === 404) {
       return null;

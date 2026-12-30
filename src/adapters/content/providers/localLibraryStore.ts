@@ -459,6 +459,38 @@ export class LocalLibraryStore {
       .all(storageId, limit) as AlbumCoverRow[];
   }
 
+  /** Every track that has no cover and names its album. */
+  public listTracksWithoutCover(): Array<{ storage_id: string; rel_path: string; album: string; artist: string }> {
+    return this.requireDb()
+      .prepare(
+        `
+        SELECT storage_id, rel_path, album, ${ALBUM_GROUP_EXPR} AS artist
+        FROM tracks
+        WHERE COALESCE(cover, '') = '' AND TRIM(album) <> ''
+        ORDER BY storage_id, rel_path
+      `,
+      )
+      .all() as Array<{ storage_id: string; rel_path: string; album: string; artist: string }>;
+  }
+
+  /** How many albums the tracks directly in this folder are from. */
+  public countAlbumsInFolder(storageId: string, dir: string): number {
+    const rows = this.requireDb()
+      .prepare('SELECT rel_path, album FROM tracks WHERE storage_id = ? AND substr(rel_path, 1, ?) = ?')
+      .all(storageId, dir.length + 1, `${dir}/`) as Array<{ rel_path: string; album: string }>;
+    return new Set(rows.filter(({ rel_path }) => !rel_path.slice(dir.length + 1).includes('/')).map(({ album }) => album)).size;
+  }
+
+  /** Gives these tracks of one album their cover; one that got another meanwhile keeps it. */
+  public setCover(storageId: string, artist: string, relPaths: string[], cover: string): void {
+    const db = this.requireDb();
+    const update = db.prepare("UPDATE tracks SET cover = ? WHERE storage_id = ? AND rel_path = ? AND COALESCE(cover, '') = ''");
+    this.transaction(() => {
+      relPaths.forEach((relPath) => update.run(cover, storageId, relPath));
+      this.refreshAlbumRollupFor(storageId, artist);
+    });
+  }
+
   /**
    * Artists with no stored cover, and one track path each to locate their folder.
    *

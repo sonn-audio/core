@@ -15,7 +15,6 @@ import {
   COVER_ART_JPEG_QUALITY,
   COVER_ART_MAX_BYTES,
   COVER_ART_NOW_PLAYING_SIZE,
-  coverArtArchiveSize,
 } from '@/shared/coverArt';
 import type {
   ContentFolder,
@@ -25,7 +24,8 @@ import type {
   ScanStatus,
 } from '@/ports/ContentTypes';
 import type { SearchLimits } from '@/adapters/content/utils/searchLimits';
-import { waitForMusicBrainzSlot } from '@/adapters/content/enrichment/musicBrainz';
+import { fetchAlbumCover } from '@/adapters/content/enrichment/albumCover';
+import { EnrichmentUnavailable, waitForMusicBrainzSlot } from '@/adapters/content/enrichment/musicBrainz';
 import { ensureNasMounts, listStorages } from '@/adapters/content/storage/storageManager';
 import { standingConditions } from '@/shared/conditions/standingConditions';
 import type { ConfigPort } from '@/ports/ConfigPort';
@@ -52,7 +52,6 @@ const ARTIST_COVER_CANDIDATES = ['artist.jpg', 'artist.jpeg', 'artist.png', 'art
 const NAS_DIR_TIMEOUT_MS = 3000;
 /** Quiet period before queued path changes are indexed, so a file copy settles first. */
 const PATH_SYNC_SETTLE_MS = 1500;
-const MUSICBRAINZ_ENDPOINT = 'https://musicbrainz.org/ws/2/release/';
 const MUSICBRAINZ_ARTIST_ENDPOINT = 'https://musicbrainz.org/ws/2/artist/';
 const WIKIDATA_CLAIMS_ENDPOINT = 'https://www.wikidata.org/w/api.php';
 /** Width to request from Commons; artist tiles never need more. */
@@ -61,6 +60,8 @@ const ARTIST_ART_SIZE = 500;
 const ARTIST_ART_MIN_SCORE = 90;
 /** Ceiling per scan, so a huge library can't hold the rate limiter forever. */
 const ARTIST_ART_MAX_PER_SCAN = 50;
+/** Albums in a row that got no answer, each after several tries, before the rest is left for later. */
+const ALBUM_ART_GIVE_UP_AFTER = 3;
 /** Where album pictures go that cannot be stored beside their tracks, relative to the library root. */
 const LIBRARY_COVER_DIR = 'covers';
 /**
@@ -70,7 +71,6 @@ const LIBRARY_COVER_DIR = 'covers';
  */
 const ONLINE_LOOKUP_TIMEOUT_MS = 10_000;
 const MUSICBRAINZ_USER_AGENT = 'sonn-core/1.0 (library-cover-fallback)';
-const COVER_ART_ARCHIVE_RELEASE = 'https://coverartarchive.org/release';
 const SD_ROOT_FOLDER_ID = 'library-sd';
 const SD_ALERTS_FOLDER_ID = 'library-sd-alerts';
 const SD_EVENT_SOUNDS_FOLDER_ID = 'library-sd-event-sounds';
@@ -229,7 +229,10 @@ export class LocalLibraryProvider {
   private scanning = false;
   private initialized = false;
   private stats: LibraryStats | null = null;
-  private readonly coverLookupCache = new Map<string, string | null>();
+  /** Albums that have no cover online, for as long as this process runs. */
+  private readonly albumArtMisses = new Set<string>();
+  private albumArtRunning = false;
+  private albumArtAgain = false;
   private readonly artistCoverProbeCache = new Map<string, string | null>();
   /** Artists already looked up without result, so a rescan doesn't re-ask. */
   private readonly artistArtMisses = new Set<string>();
@@ -451,8 +454,9 @@ export class LocalLibraryProvider {
       this.store.rebuildAlbumRollup();
       this.store.checkpoint();
 
-      // Artist pictures come from the network at one request per second, so the
-      // scan finishes and reports first; pictures appear as they arrive.
+      // Pictures come from the network at one request per second, so the scan
+      // finishes and reports first; they appear as they arrive.
+      this.startAlbumCovers();
       void this.fetchMissingArtistCovers().catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
         this.log.debug('artist art pass failed', { message });
@@ -632,6 +636,7 @@ export class LocalLibraryProvider {
         this.stats = stats;
         this.log.info('library updated incrementally', { changed, ...stats });
         this.updateScanStatus(0, false, stats);
+        this.startAlbumCovers();
       }
     } finally {
       this.pathSyncRunning = false;
@@ -1540,7 +1545,7 @@ export class LocalLibraryProvider {
     };
 
     track.audiopath = this.buildAudiopath(track);
-    track.cover = await this.safeEnsureCoverArt(relPath, metadata.picture, track);
+    track.cover = await this.safeEnsureCoverArt(relPath, metadata.picture);
     await this.ensureArtistCover(storageId, relPath, track.artist);
 
     this.store.insertTrack({
@@ -1565,10 +1570,9 @@ export class LocalLibraryProvider {
   private async safeEnsureCoverArt(
     relPath: string,
     picture: mm.IPicture | undefined,
-    track: Pick<LocalTrack, 'title' | 'album' | 'artist'>,
   ): Promise<string | undefined> {
     try {
-      return await this.ensureCoverArt(relPath, picture, track);
+      return await this.ensureCoverArt(relPath, picture);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.log.warn('cover extraction failed', { relPath, message });
@@ -1650,7 +1654,6 @@ export class LocalLibraryProvider {
   private async ensureCoverArt(
     relPath: string,
     picture: mm.IPicture | undefined,
-    track: Pick<LocalTrack, 'title' | 'album' | 'artist'>,
   ): Promise<string | undefined> {
     const dir = path.join(this.baseDir, path.dirname(relPath));
 
@@ -1660,7 +1663,8 @@ export class LocalLibraryProvider {
     }
 
     if (!picture?.data?.length) {
-      return this.fetchAndStoreRemoteCoverArt(relPath, track);
+      // One from the network comes after the scan: `fetchMissingAlbumCovers`.
+      return undefined;
     }
 
     const extension = resolveCoverExtension(picture.format);
@@ -1701,95 +1705,96 @@ export class LocalLibraryProvider {
    * (#471). The library's cover folder sits beside the storages, so no scan lists it. The name
    * returned is then from the library root, marked by its leading `/`.
    */
-  private async storeAlbumCover(dir: string, extension: string, buffer: Buffer): Promise<string> {
+  private async storeAlbumCover(dir: string, extension: string, buffer: Buffer, oneOfMany = ''): Promise<string> {
     const fileName = `cover${extension}`;
     try {
-      await ensureDir(dir);
-      await fsp.writeFile(path.join(dir, fileName), buffer);
-      return fileName;
+      // Beside the tracks it would be the picture of every album in the folder.
+      if (!oneOfMany) {
+        await ensureDir(dir);
+        await fsp.writeFile(path.join(dir, fileName), buffer);
+        return fileName;
+      }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code !== 'EROFS' && code !== 'EACCES' && code !== 'EPERM') {
         throw error;
       }
     }
-    const cached = `${createHash('sha1').update(path.relative(this.baseDir, dir)).digest('hex')}${extension}`;
+    const cached = `${createHash('sha1').update(path.relative(this.baseDir, dir) + (oneOfMany && `\n${oneOfMany}`)).digest('hex')}${extension}`;
     await ensureDir(path.join(this.baseDir, LIBRARY_COVER_DIR));
     await fsp.writeFile(path.join(this.baseDir, LIBRARY_COVER_DIR, cached), buffer);
     return `/${LIBRARY_COVER_DIR}/${cached}`;
   }
 
-  private async fetchAndStoreRemoteCoverArt(
-    relPath: string,
-    track: Pick<LocalTrack, 'title' | 'album' | 'artist'>,
-  ): Promise<string | undefined> {
-    const album = track.album?.trim() ?? '';
-    const artist = track.artist?.trim() ?? '';
-    if (!album || !artist) {
-      return undefined;
-    }
-    if (/^unknown\b/i.test(album) || /^unknown\b/i.test(artist)) {
-      return undefined;
-    }
+  private startAlbumCovers(): void {
+    this.fetchMissingAlbumCovers().catch((error) => {
+      this.log.debug('album art pass failed', { message: error instanceof Error ? error.message : String(error) });
+    });
+  }
 
-    const cacheKey = `${album.toLowerCase()}|||${artist.toLowerCase()}`;
-    const cached = this.coverLookupCache.get(cacheKey);
-    if (cached === null) {
-      return undefined;
+  /**
+   * Fills in missing album covers after a scan, in the background, as is done for artists.
+   *
+   * It asks the index what has no cover rather than being told by the scan, which skips every file
+   * that did not change: an album whose lookup failed once would never be looked up again.
+   */
+  private async fetchMissingAlbumCovers(): Promise<void> {
+    if (this.albumArtRunning) {
+      this.albumArtAgain = true;
+      return;
     }
-
-    let coverUrl = cached;
-    if (!coverUrl) {
-      const mbid = await this.lookupMusicBrainzReleaseMbid(album, artist);
-      if (!mbid) {
-        this.log.debug('remote cover lookup: no musicbrainz match', { relPath, artist, album });
-        this.coverLookupCache.set(cacheKey, null);
-        return undefined;
-      }
-      coverUrl = `${COVER_ART_ARCHIVE_RELEASE}/${encodeURIComponent(mbid)}/front-${coverArtArchiveSize(COVER_ART_NOW_PLAYING_SIZE)}`;
-      this.log.info('remote cover lookup: matched musicbrainz release', {
-        relPath,
-        artist,
-        album,
-        mbid,
-      });
-      this.coverLookupCache.set(cacheKey, coverUrl);
-    }
-
+    this.albumArtRunning = true;
     try {
-      const response = await fetch(coverUrl, { signal: AbortSignal.timeout(ONLINE_LOOKUP_TIMEOUT_MS) });
-      if (!response.ok) {
-        if (response.status === 404) {
-          this.coverLookupCache.set(cacheKey, null);
+      do {
+        this.albumArtAgain = false;
+        await this.albumCoverPass();
+      } while (this.albumArtAgain);
+    } finally {
+      this.albumArtRunning = false;
+    }
+  }
+
+  private async albumCoverPass(): Promise<void> {
+    const albums = new Map<string, { storageId: string; dir: string; album: string; artist: string; relPaths: string[] }>();
+    for (const { storage_id: storageId, rel_path: relPath, album, artist } of this.store.listTracksWithoutCover()) {
+      if (/^unknown\b/i.test(album) || /^unknown\b/i.test(artist) || !artist.trim()) continue;
+      const dir = path.dirname(relPath);
+      const key = [storageId, dir, artist, album].join('\n');
+      const entry = albums.get(key);
+      if (entry) entry.relPaths.push(relPath);
+      else albums.set(key, { storageId, dir, album, artist, relPaths: [relPath] });
+    }
+
+    let stored = 0;
+    let unanswered = 0;
+    for (const { storageId, dir, album, artist, relPaths } of albums.values()) {
+      const absDir = path.join(this.baseDir, dir);
+      const miss = `${artist}\n${album}`.toLowerCase();
+      try {
+        let cover = pickFolderCover(await fsp.readdir(absDir).catch(() => [] as string[]));
+        if (!cover) {
+          if (this.albumArtMisses.has(miss)) continue;
+          const found = await fetchAlbumCover(album, artist);
+          unanswered = 0;
+          if (!found) {
+            this.albumArtMisses.add(miss);
+            continue;
+          }
+          const mixed = this.store.countAlbumsInFolder(storageId, dir) > 1;
+          cover = await this.storeAlbumCover(absDir, found.extension, found.data, mixed ? album : '');
         }
-        this.log.debug('remote cover download failed', {
-          relPath,
-          artist,
-          album,
-          status: response.status,
-          url: coverUrl,
-        });
-        return undefined;
+        this.store.setCover(storageId, artist, relPaths, cover);
+        stored += 1;
+      } catch (error) {
+        this.log.debug('album cover not fetched', { artist, album, message: error instanceof Error ? error.message : String(error) });
+        if (!(error instanceof EnrichmentUnavailable)) continue;
+        unanswered += 1;
+        // It is down rather than busy. What is left has its turn after the next scan.
+        if (unanswered >= ALBUM_ART_GIVE_UP_AFTER) break;
       }
-      const contentType = String(response.headers.get('content-type') ?? '').toLowerCase();
-      const ext = contentType.includes('png') ? '.png' : contentType.includes('webp') ? '.webp' : '.jpg';
-      const arrayBuffer = await response.arrayBuffer();
-      if (arrayBuffer.byteLength <= 0 || arrayBuffer.byteLength > COVER_ART_MAX_BYTES) {
-        return undefined;
-      }
-      const outDir = path.join(this.baseDir, path.dirname(relPath));
-      const fileName = await this.storeAlbumCover(outDir, ext, Buffer.from(arrayBuffer));
-      this.log.info('remote cover stored', {
-        relPath,
-        artist,
-        album,
-        fileName,
-        bytes: arrayBuffer.byteLength,
-      });
-      return fileName;
-    } catch {
-      this.log.debug('remote cover download error', { relPath, artist, album, url: coverUrl });
-      return undefined;
+    }
+    if (stored > 0) {
+      this.log.info('album covers stored', { stored });
     }
   }
 
@@ -1985,55 +1990,6 @@ export class LocalLibraryProvider {
       claims?: { P18?: Array<{ mainsnak?: { datavalue?: { value?: string } } }> };
     };
     return payload.claims?.P18?.[0]?.mainsnak?.datavalue?.value ?? null;
-  }
-
-  private async lookupMusicBrainzReleaseMbid(album: string, artist: string): Promise<string | null> {
-    await this.waitForMusicBrainzRateLimit();
-    const query = `release:"${escapeMusicBrainzQuery(album)}" AND artist:"${escapeMusicBrainzQuery(artist)}"`;
-    const url = new URL(MUSICBRAINZ_ENDPOINT);
-    url.searchParams.set('query', query);
-    url.searchParams.set('fmt', 'json');
-    url.searchParams.set('limit', '5');
-    try {
-      const response = await fetch(url.toString(), {
-        headers: {
-          'User-Agent': MUSICBRAINZ_USER_AGENT,
-          Accept: 'application/json',
-        },
-        signal: AbortSignal.timeout(ONLINE_LOOKUP_TIMEOUT_MS),
-      });
-      if (!response.ok) {
-        return null;
-      }
-      const payload = (await response.json()) as {
-        releases?: Array<{
-          id?: string;
-          title?: string;
-          score?: number | string;
-          'artist-credit'?: Array<{ name?: string; artist?: { name?: string } }>;
-        }>;
-      };
-      const releases = Array.isArray(payload?.releases) ? payload.releases : [];
-      if (releases.length === 0) {
-        return null;
-      }
-      const targetAlbum = normalizeMetaText(album);
-      const targetArtist = normalizeMetaText(artist);
-      const exact = releases.find((release) => {
-        const releaseTitle = normalizeMetaText(String(release.title ?? ''));
-        const releaseArtist = normalizeMetaText(
-          String(release['artist-credit']?.[0]?.name ?? release['artist-credit']?.[0]?.artist?.name ?? ''),
-        );
-        return releaseTitle === targetAlbum && releaseArtist === targetArtist && release.id;
-      });
-      if (exact?.id) {
-        return exact.id;
-      }
-      releases.sort((a, b) => Number(b.score ?? 0) - Number(a.score ?? 0));
-      return releases[0]?.id ?? null;
-    } catch {
-      return null;
-    }
   }
 
   /**
@@ -2529,13 +2485,6 @@ function buildCommonsThumbUrl(fileName: string, width: number): string {
 
 function escapeMusicBrainzQuery(value: string): string {
   return value.replace(/[\\"]/g, '\\$&').trim();
-}
-
-function normalizeMetaText(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
 }
 
 function encodeAlbumKey(payload: AlbumIdPayload): string {

@@ -102,6 +102,7 @@ import './lineInActivationService.test';
 import './lineInDeckService.test';
 import './appleAlbumLookup.test';
 import './radioSongCovers.test';
+import './albumCover.test';
 import './discMemory.test';
 import './recordMemory.test';
 import './platterSpeed.test';
