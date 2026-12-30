@@ -204,3 +204,40 @@ test('BeoLink line-in: a turntable that is put on is noticed without a room, and
   await wait(5);
   assert.deepEqual([events.includes('no place'), events.at(-1), product!.running], [true, 'leave', false]);
 });
+
+test('BeoLink line-in: a product that is switched off is let go, and heard again once it is back on its source', async () => {
+  const { service, registry, world, events, signals, products } = house();
+  world.inputs = [{ id: 'turntable', name: 'Turntable', source: { type: 'beolink', jid: CORE, source: 'linein', sourceType: 'LINE IN' } }];
+  world.chosen = true;
+  service.start();
+  const [doorman] = products;
+  const on = (id: string, state?: string) => doorman!.emit('news', { type: 'source', source: { id }, state });
+  on('');
+  service.requestStart('turntable');
+  await wait(5);
+  on(`linein:${CORE}`, 'play');
+  await wait(5);
+  assert.deepEqual(events, ['place', 'listen linein true'], 'listening is what brought it there');
+  world.sound(true);
+  on('');
+  // As the room does when its sound ends.
+  service.requestStop('turntable');
+  assert.deepEqual([events.at(-1), signals.at(-1), registry.getSession('turntable')], ['leave', false, null]);
+  await wait(1600);
+  on(`linein:${CORE}`, 'play');
+  await wait(5);
+  assert.equal(events.at(-1), 'listen linein true');
+  world.sound(true);
+  assert.ok(registry.getSession('turntable'));
+  // With no room on it any more it is only listened to for a signal.
+  world.chosen = false;
+  on('');
+  service.requestStop('turntable');
+  await wait(1600);
+  const before = events.length;
+  on(`linein:${CORE}`, 'play');
+  await wait(5);
+  world.sound(true);
+  assert.deepEqual([events.slice(before), registry.getSession('turntable')], [['listen linein true'], null]);
+  service.stop();
+});

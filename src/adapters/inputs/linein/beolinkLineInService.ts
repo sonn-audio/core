@@ -316,13 +316,28 @@ export class BeolinkLineInService {
     lineIn.doorman = this.openProduct(() => this.deps.network.addressOf(lineIn.leader.jid) ?? address);
     lineIn.doorman.on('news', (news) => {
       if (news.type !== 'source' || !this.isThere(lineIn)) return;
+      const was = lineIn.isOn;
       lineIn.isOn = news.source.id === sourceIdOf(lineIn.leader) && news.state !== 'stop';
       if (!lineIn.isOn) lineIn.rests = false;
-      if (lineIn.isOn) this.watch(lineIn);
+      if (lineIn.isOn && lineIn.wanted) void this.listen(lineIn);
+      else if (lineIn.isOn) this.watch(lineIn);
+      else if (was && lineIn.signal && lineIn.leave) void this.wentOff(lineIn);
       else if (lineIn.watch) void this.endWatch(lineIn).then(() => this.tell(lineIn, false));
       else if (!lineIn.leave) this.tell(lineIn, false);
     });
     lineIn.doorman.start();
+  }
+
+  /**
+   * The product was switched off or went to something else. It sends nothing any more, and does not tell its
+   * listeners. A room that is on the line-in waits, and is there again once the product goes back to it.
+   */
+  private async wentOff(lineIn: LineIn): Promise<void> {
+    const { leave, inputId } = lineIn;
+    this.log.info('the product is no longer on its source', { inputId, product: lineIn.leader.name });
+    this.silence(lineIn);
+    lineIn.quiet = true;
+    await leave?.().catch((err: unknown) => this.log.debug('session not left cleanly', { inputId, message: message(err) }));
   }
 
   private watch(lineIn: LineIn): void {
