@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from './testHarness';
-import { DiscMemory } from '../src/adapters/inputs/linein/discMemory';
+import { DiscMemory, type DiscTitle } from '../src/adapters/inputs/linein/discMemory';
+import { LineInMetadataService } from '../src/adapters/inputs/linein/lineInMetadataService';
 import type { AlbumSong } from '../src/shared/appleAlbumLookup';
 
 const song = (album: string, number: number, count: number, title: string, artist = 'U2'): AlbumSong => ({ album, number, count, title, artist, albumName: `Album ${album}`, coverurl: `${album}.jpg`, duration: 200 + number });
@@ -11,10 +13,11 @@ const BEST = [song('best/1', 1, 16, 'Even Better Than the Real Thing'), song('be
 const LONG = BEST.map((entry) => ({ ...entry, album: 'long/1', count: 17, albumName: 'Album long' }));
 const OTHERS = [song('achtung/1', 3, 12, 'One'), song('tribute/1', 5, 9, 'One', 'The Cover Band'), song('hits/1', 4, 30, 'Electrical Storm')];
 const JANET = [song('rope/1', 5, 22, 'You', 'Janet Jackson'), song('rope/1', 4, 22, 'My Need', 'Janet Jackson')];
+const PRAYER = [song('prayer/1', 1, 8, 'Eighth Night', 'A Reciter')];
 
 async function memory() {
   const file = path.join(await mkdtemp(path.join(os.tmpdir(), 'discs-')), 'discs.json');
-  const all = [...LONG, ...BEST, ...OTHERS, ...JANET];
+  const all = [...LONG, ...BEST, ...OTHERS, ...JANET, ...PRAYER];
   const state = { down: false, asked: 0 };
   const lookup = {
     albumsWith: async (title: string) => {
@@ -96,4 +99,57 @@ test('discs of a changer: a disc that was taken out stays on the shelf, and is k
   assert.deepEqual(shelf(later), ['best/1', 'rope/1']);
   await later.learn('cd', 1, 5, you);
   assert.deepEqual(shelf(later), ['rope/1', 'best/1'], 'the last one played first');
+});
+
+test('discs of a changer: a song that was recognized wrong does not keep the others from naming the disc', async () => {
+  const { discs } = await memory();
+  await discs.learn('cd', 1, 1, { title: 'Eighth Night', artist: 'A Reciter', album: 'Prayers' });
+  await discs.learn('cd', 1, 4, { title: 'Electrical Storm', artist: 'U2' });
+  assert.equal(discs.recall('cd', 1, 5), null, 'one against one says nothing');
+  assert.equal((await discs.learn('cd', 1, 5, { title: 'One', artist: 'U2' })).album, 'Album best/1');
+  assert.equal(discs.recall('cd', 1, 1)!.title, 'Even Better Than the Real Thing', 'and the wrong one is put right');
+});
+
+test('discs of a changer: another song than is kept is only believed when a longer capture says it too', async () => {
+  const { discs } = await memory();
+  await discs.learn('cd', 1, 5, { title: 'One', artist: 'U2' });
+  await discs.learn('cd', 1, 4, { title: 'Electrical Storm', artist: 'U2' });
+  const stream = new EventEmitter();
+  const registry = { getSession: () => ({ format: { sampleRate: 100, channels: 1, bitDepth: 8 } }), getStream: () => stream, getActiveSessions: () => [], onAnyStart: () => () => undefined };
+  const room = { id: 1, audiopath: 'linein:cd', title: '' };
+  const service = new LineInMetadataService(registry as never, discs);
+  service.initOnce({
+    configPort: { getConfig: () => ({ zones: [{ id: 1 }], inputs: { lineIn: { inputs: [{ id: 'cd', name: 'CD' }] } } }) } as never,
+    zoneManager: {
+      getZoneState: () => room,
+      getAllZoneStates: () => [room],
+      applyPatch: (_id: number, patch: object) => void Object.assign(room, patch),
+      inputs: { updateInputMetadata: (_id: number, { title }: DiscTitle) => void (room.title = title ?? ''), updateInputTiming: () => undefined },
+    } as never,
+  });
+  const inside = service as unknown as { lookupMetadata: (pcm: Buffer, seconds: number) => Promise<DiscTitle | null>; captureSnippet: (inputId: string, stream: unknown) => { stop: () => void } };
+  /** Plays the first track, which is recognized as these, by the length of what was captured. */
+  const play = async (as: Record<number, DiscTitle | null>): Promise<number[]> => {
+    const asked: number[] = [];
+    inside.lookupMetadata = async (_pcm, seconds) => (asked.push(seconds), as[seconds] ?? null);
+    service.trackChanged('cd', { disc: 1, track: 1, position: 0 });
+    service.showKept('cd');
+    inside.captureSnippet('cd', stream);
+    for (let i = 0; i < 3; i++) {
+      stream.emit('data', Buffer.alloc(5000));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    service.stop();
+    return asked;
+  };
+  const wrong = { title: 'Eighth Night', artist: 'A Reciter' };
+  const right = { title: 'Even Better Than the Real Thing', artist: 'U2' };
+
+  assert.deepEqual(await play({ 5: right }), [5], 'what is kept needs no second time');
+  assert.deepEqual(await play({ 5: wrong, 12: right }), [5, 12]);
+  assert.deepEqual([room.title, discs.recall('cd', 1, 4)?.album], [right.title, 'Album best/1']);
+  await play({ 5: wrong, 12: null });
+  assert.deepEqual([room.title, discs.recall('cd', 1, 4)?.album], [right.title, 'Album best/1'], 'nothing the second time leaves it as it was');
+  await play({ 5: wrong, 12: wrong });
+  assert.deepEqual([room.title, discs.recall('cd', 1, 1)?.title, discs.recall('cd', 1, 4)], [wrong.title, wrong.title, null], 'another disc after all');
 });

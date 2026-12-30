@@ -336,7 +336,11 @@ export class LineInMetadataService {
         });
         const meta = await this.lookupMetadata(pcm, targetSeconds, format);
         if (outdated()) return;
-        if (meta) {
+        const kept = this.keptOf(inputId);
+        // Another song than is kept is another disc, but a soft beginning is easily taken for a song it is not. So the
+        // longer capture has to say it too.
+        const strange = meta !== null && kept !== null && !sameTitle(kept.title, meta.title);
+        if (meta && !(strange && allowRetry)) {
           if (this.followed.has(inputId)) {
             this.followed.set(inputId, meta);
             void this.settle(inputId, meta).catch((error: unknown) => {
@@ -347,10 +351,9 @@ export class LineInMetadataService {
             }
           }
           const turns = this.records !== undefined && !this.followed.has(inputId) && this.collects(inputId);
-          const kept = this.keptOf(inputId);
           // The same song by the name it has on its disc; for another one, nothing of the kept one may stay.
           if (!kept) this.applyMetadata(inputId, (turns && this.records!.recall(inputId, meta)) || meta);
-          else if (!sameTitle(kept.title, meta.title)) {
+          else if (strange) {
             this.clearTitle(inputId);
             this.applyMetadata(inputId, meta);
           }
@@ -361,7 +364,8 @@ export class LineInMetadataService {
             });
           }
         } else {
-          this.log.info('line-in metadata lookup returned no match', { inputId });
+          if (strange) this.log.info('line-in recognized as another song than is kept', { inputId, kept: kept.title ?? '', heard: meta.title ?? '' });
+          else this.log.info('line-in metadata lookup returned no match', { inputId });
           if (allowRetry) {
             this.log.info('line-in metadata retrying with longer capture', {
               inputId,

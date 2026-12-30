@@ -120,7 +120,7 @@ export class DiscMemory {
       if (songs.length) {
         known.album = together;
         known.songs = Object.fromEntries(songs.map((song) => [song.number, titleOf(song)]));
-        for (const { title: name } of Object.values(known.heard)) this.lay(inputId, known, name!);
+        for (const [place, { title: name }] of Object.entries(known.heard)) if (sameTitle(known.songs[place]?.title, name)) this.lay(inputId, known, name!);
         this.log.info('disc in the changer known', { inputId, disc, album: songs[0]!.albumName, tracks: songs.length });
       }
     }
@@ -183,12 +183,18 @@ export function recordOf(id: string, songs: Record<string, DiscTitle>): ApiRecor
   return { id, album: first?.album ?? '', artist, coverUrl: first?.coverurl ?? null, tracks };
 }
 
-/** The album that has all of them on their place. Of several, the shortest: the others have extras this disc need not have. */
+/**
+ * The album that has the most of them on their place, and more than half: one can be recognized wrong, as with a track
+ * that begins softly. Of several, the shortest: the others have extras this disc need not have.
+ */
 function albumOf(tracks: Heard[]): string | null {
   const placed = tracks.filter(({ albums }) => albums.length);
-  if (placed.length < ENOUGH) return null;
-  const all = placed[0]!.albums.filter(({ album }) => placed.every(({ albums }) => albums.some((other) => other.album === album)));
-  return all.sort((a, b) => a.count - b.count)[0]?.album ?? null;
+  const on = (album: string): number => placed.filter(({ albums }) => albums.some((other) => other.album === album)).length;
+  const [best] = placed
+    .flatMap(({ albums }) => albums)
+    .map(({ album, count }) => ({ album, count, songs: on(album) }))
+    .sort((a, b) => b.songs - a.songs || a.count - b.count);
+  return best && best.songs >= ENOUGH && best.songs > placed.length / 2 ? best.album : null;
 }
 
 export function titleOf({ title, artist, albumName, coverurl, duration }: AlbumSong): DiscTitle {
