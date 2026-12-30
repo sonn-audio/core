@@ -7,6 +7,7 @@
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { HeardHour } from '@/application/listening/forNow';
 import type { ListeningSource, ListeningStore, ListeningStretch, ListeningTotals } from '@/application/listening/listeningLog';
 import { createLogger } from '@/shared/logging/logger';
 import { resolveDataDir } from '@/shared/utils/file';
@@ -35,6 +36,7 @@ export class SqliteListeningStore implements ListeningStore {
       if (row !== null) {
         db.prepare(
           `UPDATE stretch SET room = @room, title = @title, artist = @artist, album = @album, cover = @coverUrl,
+             context = @context, context_name = @contextName,
              seconds = @seconds, house_seconds = @houseSeconds WHERE id = @id`,
         ).run({
           id: row,
@@ -43,6 +45,8 @@ export class SqliteListeningStore implements ListeningStore {
           artist: stretch.artist,
           album: stretch.album,
           coverUrl: stretch.coverUrl,
+          context: stretch.context,
+          contextName: stretch.contextName,
           seconds: stretch.seconds,
           houseSeconds: stretch.houseSeconds,
         });
@@ -50,8 +54,8 @@ export class SqliteListeningStore implements ListeningStore {
       }
       const added = db
         .prepare(
-          `INSERT INTO stretch (zone_id, room, source, source_name, title, artist, album, cover, started_at, seconds, house_seconds)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO stretch (zone_id, room, source, source_name, title, artist, album, cover, started_at, seconds, house_seconds, uri, context, context_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           stretch.zoneId,
@@ -65,6 +69,9 @@ export class SqliteListeningStore implements ListeningStore {
           stretch.startedAt,
           stretch.seconds,
           stretch.houseSeconds,
+          stretch.uri,
+          stretch.context,
+          stretch.contextName,
         );
       return Number(added.lastInsertRowid);
     });
@@ -99,6 +106,33 @@ export class SqliteListeningStore implements ListeningStore {
         )
         .all(from, HEARD_SECONDS) as AlbumRow[];
       return { since, seconds, rooms, sources, artists: artistsOf(played), albums: albumsOf(played) };
+    });
+  }
+
+  public hours(from: number): HeardHour[] {
+    return this.attempt('read', [], (db) =>
+      db
+        .prepare(
+          `SELECT source, source_name AS sourceName, album, artist, MAX(cover) AS coverUrl, MAX(uri) AS uri, context,
+             MAX(context_name) AS contextName, MIN(started_at) AS startedAt, SUM(seconds) AS seconds FROM stretch
+           WHERE started_at >= ? AND seconds >= ? AND house_seconds > 0 AND source <> 'linein'
+           GROUP BY source, source_name, album, artist, context, started_at / 3600000`,
+        )
+        .all(from, HEARD_SECONDS) as HeardHour[],
+    );
+  }
+
+  public lastOf(album: string): string[] {
+    return this.attempt('read', [], (db) => {
+      const songs = db
+        .prepare(
+          `SELECT title, started_at AS at, seconds FROM stretch
+           WHERE album = ? COLLATE NOCASE AND seconds >= ? AND house_seconds > 0 ORDER BY started_at DESC LIMIT 100`,
+        )
+        .all(album, HEARD_SECONDS) as { title: string; at: number; seconds: number }[];
+      /* Back to the first silence of an hour: before that was another time. */
+      const gap = songs.findIndex((song, index) => index > 0 && songs[index - 1]!.at - (song.at + song.seconds * 1000) > 3_600_000);
+      return (gap < 0 ? songs : songs.slice(0, gap)).map((song) => song.title).reverse();
     });
   }
 
@@ -157,6 +191,11 @@ export class SqliteListeningStore implements ListeningStore {
         );
         CREATE INDEX IF NOT EXISTS stretch_started ON stretch (started_at);
       `);
+      /* Columns that came after the first of these files. */
+      const has = new Set((db.pragma('table_info(stretch)') as { name: string }[]).map((column) => column.name));
+      for (const column of ['uri', 'context', 'context_name']) {
+        if (!has.has(column)) db.exec(`ALTER TABLE stretch ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+      }
       this.db = db;
       return db;
     } catch (error) {

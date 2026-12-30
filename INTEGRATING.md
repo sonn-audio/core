@@ -603,6 +603,7 @@ GET /api/v1/collection              →  what is yours across every service, cou
 GET /api/v1/collection/{kind}       →  { "kind": "album", "items": [ … ], "start": 0, "total": 412 }
 GET /api/v1/discover                →  what the services put forward, as one page of shelves
 GET /api/v1/listening?period=week   →  what the house listened to          400 invalid-period
+GET /api/v1/for-now                 →  what the house would want to hear now, each with why
 GET /api/v1/items/{id}              →  one item                404 not-found
 GET /api/v1/items/{id}/about        →  a biography, related items       404 when there is none
 GET /api/v1/search?q=…              →  { "items": { "track": [ … ] }, … }
@@ -1300,6 +1301,30 @@ What the house listened to, added up. `period` is `week` (the default, from Mond
   first of it was kept.
 - `enabled` is false when an administrator switched it off. It says nothing about who listened, and
   it stays on the server.
+
+### For now
+
+What the house would want to hear at this moment, at most eight, read off what it listened to. Every
+item says why it is there; without a reason nothing is, so a new house gets an empty list.
+
+```json
+{ "items": [ {
+  "uri": "…", "title": "Golden Heart", "artist": "Mark Knopfler", "kind": "album",
+  "service": "applemusic", "coverUrl": "https://…",
+  "reason": { "kind": "moment", "part": "morning", "weekday": 3 }
+} ] }
+```
+
+| `reason.kind` | |
+|---|---|
+| `unfinished` | left halfway in the last week; its `uri` goes on from there |
+| `moment` | often on at this `part` of the day (`night`, `morning`, `afternoon`, `evening`), or of this `weekday` (0 is Sunday) |
+| `forgotten` | played a lot, and not since `lastPlayed` (Unix milliseconds, four weeks ago or more) |
+| `new` | came into the collection this month, by an `artist` who is played a lot |
+| `artist` | put forward by a service, by an `artist` who is played a lot |
+
+Hand `uri` to `POST /zones/{id}/play`. It goes by the server's own clock and is about the house, not
+about who asks; with the listening switched off it is empty.
 
 ### Playlists
 

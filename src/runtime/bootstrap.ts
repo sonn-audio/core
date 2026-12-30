@@ -222,6 +222,7 @@ export function createRuntime(): Runtime {
     enabled: () => configPort.getConfig()?.listening?.enabled !== false,
     alertPlays: (zoneId) => zoneManager.getActiveAlertEvent(zoneId) !== null,
     isGuest: isBrowserZoneId,
+    contextOf: (zoneId) => zoneManager.getPlayContext(zoneId),
   });
   /*
    * How a zone becomes the public zone object outside a request: the event tap below and the MQTT

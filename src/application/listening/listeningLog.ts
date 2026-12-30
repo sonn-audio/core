@@ -12,6 +12,8 @@
  * Rooms that play together count one each for the room and one between them for the house, so an
  * evening in three rooms is not three evenings. Who listened is not known here and not kept.
  */
+import type { HeardHour } from '@/application/listening/forNow';
+import type { ZonePlayContext } from '@/domain/zones/playContext';
 import type { ApiListening, ApiListeningPeriod, ApiZoneState } from '@/domain/zones/apiTypes';
 
 /** Where music came from, in the words the listener has for it. */
@@ -27,6 +29,10 @@ export interface ListeningStretch {
   artist: string;
   album: string;
   coverUrl: string;
+  /** What plays it again, and the playlist it was played from; empty when there is none. */
+  uri: string;
+  context: string;
+  contextName: string;
   /** Unix milliseconds. */
   startedAt: number;
   /** How long it sounded in this room. */
@@ -40,6 +46,10 @@ export interface ListeningStore {
   save: (stretch: ListeningStretch, row: number | null) => number | null;
   /** Adds up what was heard from `from` on. Null when there is no reading it. */
   totals: (from: number) => ListeningTotals | null;
+  /** What was heard from `from` on, hour by hour. */
+  hours: (from: number) => HeardHour[];
+  /** The songs of the last time this record was on, in order. */
+  lastOf: (album: string) => string[];
   clear: () => void;
   close: () => void;
 }
@@ -78,6 +88,8 @@ export type ListeningLogOptions = {
   store: ListeningStore;
   /** Whether it is kept at all; asked every time, so switching it off works at once. */
   enabled: () => boolean;
+  /** What a room plays from: the playlist it was put on with. */
+  contextOf?: (zoneId: number) => ZonePlayContext | null;
   /** Whether a room plays an announcement now. */
   alertPlays?: (zoneId: number) => boolean;
   /** Whether a zone is a browser's own and no room. */
@@ -111,6 +123,9 @@ export class ListeningLog {
       was.album = heard.album;
       was.coverUrl = heard.coverUrl || was.coverUrl;
       was.group = heard.group;
+      /* The name of a playlist is looked up, and comes a moment after its first song. */
+      was.context = heard.context || was.context;
+      was.contextName = heard.contextName || was.contextName;
       if (now - was.savedAt >= SAVE_EVERY_MS) {
         this.save(was, now);
       }
@@ -148,6 +163,15 @@ export class ListeningLog {
     };
   }
 
+  /** The last year, hour by hour; nothing while it is switched off. */
+  public heardHours(): HeardHour[] {
+    return this.options.enabled() ? this.options.store.hours(this.now() - 365 * 86_400_000) : [];
+  }
+
+  public lastHeardOf(album: string): string[] {
+    return this.options.store.lastOf(album);
+  }
+
   /** Forgets everything. What plays now begins anew. */
   public clear(): void {
     this.open.clear();
@@ -178,6 +202,8 @@ export class ListeningLog {
     const artist = kind === 'radio' && same(named, source.name) ? '' : named;
     const album = kind === 'radio' ? '' : (zone.track?.album?.trim() ?? '');
     const sourceKey = `${source.kind}\n${source.id ?? ''}`;
+    const context = kind === 'streaming' || kind === 'library' ? (this.options.contextOf?.(zone.id) ?? null) : null;
+    const list = context && /playlist/i.test(context.path) ? context : null;
     const place = source.changer ? `${source.changer.disc}/${source.changer.track}` : '';
     return {
       key: [sourceKey, place, title, artist, album].join('\n'),
@@ -190,6 +216,9 @@ export class ListeningLog {
       artist,
       album,
       coverUrl: zone.track?.coverUrl ?? '',
+      uri: source.kind === 'linein' ? '' : (source.id ?? ''),
+      context: list?.path ?? '',
+      contextName: list?.name ?? '',
       group: zone.group?.members ?? [],
       startedAt: now,
       seconds: 0,

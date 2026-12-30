@@ -109,6 +109,37 @@ export interface ApiRecordPlayer {
 /** The week from Monday, the month or the year that is now. */
 export type ApiListeningPeriod = 'week' | 'month' | 'year';
 
+export type ApiDayPart = 'night' | 'morning' | 'afternoon' | 'evening';
+
+/** Why something is put forward for now. */
+export type ApiForNowReason =
+  /** It was left halfway; playing it goes on from there. */
+  | { kind: 'unfinished' }
+  /** It is often played at this time, or at this time on this weekday (0 is Sunday). */
+  | { kind: 'moment'; part: ApiDayPart; weekday?: number }
+  /** It was played a lot, and not since. Unix milliseconds. */
+  | { kind: 'forgotten'; lastPlayed: number }
+  /** It is new here, by someone who is played a lot. */
+  | { kind: 'new'; artist: string }
+  /** A service puts it forward, and it is by someone who is played a lot. */
+  | { kind: 'artist'; artist: string };
+
+export interface ApiForNowItem {
+  /** For `POST /zones/{id}/play`. Opaque, as an id is. */
+  uri: string;
+  title: string;
+  artist: string;
+  kind: ApiItemKind;
+  service: string;
+  coverUrl: string | null;
+  reason: ApiForNowReason;
+}
+
+/** What the house would want to hear now. Empty while it is not known well enough. */
+export interface ApiForNow {
+  items: ApiForNowItem[];
+}
+
 /** What the house listened to. Only music that sounded; rooms that played together count once for the house. */
 export interface ApiListening {
   /** False when it is not being kept. What was kept before still stands, until it is cleared. */

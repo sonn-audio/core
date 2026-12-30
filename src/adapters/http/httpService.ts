@@ -24,6 +24,8 @@ import { BeoremoteApiHandler } from '@/adapters/http/beoremote/beoremoteApiHandl
 import { ApiHandler } from '@/adapters/http/api/apiHandler';
 import { createApiHandlerDeps, type ApiSurfaceDeps } from '@/adapters/http/api/apiHandlerDeps';
 import { AboutStore } from '@/adapters/content/enrichment/aboutStore';
+import { ForNowService } from '@/adapters/http/api/forNowService';
+import { albumKey } from '@/application/listening/forNow';
 import { AboutService } from '@/adapters/http/api/aboutService';
 import { BrowseService } from '@/adapters/http/api/browseService';
 import { DestinationService } from '@/adapters/http/api/destinationService';
@@ -148,6 +150,23 @@ export class HttpService {
       createApiHandlerDeps(options, {
         browse: this.browseService,
         about: this.aboutService,
+        ...(options.listeningLog
+          ? {
+              forNow: new ForNowService({
+                listeningLog: options.listeningLog,
+                collection: options.collection,
+                discover: options.discover,
+                browse: this.browseService,
+                playing: () =>
+                  new Set(
+                    options.zoneManager
+                      .getAllZoneStates()
+                      .filter((state) => state.mode === 'play')
+                      .map((state) => albumKey(state.album ?? '', state.artist ?? '')),
+                  ),
+              }),
+            }
+          : {}),
         destinations: this.destinationService,
         signIn: new SignInService({
           configPort: options.configPort,

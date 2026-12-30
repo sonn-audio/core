@@ -41,6 +41,7 @@ import type {
   ApiCollectionKind,
   ApiCollectionPage,
   ApiDiscover,
+  ApiForNow,
   ApiListening,
   ApiListeningPeriod,
   ApiInput,
@@ -296,6 +297,8 @@ export type ApiHandlerDeps = {
    */
   /** What the house listened to, added up. Optional, as `discover` is. */
   listening?: (period: ApiListeningPeriod) => ApiListening;
+  /** What the house would want to hear now. */
+  forNow?: () => Promise<ApiForNow>;
   discover?: {
     describe: (request: { services: string[] }) => Promise<ApiDiscover>;
   };
@@ -728,6 +731,11 @@ export class ApiHandler {
     const authMatch = /^\/auth\/(session|login|logout)$/.exec(pathname);
     if (authMatch) {
       await this.handleSignIn(req, res, method, authMatch[1] as 'session' | 'login' | 'logout');
+      return;
+    }
+
+    if (pathname === '/for-now' && method === 'GET' && this.deps.forNow) {
+      this.sendJson(res, 200, await this.deps.forNow());
       return;
     }
 
