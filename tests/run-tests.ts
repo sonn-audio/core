@@ -2301,6 +2301,23 @@ test('music chosen in the soundbar room after the TV plays in the whole fixed gr
     assert.deepEqual([...(groupTracker.getGroupByZone(SOUNDBAR)?.members ?? [])].sort(), [LEADER, SOUNDBAR, UTILITY]);
     assert.deepEqual(played, [LEADER], 'once, through the room that carries the music of the group');
 
+    // The soundbar takes the volume Loxone sent while it is still on TV, and jumps to 25 by itself
+    // as it leaves the TV. The reports are those of lars909's log.
+    const volumes: number[] = [];
+    manager.zoneRepo.get(SOUNDBAR).outputs = [
+      { type: 'sonos', supportsNativeGrouping: () => true, setVolume: (level: number) => void volumes.push(level) },
+    ];
+    const says = (volume: number, audiotype: number) =>
+      manager.externalStateRouter.onStatePatch(SOUNDBAR, { mode: 'play', title: 'x', audiotype, volume });
+    zoneManager.applyPatch(SOUNDBAR, { volume: 10 });
+    says(14, 3); // from before the 10
+    says(10, 3);
+    says(10, 0);
+    assert.deepEqual(volumes, [], 'nothing to set while it is on TV or as asked');
+    says(25, 0);
+    assert.deepEqual(volumes, [10]);
+    assert.equal(zoneManager.getState(SOUNDBAR)?.volume, 10, 'and Loxone never sees the 25');
+
     // With the TV known to be off, a bare play brings the room back too, unless it resumes music of
     // its own.
     goToTv(SOUNDBAR);

@@ -1,3 +1,4 @@
+import { VolumeAfterInput } from '../src/application/zones/state/volumeAfterInput';
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
 import { ExternalStateRouter } from '../src/application/zones/state/ExternalStateRouter';
@@ -389,4 +390,28 @@ test('a pause of sonn\'s own, or a zone that is not paused, is left alone at pow
   (internal.fakes.zones.get(1) as unknown as { state: Partial<ZoneState> }).state = { mode: 'pause' };
   internal.router.onPowerOff(1);
   assert.deepEqual(internal.fakes.applied, [], 'a zone without a controller has no source of its own');
+});
+
+test("a level a soundbar sets itself as it leaves the TV is not the room's, for a moment (#545)", () => {
+  let now = 1_000;
+  const keeper = new VolumeAfterInput(() => now);
+  const report = (volume: number, audiotype = 0) => keeper.onReport(5, { mode: 'play', audiotype, volume }, 10);
+  assert.equal(report(25).patch.volume, 25, 'a room nothing is expected of');
+
+  keeper.expect(5);
+  now += 4_000; // joining can take a while
+  assert.deepEqual(report(14, 3), { patch: { mode: 'play', audiotype: 3 }, setAgain: false });
+  assert.equal(report(10).setAgain, false);
+  now += 200;
+  // The jump is reported more than once.
+  assert.deepEqual(report(25), { patch: { mode: 'play', audiotype: 0 }, setAgain: true });
+  assert.equal(report(25).setAgain, true);
+  // Somebody turning it up later is heard.
+  now += 2_000;
+  assert.deepEqual(report(18), { patch: { mode: 'play', audiotype: 0, volume: 18 }, setAgain: false });
+
+  // A speaker that stays on the TV is let go of.
+  keeper.expect(5);
+  now += 10_001;
+  assert.equal(report(30, 3).patch.volume, 30);
 });

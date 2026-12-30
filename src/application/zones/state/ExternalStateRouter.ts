@@ -10,6 +10,7 @@ import {
   stateControllerReportsItsTakeovers,
 } from '@/application/zones/state/authorityPolicies';
 import type { ExternalTakeover } from '@/application/zones/state/StateController';
+import { VolumeAfterInput } from '@/application/zones/state/volumeAfterInput';
 
 export type ExternalStateRouterDeps = {
   zones: ZoneRepository;
@@ -40,6 +41,8 @@ export type ExternalStateRouterDeps = {
   deviceGroupLeaderOf?: (zoneId: number) => number | null;
   /** Put the leader's state on the member; see `GroupingCoordinator.syncMemberToLeader`. */
   syncMemberToLeader?: (memberId: number, leaderId: number) => void;
+  /** Set the zone's volume, as its state has it, on its speaker again; see `VolumeAfterInput`. */
+  setVolumeAgain?: (zoneId: number) => void;
   log: ComponentLogger;
 };
 
@@ -65,6 +68,7 @@ export class ExternalStateRouter {
   private readonly deviceGroupLeaders = new Map<number, number>();
   // Zones whose speaker holds a paused source of its own that is reported as stop; see `onPowerOff`.
   private readonly foreignPausesReportedAsStop = new Set<number>();
+  private readonly volumeAfterInput = new VolumeAfterInput();
 
   constructor(deps: ExternalStateRouterDeps) {
     this.deps = deps;
@@ -94,12 +98,27 @@ export class ExternalStateRouter {
     this.deps.applyPatch(zoneId, { mode: 'stop' });
   }
 
+  /** Music is about to take the zone's speaker off an input of its own; see `VolumeAfterInput`. */
+  public keepVolumeAfterInput(zoneId: number): void {
+    this.volumeAfterInput.expect(zoneId);
+  }
+
   public onStatePatch(zoneId: number, incoming: Partial<ZoneState>): void {
     const ctx = this.deps.zones.get(zoneId);
     if (!ctx) {
       return;
     }
-    let patch = incoming;
+    const kept = this.volumeAfterInput.onReport(zoneId, incoming, ctx.state?.volume);
+    if (kept.setAgain) {
+      this.deps.log.info('speaker set a volume of its own as it left its input; the zone keeps its own', {
+        zoneId,
+        reported: incoming.volume,
+        volume: ctx.state.volume,
+      });
+      this.deps.setVolumeAgain?.(zoneId);
+    }
+    let patch = kept.patch;
+    if (patch !== incoming && Object.keys(patch).length === 0) return;
     if (this.foreignPausesReportedAsStop.has(zoneId) && 'mode' in patch) {
       if (patch.mode === 'pause' && !this.deps.audioManager.getSession(this.deps.audioManager.keyOfRoom(zoneId))) {
         patch = { ...patch };

@@ -15,6 +15,7 @@ import type { ApiGroup } from '@/domain/zones/apiTypes';
 import type { NotifierPort } from '@/ports/NotifierPort';
 import type { ContentPort } from '@/ports/ContentPort';
 import type { AudioManager } from '@/application/playback/audioManager';
+import { AudioType } from '@/domain/zones/enums';
 import type { ZoneAudioPreferences } from '@/application/playback/ZoneAudioPreferences';
 import { ZonePlayer } from '@/application/playback/zonePlayer';
 import { PlaybackQueueNavigator } from '@/application/playback/PlaybackQueueNavigator';
@@ -318,6 +319,10 @@ export class ZoneManager {
       audioManager: this.audioManager,
       applyPatch: (zoneId, patch, force) => this.applyPatch(zoneId, patch, force),
       notifyQueueUpdated: (zoneId, count) => this.notifier.notifyQueueUpdated(zoneId, count),
+      setVolumeAgain: (zoneId) => {
+        const ctx = this.zoneRepo.get(zoneId);
+        if (ctx) this.outputRouter.dispatchVolume(ctx, ctx.outputs, ctx.state.volume);
+      },
       yieldToExternalSource: (zoneId, takeover) => {
         const ctx = this.zoneRepo.get(zoneId);
         if (!ctx) {
@@ -920,8 +925,10 @@ export class ZoneManager {
     }
     // Rooms that stepped out of this room's group for an input of their own are back as it plays,
     // this room too: what is chosen in it is for the whole group (#545).
-    this.groupStepOutHooks?.bringBack(zoneId, true);
     const started = this.zoneRepo.get(zoneId);
+    const onOwnInput = started?.state.audiotype === AudioType.LineIn;
+    const back = this.groupStepOutHooks?.bringBack(zoneId, true);
+    if (onOwnInput && back?.includes(zoneId)) this.externalStateRouter.keepVolumeAfterInput(zoneId);
     if (started) started.queueHeld = false;
     // Music started in a room of a group is the group's music, played through the room that
     // carries it. Started on the room itself it became a session of the room's own, which its
