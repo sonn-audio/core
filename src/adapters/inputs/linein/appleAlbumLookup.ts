@@ -15,9 +15,12 @@ type Entry = {
 
 const TIMEOUT_MS = 15_000;
 
-/** Which songs are on which album, from Apple's open catalogue; it needs no account. */
-export function createAppleAlbumLookup(country: string): AlbumLookup {
-  const ask = async (path: string, query: Record<string, string>): Promise<AlbumSong[]> => {
+/**
+ * Which songs are on which album, from Apple's open catalogue; it needs no account. Every country has its own, and
+ * many a record that came out in Europe is without its songs in the American one, so several are asked.
+ */
+export function createAppleAlbumLookup(countries: string[]): AlbumLookup {
+  const ask = async (country: string, path: string, query: Record<string, string>): Promise<AlbumSong[]> => {
     const response = await fetch(`https://itunes.apple.com/${path}?${new URLSearchParams({ ...query, entity: 'song', limit: '200', country })}`, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -25,10 +28,31 @@ export function createAppleAlbumLookup(country: string): AlbumLookup {
     const { results } = (await response.json()) as { results?: Entry[] };
     return (results ?? []).flatMap((entry) => toSong(entry) ?? []);
   };
+  /** The first country that has it. */
+  const first = async (id: string): Promise<AlbumSong[]> => {
+    let failed: unknown;
+    for (const country of countries) {
+      try {
+        const songs = await ask(country, 'lookup', { id });
+        if (songs.length) return songs;
+      } catch (error) {
+        failed = error;
+      }
+    }
+    if (failed) throw failed;
+    return [];
+  };
+  /** What they have together, each song on an album once. */
+  const all = async (term: string): Promise<AlbumSong[]> => {
+    const answers = await Promise.allSettled(countries.map((country) => ask(country, 'search', { term })));
+    const found = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
+    if (!found.length) throw (answers[0] as PromiseRejectedResult).reason;
+    return [...new Map(found.reverse().flat().map((song) => [`${song.album}/${song.number}`, song])).values()];
+  };
   return {
-    albumsWith: (title, artist) => ask('search', { term: `${artist} ${title}` }),
-    song: (appleId) => ask('lookup', { id: appleId }),
-    songsOf: async (album) => (await ask('lookup', { id: album.split('/')[0]! })).filter((song) => song.album === album),
+    albumsWith: (title, artist) => all(`${artist} ${title}`),
+    song: first,
+    songsOf: async (album) => (await first(album.split('/')[0]!)).filter((song) => song.album === album),
   };
 }
 

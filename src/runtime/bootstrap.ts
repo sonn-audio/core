@@ -371,7 +371,7 @@ export function createRuntime(): Runtime {
   const sendspinLineInService = new SendspinLineInService(lineInRegistry, sendspinHookRegistry, configPort);
   const dlnaLineInService = new DlnaLineInService(lineInRegistry, configPort, ssdpAdvertiser, dlnaHttpPort);
   const lineInActivation = new LineInActivationRegistry();
-  const albumLookup = createAppleAlbumLookup('US');
+  const albumLookup = createAppleAlbumLookup(['US', 'DE']);
   const discMemory = new DiscMemory(resolveDataDir('linein-discs.json'), albumLookup);
   void discMemory.load();
   const recordMemory = new RecordMemory(resolveDataDir('linein-records.json'), albumLookup);
