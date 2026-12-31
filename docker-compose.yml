@@ -5,6 +5,10 @@ services:
     hostname: sonn-core
     restart: unless-stopped
     network_mode: host
+    # Everything the server stores is in this one folder: settings, accounts, library index, caches.
+    # Without it, all of that is gone when the container is recreated, as every update does.
+    volumes:
+      - ./data:/app/data
     # Mounting an SMB/NAS share from inside the container needs both of these, and neither works
     # without the other: SYS_ADMIN is what the mount itself requires, and Docker's default AppArmor
     # profile blocks mounting even when that capability is granted. Leaving security_opt out is the
