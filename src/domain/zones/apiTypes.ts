@@ -1295,6 +1295,8 @@ export type ApiSetup = {
   loxone: boolean;
   /** The serial Loxone Config lists this server under in its search, as hex without separators. */
   serial: string;
+  /** Present once it is integrated with Home Assistant: how many of its areas are rooms so far. */
+  homeAssistant?: { rooms: number };
 };
 
 /**

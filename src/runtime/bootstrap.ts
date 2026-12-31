@@ -13,6 +13,8 @@ import { createContentManager } from '@/adapters/content/contentManager';
 import { createContentAdapter } from '@/adapters/content/ContentAdapter';
 import { toLoxoneAudiopath } from '@/domain/zones/bridgeIdentity';
 import { ServerLifecycle } from '@/domain/server/lifecycle';
+import { HomeAssistantService } from '@/adapters/homeassistant/homeAssistantService';
+import { defaultZoneVolumes } from '@/adapters/http/adminApi/config/configHandlers';
 import { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
 import { BeolinkAppRooms, QUEUED } from '@/adapters/inputs/beolink/beolinkAppRooms';
 import { beolinkOutputOf } from '@/domain/outputs/beolinkOutputConfig';
@@ -679,6 +681,7 @@ export function createRuntime(): Runtime {
   let browserZoneRegistry: BrowserZoneRegistry | null = null;
   let restartInFlight = false;
   let mqttPublisher: MqttPublisher | null = null;
+  const homeAssistant = new HomeAssistantService({ config: configPort, zones: zoneManager, mdns: mdnsService, defaultVolumes: defaultZoneVolumes, httpPort: loadEnvironment().httpPort });
   let beolinkApp: BeolinkAppRooms | null = null;
   const lifecycle = new ServerLifecycle();
 
@@ -857,6 +860,8 @@ export function createRuntime(): Runtime {
         throw error;
       }
       if (persist) {
+        // The Miniserver says which rooms there are from here on, so Home Assistant no longer does.
+        await homeAssistant.supplyRooms(false);
         await configPort.updateConfig((cfg) => {
           cfg.system.audioserver.loxoneEnabled = true;
         });
@@ -1168,6 +1173,7 @@ export function createRuntime(): Runtime {
       mediaServer,
       beolinkQueue: new BeolinkQueueRoute(beolinkNetwork),
       mqttPublisher,
+      homeAssistant,
       alerts: alertsPort,
       subsonic: subsonicApi,
       jellyfin: jellyfinApi,
@@ -1212,6 +1218,7 @@ export function createRuntime(): Runtime {
     // Deliberately not awaited into the startup path: an unreachable broker must not
     // hold up a server that plays music perfectly well without one. It retries itself.
     void mqttPublisher.start();
+    homeAssistant.start();
     beolinkInputService.onChange(() => {
       void beolinkApp?.sync();
       beolinkSharedSources.sync();
@@ -1320,6 +1327,7 @@ export function createRuntime(): Runtime {
         await ssdpAdvertiser.stop();
       },
     });
+    services.push({ name: 'home-assistant', stop: async () => homeAssistant.stop() });
     if (mqttPublisher) {
       // Says goodbye on the availability topic, so consumers see us go rather than
       // waiting for the broker to notice a dropped connection.

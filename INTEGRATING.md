@@ -143,7 +143,8 @@ A new server, that nobody has set up yet, says so in the session:
 
 Setting it up is managing the server, which is not this API's: it goes through the admin API, open
 while there is nobody to sign in. `setup` is there so a client knows to offer it; `loxone` says the
-Loxone side has been started, and `serial` is what Loxone Config lists the server under. Once an
+Loxone side has been started, and `serial` is what Loxone Config lists the server under.
+`homeAssistant` is there once it is integrated with Home Assistant, with how many `rooms` that gave. Once an
 account exists, or a Miniserver has paired whose users sign in, `setup` is gone.
 
 ## Zone object

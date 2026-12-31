@@ -36,6 +36,7 @@ import type { SpotifyServiceManagerProvider } from '@/adapters/content/providers
 import type { SqueezeliteCore } from '@/adapters/outputs/squeezelite/squeezeliteCore';
 import type { MdnsPort } from '@/ports/MdnsPort';
 import type { SonnCorePeerRegistry } from '@/adapters/discovery/sonnCorePeerRegistry';
+import type { HomeAssistantService } from '@/adapters/homeassistant/homeAssistantService';
 import type { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
 
 /**
@@ -94,6 +95,7 @@ export type AdminApiOptions = {
   apiEventHub?: ApiEventHub;
   /** Drives /mqtt/status and applies a saved broker change without a restart. */
   mqttPublisher?: MqttPublisher;
+  homeAssistant?: HomeAssistantService;
   musicAssistantStreamService: MusicAssistantStreamService;
   /** Shared streaming write path for the admin UI's drop zone. */
   webdav?: WebdavServer;
@@ -138,6 +140,7 @@ import { buildJellyfinAccessRoutes } from '@/adapters/http/adminApi/jellyfin/jel
 import { buildBeolinkRoutes } from '@/adapters/http/adminApi/beolink/beolinkHandlers';
 import { buildSubsonicRoutes } from '@/adapters/http/adminApi/subsonic/subsonicHandlers';
 import { buildListeningRoutes } from '@/adapters/http/adminApi/listening/listeningHandlers';
+import { buildHomeAssistantRoutes } from '@/adapters/http/adminApi/homeassistant/homeAssistantHandlers';
 import { buildMqttRoutes } from '@/adapters/http/adminApi/mqtt/mqttHandlers';
 import { isAdminLoginRequired } from '@/application/auth/localUsers';
 import { buildUsersRoutes } from '@/adapters/http/adminApi/users/usersHandlers';
@@ -262,6 +265,7 @@ export class AdminApiHandler {
   private readonly inputSenders?: InputSenders;
   private readonly apiEventHub?: ApiEventHub;
   private readonly mqttPublisher?: MqttPublisher;
+  private readonly homeAssistant?: HomeAssistantService;
   private readonly musicAssistantStreamService: MusicAssistantStreamService;
   private readonly webdav?: WebdavServer;
   private readonly sendspinConnector?: SendspinClientConnector;
@@ -318,6 +322,7 @@ export class AdminApiHandler {
     this.inputSenders = options.inputSenders;
     this.apiEventHub = options.apiEventHub;
     this.mqttPublisher = options.mqttPublisher;
+    this.homeAssistant = options.homeAssistant;
     this.musicAssistantStreamService = options.musicAssistantStreamService;
     this.webdav = options.webdav;
     this.sendspinConnector = options.sendspinConnector;
@@ -493,6 +498,7 @@ export class AdminApiHandler {
         dlnaLineInService: this.dlnaLineInService,
         zoneManager: this.zoneManager,
         syncMediaServer: this.syncMediaServer,
+        homeAssistant: this.homeAssistant,
         onLoxoneToggle: this.onLoxoneToggle,
         endSessions: () => this.sessionStore.clearAll(),
         forgetRooms: async () => {
@@ -558,6 +564,12 @@ export class AdminApiHandler {
           });
         },
       },
+      ...buildHomeAssistantRoutes({
+        configPort: this.configPort,
+        homeAssistant: this.homeAssistant,
+        readJsonBody: (req, res, max) => readJsonBody(req, res, max),
+        sendJson: (res, status, payload) => sendJson(res, status, payload),
+      }),
       ...buildMqttRoutes({
         log: this.log,
         configPort: this.configPort,

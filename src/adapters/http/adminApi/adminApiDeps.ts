@@ -41,6 +41,7 @@ import type { SqueezeliteCore } from '@/adapters/outputs/squeezelite/squeezelite
 import type { MdnsPort } from '@/ports/MdnsPort';
 import type { SonnCorePeerRegistry } from '@/adapters/discovery/sonnCorePeerRegistry';
 import type { MediaServer } from '@/adapters/mediaserver/mediaServer';
+import type { HomeAssistantService } from '@/adapters/homeassistant/homeAssistantService';
 import type { MqttPublisher } from '@/adapters/mqtt/mqttPublisher';
 import type { WebdavServer } from '@/adapters/webdav/webdavServer';
 
@@ -86,6 +87,7 @@ export type AdminSurfaceDeps = {
     inputSenders?: InputSenders;
     apiEventHub?: ApiEventHub;
     mqttPublisher?: MqttPublisher;
+    homeAssistant?: HomeAssistantService;
     musicAssistantStreamService: MusicAssistantStreamService;
     notifier: NotifierPort;
     onLoxoneToggle?: (enabled: boolean) => Promise<void>;
@@ -156,6 +158,7 @@ export function createAdminApiDeps(
     // Same idea for MQTT: connect, disconnect or reconnect to match the saved config
     // so a broker change applies without a restart.
     mqttPublisher: deps.mqttPublisher,
+    homeAssistant: deps.homeAssistant,
     musicAssistantStreamService: deps.musicAssistantStreamService,
     // Lets the admin UI's drop zone write through the same streaming path the
     // WebDAV share uses, instead of its own base64 endpoint.

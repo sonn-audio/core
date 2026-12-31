@@ -27,6 +27,7 @@ import './adminLogin.test';
 import './playerSignIn.test';
 import './hostMiniserver.test';
 import './apiEventsRoomGone.test';
+import './homeAssistant.test';
 import './somaFmProvider.test';
 import './startWithTimeout.test';
 import './loxoneServiceFolders.test';

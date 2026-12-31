@@ -22,6 +22,7 @@ import type { AdminSessionStore } from '@/adapters/http/adminApi/auth/adminSessi
 import { checkCredentials, type SignInDeps } from '@/adapters/http/adminApi/auth/signIn';
 import { ADMIN_RIGHTS_MS, type AdminServerSession } from '@/adapters/http/adminApi/auth/types';
 import { hasAdminUser, isAdminLoginRequired } from '@/application/auth/localUsers';
+import { roomOwner } from '@/domain/config/roomOwner';
 import type { ApiPaired, ApiSession, ApiSetup } from '@/domain/zones/apiTypes';
 
 /** What a route sends: a status, a body, and the cookie to set with it, if any. */
@@ -109,6 +110,9 @@ export class SignInService {
     return {
       loxone: audioserver?.loxoneEnabled === true,
       serial: (audioserver?.macId ?? '').replace(/[^a-fA-F0-9]/g, '').toUpperCase(),
+      ...(roomOwner(config.getConfig()) === 'homeassistant'
+        ? { homeAssistant: { rooms: (config.getConfig().zones ?? []).filter((zone) => zone.homeAssistantArea).length } }
+        : {}),
     };
   }
 

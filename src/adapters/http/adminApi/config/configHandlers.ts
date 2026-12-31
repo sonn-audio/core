@@ -6,6 +6,7 @@ import type { LoxoneWsNotifier } from '@/adapters/loxone/ws/notifier';
 import type { BeolinkLineInService } from '@/adapters/inputs/linein/beolinkLineInService';
 import type { SendspinLineInService } from '@/adapters/inputs/linein/sendspinLineInService';
 import type { DlnaLineInService } from '@/adapters/inputs/linein/dlnaLineInService';
+import type { HomeAssistantService } from '@/adapters/homeassistant/homeAssistantService';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import type {
   AudioServerConfig,
@@ -17,6 +18,7 @@ import type {
   ZoneVolumesConfig,
 } from '@/domain/config/types';
 import { dropUnreadableAccounts, hasAdminUser } from '@/application/auth/localUsers';
+import { MAX_ROOMS, nextZoneId, roomOwner } from '@/domain/config/roomOwner';
 import { defaultServerName } from '@/domain/config/serverName';
 import { defaultMacId, normalizeMacId } from '@/shared/utils/mac';
 import { defaultLocalIp } from '@/shared/utils/net';
@@ -38,6 +40,8 @@ export type ConfigHandlerDeps = {
   syncMediaServer?: () => Promise<void>;
   /** Connect or disconnect the Loxone side while the server runs. */
   onLoxoneToggle?: (enabled: boolean) => Promise<void>;
+  /** The connection with Home Assistant, which may say which rooms there are. */
+  homeAssistant?: Pick<HomeAssistantService, 'mayRemove' | 'reload'>;
   /** Ends every sign-in, the admin UI's and the players'. See `AdminSessionStore.clearAll`. */
   endSessions?: () => void;
   /**
@@ -158,6 +162,7 @@ async function handleClear(res: ServerResponse, deps: ConfigHandlerDeps): Promis
   // of as a new one waiting to be set up.
   deps.endSessions?.();
   await reloadZones(deps);
+  deps.homeAssistant?.reload();
   // After the rooms are gone, so none of them writes its queue back. They are kept by the room's
   // number, apart from the configuration: kept, a new room that got a number back started with
   // the old room's history, favourites and queue, and the browser's player with all of its own.
@@ -192,15 +197,16 @@ async function handleZonesUpdate(
         .filter((id) => Number.isFinite(id) && id > 0),
     ),
   );
-  // With the Miniserver deciding which zones exist, a zone it does not list is not made here either,
+  // With the Miniserver or Home Assistant deciding which zones exist, a zone it does not list is not made here either,
   // as create refuses it. A page open since before pairing still listed the zone pairing dropped, and
   // saving it brought it back beside the Miniserver's, with no name (#473).
   const config = deps.configPort.getConfig();
-  if (config.system?.audioserver?.loxoneEnabled === true) {
+  const owner = roomOwner(config);
+  if (owner !== 'sonn') {
     const known = new Set((config.zones ?? []).map((zone) => zone.id));
     const unknown = body.zones.filter((zone) => zone && !known.has(Number(zone.id))).map((zone) => zone?.id ?? null);
     if (unknown.length > 0) {
-      deps.sendJson(res, 409, { error: 'loxone-managed', zones: unknown });
+      deps.sendJson(res, 409, { error: owner === 'loxone' ? 'loxone-managed' : 'home-assistant-managed', zones: unknown });
       return;
     }
   }
@@ -226,7 +232,10 @@ async function handleZonesUpdate(
         if (incoming.state !== undefined) {
           target.state = normalizeZoneStatePayload(incoming.state);
         }
-        if (incoming.name !== undefined) target.name = incoming.name;
+        // A room that is an area is named there.
+        if (incoming.name !== undefined && !(target.homeAssistantArea && roomOwner(cfg) === 'homeassistant')) {
+          target.name = incoming.name;
+        }
         if (incoming.source !== undefined) target.source = incoming.source;
         if (incoming.sourceSerial !== undefined) target.sourceSerial = incoming.sourceSerial;
         if (
@@ -271,7 +280,7 @@ async function handleZonesUpdate(
 }
 
 /** Default volumes for a freshly created zone (mirrors the Loxone extractor). */
-function defaultZoneVolumes(): ZoneVolumesConfig {
+export function defaultZoneVolumes(): ZoneVolumesConfig {
   return {
     default: 30,
     alarm: 40,
@@ -285,17 +294,6 @@ function defaultZoneVolumes(): ZoneVolumesConfig {
   };
 }
 
-/** Max zones in standalone mode — matches the Loxone audioserver ceiling. */
-const STANDALONE_MAX_ZONES = 24;
-
-/** Lowest free zone id in the config range (1..8999); 9000+ is reserved for browser zones. */
-function nextZoneId(zones: ZoneConfig[]): number {
-  const used = new Set(zones.map((z) => z.id));
-  let id = 1;
-  while (used.has(id) && id < 9000) id += 1;
-  return id;
-}
-
 /**
  * Create a new zone with just a name (only when Loxone is not connected). Output,
  * inputs and other settings are configured afterwards via the normal /config/zones
@@ -306,9 +304,14 @@ async function handleZoneCreate(
   res: ServerResponse,
   deps: ConfigHandlerDeps,
 ): Promise<void> {
-  if (deps.configPort.getConfig().system?.audioserver?.loxoneEnabled === true) {
+  if (roomOwner(deps.configPort.getConfig()) === 'loxone') {
     // Loxone owns the players — they are pushed by the Miniserver, not created here.
     deps.sendJson(res, 409, { error: 'loxone-managed' });
+    return;
+  }
+  if (roomOwner(deps.configPort.getConfig()) === 'homeassistant') {
+    // Its areas are the rooms: one is chosen among them (`/homeassistant/rooms`), not made here.
+    deps.sendJson(res, 409, { error: 'home-assistant-managed' });
     return;
   }
   const body = (await deps.readJsonBody(req, res)) as { name?: string } | null;
@@ -320,8 +323,8 @@ async function handleZoneCreate(
     deps.sendJson(res, 400, { error: 'invalid-zone-name' });
     return;
   }
-  if ((deps.configPort.getConfig().zones?.length ?? 0) >= STANDALONE_MAX_ZONES) {
-    deps.sendJson(res, 409, { error: 'zone-limit-reached', max: STANDALONE_MAX_ZONES });
+  if ((deps.configPort.getConfig().zones?.length ?? 0) >= MAX_ROOMS) {
+    deps.sendJson(res, 409, { error: 'zone-limit-reached', max: MAX_ROOMS });
     return;
   }
   let created: ZoneConfig | undefined;
@@ -351,9 +354,17 @@ async function handleZoneDelete(
   res: ServerResponse,
   deps: ConfigHandlerDeps,
 ): Promise<void> {
-  if (deps.configPort.getConfig().system?.audioserver?.loxoneEnabled === true) {
+  if (roomOwner(deps.configPort.getConfig()) === 'loxone') {
     // Loxone owns the players — they are pushed by the Miniserver, not created here.
     deps.sendJson(res, 409, { error: 'loxone-managed' });
+    return;
+  }
+  if (
+    roomOwner(deps.configPort.getConfig()) === 'homeassistant' &&
+    !deps.homeAssistant?.mayRemove(zoneId)
+  ) {
+    // A room that is an area goes by no longer choosing it. One whose area is gone goes here.
+    deps.sendJson(res, 409, { error: 'home-assistant-managed' });
     return;
   }
   let existed = false;
@@ -586,6 +597,7 @@ async function handleSystemUpdate(
     }
     if (typeof rawLoxoneEnabled === 'boolean') {
       cfg.system.audioserver.loxoneEnabled = rawLoxoneEnabled;
+      if (rawLoxoneEnabled && cfg.system.homeAssistant) cfg.system.homeAssistant.playersOnly = true;
     }
     if (typeof rawSetupComplete === 'boolean') {
       cfg.system.audioserver.setupComplete = rawSetupComplete;
@@ -756,7 +768,12 @@ async function handleImport(
 
   const loxoneBefore = deps.configPort.getConfig().system?.audioserver?.loxoneEnabled === true;
   await deps.configPort.updateConfig((cfg) => {
+    const own = cfg.system?.homeAssistant;
     Object.assign(cfg, body as Partial<AudioServerConfig>);
+    // An export is without the token. This server's own is kept when it is for the same Home
+    // Assistant; for another one an admin signs in there again.
+    const imported = cfg.system?.homeAssistant;
+    if (imported) imported.token = own?.url === imported.url ? own.token : '';
   });
   const dropped = await dropUnreadableAccounts(deps.configPort);
   if (dropped.some((user) => user.admin === true) && !hasAdminUser(deps.configPort)) {
@@ -769,6 +786,7 @@ async function handleImport(
   if (loxoneAfter !== loxoneBefore && deps.onLoxoneToggle) {
     await deps.onLoxoneToggle(loxoneAfter);
   }
+  deps.homeAssistant?.reload();
   deps.log.info('configuration imported', { dropped: dropped.length });
   deps.sendJson(res, 200, { dropped: dropped.map((user) => user.username.trim()) });
 }
@@ -798,7 +816,10 @@ function buildAdminConfigSnapshot(config: AudioServerConfig): AudioServerConfig 
     const { output: _output, transports: _transports, ...rest } = zone as ZoneConfig & Record<string, unknown>;
     return { ...rest, transports, state };
   });
-  return { ...config, zones };
+  const homeAssistant = config.system?.homeAssistant;
+  if (!homeAssistant) return { ...config, zones };
+  // Its token opens the whole house, and this answer is also the export people pass around.
+  return { ...config, zones, system: { ...config.system, homeAssistant: { ...homeAssistant, token: '' } } };
 }
 
 function normalizeOutputPayload(payload: unknown): ZoneTransportConfig | null {

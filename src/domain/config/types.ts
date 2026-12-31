@@ -70,6 +70,26 @@ export interface SystemConfig {
   adminHttp: AdminHttpConfig;
   /** Accounts this server authenticates itself. See {@link UserAccount}. */
   users?: UserAccount[];
+  homeAssistant?: HomeAssistantConfig;
+}
+
+/**
+ * The Home Assistant this server is connected to. The rooms are media players there, wherever they
+ * come from; and unless `playersOnly`, its areas say which rooms there are, as the Miniserver does
+ * with Loxone connected.
+ */
+export interface HomeAssistantConfig {
+  enabled: boolean;
+  /** Where it is, without a path: `http://192.168.1.10:8123`. */
+  url: string;
+  /** What it calls itself. */
+  name?: string;
+  /** The rooms are not its areas: they are set up here, or the Miniserver supplies them. */
+  playersOnly?: boolean;
+  /** The rooms are still to be made players there. Kept, as it may wait for a restart of it. */
+  playersPending?: boolean;
+  /** The access token made at the sign-in there. Never leaves the server, so an export is without it. */
+  token: string;
 }
 
 /**
@@ -576,6 +596,8 @@ export interface ZoneConfig {
   source?: string;
   sourceSerial?: string;
   sourceMac: string;
+  /** The Home Assistant area this room is, by its id there. Its name follows the area's. */
+  homeAssistantArea?: string;
   output?: ZoneOutputConfig | null;
   transports?: ZoneTransportConfig[];
   equalizer?: ZoneEqualizerConfig | null;
