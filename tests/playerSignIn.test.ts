@@ -42,7 +42,7 @@ function house(
     miniserverAuthClient: {} as never,
     log: { debug() {}, info() {}, warn() {}, error() {}, spam() {} } as never,
   });
-  return { service, sessionStore };
+  return { service, sessionStore, config: cfg };
 }
 
 /** The cookie a sign-in sets, as the browser sends it back. */
@@ -64,6 +64,7 @@ test('player sign-in: an account that may not manage the server may still listen
     username: 'kids',
     admin: false,
     adminUntil: null,
+    roomsFrom: 'sonn',
     token: undefined,
   });
   // The player's own cookie, on the whole server and outliving the browser.
@@ -92,7 +93,7 @@ test('player sign-in: an admin may manage the server for twelve hours, and liste
   assert.equal(sessionStore.getFromRequest(back), null);
   assert.deepEqual(
     { ...(service.session(back).body as object) },
-    { required: true, signedIn: true, username: 'anna', admin: true, adminUntil: null },
+    { required: true, signedIn: true, username: 'anna', admin: true, adminUntil: null, roomsFrom: 'sonn' },
   );
 });
 
@@ -138,13 +139,14 @@ test('player sign-in: a fresh box without accounts does not ask, and says it is 
     required: false,
     signedIn: false,
     setup: { loxone: false, serial: '504F94A1C3E7' },
+    roomsFrom: 'sonn',
   });
   assert.equal((house([], true).service.session(request()).body as { setup?: { loxone: boolean } }).setup?.loxone, true);
 });
 
 test('player sign-in: a server set up, with or without accounts, is not new', () => {
   const done = house([], false, { setupComplete: true }).service.session(request()).body;
-  assert.deepEqual(done, { required: false, signedIn: false });
+  assert.deepEqual(done, { required: false, signedIn: false, roomsFrom: 'sonn' });
   // Paired, its Miniserver's users sign in: set up, and asking.
   const paired = house([], true, { paired: true }).service.session(request()).body as { required: boolean; setup?: unknown };
   assert.equal(paired.required, true);
@@ -225,4 +227,21 @@ test('player sign-in: the routes answer under /api/v1/auth, with the cookie and 
   const logout = await call('POST', '/auth/logout', undefined, cookie);
   assert.equal(logout.status, 204);
   assert.equal(JSON.parse((await call('GET', '/auth/session', undefined, cookie)).body).signedIn, false);
+});
+
+test('player sign-in: the session says where the rooms come from, to a listener as well', async () => {
+  const kids = [{ username: 'kids', password: 'muziek', admin: false }];
+  const from = async ({ service }: ReturnType<typeof house>): Promise<unknown[]> => {
+    const signed = await service.signIn(request(), { username: 'kids', password: 'muziek' });
+    return [service.session(request()).body, signed.body].map((body) => (body as { roomsFrom?: string }).roomsFrom);
+  };
+  assert.deepEqual(await from(house(kids)), ['sonn', 'sonn']);
+
+  const home = house(kids);
+  home.config.system.homeAssistant = { enabled: true } as never;
+  assert.deepEqual(await from(home), ['homeassistant', 'homeassistant']);
+  home.config.system.homeAssistant = { enabled: true, playersOnly: true } as never;
+  assert.deepEqual(await from(home), ['sonn', 'sonn'], 'only players there: the rooms are ours');
+  home.config.system.audioserver.loxoneEnabled = true;
+  assert.equal((home.service.session(request()).body as { roomsFrom?: string }).roomsFrom, 'loxone');
 });

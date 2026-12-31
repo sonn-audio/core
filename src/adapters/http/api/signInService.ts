@@ -51,6 +51,7 @@ export class SignInService {
           ...(setup ? { setup } : {}),
           ...(paired ? { paired } : {}),
           ...(loxone ? { loxone: true } : {}),
+          roomsFrom: roomOwner(this.deps.configPort.getConfig()),
         } satisfies ApiSession,
       };
     }
@@ -168,6 +169,7 @@ export class SignInService {
       username: session.username,
       admin,
       adminUntil: admin && until > Date.now() ? new Date(until).toISOString() : null,
+      roomsFrom: roomOwner(this.deps.configPort.getConfig()),
     };
   }
 }

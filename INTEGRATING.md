@@ -122,7 +122,7 @@ Every one of them may sign in to listen; one that may manage the server says `ad
 
 ```json
 { "required": true, "signedIn": true, "username": "anna", "admin": true,
-  "adminUntil": "2026-12-28T01:12:00.000Z" }
+  "adminUntil": "2026-12-28T01:12:00.000Z", "roomsFrom": "loxone" }
 ```
 
 - `required` is false on a fresh server without accounts: there is nothing to sign in to, so
@@ -132,13 +132,16 @@ Every one of them may sign in to listen; one that may manage the server says `ad
   `Authorization: Bearer`.
 - `adminUntil` is when an admin's rights to manage the server end, twelve hours after the
   password was given; null when the password has to be given again first. Listening goes on.
+- `roomsFrom` says where the rooms come from, signed in or not: `loxone`, `homeassistant`, or
+  `sonn` when they are managed here.
 - Refused sign-ins: `401 invalid-credentials`, `409 miniserver-not-configured`,
   `502 miniserver-unreachable`.
 
 A new server, that nobody has set up yet, says so in the session:
 
 ```json
-{ "required": false, "signedIn": false, "setup": { "loxone": false, "serial": "504F94A1C3E7" } }
+{ "required": false, "signedIn": false, "roomsFrom": "sonn",
+  "setup": { "loxone": false, "serial": "504F94A1C3E7" } }
 ```
 
 Setting it up is managing the server, which is not this API's: it goes through the admin API, open

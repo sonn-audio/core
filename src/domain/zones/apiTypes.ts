@@ -1279,6 +1279,8 @@ export type ApiSession = {
    * user account; absent otherwise. For the door to say which account it asks for.
    */
   loxone?: boolean;
+  /** Where the rooms come from, signed in or not: managed in Sonn, or brought by the system of the house. */
+  roomsFrom: 'sonn' | 'loxone' | 'homeassistant';
 };
 
 /**
