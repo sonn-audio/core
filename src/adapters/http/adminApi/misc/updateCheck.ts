@@ -139,15 +139,20 @@ export type UpdateCheckerDeps = {
   sonnClientRepo?: string;
 };
 
-/** The parts that are released with notes. A component is an npm package and has none. */
+/** The parts that are released with notes, beside the components, which are named `component:<package>`. */
 export const NOTED_PARTS = ['core', 'sonnUi', 'speakers'] as const;
-export type NotedPart = (typeof NOTED_PARTS)[number];
+export type NotedPart = (typeof NOTED_PARTS)[number] | `component:${string}`;
+
+/** Our own packages, each released from the repository of its name. */
+const COMPONENT = /^component:@(sonn-audio\/[a-z0-9-]+)$/;
 
 /** One release and what was written with it, as GitHub's markdown. */
 export type ReleaseNotes = { version: string; prerelease: boolean; publishedAt: string | null; url: string | null; notes: string };
 
 export type UpdateChecker = {
   check(force: boolean): Promise<UpdateCheckResult>;
+  /** The part a request names, or null when this server has none of that name. */
+  notedPart(name: string | null): NotedPart | null;
   /** The releases of a part, newest first. Rejects when they cannot be read and never were. */
   notes(part: NotedPart): Promise<ReleaseNotes[]>;
   /** What changed in the core from one published version to another, for a dev build, which nobody writes notes for. */
@@ -446,11 +451,28 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
   }
   const notesOf = (repo: string): CachedPart<ReleaseNotes[]> =>
     new CachedPart(() => fetchNotes(repo), deps.githubTtlMs ?? 15 * 60 * 1000, now);
-  const notes: Record<NotedPart, CachedPart<ReleaseNotes[]>> = {
-    core: notesOf(coreRepo),
-    sonnUi: notesOf(sonnUiRepo),
-    speakers: notesOf(sonnClientRepo),
-  };
+  const notes = new Map<NotedPart, CachedPart<ReleaseNotes[]>>([
+    ['core', notesOf(coreRepo)],
+    ['sonnUi', notesOf(sonnUiRepo)],
+    ['speakers', notesOf(sonnClientRepo)],
+  ]);
+  /** Only a package this server declares: a name from outside must not choose what is fetched. */
+  function notedPart(name: string | null): NotedPart | null {
+    const known = NOTED_PARTS.find((part) => part === name);
+    if (known) return known;
+    if (!name || !COMPONENT.test(name)) return null;
+    return Object.hasOwn(deps.declaredPackages(), name.slice('component:'.length)) ? (name as NotedPart) : null;
+  }
+  function releasesOf(part: NotedPart): Promise<ReleaseNotes[]> {
+    let releases = notes.get(part);
+    if (!releases) {
+      const repo = COMPONENT.exec(part)?.[1];
+      if (!repo) return Promise.reject(new Error(`no releases known for ${part}`));
+      releases = notesOf(repo);
+      notes.set(part, releases);
+    }
+    return releases.get(false);
+  }
   /** The commit a published core was built from, which npm keeps with it. */
   async function coreCommit(version: string): Promise<string> {
     const data = (await deps.fetchJson(`https://registry.npmjs.org/${CORE_PACKAGE.replace('/', '%2F')}/${encodeURIComponent(version)}`)) as { gitHead?: string };
@@ -488,7 +510,8 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
   const npm = new CachedPart(fetchNpmPart, deps.npmTtlMs ?? 60 * 1000, now);
 
   return {
-    notes: (part) => notes[part].get(false),
+    notedPart,
+    notes: releasesOf,
     coreChanges,
     /**
      * The two halves fail independently: a spent GitHub budget must not also hide the

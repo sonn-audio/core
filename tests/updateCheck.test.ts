@@ -318,3 +318,23 @@ test('commits that change nothing for a listener are left out, and only a dev bu
   assert.equal(comparesCommits('4.0.0-beta.25', '4.0.0-beta.26'), false);
   assert.equal(comparesCommits('4.0.0-dev.1', '../../x'), false);
 });
+
+test('a component has the notes of its own repository, and only one this server declares', async () => {
+  const urls: string[] = [];
+  const checker = createUpdateChecker({
+    fetchJson: async (url) => {
+      urls.push(url);
+      return [{ tag_name: 'v0.1.8', body: '- Stays on PTP' }];
+    },
+    declaredPackages: () => ({ '@sonn-audio/node-airplay': '^0.1.7', 'left-pad': '^1.0.0' }),
+  });
+  const part = checker.notedPart('component:@sonn-audio/node-airplay');
+  assert.ok(part);
+  assert.equal((await checker.notes(part))[0]?.notes, '- Stays on PTP');
+  await checker.notes(part);
+  assert.deepEqual(urls, ['https://api.github.com/repos/sonn-audio/node-airplay/releases?per_page=30'], 'asked once');
+  assert.equal(checker.notedPart('speakers'), 'speakers');
+  for (const other of [null, '', 'component:@sonn-audio/node-sonos', 'component:left-pad', 'component:@sonn-audio/../x', 'toString']) {
+    assert.equal(checker.notedPart(other), null, String(other));
+  }
+});

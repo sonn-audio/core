@@ -58,7 +58,7 @@ import {
   type ReleaseChannel,
   type ResolvedBundleRelease,
 } from '@/shared/bundleRelease';
-import { comparesCommits, createUpdateChecker, NOTED_PARTS } from '@/adapters/http/adminApi/misc/updateCheck';
+import { comparesCommits, createUpdateChecker } from '@/adapters/http/adminApi/misc/updateCheck';
 import {
   ADDON_PACKAGE_PREFIX,
   performComponentPackageUpdate,
@@ -412,13 +412,14 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
       },
     },
     {
-      // What was written with each release of a part, for the updates screen: `?part=core|sonnUi|speakers`.
+      // What was written with each release of a part, for the updates screen: `?part=core|sonnUi|speakers`,
+      // or `component:<package>` for a component.
       // For the core with `&from=&to=`, one of them a dev build, what the commits between them say.
       method: 'GET',
       pattern: /^\/updates\/notes$/,
       handler: async (req, res) => {
         const query = new URL(req.url ?? '', 'http://localhost').searchParams;
-        const part = NOTED_PARTS.find((known) => known === query.get('part'));
+        const part = updateChecker.notedPart(query.get('part'));
         const from = query.get('from');
         const to = query.get('to');
         if (!part) {
