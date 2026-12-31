@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from './testHarness';
-import { createUpdateChecker, backoffMsFor } from '../src/adapters/http/adminApi/misc/updateCheck';
+import { createUpdateChecker, backoffMsFor, comparesCommits, notesFromCommits } from '../src/adapters/http/adminApi/misc/updateCheck';
 import { UpstreamHttpError } from '../src/adapters/http/adminApi/misc/upstreamJson';
 
 /*
@@ -282,4 +282,39 @@ test('the notes of a part are read once, newest first, and a refusal keeps them'
   refuses = true;
   assert.deepEqual(await checker.notes('sonnUi'), read, 'what was read stays when GitHub refuses');
   await assert.rejects(checker.notes('core'), 'never read and refused: that is said');
+});
+
+test('what a dev build brings is read from the commits between the two it was built from', async () => {
+  const urls: string[] = [];
+  const checker = createUpdateChecker({
+    fetchJson: async (url: string) => {
+      urls.push(url);
+      if (url.endsWith('dev.1')) return { gitHead: 'aaa' };
+      if (url.endsWith('dev.2')) return { gitHead: 'bbb' };
+      if (url === 'https://api.github.com/repos/o/core/compare/aaa...bbb') {
+        return {
+          html_url: 'https://github.com/o/core/compare/aaa...bbb',
+          commits: [{ commit: { message: 'fix(airplay): an older one\n\nWhy.' } }, { commit: { message: 'feat(linein): a title comes back' } }],
+        };
+      }
+      throw new UpstreamHttpError(`not found ${url}`, 404, null);
+    },
+    declaredPackages: () => ({}),
+    coreRepo: 'o/core',
+  });
+  const read = await checker.coreChanges('4.0.0-dev.1', '4.0.0-dev.2');
+  assert.equal(read.version, '4.0.0-dev.2');
+  assert.equal(read.notes, '**New**\n\n- A title comes back\n\n**Fixed**\n\n- An older one');
+  const asked = urls.length;
+  await checker.coreChanges('4.0.0-dev.1', '4.0.0-dev.2');
+  assert.equal(urls.length, asked, 'and asked once');
+  await assert.rejects(checker.coreChanges('4.0.0-dev.1', '4.0.0-dev.3'), 'a version npm does not have is said');
+});
+
+test('commits that change nothing for a listener are left out, and only a dev build is read from them', () => {
+  assert.equal(notesFromCommits(['chore: tidy', 'docs(readme): words', 'Merge branch x', 'perf(zones)!: quicker']), '**Fixed**\n\n- Quicker');
+  assert.equal(notesFromCommits(['test: more']), '');
+  assert.equal(comparesCommits('4.0.0-beta.26', '4.0.0-dev.20261231001900'), true);
+  assert.equal(comparesCommits('4.0.0-beta.25', '4.0.0-beta.26'), false);
+  assert.equal(comparesCommits('4.0.0-dev.1', '../../x'), false);
 });

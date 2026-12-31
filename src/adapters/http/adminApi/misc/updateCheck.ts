@@ -1,4 +1,6 @@
 import { UpstreamHttpError } from '@/adapters/http/adminApi/misc/upstreamJson';
+import { CORE_PACKAGE, isCoreVersion } from '@/shared/coreVersions';
+import { channelOfVersion } from '@/shared/serverVersion';
 
 /**
  * "What is the newest version out there" for the parts an installation can update:
@@ -86,6 +88,37 @@ const EMPTY_NPM: NpmPart = { components: {}, componentDescriptions: {}, coreOffe
 /** How many releases back the notes go: further behind than that, GitHub has the rest. */
 const NOTES_LISTED = 30;
 
+/** Whether what changed between two core versions is asked of the commits: one of them is a dev build. */
+export function comparesCommits(from: string | null, to: string | null): boolean {
+  return Boolean(from && to && isCoreVersion(from) && isCoreVersion(to) && [from, to].some((version) => channelOfVersion(version) === 'dev'));
+}
+
+/** How many comparisons of two core versions are kept. */
+const CHANGES_KEPT = 8;
+
+/**
+ * What a listener would notice, from the commits: what is new and what was fixed, without the kind
+ * and the place in the code that lead the subject. Newest first, as the releases are.
+ */
+export function notesFromCommits(messages: string[]): string {
+  const of = (kinds: string[]): string[] =>
+    messages
+      .flatMap((message) => {
+        const found = /^(\w+)(?:\([^)]*\))?!?:\s*(.+)$/.exec(message.split('\n')[0] ?? '');
+        const words = found?.[2]?.trim() ?? '';
+        return found && words && kinds.includes(found[1] ?? '') ? [`- ${words.charAt(0).toUpperCase()}${words.slice(1)}`] : [];
+      })
+      .reverse();
+  const made = of(['feat']);
+  const mended = of(['fix', 'perf']);
+  return [
+    ...(made.length ? ['**New**', '', ...made, ''] : []),
+    ...(mended.length ? ['**Fixed**', '', ...mended, ''] : []),
+  ]
+    .join('\n')
+    .trim();
+}
+
 /** How long to leave an upstream alone after it refused, when it did not say itself. */
 const DEFAULT_BACKOFF_MS = 60_000;
 /** A stated reset far in the future is more likely a clock skew than a real wait. */
@@ -117,6 +150,8 @@ export type UpdateChecker = {
   check(force: boolean): Promise<UpdateCheckResult>;
   /** The releases of a part, newest first. Rejects when they cannot be read and never were. */
   notes(part: NotedPart): Promise<ReleaseNotes[]>;
+  /** What changed in the core from one published version to another, for a dev build, which nobody writes notes for. */
+  coreChanges(from: string, to: string): Promise<ReleaseNotes>;
 };
 
 function stripV(tag: string | null | undefined): string | null {
@@ -416,10 +451,45 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
     sonnUi: notesOf(sonnUiRepo),
     speakers: notesOf(sonnClientRepo),
   };
+  /** The commit a published core was built from, which npm keeps with it. */
+  async function coreCommit(version: string): Promise<string> {
+    const data = (await deps.fetchJson(`https://registry.npmjs.org/${CORE_PACKAGE.replace('/', '%2F')}/${encodeURIComponent(version)}`)) as { gitHead?: string };
+    if (!data?.gitHead) throw new Error(`no commit known for ${version}`);
+    return data.gitHead;
+  }
+
+  async function fetchCoreChanges(from: string, to: string): Promise<ReleaseNotes> {
+    const [base, head] = await Promise.all([coreCommit(from), coreCommit(to)]);
+    const data = (await deps.fetchJson(`https://api.github.com/repos/${coreRepo}/compare/${base}...${head}`)) as {
+      html_url?: string;
+      commits?: Array<{ commit?: { message?: string } }>;
+    };
+    return {
+      version: to,
+      prerelease: true,
+      publishedAt: null,
+      url: data?.html_url ?? null,
+      notes: notesFromCommits((data?.commits ?? []).map((entry) => entry.commit?.message ?? '')),
+    };
+  }
+
+  /** Two published versions never differ otherwise than they did, so an answer is kept; only the last few are asked for. */
+  const changes = new Map<string, CachedPart<ReleaseNotes>>();
+  function coreChanges(from: string, to: string): Promise<ReleaseNotes> {
+    const key = `${from}...${to}`;
+    let part = changes.get(key);
+    if (!part) {
+      part = new CachedPart(() => fetchCoreChanges(from, to), Number.POSITIVE_INFINITY, now);
+      changes.set(key, part);
+      if (changes.size > CHANGES_KEPT) changes.delete(changes.keys().next().value as string);
+    }
+    return part.get(false);
+  }
   const npm = new CachedPart(fetchNpmPart, deps.npmTtlMs ?? 60 * 1000, now);
 
   return {
     notes: (part) => notes[part].get(false),
+    coreChanges,
     /**
      * The two halves fail independently: a spent GitHub budget must not also hide the
      * component versions, which come from npm and have no such limit. An unavailable

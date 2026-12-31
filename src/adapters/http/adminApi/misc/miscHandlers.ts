@@ -58,7 +58,7 @@ import {
   type ReleaseChannel,
   type ResolvedBundleRelease,
 } from '@/shared/bundleRelease';
-import { createUpdateChecker, NOTED_PARTS } from '@/adapters/http/adminApi/misc/updateCheck';
+import { comparesCommits, createUpdateChecker, NOTED_PARTS } from '@/adapters/http/adminApi/misc/updateCheck';
 import {
   ADDON_PACKAGE_PREFIX,
   performComponentPackageUpdate,
@@ -413,17 +413,25 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
     },
     {
       // What was written with each release of a part, for the updates screen: `?part=core|sonnUi|speakers`.
+      // For the core with `&from=&to=`, one of them a dev build, what the commits between them say.
       method: 'GET',
       pattern: /^\/updates\/notes$/,
       handler: async (req, res) => {
-        const asked = new URL(req.url ?? '', 'http://localhost').searchParams.get('part');
-        const part = NOTED_PARTS.find((known) => known === asked);
+        const query = new URL(req.url ?? '', 'http://localhost').searchParams;
+        const part = NOTED_PARTS.find((known) => known === query.get('part'));
+        const from = query.get('from');
+        const to = query.get('to');
         if (!part) {
           deps.sendJson(res, 400, { error: 'invalid-part' });
           return;
         }
         try {
-          deps.sendJson(res, 200, { releases: await updateChecker.notes(part) });
+          deps.sendJson(res, 200, {
+            releases:
+              part === 'core' && from && to && comparesCommits(from, to)
+                ? [await updateChecker.coreChanges(from, to)]
+                : await updateChecker.notes(part),
+          });
         } catch (err) {
           deps.log.warn('release notes failed', { part, err });
           deps.sendJson(res, 502, { error: 'release-notes-failed' });
