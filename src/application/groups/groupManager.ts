@@ -337,12 +337,6 @@ export class GroupManager {
     const removed = kept.size
       ? this.regroup(() => removeTrackedGroup(record.id))
       : removeTrackedGroup(record.id);
-    if (removed && kept.size) {
-      this.stopFormerMembers(
-        record.leader,
-        record.members.filter((memberId) => !kept.has(memberId)),
-      );
-    }
     if (!removed) {
       this.log.warn('failed to remove group', { identifier });
       return;
@@ -350,6 +344,14 @@ export class GroupManager {
     // A fixed group the dynamic one had taken in is there again once it is gone.
     if (this.fixedDefinitions.length) {
       this.applyFixedGroups();
+    }
+    // Stopped only now: with the fixed group back, the rooms that are out have music of their own
+    // again. Before that they still shared the group's, and their stop stopped the fixed group (#554).
+    if (kept.size) {
+      this.stopFormerMembers(
+        record.leader,
+        record.members.filter((memberId) => !kept.has(memberId)),
+      );
     }
   }
 

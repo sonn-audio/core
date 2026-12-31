@@ -2158,6 +2158,52 @@ test('stop on a member of a sonos group made in sonn takes only that room out of
   }
 });
 
+/**
+ * A room joins a playing Loxone fixed group and leaves it again before its speaker has joined on
+ * the devices, so the stop it gets finds no speaker group to go by.
+ */
+async function joinAndLeaveFixedGroup(leader: number, partner: number, guest: number, controller: 'sonos' | 'internal') {
+  const { zoneManager, groupManager, groupTracker, audioManager } = await getZoneHarness();
+  const zones = [leader, partner, guest];
+  await zoneManager.replaceAll(zones.map((id) => createZoneConfig(id, `Room ${id}`)), { spotify: {} });
+  const manager = zoneManager as any;
+  for (const id of zones) {
+    const ctx = manager.zoneRepo.get(id);
+    ctx.outputs = [{ type: controller === 'sonos' ? 'sonos' : 'airplay', supportsNativeGrouping: () => true }];
+    if (controller === 'sonos') ctx.config = { ...ctx.config, state: { controller } };
+  }
+  groupManager.reconcileFixedGroups([{ id: `fixed-${leader}`, leader, members: [leader, partner] }]);
+  zoneManager.applyPatch(leader, { mode: 'play', title: 'Song' });
+  zoneManager.syncGroupMembersToLeader(leader);
+  const audio = audioManager as any;
+  const real = audio.hasActiveLocalSession;
+  // The fixed group plays the radio through sonn, under the key of its leader's music.
+  audio.hasActiveLocalSession = (key: number) => key === leader;
+  const spy = spyZonePlayback(zoneManager);
+  try {
+    assert.equal(groupManager.join(guest, partner).ok, true);
+    assert.equal(groupManager.leave(guest).ok, true);
+    assert.ok(!spy.calls.includes(`${leader}:stop`), `the fixed group is not stopped: ${spy.calls.join()}`);
+    assert.equal(zoneManager.getState(leader)?.mode, 'play');
+    assert.equal(zoneManager.getState(partner)?.mode, 'play');
+    assert.equal(groupTracker.getGroupByZone(guest), undefined);
+    assert.equal(groupTracker.getGroupByZone(partner)?.source, 'fixed');
+    assert.equal(manager.zoneRepo.get(guest).music.room, guest, 'the room has music of its own again');
+    assert.equal(manager.zoneRepo.get(partner).music.room, leader, "the partner still plays the group's");
+  } finally {
+    spy.restore();
+    audio.hasActiveLocalSession = real;
+    groupManager.reconcileFixedGroups([]);
+    for (const group of groupTracker.getAllGroups()) groupManager.removeGroup(group.id);
+  }
+}
+
+test('a sonos room that leaves a fixed group right after joining it does not stop the group (#554)', () =>
+  joinAndLeaveFixedGroup(701, 702, 703, 'sonos'));
+
+test('a room without a speaker group that leaves a fixed group does not stop the group (#554)', () =>
+  joinAndLeaveFixedGroup(704, 705, 706, 'internal'));
+
 test('stop on a player of a Loxone fixed group of sonos speakers still stops the group (#481)', async () => {
   // A fixed group changes only with the Miniserver's config, and its players always play together.
   const LEADER = 72;
