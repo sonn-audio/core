@@ -475,13 +475,9 @@ export class Ap2Sender implements AirplaySender {
       this.connection = connection;
       let session = await connection.setupSession(this.config.name ?? 'sonn');
 
-      // A receiver can advertise SupportsPTP, accept the PTP SETUP with a 200,
-      // and then never probe our clock — after which it renders silence while
-      // everything here looks healthy (measured on a BeoLab 50). It gives
-      // itself away by answering with a timing port of its own, so take it at
-      // its word rather than its advertisement and redo the session on the NTP
-      // lane. Apple receivers never do this, and must not: NTP timing is what
-      // makes THEM silent.
+      // A receiver that answers the PTP SETUP with a real timing port wants the NTP
+      // lane, so redo the session there. Never for all: Apple receivers are silent on
+      // NTP timing, and Shairport Sync refuses it.
       if (session.wantsNtpTiming) {
         this.log.info('receiver asked for NTP timing; re-running the session on that lane', {
           ...this.context,
