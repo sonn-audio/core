@@ -1,12 +1,24 @@
 # sonn core
 
-**The open audio server.** sonn core is a complete multiroom audio solution: a self-hosted server
-that collects your music — local files, streaming services, radio, line-in — and plays it in sync on
-the speakers you already own, over almost any protocol they speak. Run it as a pure content server,
-or as a whole-home multiroom system with fixed zones. Fully Loxone compatible, Home Assistant friendly.
+**The open audio server.** sonn core is a self-hosted server that brings your music together, your own
+library, streaming services, radio and line-in, and plays it in sync on the speakers you already
+own. Use it for multiroom audio in the whole house, or as a music server for the apps and devices
+you already have.
 
-> **Status: 4.0 beta.** In active use and actively developed. Releases are tagged from the `beta`
-> branch, and breaking changes can still land between betas — check the release notes before updating.
+**Fully integrated with Loxone and Home Assistant.** With Loxone, sonn is the Audioserver your
+Miniserver pairs with. With Home Assistant, you sign in once from sonn: your areas can be the rooms,
+and every room becomes a media player there. sonn installs and connects its integration by itself.
+
+- **Music:** local files and network shares, Spotify, Apple Music, TIDAL, Deezer, Amazon Music,
+  YouTube, YouTube Music, SoundCloud, internet radio, and Subsonic, Jellyfin and Music Assistant
+  servers. Streaming services use your own account.
+- **Speakers:** Sonos, AirPlay, Google Cast, BluOS, Bang & Olufsen, DLNA, Snapcast, Squeezelite,
+  Music Assistant players and Sendspin.
+- **Play to a room from:** Spotify Connect, AirPlay, DLNA, a turntable on a line-in, or Bluetooth
+  (with a Sonn Client).
+- **Serve your music to:** anything that speaks DLNA, Subsonic or Jellyfin.
+- **Your own hardware:** [Sonn Client](https://github.com/sonn-audio/sonn-client) turns a Raspberry Pi
+  into a speaker, a line-in or a Bluetooth receiver with one command.
 
 **Website:** [sonn-audio.github.io](https://sonn-audio.github.io/) ·
 **Documentation:** [sonn-audio.github.io/docs](https://sonn-audio.github.io/docs/)
@@ -14,45 +26,42 @@ or as a whole-home multiroom system with fixed zones. Fully Loxone compatible, H
 ## Quick start
 
 ```bash
+mkdir sonn && cd sonn
+curl -LO https://raw.githubusercontent.com/sonn-audio/core/main/docker-compose.yml
 docker compose up -d
 ```
 
-Then open `http://<server-ip>:7090`, create your admin account, and walk the three steps: **Content**
-— add your music. **Access** — switch on how to reach it. **Zones** — only if you want rooms. The
-first two steps are already a working audio server.
+Everything the server stores is in the `data` folder next to that file. Back it up and you have
+backed up the install.
+
+Then open `http://<server-ip>:7090`. The first run asks how you will use sonn:
+
+- **Multiroom:** you make the rooms in sonn, or take them over from Loxone or Home Assistant.
+- **Music server:** your apps and devices connect to sonn and play the music themselves.
+
+After that you add your music and speakers from Home. You can change the choice later.
 
 Details — docker run, bridge networking, running without Docker, ports, persistence — live in the
 [install guide](https://sonn-audio.github.io/docs/install/).
 
 ## Documentation
 
-The documentation lives on the website — this readme deliberately does not duplicate it:
-
-- [What sonn is](https://sonn-audio.github.io/docs/) — the three sides: Content, Access, Zones
+- [What sonn is](https://sonn-audio.github.io/docs/)
 - [Install](https://sonn-audio.github.io/docs/install/) and [first setup](https://sonn-audio.github.io/docs/setup/)
-- [Content](https://sonn-audio.github.io/docs/content/) — library, streaming services, radio, line-in
-- [Zones & outputs](https://sonn-audio.github.io/docs/zones/) — Sendspin and the signal path, receivers, grouping, power management, Beoremote One
-- [Loxone](https://sonn-audio.github.io/docs/loxone/) — pairing a Miniserver with the built-in Audioserver implementation
-- [Access](https://sonn-audio.github.io/docs/access/) — DLNA, Subsonic, WebDAV, the web player
-- [Troubleshooting](https://sonn-audio.github.io/docs/troubleshooting/)
+- [Content](https://sonn-audio.github.io/docs/content/): library, streaming services, radio, line-in
+- [Rooms and speakers](https://sonn-audio.github.io/docs/zones/): outputs, grouping, the signal path
+- [Sonn Client](https://sonn-audio.github.io/docs/sonn-client/): a Raspberry Pi as a speaker or input
+- [Loxone](https://sonn-audio.github.io/docs/loxone/): pairing with a Miniserver
+- [Access](https://sonn-audio.github.io/docs/access/): DLNA, Subsonic, network drive, MQTT
+- [FAQ](https://sonn-audio.github.io/docs/faq/) and [troubleshooting](https://sonn-audio.github.io/docs/troubleshooting/)
 
-The one exception is the API: **[INTEGRATING.md](INTEGRATING.md)** in this repository is the public
-API's single source of truth, kept next to the code it describes. The website renders it at
-[/docs/reference/](https://sonn-audio.github.io/docs/reference/).
-
-For contributors working on Loxone compatibility there are two more documents here.
-**[docs/loxone-client-map.md](docs/loxone-client-map.md)** maps the Loxone app's Audioserver
-client — connection, authentication, every command and event, and what it requires of a server.
-It sits next to the tests that enforce it.
-**[docs/loxone-miniserver-map.md](docs/loxone-miniserver-map.md)** does the same for the
-Miniserver: how it finds, pairs with and configures an Audioserver, and every command it sends.
-**[docs/bluos.md](docs/bluos.md)** is the same kind of map for BluOS players: what sonn sends to a
-player, when, and what the player was seen to do.
-**[docs/soloist-interface-map.md](docs/soloist-interface-map.md)** maps the outside of Spotify's
-Soloist binary: its command line, files, log lines, exit codes and WebSocket control channel, and
-where the adapter stands against Spotify's reference.
+Building on sonn? The public HTTP API is described in [INTEGRATING.md](INTEGRATING.md), also
+[on the website](https://sonn-audio.github.io/docs/reference/). To run sonn core from another program, see
+[docs/running-under-a-host.md](docs/running-under-a-host.md).
 
 ## Contributing
 
-Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under
-[Apache-2.0](LICENSE).
+Issues and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). It also lists the
+protocol maps for Loxone, BluOS and Spotify's Soloist.
+
+Licensed under [Apache-2.0](LICENSE).
