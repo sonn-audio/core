@@ -252,3 +252,34 @@ test('a bundle release is not reported until its files hang on it', async () => 
   assert.equal(attached.ui, '6.12.0');
   assert.equal(attached.uiMinCore, '4.0.0-beta.26');
 });
+
+test('the notes of a part are read once, newest first, and a refusal keeps them', async () => {
+  let clock = 1_000_000;
+  let refuses = false;
+  const urls: string[] = [];
+  const checker = createUpdateChecker({
+    fetchJson: async (url: string) => {
+      urls.push(url);
+      if (refuses) throw new UpstreamHttpError('spent', 403, null);
+      return [
+        { tag_name: 'v0.3.0', draft: true, body: 'not out yet' },
+        { tag_name: 'v0.2.1', prerelease: false, published_at: '2026-12-30T20:28:33Z', html_url: 'https://github.com/o/sonnui/releases/tag/v0.2.1', body: '- One thing' },
+        { tag_name: 'v0.2.0', prerelease: true, body: null },
+      ];
+    },
+    declaredPackages: () => ({}),
+    now: () => clock,
+    sonnUiRepo: 'o/sonnui',
+  });
+  const read = await checker.notes('sonnUi');
+  assert.deepEqual(read, [
+    { version: '0.2.1', prerelease: false, publishedAt: '2026-12-30T20:28:33Z', url: 'https://github.com/o/sonnui/releases/tag/v0.2.1', notes: '- One thing' },
+    { version: '0.2.0', prerelease: true, publishedAt: null, url: null, notes: '' },
+  ]);
+  await checker.notes('sonnUi');
+  assert.deepEqual(urls, ['https://api.github.com/repos/o/sonnui/releases?per_page=30'], 'asked once, of its own repo');
+  clock += 60 * 60 * 1000;
+  refuses = true;
+  assert.deepEqual(await checker.notes('sonnUi'), read, 'what was read stays when GitHub refuses');
+  await assert.rejects(checker.notes('core'), 'never read and refused: that is said');
+});

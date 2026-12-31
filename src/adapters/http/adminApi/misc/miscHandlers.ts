@@ -58,7 +58,7 @@ import {
   type ReleaseChannel,
   type ResolvedBundleRelease,
 } from '@/shared/bundleRelease';
-import { createUpdateChecker } from '@/adapters/http/adminApi/misc/updateCheck';
+import { createUpdateChecker, NOTED_PARTS } from '@/adapters/http/adminApi/misc/updateCheck';
 import {
   ADDON_PACKAGE_PREFIX,
   performComponentPackageUpdate,
@@ -408,6 +408,25 @@ export function buildMiscRoutes(deps: MiscHandlerDeps): Route[] {
         } catch (err) {
           deps.log.warn('update check failed', { err });
           deps.sendJson(res, 502, { error: 'update-check-failed' });
+        }
+      },
+    },
+    {
+      // What was written with each release of a part, for the updates screen: `?part=core|sonnUi|speakers`.
+      method: 'GET',
+      pattern: /^\/updates\/notes$/,
+      handler: async (req, res) => {
+        const asked = new URL(req.url ?? '', 'http://localhost').searchParams.get('part');
+        const part = NOTED_PARTS.find((known) => known === asked);
+        if (!part) {
+          deps.sendJson(res, 400, { error: 'invalid-part' });
+          return;
+        }
+        try {
+          deps.sendJson(res, 200, { releases: await updateChecker.notes(part) });
+        } catch (err) {
+          deps.log.warn('release notes failed', { part, err });
+          deps.sendJson(res, 502, { error: 'release-notes-failed' });
         }
       },
     },

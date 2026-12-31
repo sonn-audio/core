@@ -83,6 +83,9 @@ const EMPTY_GITHUB: GithubPart = {
 };
 const EMPTY_NPM: NpmPart = { components: {}, componentDescriptions: {}, coreOffered: null, coreChannel: null };
 
+/** How many releases back the notes go: further behind than that, GitHub has the rest. */
+const NOTES_LISTED = 30;
+
 /** How long to leave an upstream alone after it refused, when it did not say itself. */
 const DEFAULT_BACKOFF_MS = 60_000;
 /** A stated reset far in the future is more likely a clock skew than a real wait. */
@@ -103,7 +106,18 @@ export type UpdateCheckerDeps = {
   sonnClientRepo?: string;
 };
 
-export type UpdateChecker = { check(force: boolean): Promise<UpdateCheckResult> };
+/** The parts that are released with notes. A component is an npm package and has none. */
+export const NOTED_PARTS = ['core', 'sonnUi', 'speakers'] as const;
+export type NotedPart = (typeof NOTED_PARTS)[number];
+
+/** One release and what was written with it, as GitHub's markdown. */
+export type ReleaseNotes = { version: string; prerelease: boolean; publishedAt: string | null; url: string | null; notes: string };
+
+export type UpdateChecker = {
+  check(force: boolean): Promise<UpdateCheckResult>;
+  /** The releases of a part, newest first. Rejects when they cannot be read and never were. */
+  notes(part: NotedPart): Promise<ReleaseNotes[]>;
+};
 
 function stripV(tag: string | null | undefined): string | null {
   const trimmed = (tag ?? '').trim().replace(/^v/i, '');
@@ -377,9 +391,35 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
     deps.githubTtlMs ?? 15 * 60 * 1000,
     now,
   );
+  /** A listing of its own, asked only when somebody reads the notes: the check runs all day and needs none of this. */
+  async function fetchNotes(repo: string): Promise<ReleaseNotes[]> {
+    const data = await deps.fetchJson(`https://api.github.com/repos/${repo}/releases?per_page=${NOTES_LISTED}`);
+    type Entry = { tag_name?: string; prerelease?: boolean; draft?: boolean; published_at?: string; html_url?: string; body?: string | null };
+    return (Array.isArray(data) ? (data as Array<Entry | null>) : []).flatMap((entry) => {
+      const version = stripV(entry?.tag_name);
+      if (!entry || !version || entry.draft) return [];
+      return [
+        {
+          version,
+          prerelease: entry.prerelease === true,
+          publishedAt: entry.published_at ?? null,
+          url: entry.html_url ?? null,
+          notes: entry.body ?? '',
+        },
+      ];
+    });
+  }
+  const notesOf = (repo: string): CachedPart<ReleaseNotes[]> =>
+    new CachedPart(() => fetchNotes(repo), deps.githubTtlMs ?? 15 * 60 * 1000, now);
+  const notes: Record<NotedPart, CachedPart<ReleaseNotes[]>> = {
+    core: notesOf(coreRepo),
+    sonnUi: notesOf(sonnUiRepo),
+    speakers: notesOf(sonnClientRepo),
+  };
   const npm = new CachedPart(fetchNpmPart, deps.npmTtlMs ?? 60 * 1000, now);
 
   return {
+    notes: (part) => notes[part].get(false),
     /**
      * The two halves fail independently: a spent GitHub budget must not also hide the
      * component versions, which come from npm and have no such limit. An unavailable
