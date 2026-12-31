@@ -48,6 +48,7 @@ export function withDlnaReflection(
     notifyReloadMusicApp: (action, provider, userId) =>
       inner.notifyReloadMusicApp(action, provider, userId),
     notifyAudioSyncEvent: (payload) => inner.notifyAudioSyncEvent(payload),
+    notifyZonesRemoved: (remaining) => inner.notifyZonesRemoved?.(remaining),
     notifyPlaybackFailed: (zoneId, failure) => inner.notifyPlaybackFailed?.(zoneId, failure),
   };
 }

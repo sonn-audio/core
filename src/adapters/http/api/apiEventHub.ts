@@ -98,6 +98,19 @@ export class ApiEventHub {
   }
 
   /**
+   * Publishes the whole set of zones anew, because some went: `zone.changed` can say a zone is
+   * there and never that it no longer is. What was last published of the ones that went is
+   * forgotten, so a new zone under the same id is not taken for the old one.
+   */
+  public publishSnapshot(zones: ApiZoneState[]): void {
+    const there = new Set(zones.map((zone) => zone.id));
+    for (const id of [...this.lastPublished.keys()]) {
+      if (!there.has(id)) this.lastPublished.delete(id);
+    }
+    this.publish({ type: 'server.snapshot', zones });
+  }
+
+  /**
    * Publishes that a collection changed — a queue, favourites, recents, or the music collection.
    *
    * Deliberately not deduplicated the way `publishZoneChanged` is. A zone's state is a value

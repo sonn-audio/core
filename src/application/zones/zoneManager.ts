@@ -595,6 +595,7 @@ export class ZoneManager {
   ): Promise<void> {
     this.lastInputs = inputs ?? null;
     this.lastGroups = groups ?? null;
+    const before = this.zoneRepo.list().map((ctx) => ctx.id);
     const carried = this.playbackToCarry(zoneConfigs);
     this.sourceSharing.stopAll();
     this.speakerFollowing.stopAll();
@@ -640,6 +641,7 @@ export class ZoneManager {
         this.outputRouter.dispatchVolume(ctx, ctx.outputs, patch.volume ?? getZoneDefaultVolume(ctx.config));
       }
     }
+    if (before.some((id) => !this.zoneRepo.get(id))) this.notifier.notifyZonesRemoved?.(this.getAllZoneStates());
   }
 
   public async replaceZones(

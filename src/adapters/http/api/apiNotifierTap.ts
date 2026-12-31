@@ -185,6 +185,10 @@ export function withApiEvents(
     notifyReloadMusicApp: (action, provider, userId) =>
       inner.notifyReloadMusicApp(action, provider, userId),
     notifyAudioSyncEvent: (payload) => inner.notifyAudioSyncEvent(payload),
+    notifyZonesRemoved: (remaining) => {
+      inner.notifyZonesRemoved?.(remaining);
+      hub.publishSnapshot(remaining.map((state) => projectZone(state, lookups)));
+    },
     notifyPlaybackFailed: (zoneId, failure) => inner.notifyPlaybackFailed?.(zoneId, failure),
   };
 }

@@ -10,6 +10,11 @@ export interface NotifierPort {
   notifyReloadMusicApp: (action: 'useradd' | 'userdel', provider: string, userId: string) => void;
   notifyAudioSyncEvent: (payload: AudioSyncGroupPayload[]) => void;
   /**
+   * Zones went, and these are the ones there still are. Optional: the Loxone side is told of its
+   * zones by the Miniserver, so only a client that keeps the rooms itself needs it.
+   */
+  notifyZonesRemoved?: (remaining: ZoneState[]) => void;
+  /**
    * A zone was asked to play and nothing in its queue would start.
    *
    * Optional, unlike the rest: the others keep a client's picture of the server in step, and
