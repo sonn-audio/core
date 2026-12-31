@@ -119,7 +119,12 @@ export class ZoneStateStore {
     const isRadioState =
       this.deps.isRadioAudiopath(mergedForType.audiopath, mergedForType.audiotype) &&
       !radioControllable;
-    const isLineInState = this.deps.isLineInAudiopath(mergedForType.audiopath);
+    // A speaker on an input of its own has no path for it, only the type: a Sonos on TV audio. Judged
+    // by the path alone, its length of 0 was dropped and the last track's stayed (#545).
+    const isLineInState =
+      this.deps.isLineInAudiopath(mergedForType.audiopath) ||
+      (!mergedForType.audiopath &&
+        (mergedForType.audiotype === AudioType.LineIn || mergedForType.audiotype === AudioType.Bluetooth));
     const desiredType = resolveMediaKind(mergedForType.audiopath, mergedForType.audiotype);
     if (desiredType !== mergedForType.type) {
       patch.type = desiredType;

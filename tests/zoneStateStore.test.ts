@@ -182,6 +182,16 @@ test('ZoneStateStore.patch drops zero duration for non-radio non-linein non-stop
   assert.equal(fakes.ctx.state.duration, 100);
 });
 
+test("ZoneStateStore.patch drops the last track's length as a speaker goes to an input without a path (#545)", () => {
+  for (const audiotype of [AudioType.LineIn, AudioType.Bluetooth]) {
+    const { store, fakes } = buildStore({
+      initialState: { mode: 'play', audiopath: 'spotify:track:a', audiotype: 2, title: 'Jessie', duration: 319 },
+    });
+    store.patch(1, { mode: 'play', audiopath: '', audiotype, title: 'TV Audio', duration: 0 });
+    assert.equal(fakes.ctx.state.duration, 0);
+  }
+});
+
 test('ZoneStateStore.patch keeps larger duration when track has not changed', () => {
   const { store, fakes } = buildStore({ initialState: { duration: 200, mode: 'play' } });
   store.patch(1, { duration: 150 });
