@@ -524,6 +524,12 @@ export class Ap2Sender implements AirplaySender {
           localControlPort: sockets.controlPort,
           streamConnectionId: Math.floor(Math.random() * 0x7fff_ffff),
         });
+        // Shairport Sync's clock service forgets the sender's clock at the stream SETUP and ignores it until the next
+        // Announce, up to a second away, then waits 400 ms more before it plays. Given the clock again now, the
+        // receiver is ready inside the lead.
+        if (this.timing === 'ptp') {
+          this.ptp.syncPeer(this.config.host);
+        }
         await sendVolume(connection.rtsp, connection.sessionUrl, this.currentVolume);
       } catch (err) {
         sockets.data.close();
