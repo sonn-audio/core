@@ -24,6 +24,7 @@ function prepare(): { sender: Ap2Sender; requests: Array<[string, Record<string,
     markDiscontinuity: () => calls.push('markDiscontinuity'),
     stop: () => undefined,
   };
+  internals.ring = { attach: () => undefined, clear: () => calls.push('clear'), detach: () => undefined };
   // No real send loop in a test, and a short wait before the receiver is told.
   internals.startSendLoop = () => calls.push('send');
   internals.pauseFlushDelayMs = 10;
@@ -82,4 +83,46 @@ test('a resume without a pause before it is no fresh start', () => {
   sender.resume(new PassThrough());
 
   assert.deepEqual(calls, ['send']);
+});
+
+test('a new track for a paused group sets its sender going again', async () => {
+  const { sender, calls } = prepare();
+
+  sender.pause();
+  await sleep(30);
+  calls.length = 0;
+  await sender.startForGroup(new PassThrough(), 30, 0n, false);
+
+  assert.deepEqual(calls, ['clear', 'markDiscontinuity', 'send']);
+});
+
+test('a new track for a playing group only swaps the source', async () => {
+  const { sender, calls } = prepare();
+
+  await sender.startForGroup(new PassThrough(), 30, 0n, false);
+
+  assert.deepEqual(calls, ['clear']);
+});
+
+test('a group start after a pause plays nothing this room held from before, as the other rooms do not', async () => {
+  // A leader paused in a group: its session was closed, but its buffer still holds audio from before the pause.
+  const sender = new Ap2Sender({ host: '127.0.0.1' }, { zoneId: 2, zoneName: 'Woonkeuken' });
+  const internals = sender as unknown as {
+    ring: { attach(source: NodeJS.ReadableStream): void; bufferedMs: number };
+    start: (source: NodeJS.ReadableStream, volume: number) => Promise<boolean>;
+  };
+  const before = new PassThrough();
+  internals.ring.attach(before);
+  before.write(Buffer.alloc(44_100 * 4)); // a second of audio
+  await sleep(10);
+  assert.ok(internals.ring.bufferedMs > 900);
+
+  let heldAtStart = -1;
+  internals.start = async () => {
+    heldAtStart = internals.ring.bufferedMs;
+    return true;
+  };
+  await sender.startForGroup(new PassThrough(), 50, 0n, true);
+
+  assert.equal(heldAtStart, 0, 'the leftover would play first, and put this room behind the others');
 });

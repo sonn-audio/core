@@ -213,6 +213,7 @@ export class AirPlayOutput implements ZoneOutput {
   }
 
   public async play(session: PlaybackSession): Promise<void> {
+    const wasPaused = this.paused;
     this.paused = false;
     const isNewTrack = Boolean(this.lastSession && this.lastSession.stream?.id !== session.stream?.id);
     this.lastSession = session;
@@ -254,6 +255,16 @@ export class AirPlayOutput implements ZoneOutput {
       } else {
         this.streamSession.switchTrack();
       }
+      // The session was kept through a pause, and its send loop with it stopped: a new track only
+      // rebinds the source, so the sender has to be told to go on as well.
+      if (wasPaused) {
+        const stream = this.streamSession.getStream();
+        if (stream) {
+          this.sender.resume(stream);
+          this.startProgressTimer();
+          this.assertDeviceVolume('play after pause');
+        }
+      }
       void this.updateMetadata(session);
       return;
     }
@@ -281,6 +292,13 @@ export class AirPlayOutput implements ZoneOutput {
       this.log.warn('AirPlay output skipped; no active audio engine session', { zoneId: this.zoneId });
       this.ports.outputHandlers.onOutputError(this.zoneId, 'airplay engine not ready');
       return;
+    }
+
+    if (isNewTrack) {
+      // A fresh start of a new track, as after a pause that ended the session: the room's stream and
+      // the sender's ring both still hold the previous track's tail, which would play first.
+      this.streamSession.switchTrack();
+      this.sender.clearBuffer?.();
     }
 
     // If we lead a group with members, start every member sample-accurately from a
