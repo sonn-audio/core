@@ -152,6 +152,7 @@ import './airplayHardwareAddress.test';
 import './airplayInputPcm.test';
 import './audioStreamHandlerIcy.test';
 import './audioProxyIcyStream.test';
+import './audioProxySloppyUpstream.test';
 import './audioProxyLiveReconnect.test';
 import './audioProxyResume.test';
 import './audioProxyPlaylist.test';
