@@ -183,6 +183,7 @@ export class AirPlayOutput implements ZoneOutput {
         dacp: { dacpId: this.remote.dacpId, activeRemote: this.remote.activeRemote },
         onUnavailable: (reason: string) => this.handleSenderUnavailable(reason),
         inStep: { isWanted: keepsToClock, delayMs: () => this.delayMs },
+        inGroup: () => this.ports.airplayGroup.inGroup(zoneId),
       },
       { zoneId, zoneName },
     );
@@ -366,7 +367,8 @@ export class AirPlayOutput implements ZoneOutput {
     this.sender.pause();
     this.running = false;
     this.starting = false;
-    // The AirPlay 1 lane ends its session on pause, and resuming starts the whole group afresh.
+    // The AirPlay 1 lane ends its session on pause, and so does a room in a group: its members stop with it, and
+    // play starts the whole group afresh, in step.
     if (!this.sender.isRunning()) {
       this.ports.airplayGroup.onLeaderStopped(this.zoneId);
     }
