@@ -25,6 +25,8 @@ export interface AirplaySender {
 
   /** Tear the session down. */
   stop(): void;
+  /** Ends a start that still waits for its first audio, so it gives up at once instead of when it times out. */
+  abandonStart?(): void;
 
   pause(): void;
   resume(source: NodeJS.ReadableStream): void;

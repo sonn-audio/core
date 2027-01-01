@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream';
 import { AirPlayReceiver } from '@sonn-audio/node-airplay';
 import { test } from './testHarness';
 import { AirPlayOutput } from '../src/adapters/outputs/airplay/airplayOutput';
+import { AirplayLaneSender } from '../src/adapters/outputs/airplay/laneSender';
 import { removeGroupByLeader, upsertGroup } from '../src/application/groups/groupTracker';
 import { createAirplayGroupController } from '../src/application/outputs/airplayGroupController';
 import type { AudioManager } from '../src/application/playback/audioManager';
@@ -93,3 +94,36 @@ test('a pause or stop while an AirPlay group is opening does not start the leade
   await interruptOpening('pause', [MEMBER]);
   await interruptOpening('stop', [MEMBER]);
 });
+
+for (const action of ['stop', 'pause'] as const) {
+  test(`a ${action} ends a start that waits for audio that never comes, and the next start is not turned away`, async () => {
+    // As after a radio station that failed: its stream never sends, and the room is stopped.
+    const sender = new AirplayLaneSender({ host: '127.0.0.1' }, { zoneId: 75, zoneName: 'Keuken' });
+    const internals = sender as unknown as { raop: { start: () => Promise<boolean> } };
+    let raopTried = false;
+    internals.raop.start = async () => {
+      raopTried = true;
+      return false;
+    };
+    const silent = new PassThrough();
+    const startedAt = Date.now();
+    const first = sender.start(silent, 50);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    sender[action]();
+
+    assert.equal(await first, false);
+    assert.ok(Date.now() - startedAt < 1000, 'the start should give up at once, not after 15 seconds');
+    assert.equal(raopTried, false, `a ${action} is no refusal: the AirPlay 1 lane must not be tried in its place`);
+
+    // The next start reaches a lane again, instead of finding one still busy with the first.
+    let reached = false;
+    const ap2 = (sender as unknown as { ap2: { start: () => Promise<boolean> } }).ap2;
+    ap2.start = async () => {
+      reached = true;
+      return true;
+    };
+    assert.equal(await sender.start(new PassThrough(), 50), true);
+    assert.equal(reached, true);
+    silent.destroy();
+  });
+}

@@ -170,6 +170,7 @@ export class Ap2Sender implements AirplaySender {
   private readonly clock = new PacketClock(FRAMES_PER_PACKET, BYTES_PER_PACKET);
   private currentVolume = 30;
   private starting = false;
+  private priming = false;
   private paused = false;
   /** Wall-clock instant the first sample must be audible, for a synced group. */
   private groupStartUnixMs: number | null = null;
@@ -211,10 +212,17 @@ export class Ap2Sender implements AirplaySender {
       // Fill the ring FIRST: the session must not sit idle after its stream
       // SETUP (see PRIME_MS).
       this.ring.attach(source);
-      const primed = await this.ring.waitForPrime(PRIME_MS);
+      this.priming = true;
+      const primed = await this.ring.waitForPrime(PRIME_MS).finally(() => {
+        this.priming = false;
+      });
       if (!primed) {
-        this.log.warn('no PCM arrived; not opening an AirPlay 2 session', this.context);
-        this.ring.detach();
+        if (this.ring.attached) {
+          this.log.warn('no PCM arrived; not opening an AirPlay 2 session', this.context);
+          this.ring.detach();
+        } else {
+          this.log.debug('stopped while waiting for audio; not opening an AirPlay 2 session', this.context);
+        }
         return false;
       }
       return await this.openSession();
@@ -434,6 +442,13 @@ export class Ap2Sender implements AirplaySender {
     this.ring.detach();
     this.ring.clear();
     this.closeSession();
+  }
+
+  public abandonStart(): void {
+    if (this.priming) {
+      this.ring.detach();
+      this.ring.clear();
+    }
   }
 
   private closeSession(): void {

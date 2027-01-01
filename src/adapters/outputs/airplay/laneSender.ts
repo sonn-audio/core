@@ -54,6 +54,8 @@ export class AirplayLaneSender implements AirplaySender {
   /** The lane that answered; null until one has. */
   private active: AirplaySender | null = null;
   private starting = false;
+  /** The lane a start is being tried on, until it has answered. */
+  private trying: AirplaySender | null = null;
   /** Counts stops and pauses, as one that arrives while a session opens finds nothing to end. */
   private halts = 0;
   /** Whether a refused AirPlay 2 handshake may fall through to RAOP. */
@@ -135,7 +137,11 @@ export class AirplayLaneSender implements AirplaySender {
 
   public pause(): void {
     this.halts += 1;
-    this.active?.pause();
+    if (this.active) {
+      this.active.pause();
+      return;
+    }
+    this.trying?.abandonStart?.();
   }
 
   public resume(source: NodeJS.ReadableStream): void {
@@ -152,7 +158,15 @@ export class AirplayLaneSender implements AirplaySender {
 
   public stop(): void {
     this.halts += 1;
-    this.active?.stop();
+    // With no lane answered yet, a start may still be waiting for its first audio. Left to it, a source that never
+    // sends (a radio station that failed) holds that wait for 15 seconds on each lane, and turns away every start
+    // of this room until then.
+    // (One already opening its session is ended once it has: see startOnALane.)
+    if (this.active) {
+      this.active.stop();
+    } else {
+      this.trying?.abandonStart?.();
+    }
     // Which lane runs next is decided again from scratch: a device that was
     // simply asleep must not be written off as the other kind for good.
     this.active = null;
@@ -203,9 +217,11 @@ export class AirplayLaneSender implements AirplaySender {
       return false;
     }
     this.starting = true;
+    const halts = this.halts;
     try {
       const tryAp2 = this.ap2 !== null && this.proven !== 'raop';
       if (tryAp2 && this.ap2) {
+        this.trying = this.ap2;
         if (await attempt(this.ap2)) {
           this.active = this.ap2;
           this.proven = 'ap2';
@@ -215,7 +231,8 @@ export class AirplayLaneSender implements AirplaySender {
         // else primes from the same stream: a lane that gives up has to hand the
         // audio back running, or the next one waits on a stopped stream (#386).
         this.ap2.stop();
-        if (!this.raopFallback) {
+        // Stopped or paused while it tried: that is no refusal, and the other lane must not start in its place.
+        if (!this.raopFallback || this.halts !== halts) {
           return false;
         }
         this.log.info('AirPlay 2 was refused; trying the AirPlay 1 (RAOP) lane', {
@@ -223,6 +240,7 @@ export class AirplayLaneSender implements AirplaySender {
           host: this.config.host,
         });
       }
+      this.trying = this.raop;
       if (await attempt(this.raop)) {
         this.active = this.raop;
         this.proven = 'raop';
@@ -232,6 +250,7 @@ export class AirplayLaneSender implements AirplaySender {
       return false;
     } finally {
       this.starting = false;
+      this.trying = null;
     }
   }
 }
