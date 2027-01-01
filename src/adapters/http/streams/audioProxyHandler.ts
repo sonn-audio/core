@@ -6,6 +6,7 @@ import { isLocalRequest } from '@/shared/utils/net';
 import { bestEffort } from '@/shared/bestEffort';
 import type { ZoneManagerFacade } from '@/application/zones/createZoneManager';
 import { IcyReframer } from '@/adapters/http/streams/icyReframer';
+import { fetchStream } from '@/adapters/http/streams/lenientFetch';
 import {
   decodeHeaders,
   encodeHeaders,
@@ -339,7 +340,7 @@ export class AudioProxyHandler {
   /**
    * One upstream request, with the windowing dance a range-hostile host needs.
    *
-   * Throws whatever `fetch` throws; the caller decides what a dead host means.
+   * Throws whatever `fetchStream` throws; the caller decides what a dead host means.
    */
   private async fetchUpstream(target: string, opts: UpstreamFetchOptions): Promise<Response> {
     const { upstreamHeaders, wantsRest, restStart } = opts;
@@ -347,7 +348,7 @@ export class AudioProxyHandler {
       ? { ...upstreamHeaders, Range: `bytes=${restStart}-${restStart + RANGE_CHUNK_BYTES - 1}` }
       : upstreamHeaders;
 
-    let upstream = await fetch(target, {
+    let upstream = await fetchStream(target, {
       headers: firstAttemptHeaders,
       redirect: 'follow',
     });
@@ -371,7 +372,7 @@ export class AudioProxyHandler {
     // hold within one unbroken body, so windowing it is never right regardless.
     if (wantsRest && (!upstream.ok || upstream.headers.has('icy-metaint'))) {
       await this.discardBody(upstream, 'discarding refused window', target);
-      upstream = await fetch(target, { headers: upstreamHeaders, redirect: 'follow' });
+      upstream = await fetchStream(target, { headers: upstreamHeaders, redirect: 'follow' });
     }
     return upstream;
   }
@@ -536,7 +537,7 @@ export class AudioProxyHandler {
         }
         const end = pos + RANGE_CHUNK_BYTES - 1;
         try {
-          chunk = await fetch(target, {
+          chunk = await fetchStream(target, {
             headers: { ...baseHeaders, Range: `bytes=${pos}-${end}` },
             redirect: 'follow',
           });
@@ -747,7 +748,7 @@ export class AudioProxyHandler {
 
   private async reopenLiveStream(target: string, headers: Record<string, string>): Promise<Response | null> {
     try {
-      const response = await fetch(target, { headers, redirect: 'follow' });
+      const response = await fetchStream(target, { headers, redirect: 'follow' });
       if (response.ok && response.body) {
         return response;
       }
