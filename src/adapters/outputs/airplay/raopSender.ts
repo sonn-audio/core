@@ -116,6 +116,7 @@ export class RaopSender implements AirplaySender {
   private readonly clock = new PacketClock(RAOP_FRAMES_PER_PACKET, BYTES_PER_PACKET);
   private currentVolume = 30;
   private starting = false;
+  private priming = false;
   private paused = false;
   /** Shared anchor for a synced group; absolute unix-epoch NTP. */
   private groupStartNtp: bigint | null = null;
@@ -166,10 +167,17 @@ export class RaopSender implements AirplaySender {
     this.starting = true;
     try {
       this.ring.attach(source);
-      const primed = await this.ring.waitForPrime(PRIME_MS);
+      this.priming = true;
+      const primed = await this.ring.waitForPrime(PRIME_MS).finally(() => {
+        this.priming = false;
+      });
       if (!primed) {
-        this.log.warn('no PCM arrived; not opening a RAOP session', this.context);
-        this.ring.detach();
+        if (this.ring.attached) {
+          this.log.warn('no PCM arrived; not opening a RAOP session', this.context);
+          this.ring.detach();
+        } else {
+          this.log.debug('stopped while waiting for audio; not opening a RAOP session', this.context);
+        }
         return false;
       }
       return await this.openSession();
@@ -338,6 +346,13 @@ export class RaopSender implements AirplaySender {
     this.ring.detach();
     this.ring.clear();
     this.closeSession('stop');
+  }
+
+  public abandonStart(): void {
+    if (this.priming) {
+      this.ring.detach();
+      this.ring.clear();
+    }
   }
 
   /**

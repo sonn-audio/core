@@ -133,10 +133,17 @@ export class PcmRing {
       Math.ceil((primeMs / 1000) * SAMPLE_RATE) * BYTES_PER_FRAME,
     );
     const deadline = Date.now() + timeoutMs;
-    while (this.bytes < target && Date.now() < deadline) {
+    // A ring let go of while it waits (the start was stopped or paused) waits no longer: a source that never sends
+    // would otherwise hold the start, and every new one after it, for the whole timeout.
+    const source = this.source;
+    while (this.bytes < target && Date.now() < deadline && this.source === source) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    return this.bytes > 0;
+    return this.source === source && this.bytes > 0;
+  }
+
+  public get attached(): boolean {
+    return this.source !== null;
   }
 
   /** One packet of `size` bytes, or null when the ring cannot fill one yet. */
