@@ -244,11 +244,19 @@ export class Ap2Sender implements AirplaySender {
   ): Promise<boolean> {
     if (this.sender && !reAnchor) {
       this.rebind(source);
+      // A new track for a paused group: without this the leader stays paused, never drains its
+      // share of the group's stream, and every member runs dry.
+      if (this.paused) {
+        this.resume(source);
+      }
       return true;
     }
     if (this.sender && reAnchor) {
       this.stop();
     }
+    // A group starts every room from the same frame of its stream. What this room still holds from before, as a
+    // leader does after a pause (the members' senders were stopped and emptied), would play first and put it behind.
+    this.ring.clear();
     this.groupStartUnixMs = ntpToUnixMs(basePlayNtp);
     try {
       return await this.start(source, volume);
@@ -331,6 +339,10 @@ export class Ap2Sender implements AirplaySender {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
+  }
+
+  public clearBuffer(): void {
+    this.ring.clear();
   }
 
   public rebind(source: NodeJS.ReadableStream): void {

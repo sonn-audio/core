@@ -150,6 +150,10 @@ export class AirplayLaneSender implements AirplaySender {
     this.active?.rebind(source);
   }
 
+  public clearBuffer(): void {
+    this.active?.clearBuffer?.();
+  }
+
   public stop(): void {
     this.halts += 1;
     this.active?.stop();

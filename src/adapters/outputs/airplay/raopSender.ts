@@ -196,6 +196,9 @@ export class RaopSender implements AirplaySender {
     if (this.streamer && reAnchor) {
       this.stop();
     }
+    // A group starts every room from the same frame of its stream: nothing this room still holds from before may
+    // play first (see Ap2Sender.startForGroup).
+    this.ring.clear();
     this.groupStartNtp = basePlayNtp;
     try {
       return await this.start(source, volume);
@@ -241,6 +244,10 @@ export class RaopSender implements AirplaySender {
     // false and starts a fresh one, which is the only way back onto a live
     // timeline here.
     this.log.debug('resume with no session; the output will start a fresh one', this.context);
+  }
+
+  public clearBuffer(): void {
+    this.ring.clear();
   }
 
   public rebind(source: NodeJS.ReadableStream): void {
