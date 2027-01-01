@@ -40,6 +40,12 @@ export interface AirplaySender {
   /** Swap the PCM source without dropping the session (track change). */
   rebind(source: NodeJS.ReadableStream): void;
 
+  /**
+   * Drop the audio still queued here. A pause keeps it for a resume of the same
+   * track; a new track must not start with it.
+   */
+  clearBuffer?(): void;
+
   updateMetadata(payload: {
     title?: string;
     artist?: string;

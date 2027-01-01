@@ -52,6 +52,7 @@ export type AirplayGroupCoordinator = {
   handOver: (from: number, to: number, members: readonly number[]) => boolean;
   carried: (output: AirplayGroupParticipant) => boolean;
   keepsToClock: (zoneId: number) => boolean;
+  inGroup: (zoneId: number) => boolean;
 };
 
 class AirplayGroupController {
@@ -271,6 +272,11 @@ class AirplayGroupController {
     if (!group) return false;
     const ids = [...new Set([group.leader, ...group.members])];
     return ids.length > 1 && ids.some((id) => (this.outputs.get(id)?.getDelayMs() ?? 1) > 0);
+  }
+
+  public inGroup(zoneId: number): boolean {
+    const group = getGroupByZone(zoneId);
+    return Boolean(group) && new Set([group!.leader, ...group!.members]).size > 1;
   }
 
   /** Without the leader's stream a member has nothing to play, so its session ends as well. */

@@ -104,6 +104,7 @@ async function house(lane: Lane = 'ptp') {
       latencyMs: 750,
       flushPoint: { seq: 0, rtptime: 0 },
       markDiscontinuity: () => undefined,
+      rejoinTimeline: () => 0,
       stop: () => undefined,
       sendPacket: (pcm: Buffer) => {
         const at = lane === 'ntp' ? inside.clock.nextSoundsAt - Date.now() + performance.now() : inside.firstSoundsAt + (speaker.packetsSent * 352_000) / RATE;
@@ -113,7 +114,6 @@ async function house(lane: Lane = 'ptp') {
     };
     inside[lane === 'raop' ? 'streamer' : 'sender'] = speaker;
     if (lane !== 'raop') inside.timing = lane;
-    inside.displaced = false;
     inside.startSendLoop();
     return true;
   };
@@ -213,7 +213,7 @@ test('mixed group: an AirPlay speaker keeps in step on every lane', async () => 
   }
 });
 
-test('mixed group: an AirPlay session that went on after a pause opens anew once another room is to be kept to', async () => {
+test('mixed group: an AirPlay session that went on after a pause keeps to another room without opening anew', async () => {
   const { air, airplay, sendspin, heard, close } = await house('ptp');
   try {
     air.together = false;
@@ -227,7 +227,7 @@ test('mixed group: an AirPlay session that went on after a pause opens anew once
     air.together = true;
     await sendspin.play();
     await wait(1500);
-    assert.equal(air.opened, 2);
+    assert.equal(air.opened, 1, 'the resumed session is back on its timeline');
     assert.ok(Math.abs(heard.airplay! - heard.sendspin!) < 5, `AirPlay ${heard.airplay}, Sendspin ${heard.sendspin}`);
   } finally {
     await close();

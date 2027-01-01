@@ -26,6 +26,8 @@ export interface LaneSenderConfig {
   dacp?: { dacpId: string; activeRemote: string };
   onUnavailable?: (reason: string) => void;
   inStep?: InStep;
+  /** In a group, a pause ends the AirPlay 2 session. */
+  inGroup?: () => boolean;
 }
 
 /**
@@ -87,6 +89,7 @@ export class AirplayLaneSender implements AirplaySender {
               ...(config.name !== undefined ? { name: config.name } : {}),
               ...(config.dacp ? { dacp: config.dacp } : {}),
               ...(config.inStep ? { inStep: config.inStep } : {}),
+              ...(config.inGroup ? { inGroup: config.inGroup } : {}),
               ...(config.onUnavailable ? { onUnavailable: config.onUnavailable } : {}),
             },
             context,
@@ -148,6 +151,10 @@ export class AirplayLaneSender implements AirplaySender {
 
   public rebind(source: NodeJS.ReadableStream): void {
     this.active?.rebind(source);
+  }
+
+  public clearBuffer(): void {
+    this.active?.clearBuffer?.();
   }
 
   public stop(): void {

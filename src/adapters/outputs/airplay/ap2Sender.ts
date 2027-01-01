@@ -141,6 +141,7 @@ export interface Ap2SenderConfig {
   dacp?: { dacpId: string; activeRemote: string };
   onUnavailable?: (reason: string) => void;
   inStep?: InStep;
+  inGroup?: () => boolean;
 }
 
 /**
@@ -160,10 +161,6 @@ export class Ap2Sender implements AirplaySender {
   private readonly source: InStepSource;
   /** When the first packet of the session sounds, on `performance.now()`, where the clock is the receiver's timeline. */
   private firstSoundsAt = 0;
-  /** The session went on after a pause: its timeline ran on meanwhile, and when a packet sounds is no longer known. */
-  private displaced = false;
-  /** Counts pauses and stops, as one that comes while a session opens anew finds nothing to end. */
-  private halts = 0;
 
   private sendTimer: NodeJS.Timeout | null = null;
   private statsTimer: NodeJS.Timeout | null = null;
@@ -244,11 +241,19 @@ export class Ap2Sender implements AirplaySender {
   ): Promise<boolean> {
     if (this.sender && !reAnchor) {
       this.rebind(source);
+      // A new track for a paused group: without this the leader stays paused, never drains its
+      // share of the group's stream, and every member runs dry.
+      if (this.paused) {
+        this.resume(source);
+      }
       return true;
     }
     if (this.sender && reAnchor) {
       this.stop();
     }
+    // A group starts every room from the same frame of its stream. What this room still holds from before, as a
+    // leader does after a pause (the members' senders were stopped and emptied), would play first and put it behind.
+    this.ring.clear();
     this.groupStartUnixMs = ntpToUnixMs(basePlayNtp);
     try {
       return await this.start(source, volume);
@@ -267,11 +272,11 @@ export class Ap2Sender implements AirplaySender {
   public pause(): void {
     const wasPaused = this.paused;
     this.paused = true;
-    this.halts += 1;
     this.stopSendLoop();
-    // The timeline of a session runs on through a pause, and what follows would be placed in the past. Alone nobody
-    // can tell; next to others the session is opened anew.
-    if (this.config.inStep?.isWanted()) {
+    // In a group the session is opened anew on play: each room's sender would come back from where it alone was,
+    // and only a fresh start of the whole group, on one shared moment, puts the rooms back in step. Alone it is
+    // kept, and resume() puts the audio back on its timeline.
+    if (this.config.inStep?.isWanted() || this.config.inGroup?.()) {
       this.closeSession();
       return;
     }
@@ -292,21 +297,28 @@ export class Ap2Sender implements AirplaySender {
   }
 
   /**
-   * Go on from where the pause cut. After a FLUSH the audio that follows is
-   * marked as a fresh start, as a receiver that has just joined is sent it.
-   * Play then takes about two seconds on a BeoSound Shape, which buffers anew
-   * after a FLUSH; leaving the mark out made no difference to that.
+   * Go on from where the pause cut.
+   *
+   * The session's timeline ran on through the pause while the audio stood
+   * still, so the audio is first moved forward onto it: left where it was, it
+   * is a whole pause late, and Shairport Sync drops every packet of it. After a
+   * FLUSH the audio that follows is also marked as a fresh start, as a receiver
+   * that has just joined is sent it. Play then takes about two seconds on a
+   * BeoSound Shape, which buffers anew after a FLUSH.
    */
   public resume(source: NodeJS.ReadableStream): void {
     this.paused = false;
     this.clearFlushTimer();
     this.ring.attach(source);
-    if (this.sender) {
+    const sender = this.sender;
+    if (sender) {
+      sender.rejoinTimeline();
       if (this.flushed) {
-        this.sender.markDiscontinuity();
+        sender.markDiscontinuity();
         this.flushed = false;
       }
-      this.displaced = true;
+      // The next packet now sounds one lead from now, which keeps soundsAt() in pump() exact.
+      this.firstSoundsAt = performance.now() + LEAD_MS - ((sender.packetsSent * FRAMES_PER_PACKET) / 44_100) * 1000;
       this.startSendLoop();
     }
   }
@@ -331,6 +343,10 @@ export class Ap2Sender implements AirplaySender {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
+  }
+
+  public clearBuffer(): void {
+    this.ring.clear();
   }
 
   public rebind(source: NodeJS.ReadableStream): void {
@@ -429,7 +445,6 @@ export class Ap2Sender implements AirplaySender {
   }
 
   public stop(): void {
-    this.halts += 1;
     this.stopSendLoop();
     this.ring.detach();
     this.ring.clear();
@@ -550,7 +565,6 @@ export class Ap2Sender implements AirplaySender {
       );
       this.sender.start(this.groupStartUnixMs ?? undefined);
       this.firstSoundsAt = performance.now() + (this.groupStartUnixMs === null ? LEAD_MS : this.groupStartUnixMs - Number(this.ptp.now()) / 1e6);
-      this.displaced = false;
       this.startSendLoop();
       this.log.info('AirPlay 2 sender started', {
         ...this.context,
@@ -575,24 +589,6 @@ export class Ap2Sender implements AirplaySender {
     }
   }
 
-  /** A room of another kind came along: only a session of which the timeline is known can keep to it. */
-  private async reopen(): Promise<void> {
-    if (this.starting) return;
-    this.starting = true;
-    const { halts } = this;
-    this.stopSendLoop();
-    this.closeSession();
-    try {
-      const opened = await this.openSession();
-      if (this.halts !== halts) {
-        this.stopSendLoop();
-        this.closeSession();
-      } else if (!opened) this.config.onUnavailable?.('the session could not be opened again');
-    } finally {
-      this.starting = false;
-    }
-  }
-
   /**
    * The receiver dropping the control channel is the one failure this path has
    * that leaves everything else looking healthy — packets keep flowing into a
@@ -600,7 +596,9 @@ export class Ap2Sender implements AirplaySender {
    */
   private handleSessionEvent(event: string): void {
     this.log.warn('AirPlay 2 session event', { ...this.context, event });
-    if (event.includes('closed the control channel')) {
+    // The receiver closed the control channel, or it fell out of step and can no longer be read
+    // ("control channel could not be read"): either way the session is over.
+    if (event.includes('control channel')) {
       this.stop();
       this.config.onUnavailable?.(event);
     }
@@ -666,10 +664,6 @@ export class Ap2Sender implements AirplaySender {
   private pump(): void {
     const sender = this.sender;
     if (!sender || this.paused) {
-      return;
-    }
-    if (this.displaced && this.timing === 'ptp' && this.config.inStep?.isWanted()) {
-      void this.reopen();
       return;
     }
     const soundsAt = (): number =>

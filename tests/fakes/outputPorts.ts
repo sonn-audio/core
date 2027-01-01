@@ -71,6 +71,7 @@ export const noopAirplayGroupController: AirplayGroupCoordinator = {
     /* noop */
   },
   keepsToClock: () => false,
+  inGroup: () => false,
   startSyncedGroup: async () => false,
   tryJoinLeader: async () => false,
   syncGroupMembers: async () => {

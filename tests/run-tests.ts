@@ -147,6 +147,7 @@ import './airplayCover.test';
 import './airplayByAddress.test';
 import './airplayDiscovery.test';
 import './airplayPauseFlush.test';
+import './airplayPlayAfterPause.test';
 import './airplayStreamSession.test';
 import './airplayHardwareAddress.test';
 import './airplayInputPcm.test';
