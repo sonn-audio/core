@@ -912,6 +912,70 @@ export class ZoneManager {
     return true;
   }
 
+  /**
+   * The room's speaker stopped playing sonn's stream for another source and said so itself, as an
+   * AirPlay speaker does when its TV input takes it over. Nothing of sonn's is heard in the room
+   * any more, so the zone stops saying it plays:
+   *
+   * - A room that plays alone is paused, as if pause had been pressed on the speaker. Its output
+   *   ends the session the speaker gave up, so play sets a new one up, which takes it back.
+   * - A room that leads a group goes the way of a Sonos soundbar going to TV (#545): it steps out
+   *   of the group, and the group's music stops in the rooms left, which stay together. Unlike
+   *   there, the group is stopped first, the leader too, as an AirPlay group's senders stop
+   *   with the leader's.
+   * - Any other room of a group leaves it, and the rest plays on. A room of a fixed group, which
+   *   it cannot leave, steps out of it until the group plays again.
+   *
+   * What came of it: `stepped_out` leaves the speaker's stream to its output to end, as nothing
+   * here stops it.
+   */
+  public yieldSpeaker(zoneId: number): 'paused' | 'left' | 'stepped_out' | 'none' {
+    const ctx = this.zoneRepo.get(zoneId);
+    if (!ctx) {
+      return 'none';
+    }
+    const group = getGroupByZone(zoneId);
+    if (group && group.members.length > 1) {
+      if (group.leader === zoneId) {
+        // Stopped while the group still stands, so every sender of the group ends with the
+        // leader's. Stepped out first, the music was handed to the next room, whose sender became
+        // the group's lead before the room had an output of its own to stop: the stop that
+        // followed reached nothing, and that sender sent silence for minutes (live test,
+        // 1 January 2027). A speaker the TV took gives nothing up to an AirPlay stop.
+        const rooms = [zoneId, ...group.members.filter((memberId) => memberId !== zoneId)];
+        for (const memberId of rooms) {
+          this.handleCommand(memberId, 'stop', undefined, { groupedTargets: rooms });
+        }
+        if (this.stepOutForInput(zoneId)) {
+          this.showStoppedOutOfGroup(zoneId);
+          return 'stepped_out';
+        }
+      } else if (this.groupLeaveHook?.(zoneId)) {
+        // The group manager stopped the room as it let it go.
+        this.log.info('room left its group; its speaker plays another source', { zoneId, id: group.id });
+        return 'left';
+      } else if (this.groupStepOutHooks?.stepOut(zoneId)) {
+        this.showStoppedOutOfGroup(zoneId);
+        return 'stepped_out';
+      }
+      this.log.warn('room could not leave its group for the source its speaker plays; the group pauses', {
+        zoneId,
+        id: group.id,
+      });
+    }
+    if (ctx.state.mode !== 'play') {
+      return 'none';
+    }
+    this.handleCommand(zoneId, 'pause');
+    return 'paused';
+  }
+
+  /** A room out of its group with its speaker elsewhere: it shows its own music, stopped. */
+  private showStoppedOutOfGroup(zoneId: number): void {
+    this.applyPatch(zoneId, { mode: 'stop' });
+    this.showOwnQueueAfterGroup(zoneId);
+  }
+
   public async playContent(
     zoneId: number,
     uri: string,
@@ -2001,7 +2065,7 @@ export class ZoneManager {
       return;
     }
     if (ctx.outputs.some((output) => output.carryGroup)) {
-      void this.takeOverDevices(ctx, from, session);
+      void this.takeOverDevices(ctx, from);
       return;
     }
     this.startCarriedMusic(ctx, session);
@@ -2012,9 +2076,28 @@ export class ZoneManager {
    * from the room that drove them, the music playing on: a Sonos speaker becomes the coordinator
    * of the speaker group as it plays. Outputs that cannot are given the session to start.
    */
-  private async takeOverDevices(ctx: ZoneContext, from: number, session: PlaybackSession): Promise<void> {
+  private async takeOverDevices(ctx: ZoneContext, from: number): Promise<void> {
+    const stops = ctx.stopCount ?? 0;
+    const pauses = ctx.pauseCount ?? 0;
+    // Whether the music is still this room's to carry, and still plays. The same breath can stop
+    // it: a group whose leader's speaker went to TV is handed on and stopped at once, and the
+    // music started after that stop kept the next room's sender sending silence (live test,
+    // 1 January 2027).
+    const playing = (): PlaybackSession | null => {
+      const now = this.audioManager.getSession(ctx.music.key);
+      return ctx.music.room === ctx.id &&
+        (ctx.stopCount ?? 0) === stops &&
+        (ctx.pauseCount ?? 0) === pauses &&
+        now?.state === 'playing'
+        ? now
+        : null;
+    };
     // After the rest of the group change, which the protocols are told of in the same breath.
     await Promise.resolve();
+    if (!playing()) {
+      this.log.debug('group\'s music stopped as it was handed on; nothing to take over', { zoneId: ctx.id, from });
+      return;
+    }
     for (const output of ctx.outputs) {
       try {
         if (output.carryGroup && (await output.carryGroup(from))) {
@@ -2028,8 +2111,9 @@ export class ZoneManager {
         this.log.warn('taking a group\'s devices over failed', { zoneId: ctx.id, from, message });
       }
     }
-    if (ctx.music.room === ctx.id && session.state === 'playing') {
-      this.startCarriedMusic(ctx, session);
+    const now = playing();
+    if (now) {
+      this.startCarriedMusic(ctx, now);
     }
   }
 

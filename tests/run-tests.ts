@@ -2204,6 +2204,168 @@ test('a sonos room that leaves a fixed group right after joining it does not sto
 test('a room without a speaker group that leaves a fixed group does not stop the group (#554)', () =>
   joinAndLeaveFixedGroup(704, 705, 706, 'internal'));
 
+/**
+ * AirPlay rooms, `leader` playing a song through sonn: alone when `members` is empty, else in a
+ * group made in sonn or a Loxone fixed group. `spy` holds what reached the rooms' playback.
+ */
+async function setUpAirplayRooms(leader: number, members: number[], source: 'manual' | 'fixed') {
+  const { zoneManager, groupManager, groupTracker, audioManager } = await getZoneHarness();
+  const zones = [leader, ...members];
+  await zoneManager.replaceAll(zones.map((id) => createZoneConfig(id, `Room ${id}`)), { spotify: {} });
+  const manager = zoneManager as any;
+  for (const id of zones) {
+    manager.zoneRepo.get(id).outputs = [{ type: 'airplay', supportsNativeGrouping: () => true }];
+  }
+  if (members.length && source === 'fixed') {
+    groupManager.reconcileFixedGroups([{ id: `fixed-${leader}`, leader, members: zones }]);
+  } else {
+    for (const member of members) assert.equal(groupManager.join(member, leader).ok, true);
+  }
+  zoneManager.applyPatch(leader, { mode: 'play', title: 'Song' });
+  zoneManager.syncGroupMembersToLeader(leader);
+  const audio = audioManager as any;
+  const real = audio.hasActiveLocalSession;
+  audio.hasActiveLocalSession = (key: number) => key === leader;
+  const spy = spyZonePlayback(zoneManager);
+  const cleanUp = () => {
+    spy.restore();
+    audio.hasActiveLocalSession = real;
+    groupManager.reconcileFixedGroups([]);
+    for (const group of groupTracker.getAllGroups()) groupManager.removeGroup(group.id);
+  };
+  return { zoneManager, groupManager, groupTracker, spy, cleanUp };
+}
+
+test('an AirPlay room playing alone whose speaker is taken over is paused', async () => {
+  // A Sonos with a TV: the TV took it, and the room went on showing the album as playing.
+  const ROOM = 901;
+  const { zoneManager, spy, cleanUp } = await setUpAirplayRooms(ROOM, [], 'manual');
+  try {
+    assert.equal(zoneManager.yieldSpeaker(ROOM), 'paused');
+    assert.deepEqual(spy.calls, [`${ROOM}:pause`]);
+
+    spy.calls.length = 0;
+    zoneManager.applyPatch(ROOM, { mode: 'pause' });
+    assert.equal(zoneManager.yieldSpeaker(ROOM), 'none', 'a room that is not playing is left as it is');
+    assert.deepEqual(spy.calls, []);
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a member of an AirPlay group whose speaker is taken over leaves the group, and the rest plays on', async () => {
+  const LEADER = 902;
+  const SOUNDBAR = 903;
+  const KITCHEN = 904;
+  const { zoneManager, groupTracker, spy, cleanUp } = await setUpAirplayRooms(LEADER, [SOUNDBAR, KITCHEN], 'manual');
+  try {
+    assert.equal(zoneManager.yieldSpeaker(SOUNDBAR), 'left');
+    assert.equal(groupTracker.getGroupByZone(SOUNDBAR), undefined, 'out of the group');
+    assert.deepEqual(groupTracker.getGroupByZone(LEADER)?.members, [LEADER, KITCHEN], 'the rest stays together');
+    assert.ok(!spy.calls.some((call) => call.startsWith(`${LEADER}:`)), `the group plays on: ${spy.calls.join()}`);
+    assert.equal(zoneManager.getState(LEADER)?.mode, 'play');
+    assert.ok(spy.calls.includes(`${SOUNDBAR}:stop`), 'the group manager stops the room as it lets it go');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('a member of a fixed AirPlay group whose speaker is taken over steps out of it, and the rest plays on', async () => {
+  const LEADER = 905;
+  const SOUNDBAR = 906;
+  const KITCHEN = 907;
+  const { zoneManager, groupManager, groupTracker, spy, cleanUp } = await setUpAirplayRooms(
+    LEADER,
+    [SOUNDBAR, KITCHEN],
+    'fixed',
+  );
+  try {
+    assert.equal(zoneManager.yieldSpeaker(SOUNDBAR), 'stepped_out');
+    assert.equal(groupTracker.getGroupByZone(SOUNDBAR), undefined, 'out of the group for now');
+    assert.equal(groupManager.isAway(SOUNDBAR), true, 'back as the group plays again');
+    assert.deepEqual(groupTracker.getGroupByZone(LEADER)?.members, [LEADER, KITCHEN]);
+    assert.ok(!spy.calls.some((call) => call.startsWith(`${LEADER}:`)), `the group plays on: ${spy.calls.join()}`);
+    assert.equal(zoneManager.getState(LEADER)?.mode, 'play');
+    assert.equal(zoneManager.getState(SOUNDBAR)?.mode, 'stop');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('the leader of an AirPlay group whose speaker is taken over steps out, and the group stops (#545)', async () => {
+  // As a Sonos soundbar going to TV does: the group played through the soundbar, and the TV took it.
+  const SOUNDBAR = 908;
+  const KITCHEN = 909;
+  const DINING = 910;
+  const { zoneManager, groupTracker, spy, cleanUp } = await setUpAirplayRooms(SOUNDBAR, [KITCHEN, DINING], 'manual');
+  // Live test, 1 January 2027: stepped out first, the group's music was handed to the next room,
+  // whose stop then reached no output, and its sender sent silence. The group is stopped while it
+  // still stands, through the leader, whose AirPlay senders stop every sender of the group.
+  const coordinator = (zoneManager as any).playbackCoordinator;
+  const recordStop = coordinator.handleCommand;
+  let groupAtLeaderStop: number[] | undefined;
+  coordinator.handleCommand = (zoneId: number, command: string, payload?: string) => {
+    if (zoneId === SOUNDBAR && command === 'stop') {
+      groupAtLeaderStop = [...(groupTracker.getGroupByZone(SOUNDBAR)?.members ?? [])].sort();
+    }
+    recordStop(zoneId, command, payload);
+  };
+  try {
+    assert.equal(zoneManager.yieldSpeaker(SOUNDBAR), 'stepped_out');
+    assert.deepEqual(groupAtLeaderStop, [SOUNDBAR, KITCHEN, DINING], 'the leader is stopped while the group stands');
+    assert.equal(groupTracker.getGroupByZone(SOUNDBAR), undefined, 'out of the group');
+    assert.deepEqual(
+      [...(groupTracker.getGroupByZone(KITCHEN)?.members ?? [])].sort(),
+      [KITCHEN, DINING],
+      'the rest stays together',
+    );
+    const carrier = groupTracker.getGroupByZone(KITCHEN)?.leader;
+    assert.ok(spy.calls.includes(`${carrier}:stop`), `the group's music stops: ${spy.calls.join()}`);
+    assert.equal(zoneManager.getState(SOUNDBAR)?.mode, 'stop');
+  } finally {
+    cleanUp();
+  }
+});
+
+test('the leader of an AirPlay group stepping out for TV leaves no room playing the handed-on music', async () => {
+  // Live test, 1 January 2027: Bedroom led Bathroom, the TV took Bedroom. The group's music was
+  // handed to Bathroom and stopped there, and then its start arrived after the stop: Bathroom's
+  // sender sent silence for minutes while the app showed it stopped.
+  const SOUNDBAR = 911;
+  const BATHROOM = 912;
+  const { zoneManager, spy, cleanUp } = await setUpAirplayRooms(SOUNDBAR, [BATHROOM], 'manual');
+  const { audioManager } = await getZoneHarness();
+  const manager = zoneManager as any;
+  for (const id of [SOUNDBAR, BATHROOM]) {
+    // The AirPlay output: it carries a group only when its sender already plays it, in step.
+    manager.zoneRepo.get(id).outputs = [{ type: 'airplay', supportsNativeGrouping: () => true, carryGroup: async () => false }];
+  }
+  const audio = audioManager as any;
+  const realGetSession = audio.getSession;
+  audio.getSession = () => ({ state: 'playing', stream: { id: 'album' } });
+  const router = manager.outputRouter;
+  const realDispatch = router.dispatchOutputs;
+  const dispatched: string[] = [];
+  router.dispatchOutputs = (ctx: { id: number }, _outputs: unknown, action: string) => {
+    dispatched.push(`${ctx.id}:${action}`);
+  };
+  try {
+    assert.equal(zoneManager.yieldSpeaker(SOUNDBAR), 'stepped_out');
+    assert.ok(spy.calls.includes(`${BATHROOM}:stop`), `the group's music stops: ${spy.calls.join()}`);
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(
+      dispatched.filter((entry) => entry.endsWith(':play')),
+      [],
+      `nothing is started after the stop: ${dispatched.join()}`,
+    );
+  } finally {
+    router.dispatchOutputs = realDispatch;
+    audio.getSession = realGetSession;
+    cleanUp();
+  }
+});
+
 test('stop on a player of a Loxone fixed group of sonos speakers still stops the group (#481)', async () => {
   // A fixed group changes only with the Miniserver's config, and its players always play together.
   const LEADER = 72;

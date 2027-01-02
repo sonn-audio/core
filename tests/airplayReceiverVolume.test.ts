@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { DacpCommand } from '@sonn-audio/node-airplay';
 import { test } from './testHarness';
-import { AirPlayOutput } from '../src/adapters/outputs/airplay/airplayOutput';
+import { AirPlayOutput, preventsPlayback } from '../src/adapters/outputs/airplay/airplayOutput';
 import type { ConfigPort } from '../src/ports/ConfigPort';
 import { makeOutputPortsFake } from './fakes/outputPorts';
 
@@ -24,7 +24,13 @@ function makeConfigPortStub(): ConfigPort {
  * receiver's DACP calls; `commands` is what reached the zone.
  */
 function prepare(
-  options: { zoneMuted?: boolean; mode?: 'play' | 'pause' | 'stop'; receiverKnowsPaused?: boolean } = {},
+  options: {
+    zoneMuted?: boolean;
+    mode?: 'play' | 'pause' | 'stop';
+    receiverKnowsPaused?: boolean;
+    /** What the zone makes of its speaker being taken over. */
+    yielded?: 'paused' | 'left' | 'stepped_out' | 'none';
+  } = {},
 ): {
   output: AirPlayOutput;
   receiver: (command: DacpCommand) => void;
@@ -32,6 +38,10 @@ function prepare(
   headers: { dacpId: string; activeRemote: string };
   sent: number[];
   released: () => boolean;
+  yields: number[];
+  detached: () => number;
+  /** What reached the sender: `stop`, `resume`. */
+  senderCalls: string[];
 } {
   const ports = makeOutputPortsFake(makeConfigPortStub());
   let onCommand: ((command: DacpCommand) => void) | null = null;
@@ -50,23 +60,44 @@ function prepare(
     },
   };
   const commands: Array<[string, string | undefined]> = [];
+  const yields: number[] = [];
   ports.zoneManager = {
     ...ports.zoneManager,
     getZoneState: () => ({ muted: options.zoneMuted === true, mode: options.mode ?? 'play' }) as never,
     handleCommand: (_zoneId: number, command: string, payload?: string) => {
       commands.push([command, payload]);
     },
+    yieldSpeaker: (zoneId: number) => {
+      yields.push(zoneId);
+      return options.yielded ?? 'paused';
+    },
+  };
+  let detached = 0;
+  ports.airplayGroup = {
+    ...ports.airplayGroup,
+    detachMember: async (member) => {
+      detached += 1;
+      member.clearLeaderAttachment();
+    },
   };
   const output = new AirPlayOutput(1, 'Zone', { host: '127.0.0.1' }, ports, 25);
   const sent: number[] = [];
   const internals = output as unknown as Record<string, unknown>;
   const laneConfig = (internals.sender as { config: { dacp?: { dacpId: string; activeRemote: string } } }).config;
+  const senderCalls: string[] = [];
+  let senderRunning = true;
   internals.sender = {
-    isRunning: () => true,
+    isRunning: () => senderRunning,
     setVolume: async (level: number) => {
       sent.push(level);
     },
-    stop: () => undefined,
+    stop: () => {
+      senderCalls.push('stop');
+      senderRunning = false;
+    },
+    resume: () => {
+      senderCalls.push('resume');
+    },
     pause: () => undefined,
     receiverKnowsPaused: () => options.receiverKnowsPaused ?? true,
   };
@@ -79,6 +110,9 @@ function prepare(
     headers: laneConfig.dacp as { dacpId: string; activeRemote: string },
     sent,
     released: () => released,
+    yields,
+    detached: () => detached,
+    senderCalls,
   };
 }
 
@@ -194,4 +228,110 @@ test('disposing the output gives its remote back', async () => {
   await output.dispose();
 
   assert.equal(released(), true);
+});
+
+const preventPlayback = (flag: 0 | 1): DacpCommand => ({
+  type: 'other',
+  command: `setproperty?dmcp.device-prevent-playback=${flag}`,
+});
+
+test('the receiver’s prevent-playback flag is read out of its setproperty call', () => {
+  assert.equal(preventsPlayback('setproperty?dmcp.device-prevent-playback=1'), true);
+  assert.equal(preventsPlayback('setproperty?dmcp.device-prevent-playback=0'), false);
+  assert.equal(preventsPlayback('setproperty?dmcp.volume=40'), false);
+  assert.equal(preventsPlayback('nowplaying?dmcp.device-prevent-playback=1'), false);
+});
+
+test('a receiver taken over by another source makes the zone give it up, and its 0 after is left alone', () => {
+  // As a Sonos with a TV did: prevent-playback 1, then 0 13 ms later while the TV still played.
+  const { output, receiver, commands, yields } = prepare();
+  (output as unknown as { running: boolean }).running = true;
+
+  receiver(preventPlayback(1));
+  receiver(preventPlayback(0));
+
+  assert.deepEqual(yields, [1]);
+  assert.deepEqual(commands, [], 'the zone decides; the output sends no command of its own');
+});
+
+test('a room alone whose receiver is taken over ends the session, and resumes on a new one', async () => {
+  // Live test, 1 January 2027: the pause kept the session the Sonos had given up to the TV, and
+  // resume and play went on sending to it, heard by nobody. Only a new session played.
+  const { output, receiver, senderCalls } = prepare({ yielded: 'paused' });
+  const internals = output as unknown as { running: boolean; paused: boolean; lastSession: unknown };
+  internals.running = true;
+  const session = { stream: { id: 's1' } };
+  internals.lastSession = session;
+  const started: unknown[] = [];
+  (output as unknown as { play: (target: unknown) => Promise<void> }).play = async (target) => {
+    started.push(target);
+  };
+
+  receiver(preventPlayback(1));
+  assert.deepEqual(senderCalls, ['stop'], 'the session the receiver gave up ends');
+
+  internals.paused = true;
+  await output.resume(null);
+  assert.deepEqual(senderCalls, ['stop'], 'no resume on the old session');
+  assert.deepEqual(started, [session], 'a new session for what was playing');
+});
+
+test('a receiver taken over while nothing of ours plays is no business of the zone', () => {
+  const { output, receiver, yields } = prepare({ mode: 'stop' });
+  (output as unknown as { sender: { stop: () => void } }).sender.stop();
+
+  receiver(preventPlayback(1));
+
+  assert.deepEqual(yields, []);
+});
+
+test('a room paused by hand whose receiver is taken over ends the session it kept', async () => {
+  // Live test, 1 January 2027: taken over while paused, nothing was done, and the next play
+  // resumed on the session the Sonos had given up, and stayed silent.
+  const { output, receiver, yields, senderCalls } = prepare({ mode: 'pause', yielded: 'none' });
+  const internals = output as unknown as { paused: boolean; lastSession: unknown };
+  internals.paused = true;
+  const session = { stream: { id: 's1' } };
+  internals.lastSession = session;
+  const started: unknown[] = [];
+  (output as unknown as { play: (target: unknown) => Promise<void> }).play = async (target) => {
+    started.push(target);
+  };
+
+  receiver(preventPlayback(1));
+  assert.deepEqual(yields, [1], 'the zone is asked, and stays paused');
+  assert.deepEqual(senderCalls, ['stop'], 'the kept session ends');
+
+  await output.resume(null);
+  assert.deepEqual(senderCalls, ['stop'], 'no resume on the old session');
+  assert.deepEqual(started, [session], 'a new session for what was paused');
+});
+
+test('a group room whose receiver is taken over ends its sender on the group’s music as it steps out', () => {
+  const { output, receiver, yields, detached } = prepare({ yielded: 'stepped_out' });
+  output.markAttachedToLeader(7);
+
+  receiver(preventPlayback(1));
+
+  assert.deepEqual(yields, [1]);
+  assert.equal(detached(), 1);
+  assert.equal(output.getAttachedLeaderId(), null);
+});
+
+test('a group room that left its group is stopped by the group, not by its output', () => {
+  const { output, receiver, detached } = prepare({ yielded: 'left' });
+  output.markAttachedToLeader(7);
+
+  receiver(preventPlayback(1));
+
+  assert.equal(detached(), 0);
+});
+
+test('a group room that left its group keeps its sender to the group, which stops it', () => {
+  const { output, receiver, senderCalls } = prepare({ yielded: 'left' });
+  (output as unknown as { running: boolean }).running = true;
+
+  receiver(preventPlayback(1));
+
+  assert.deepEqual(senderCalls, []);
 });

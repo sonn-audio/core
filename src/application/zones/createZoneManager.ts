@@ -66,6 +66,7 @@ export type ZoneManagerFacade = Pick<
   | 'musicCarrierOf'
   | 'roomsPlayingOnOwnOutputs'
   | 'showOwnQueueAfterGroup'
+  | 'yieldSpeaker'
   | 'refreshContentProviders'
   | 'setNotifier'
   | 'removeZone'
