@@ -92,7 +92,7 @@ async function startWindowOnlyUpstream(payload: Buffer): Promise<Upstream> {
 }
 
 async function startProxy(): Promise<{ port: number; close: () => Promise<void> }> {
-  const zoneManager = { inputs: { updateRadioMetadata: () => undefined } };
+  const zoneManager = { roomOfMusic: (key: number) => key, inputs: { updateRadioMetadata: () => undefined } };
   const handler = new AudioProxyHandler(zoneManager as never);
   const server = http.createServer((req, res) => {
     void handler.handle(req, res);

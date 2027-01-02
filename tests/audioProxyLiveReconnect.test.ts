@@ -101,6 +101,7 @@ test('audio proxy: a station that closes the connection is reconnected under the
   await new Promise<void>((resolve) => station.listen(0, '127.0.0.1', resolve));
   const titles: string[] = [];
   const handler = new AudioProxyHandler({
+    roomOfMusic: (key: number) => key,
     inputs: { updateRadioMetadata: (_zone: number, update: { title: string }) => titles.push(update.title) },
   } as never);
   const proxy = http.createServer((req, res) => void handler.handle(req, res));

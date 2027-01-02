@@ -3,11 +3,15 @@ import 'tsconfig-paths/register';
 import './offlineLookups';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { PassThrough } from 'node:stream';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, tests, type TestFn } from './testHarness';
+import { AudioProxyHandler } from '../src/adapters/http/streams/audioProxyHandler';
+import { AudioType } from '../src/domain/zones/enums';
 import './sessionKey.test';
 import './listeningLog.test';
 import './forNow.test';
@@ -2871,6 +2875,96 @@ test("the room carrying a group's music can leave, and the music goes on in the 
     audioManager.getSession = realGetSession;
     groupTracker.removeGroupByLeader(SECOND);
     groupTracker.removeGroupByLeader(THIRD);
+  }
+});
+
+/**
+ * Streams one ICY station through the audio proxy the way the engine's ffmpeg asks for it, with the
+ * key of the music the room plays in `X-Loxone-Zone`, and stops once the room shows a song title.
+ */
+async function playStationThroughProxy(args: {
+  zoneManager: ZoneManagerFacade;
+  sessionKey: number;
+  streamTitle: string;
+  shows: () => boolean;
+}): Promise<void> {
+  const metaInt = 1000;
+  const payload = Buffer.from(`StreamTitle='${args.streamTitle}';`, 'utf8');
+  const padded = Buffer.alloc(Math.ceil(payload.length / 16) * 16);
+  payload.copy(padded);
+  const block = Buffer.concat([Buffer.from([padded.length / 16]), padded]);
+  // Stays open, as a station does: the title comes after the first interval, and nothing ends.
+  const station = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'icy-metaint': String(metaInt) });
+    res.write(Buffer.concat([Buffer.alloc(metaInt, 1), block, Buffer.alloc(metaInt, 2)]));
+  });
+  const handler = new AudioProxyHandler(args.zoneManager);
+  const proxy = http.createServer((req, res) => void handler.handle(req, res));
+  await new Promise<void>((resolve) => station.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const portOf = (server: http.Server): number => (server.address() as AddressInfo).port;
+  const target = `http://127.0.0.1:${portOf(station)}/live`;
+  const req = http.get({
+    host: '127.0.0.1',
+    port: portOf(proxy),
+    path: `/streams/proxy?u=${encodeURIComponent(target)}`,
+    headers: { 'Icy-MetaData': '1', 'X-Loxone-Zone': String(args.sessionKey) },
+  }, (res) => {
+    res.on('error', () => undefined);
+    res.resume();
+  });
+  req.on('error', () => undefined);
+  try {
+    const until = Date.now() + 3000;
+    while (!args.shows() && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  } finally {
+    req.destroy();
+    station.closeAllConnections();
+    proxy.closeAllConnections();
+    await new Promise((resolve) => station.close(resolve));
+    await new Promise((resolve) => proxy.close(resolve));
+  }
+}
+
+test("a station's song shows in the room that plays it, after that room left its group", async () => {
+  // The proxy is told the key of the music, which is the room's id only until a group change.
+  const FIRST = 85;
+  const SECOND = 86;
+  const { zoneManager, groupManager, groupTracker, audioManager } = await getZoneHarness();
+  await zoneManager.replaceAll([createZoneConfig(FIRST, 'Kitchen'), createZoneConfig(SECOND, 'Living')], { spotify: {} });
+  assert.ok(groupManager.join(SECOND, FIRST).ok);
+  try {
+    assert.ok(groupManager.leave(FIRST).ok);
+    const firstKey = audioManager.keyOfRoom(FIRST) as number;
+    const secondKey = audioManager.keyOfRoom(SECOND) as number;
+    assert.notEqual(firstKey, FIRST, 'the room that left plays under a key that is no room');
+    assert.equal(secondKey, FIRST, "the room that stayed plays the group's music, under the key of the room that left");
+
+    zoneManager.applyPatch(FIRST, { mode: 'play', audiopath: 'tunein:station:s100', audiotype: AudioType.Radio, title: 'Station One', artist: '' });
+    zoneManager.applyPatch(SECOND, { mode: 'play', audiopath: 'tunein:station:s200', audiotype: AudioType.Radio, title: 'Station Two', artist: '' });
+
+    await playStationThroughProxy({
+      zoneManager,
+      sessionKey: firstKey,
+      streamTitle: 'Artist One - Song One',
+      shows: () => zoneManager.getState(FIRST)?.title === 'Song One',
+    });
+    assert.equal(zoneManager.getState(FIRST)?.title, 'Song One', 'the room that left shows its station\'s song');
+    assert.equal(zoneManager.getState(FIRST)?.artist, 'Artist One');
+
+    await playStationThroughProxy({
+      zoneManager,
+      sessionKey: secondKey,
+      streamTitle: 'Artist Two - Song Two',
+      shows: () => zoneManager.getState(SECOND)?.title === 'Song Two',
+    });
+    assert.equal(zoneManager.getState(SECOND)?.title, 'Song Two', 'the room that stayed shows its station\'s song');
+    assert.equal(zoneManager.getState(FIRST)?.title, 'Song One', 'and the room that left keeps its own');
+  } finally {
+    groupTracker.removeGroupByLeader(SECOND);
+    groupTracker.removeGroupByLeader(FIRST);
   }
 });
 

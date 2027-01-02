@@ -240,7 +240,7 @@ export class AudioProxyHandler {
     const acceptRanges = upstream.headers.get('accept-ranges');
     const contentRange = upstream.headers.get('content-range');
     const icyMetaInt = upstream.headers.get('icy-metaint');
-    const zoneId = this.resolveZoneId(req);
+    const musicKey = this.resolveMusicKey(req);
 
     // The window came back: hand the client one continuous body built from this window
     // and the ones after it. Only when the host actually honoured the range (a 206 with
@@ -287,16 +287,16 @@ export class AudioProxyHandler {
     // A body without a length, on a request a radio zone made or carrying ICY: a live station.
     // It has no end of its own, so a connection that closes is reopened underneath the response
     // instead of being passed on as the end of the stream.
-    if (upstream.status === 200 && !contentLength && !contentRange && (icyMetaInt || zoneId)) {
+    if (upstream.status === 200 && !contentLength && !contentRange && (icyMetaInt || musicKey)) {
       const { Range: _range, ...liveHeaders } = upstreamHeaders;
-      await this.relayLiveStream(res, upstream, target, liveHeaders, zoneId);
+      await this.relayLiveStream(res, upstream, target, liveHeaders, musicKey);
       return;
     }
     const stream = Readable.fromWeb(upstream.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
-    if (zoneId && icyMetaInt) {
+    if (musicKey && icyMetaInt) {
       const metaInt = Number(icyMetaInt);
       if (Number.isFinite(metaInt) && metaInt > 0) {
-        this.attachIcyMetadataListener(stream, metaInt, zoneId);
+        this.attachIcyMetadataListener(stream, metaInt, musicKey);
       }
     }
     stream.on('error', (error) => {
@@ -707,9 +707,9 @@ export class AudioProxyHandler {
     first: Response,
     target: string,
     headers: Record<string, string>,
-    zoneId: number | null,
+    musicKey: number | null,
   ): Promise<void> {
-    const publish = zoneId ? this.icyMetadataPublisher(zoneId) : () => {};
+    const publish = musicKey ? this.icyMetadataPublisher(musicKey) : () => {};
     const reframer = new IcyReframer(this.icyInterval(first), publish);
     let response: Response | null = first;
     let silent = 0;
@@ -724,7 +724,7 @@ export class AudioProxyHandler {
         silent = piped.written > 0 ? 0 : silent + 1;
         this.log.info('live stream connection closed; reconnecting', {
           target,
-          zoneId,
+          musicKey,
           received: piped.written,
           silent,
           ...(piped.kind === 'upstream-error' ? describeReadError(piped.error) : {}),
@@ -733,7 +733,7 @@ export class AudioProxyHandler {
         silent += 1;
       }
       if (silent > MAX_LIVE_SILENT_RECONNECTS) {
-        this.log.warn('live stream stays silent; giving up', { target, zoneId, silent });
+        this.log.warn('live stream stays silent; giving up', { target, musicKey, silent });
         res.destroy();
         return;
       }
@@ -870,7 +870,11 @@ export class AudioProxyHandler {
     });
   }
 
-  private resolveZoneId(req: IncomingMessage): number | null {
+  /**
+   * The key of the music the engine plays this stream for. The engine sends it in `X-Loxone-Zone`,
+   * and it is a room's id only for that room's first music: see `ZoneManager.roomOfMusic`.
+   */
+  private resolveMusicKey(req: IncomingMessage): number | null {
     const header = req.headers['x-loxone-zone'];
     const raw = Array.isArray(header) ? header[0] : header;
     const parsed = Number(raw);
@@ -883,12 +887,12 @@ export class AudioProxyHandler {
   private attachIcyMetadataListener(
     stream: Readable,
     metaInt: number,
-    zoneId: number,
+    musicKey: number,
   ): void {
     let bytesUntilMeta = metaInt;
     let metaRemaining = 0;
     let metaChunks: Buffer[] = [];
-    const handleMetadata = this.icyMetadataPublisher(zoneId);
+    const handleMetadata = this.icyMetadataPublisher(musicKey);
 
     const onData = (chunk: Buffer) => {
       let offset = 0;
@@ -938,8 +942,11 @@ export class AudioProxyHandler {
     stream.on('error', cleanup);
   }
 
-  /** Hands a zone the titles in a station's metadata blocks, once per change. */
-  private icyMetadataPublisher(zoneId: number): (payload: Buffer) => void {
+  /**
+   * Hands the titles in a station's metadata blocks, once per change, to the room that plays the
+   * music. Looked up at each title, as a group change can hand the music to another room mid-stream.
+   */
+  private icyMetadataPublisher(musicKey: number): (payload: Buffer) => void {
     let lastSignature = '';
     return (payload: Buffer) => {
       const update = this.parseIcyMetadata(payload);
@@ -951,6 +958,12 @@ export class AudioProxyHandler {
         return;
       }
       lastSignature = signature;
+      const zoneId = this.zoneManager.roomOfMusic(musicKey);
+      if (zoneId === null) {
+        this.log.debug('station title for a music no room plays; dropped', { musicKey, ...update });
+        return;
+      }
+      this.log.debug('station title', { musicKey, zoneId, ...update });
       this.zoneManager.inputs.updateRadioMetadata(zoneId, update);
     };
   }

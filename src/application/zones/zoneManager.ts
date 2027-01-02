@@ -312,7 +312,7 @@ export class ZoneManager {
     // room by the room that music plays through.
     this.audioManager.setMusicDirectory?.({
       keyOf: (zoneId) => this.zoneRepo.get(zoneId)?.music?.key ?? null,
-      roomOf: (key) => this.zoneRepo.list().find((ctx) => ctx.music?.key === key)?.music.room ?? null,
+      roomOf: (key) => this.roomOfMusic(key),
     });
     this.externalStateRouter = new ExternalStateRouter({
       zones: this.zoneRepo,
@@ -1972,6 +1972,15 @@ export class ZoneManager {
       return false;
     }
     return carrierProtocol !== roomProtocol || !this.supportsNativeGrouping(carrierId);
+  }
+
+  /**
+   * The room a music plays through, found by the music's key, or null when no room plays it. A key
+   * is a room's id only for the first music of that room: after a group change the room that
+   * stayed may play under the key of the room that left, and that one under a key that is no room.
+   */
+  public roomOfMusic(key: number): number | null {
+    return this.zoneRepo.list().find((ctx) => ctx.music?.key === key)?.music.room ?? null;
   }
 
   /** The room that carries the music `zoneId` plays: itself, or the room its group plays through. */
