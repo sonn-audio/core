@@ -64,6 +64,7 @@ export type ZoneManagerFacade = Pick<
   | 'syncGroupMembersToLeader'
   | 'syncMusicToGroups'
   | 'musicCarrierOf'
+  | 'roomOfMusic'
   | 'roomsPlayingOnOwnOutputs'
   | 'showOwnQueueAfterGroup'
   | 'refreshContentProviders'
