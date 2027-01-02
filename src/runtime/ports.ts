@@ -32,6 +32,7 @@ export function createZoneManagerProxy(
     handleCommand: (zoneId, command, value) => {
       requireZoneManager().handleCommand(zoneId, command, value);
     },
+    yieldSpeaker: (zoneId) => requireZoneManager().yieldSpeaker(zoneId),
     queue: {
       setShuffle: (zoneId, enabled) => requireZoneManager().queue.setShuffle(zoneId, enabled),
       setPendingShuffle: (zoneId, enabled) =>

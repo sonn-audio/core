@@ -196,6 +196,7 @@ const noopZoneManager: OutputPorts['zoneManager'] = {
   applyPatch: () => {
     /* noop */
   },
+  yieldSpeaker: () => 'none',
   queue: {
     setShuffle: () => {},
     setPendingShuffle: () => {},

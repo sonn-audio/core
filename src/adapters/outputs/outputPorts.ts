@@ -46,7 +46,7 @@ type AudioManagerHandle = Pick<
 
 type ZoneAudioPrefsHandle = Pick<ZoneAudioPreferences, 'getEffectiveOutputSettings'>;
 
-type ZoneManagerHandle = Pick<ZoneManagerFacade, 'getZoneState' | 'handleCommand' | 'applyPatch'> & {
+type ZoneManagerHandle = Pick<ZoneManagerFacade, 'getZoneState' | 'handleCommand' | 'applyPatch' | 'yieldSpeaker'> & {
   // Outputs only drive shuffle/repeat/seek; the queue-edit ops are not exposed here.
   queue: Pick<
     ZoneManagerFacade['queue'],

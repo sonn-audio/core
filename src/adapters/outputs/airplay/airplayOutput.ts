@@ -476,6 +476,10 @@ export class AirPlayOutput implements ZoneOutput {
       this.onReceiverTransport(command.command);
       return;
     }
+    if (command.type === 'other' && preventsPlayback(command.command)) {
+      this.onReceiverTakenOver();
+      return;
+    }
     if (command.type !== 'volume') {
       this.log.debug('AirPlay receiver command, not acted on', { zoneId: this.zoneId, command });
       return;
@@ -537,6 +541,56 @@ export class AirPlayOutput implements ZoneOutput {
     this.log.debug('AirPlay receiver key', { zoneId: this.zoneId, command, zoneCommand });
     if (zoneCommand) {
       this.ports.zoneManager.handleCommand(this.zoneId, zoneCommand);
+    }
+  }
+
+  /**
+   * The receiver plays another source now and stopped listening to ours, as a Sonos does when its
+   * TV input takes it over: it sets `dmcp.device-prevent-playback` to 1. It does not end the
+   * session or report an error, so the sender would go on sending to nobody and the zone go on
+   * saying it plays. The zone gives the speaker up (`yieldSpeaker`), and the session ends here:
+   *
+   * - A room alone is paused, and a pause keeps the session for a quick resume. The Sonos does not
+   *   take a session back that it gave up, so a resume on it sent audio nobody heard (live test,
+   *   1 January 2027). With the sender ended, resume sets a new session up, as after a stop,
+   *   and that one the Sonos plays.
+   * - A room that steps out of its group still has its sender on the group's music.
+   * - A room already paused keeps its session for a resume the same way, and it ends the same way;
+   *   the zone stays paused.
+   *
+   * The Sonos sets the flag back to 0 a moment later while the TV still plays, so the 0 is no sign
+   * the speaker is free again and is left alone. A play takes the speaker back.
+   *
+   * A phone that starts AirPlay to the Sonos sends none of this: the Sonos closes our
+   * connection instead, and the sender ends as with any connection lost (live test, 1 January
+   * 2027).
+   */
+  private onReceiverTakenOver(): void {
+    // A pause keeps the session, and one the receiver gave up is no good to resume on: taken over
+    // while paused, play resumed on it and stayed silent (live test, 1 January 2027).
+    const keptSession = this.paused && this.sender.isRunning();
+    const sending = this.running || this.starting || this.attachedLeaderId !== null || keptSession;
+    if (!sending) {
+      this.log.debug('AirPlay receiver plays another source; nothing of ours was playing', { zoneId: this.zoneId });
+      return;
+    }
+    const outcome = this.ports.zoneManager.yieldSpeaker(this.zoneId);
+    this.log.info('AirPlay receiver plays another source; the zone gives it up', {
+      zoneId: this.zoneId,
+      zoneName: this.zoneName,
+      outcome,
+    });
+    if (outcome === 'stepped_out' && this.attachedLeaderId !== null) {
+      this.running = false;
+      this.starting = false;
+      void this.ports.airplayGroup.detachMember(this);
+      return;
+    }
+    if ((outcome === 'paused' || outcome === 'none') && this.attachedLeaderId === null && this.sender.isRunning()) {
+      this.log.info('AirPlay session ended; the receiver gave it up', { zoneId: this.zoneId, zoneName: this.zoneName });
+      this.sender.stop();
+      this.running = false;
+      this.starting = false;
     }
   }
 
@@ -882,4 +936,13 @@ export class AirPlayOutput implements ZoneOutput {
     }
     this.retryAttempt = 0;
   }
+}
+
+/**
+ * Whether a receiver's `setproperty` call says it plays another source and will not play ours:
+ * `dmcp.device-prevent-playback=1`. node-airplay reports it as a command of no known kind.
+ */
+export function preventsPlayback(command: string): boolean {
+  const match = /^setproperty\?(.*)$/i.exec(command);
+  return match !== null && new URLSearchParams(match[1]).get('dmcp.device-prevent-playback') === '1';
 }
